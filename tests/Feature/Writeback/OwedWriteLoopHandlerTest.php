@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Tests\Fixtures\HandlerRecorder;
 use Tests\Fixtures\RecordingDurableHandler;
 use Tests\Support\KanbanCardStub;
+use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
 
 /**
@@ -81,7 +82,7 @@ class OwedWriteLoopHandlerTest extends TestCase
                 return Http::response(['merged' => true, 'merge_commit_sha' => 'SHA'.basename($r->url()), 'state' => 'closed', 'base' => ['ref' => 'dev']]);
             },
             'https://api.github.com/repos/owner/repo/compare/*' => Http::response(['status' => 'ahead']),
-        ] + $stub->stub());
+        ] + ReleaseGateDeclarationStub::absent() + $stub->stub());
 
         $handlers = new HandlerRegistry;
         $handlers->register('test_durable_probe', new RecordingDurableHandler('other-subject'));

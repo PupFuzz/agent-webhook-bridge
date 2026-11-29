@@ -162,14 +162,44 @@ class ReleaseGateHoldTest extends TestCase
         Http::assertSent(fn (Request $r) => str_starts_with($r->url(), self::ALERT_URL) && ($r['reason'] ?? null) === 'release_gate_no_github_token');
     }
 
-    /** A transient answer propagates, so the owed write retries the decision rather than settling it. */
-    #[DataProvider('routes')]
-    public function test_a_transient_github_answer_throws_and_writes_nothing(string $route): void
+    /**
+     * Each answer that must not settle the decision: the route, and GitHub's answers as
+     * url => [body, status, headers].
+     *
+     * @return array<string, array{string, array<string, array{mixed, int, array<string, string>}>}>
+     */
+    public static function transient(): array
+    {
+        $file = ReleaseGateDeclarationStub::fileUrl('owner/repo');
+        $repo = 'https://api.github.com/repos/owner/repo';
+        $limited = [['message' => 'API rate limit exceeded'], 403, ['X-RateLimit-Remaining' => '0']];
+        $answers = [
+            'a 502 on the file read' => [$file => [[], 502, []]],
+            'a 403 rate limit on the file read' => [$file => $limited],
+            'a 403 rate limit on the repo read after a 404' => [$file => [[], 404, []], $repo => $limited],
+        ];
+        $cases = [];
+        foreach (self::routes() as $routeName => [$route]) {
+            foreach ($answers as $answerName => $answer) {
+                $cases["{$routeName}, {$answerName}"] = [$route, $answer];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * A transient answer propagates, so the owed write retries the decision rather than settling it.
+     *
+     * @param  array<string, array{mixed, int, array<string, string>}>  $answers
+     */
+    #[DataProvider('transient')]
+    public function test_a_transient_github_answer_throws_and_writes_nothing(string $route, array $answers): void
     {
         $this->expectException(RequestException::class);
 
         try {
-            $this->runRoute($route, [ReleaseGateDeclarationStub::fileUrl('owner/repo') => Http::response([], 502)]);
+            $this->runRoute($route, array_map(fn (array $a) => Http::response(...$a), $answers));
         } finally {
             Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH');
             Http::assertNotSent(fn (Request $r) => str_starts_with($r->url(), self::ALERT_URL));

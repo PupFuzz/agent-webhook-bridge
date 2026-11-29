@@ -22,7 +22,8 @@ use UnexpectedValueException;
  * The declaration is read from the repo, not restated in `writeback.json`, so the bridge and the
  * gate read one file and cannot disagree about it. A 404 for the file is "no declaration" only once
  * the repo itself answers 200, because GitHub answers 404 for a repo this token cannot see as well.
- * A transient refusal or a rate limit propagates, so the caller's owed write retries it.
+ * A 5xx, a timeout or a rate limit (a 429, or a 403 GitHub marks as one) propagates, so the
+ * caller's owed-write row is kept and the decision retried, not settled.
  */
 final class ReleaseGateHold implements GitHubTokenFileConsumer
 {
@@ -91,14 +92,17 @@ final class ReleaseGateHold implements GitHubTokenFileConsumer
      *
      * @param  string  $arm  the caller's log prefix
      *
-     * @throws RequestException a transient or rate-limited GitHub answer
+     * @throws RequestException a 5xx, a timeout, or a rate limit (a 429, or a 403 GitHub marks as one),
+     *                          so the owed-write row is kept and the decision retried
      */
     public function holdsWith(GitHubReadClient $github, string $tokenSource, string $arm, string $repo, string $outcome, ?int $cardId): bool
     {
         try {
             $declared = $this->declares($github, $repo);
         } catch (RequestException $e) {
-            if (! RefusalContext::isPermanent($e)) {
+            // A 403 rate limit reads as permanent to isPermanent(); held, the direct move would be
+            // lost, since GitHub never redelivers and reconcile never moves into Released.
+            if (GitHubApi::saysRateLimit($e->response) || ! RefusalContext::isPermanent($e)) {
                 throw $e;
             }
             $this->reportUnmeasured($arm, $repo, $outcome, $cardId, 'release_gate_read_refused', ['token_source' => $tokenSource] + RefusalContext::from($e));
