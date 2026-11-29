@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\Support\KanbanCardStub;
+use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
 
 /**
@@ -153,7 +154,7 @@ class ResolvedRowBoardGuardTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => array_values($rows), 'links' => ['next' => null]]),
             'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
-        ] + (new KanbanCardStub($rows))->stub());
+        ] + ReleaseGateDeclarationStub::absent() + (new KanbanCardStub($rows))->stub());
 
         $this->promote();
 

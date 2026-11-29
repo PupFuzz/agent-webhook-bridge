@@ -19,6 +19,7 @@ use Tests\Support\CoordCredentialStoreFixture;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\KanbanSearchSim;
 use Tests\Support\PastedTokenFixture;
+use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
 
 /**
@@ -57,6 +58,9 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         ]);
         $this->writeWriteback(['promote_on_release' => true]);
         $this->writeTokens();
+        // Registered first, so it answers before any stub a test adds: none of these repos
+        // declares a release-gate obligation (ReleaseGateHold), so each scans as before.
+        Http::fake(ReleaseGateDeclarationStub::absent() + ReleaseGateDeclarationStub::absent('Owner/repo'));
     }
 
     protected function tearDown(): void

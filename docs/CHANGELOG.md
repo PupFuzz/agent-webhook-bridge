@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#13936 (DL-507)** — **The bridge no longer moves a card to Released for a repo whose release gate owns that stage.** A repo whose `.release-pr.json` on `main` declares `line_obligation` owes each card a landing on every product line its oracle names, which only the release gate (`promote-released-cards --require-complete`) can check. For such a repo neither the `promote_on_release` sweep nor a closing-form PR merged into `main` writes `stages.merged_to_main`; the bridge logs `release_gate_hold.declared` instead. When the bridge cannot establish whether the repo declares it (no GitHub token, a refused read, a file that does not parse), it does not promote either, and raises a `writeback_move_failed` alert under `release_gate_hold.unmeasured`. A `404` for the file counts as "no declaration" only when the repo itself is readable. A repo with no declaration behaves as before, at the cost of one or two GitHub reads per Released decision. `bridge:check`'s `github.repo_access` now asks each repo that maps `merged_to_main` for Contents READ. A card closed by a PR merged straight into `main` on a declaring repo stays where it was rather than moving to Shipped, and dependabot cards are not covered; `docs/writeback.md` § *A repo whose release gate owns Released* states both. No config key, no migration.
+
 ### Security
 
 - **card#13923** — 🔒 **npm/hono 4.13.18 → 4.13.23 in examples/channel-servers** (`package-lock.json` only; transitive via @modelcontextprotocol/sdk and @hono/node-server). Repository advisories on honojs/hono, all medium and patched in 4.13.23: GHSA-586x-c76g-h528 (`TrieRouter` lets a request skip middleware registered through `except()`; range `>= 4.5.0, < 4.13.23`), GHSA-656w-x92q-369m (`TrieRouter` treats `__proto__` as an HTTP method, polluting `Object.prototype`; range `>= 4.8.0, < 4.13.23`) and GHSA-mhwf-w6q6-q58w (`getPath()` drops the first path segment of a scheme-less request URL, a path confusion on Bun; range `< 4.13.23`). Flagged by the daily dependency advisory ref matrix on `dev` and `main`. The channel server never loads hono: it imports only the SDK's stdio server, `Server` and types, none of which imports hono, and serves its local HTTP door with `node:http` under Node, not Bun, so this is preventive. 4.13.23 is in range for @modelcontextprotocol/sdk@1.32.2's `^4.11.4` and @hono/node-server@2.1.11's `^4 || ^5.0.0-0`, so `npm update hono --package-lock-only` sufficed, no other lockfile entry moved and @hono/node-server stays at 2.1.11. Channel-server snapshot 0.9.84 → 0.9.85.
@@ -15,6 +19,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Upgrade warnings
 
+- **card#13936** — Every repo whose mapping maps `merged_to_main` now needs its GitHub token to read repository contents (fine-grained: **Contents READ**; classic: `repo`, or `public_repo` on a public repo). Without it the bridge withholds that repo's Released moves and alerts `release_gate_read_refused`. Run `bridge:check` after upgrading: `github.repo_access` names each repo whose token is refused `read repository files`.
 - Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.86. Until you do, seats stay on the client they have, whose lockfile pins hono 4.13.18 and cross-spawn 7.0.6, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command.
 
 ## [0.110.1] - 2026-11-26

@@ -142,6 +142,7 @@ final class GitHubRepoProbe
                 GitHubReadLeg::IssueComments => $client->probeIssueComments($repo),
                 GitHubReadLeg::Pulls => $client->probePulls($repo),
                 GitHubReadLeg::Compare => $client->probeCompare($repo, (string) $branch),
+                GitHubReadLeg::Contents => $client->probeContents($repo),
             };
         } catch (Throwable $e) {
             return self::judged($read, $read->describe(), $read->permission(), $e);

@@ -19,6 +19,7 @@ use App\Bridge\Writeback\MappedBoardGuard;
 use App\Bridge\Writeback\PinGuard;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
+use App\Bridge\Writeback\ReleaseGateHold;
 use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\TrackedRefKind;
 use App\Bridge\Writeback\WritebackAlertNotifier;
@@ -50,6 +51,7 @@ use Illuminate\Support\Facades\Log;
  * on no branch). Correct for this fleet's merge-commit releases (a squash-to-dev sha becomes
  * reachable from main via the release merge-commit); a squash/rebase RELEASE merge rewrites
  * shas so no sha ever joins main and nothing promotes — a documented, unguardable precondition.
+ * A repo whose release gate owns Released ({@see ReleaseGateHold}, DL-507) is not scanned at all.
  *
  * Failure posture mirrors KanbanMoveCardHandler's transient/permanent split: a permanent gap
  * (no writeback config, no GitHub token, a permanent refusal per card) is a durable-alert +
@@ -92,9 +94,12 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
 
     private WritebackAlertNotifier $alerts;
 
+    private ReleaseGateHold $releaseGate;
+
     public function __construct(?WritebackAlertNotifier $alerts = null)
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
+        $this->releaseGate = new ReleaseGateHold($this->alerts);
     }
 
     public static function fileTokenLeg(): string
@@ -205,6 +210,11 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
             return;
         }
         $github = new GitHubReadClient((string) $resolution->token, self::RUNTIME_GITHUB_TIMEOUT_SECONDS);
+        // Asked once per scan and before the board read: a repo whose release gate owns Released
+        // gets no promote from this leg at all (DL-507).
+        if ($this->releaseGate->holdsWith($github, $resolution->sourceLabel(), 'kanban_promote_released', $repo, 'promote_on_release', null)) {
+            return;
+        }
         $kanban = WritebackClientFactory::make();   // throws (→ 5xx) on a missing/insecure writeback token
 
         $read = $kanban->readBoardCards($mapping->boardId);

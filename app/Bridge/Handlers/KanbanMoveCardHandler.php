@@ -21,6 +21,7 @@ use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\PrUrlRef;
+use App\Bridge\Writeback\ReleaseGateHold;
 use App\Bridge\Writeback\StoredPrNumberKind;
 use App\Bridge\Writeback\StoredPrRef;
 use App\Bridge\Writeback\StoredPrUrlKind;
@@ -101,6 +102,9 @@ use Throwable;
  * card, so the move is refused here, where a permanent refusal alerts). Any payload
  * board_id/stage_id is IGNORED — the config mapping is authoritative.
  *
+ * A `merged_to_main` move is withheld, after every other guard, for a repo whose release gate
+ * owns Released or whose declaration cannot be read ({@see ReleaseGateHold}, DL-507).
+ *
  * The `started` outcome (branch-create push, DL-160) carries its own no-regression
  * guard: it only promotes a card whose current stage is in the mapping's
  * `started_from_stages` (the board's Backlog/Prioritized stages).
@@ -157,10 +161,13 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
 
     private PrCorrelationCommenter $comments;
 
+    private ReleaseGateHold $releaseGate;
+
     public function __construct(?WritebackAlertNotifier $alerts = null, ?PrCorrelationCommenter $comments = null)
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
         $this->comments = $comments ?? new PrCorrelationCommenter;
+        $this->releaseGate = new ReleaseGateHold($this->alerts);
     }
 
     public function writeOp(ReactionTarget $target): WriteOp
@@ -565,6 +572,14 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
 
                 return;
             }
+        }
+
+        // Asked last, so it speaks only about a Released move every other guard let through. The
+        // card is held at its stage, not severed: its refs still stamp, as on the pin (DL-507).
+        if ($outcome === PrOutcome::RELEASE_MERGE && $this->releaseGate->holds($writeback, 'kanban_move_card', $repo, $outcome, $cardId)) {
+            $this->stampCorrelationRefs($card, $storedRef, $mapping, $payload, $cardId, $client, $repo, $outcome);
+
+            return;
         }
 
         try {
