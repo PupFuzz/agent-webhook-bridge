@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#13994** — Release docs only: a `docs/recent-changes.md` row is now a one-sentence summary and a pointer to that version's `docs/CHANGELOG.md` section, with a &#9888; marker when the section has Upgrade warnings, instead of a copy of the section's upgrade steps and advisory detail. That file states the row shape and `VERSIONING.md` step 5 points at it. Rows already in the table are left as written; the shape applies from the next release. Nothing to do on deploy.
+
 ## [0.111.0] - 2026-12-01
 
 ### Changed

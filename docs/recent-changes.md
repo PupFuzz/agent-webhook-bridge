@@ -2,6 +2,19 @@
 
 An ergonomic snapshot of the **last 10 releases**, trimmed each release (doc-retention discipline, roundtable #29). The **full, never-truncated** per-version history is the canonical record in [`docs/CHANGELOG.md`](CHANGELOG.md).
 
+**Row shape.** A row summarises its release and points at the CHANGELOG section; it never copies the section. Its Highlights cell is exactly one of these two forms:
+
+```
+**<Bump>** &mdash; <Summary>. See [`docs/CHANGELOG.md`](CHANGELOG.md) `## [X.Y.Z]`.
+**<Bump>** &mdash; <Summary>. &#9888; **Has upgrade steps:** see [`docs/CHANGELOG.md`](CHANGELOG.md) `## [X.Y.Z]` &sect; Upgrade warnings.
+```
+
+- `<Bump>` is `Patch` or `Minor`, the size [`VERSIONING.md`](../VERSIONING.md) § Bump sizing gave the release.
+- `<Summary>` is one sentence saying what an installer gets, in plain words. It carries no advisory IDs, package version lists, card numbers or upgrade instructions; those stay in the CHANGELOG section.
+- Use the second form when the version's CHANGELOG section has a `### Upgrade warnings` heading, and the first form when it has none. The &#9888; marker is the only upgrade content a row carries.
+
+Rows for v0.111.0 and earlier predate this shape and are left as written; they leave the table through the last-10 trim.
+
 | Version | Date | Highlights |
 | --- | --- | --- |
 | v0.111.0 | 2026-12-01 | **Minor &mdash; the bridge no longer moves a card to Released for a repo whose `.release-pr.json` on `main` declares `line_obligation` (that repo's release gate owns Released): neither the `promote_on_release` sweep nor a closing-form PR merged into `main` writes `stages.merged_to_main`, and the bridge logs `release_gate_hold.declared`; when it cannot establish the declaration it withholds the move and alerts under `release_gate_hold.unmeasured`; `bridge:check`'s `github.repo_access` asks each repo that maps `merged_to_main` for Contents READ; `hono` 4.13.23 (GHSA-586x-c76g-h528, GHSA-656w-x92q-369m, GHSA-mhwf-w6q6-q58w, medium) and `cross-spawn` 7.1.2 (GHSA-ghv9-86vm-4v8m, GHSA-w3gc-668g-rf8f, high; GHSA-m6qr-m48x-3xhh, medium; Windows-only) in the reference channel server the seats run, preventive &mdash; the channel server loads neither; `laravel/tinker` 3.2.0 and dev dependency bumps (`phpunit/phpunit` 13.4.8, `laravel/pao` 1.1.6).** Bundles the PRs since v0.110.1, enumerated in [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.111.0]`, whose &sect; Upgrade warnings is the installer's DO list. **No migration**, no `.env` change, no config key. Run `composer install` on deploy as usual. &#9888; **Before deploying, give the GitHub token of every repo that maps `merged_to_main` Contents READ**, then run `bridge:check` after; a card whose direct Released move is withheld meanwhile is not retried and must be moved by hand &mdash; the order and the recovery are in that section's card#13936 warning. &#9888; **Run `php artisan bridge:client-pack:install`** to publish the reference channel-server snapshot 0.9.86 (0.9.84 &rarr; 0.9.86); until then seats keep hono 4.13.18 and cross-spawn 7.0.6 and `bridge:check` fails its `board_tools.client_pack_source` leg. |
