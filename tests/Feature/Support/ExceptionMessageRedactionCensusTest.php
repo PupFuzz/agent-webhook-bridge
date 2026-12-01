@@ -85,7 +85,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'PDOException' => 'a PDO driver error opening or using this install\'s own database connection — the DSN host/port and the driver\'s own text, no SQL and no response body',
         'JsonException' => 'PHP\'s own json_decode() diagnosis, from a fixed table (`Syntax error`, `Malformed UTF-8 characters, possibly incorrectly encoded`, `Control character error, …`, `Maximum stack depth exceeded`) — measured to carry none of the bytes it was decoding',
         'Symfony\Component\Yaml\Exception\ParseException' => 'the YAML parser\'s position and snippet of this install\'s own agent config file',
-        'UnexpectedValueException' => 'composed by ClientCapabilities from the checked-in resources/client-capabilities.json: a fixed phrase naming the table path or a field and the version string stored there (the one site catching it tries nothing else)',
+        'UnexpectedValueException' => 'composed by ClientCapabilities from the checked-in resources/client-capabilities.json: a fixed phrase naming the table path or a field and the version string stored there; or by ReleaseGateHold::declares(): a fixed phrase naming the declaration file and key, never the file\'s content. Each site catching it tries nothing that throws it otherwise',
     ];
 
     /**
@@ -153,6 +153,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Tools/SeatKanbanUser.php::lookup#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/ToolCallBody.php::parse#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Writeback/GitHubWriteDebt.php::read#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/Writeback/ReleaseGateHold.php::holdsWith#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Writeback/WritebackAlertNotifier.php::push#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Writeback/WritebackClientFactory.php::make#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Writeback/WritebackConfig.php::load#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

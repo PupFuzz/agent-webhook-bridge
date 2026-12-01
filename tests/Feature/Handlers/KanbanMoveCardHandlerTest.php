@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\PreloadStub;
+use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\Support\ScopeLookupStub;
 use Tests\TestCase;
 
@@ -54,6 +55,21 @@ class KanbanMoveCardHandlerTest extends TestCase
     {
         File::put($this->dir.'/kanban/writeback-token', 'wb-token');
         chmod($this->dir.'/kanban/writeback-token', 0o600);
+    }
+
+    /**
+     * A `merged_to_main` move asks GitHub whether the repo's release gate owns Released
+     * (`ReleaseGateHold`); this answers "no declaration", so the move goes ahead as before.
+     */
+    private function clearReleaseGateFor(string $outcome): void
+    {
+        if ($outcome !== 'merged_to_main') {
+            return;
+        }
+        File::ensureDirectoryExists($this->dir.'/github');
+        File::put($this->dir.'/github/token', 'ghp_read');
+        chmod($this->dir.'/github/token', 0o600);
+        Http::fake(ReleaseGateDeclarationStub::absent());
     }
 
     /**
@@ -1021,6 +1037,7 @@ class KanbanMoveCardHandlerTest extends TestCase
         // and the DL-163 guard sits two statements past the pin consult — so without a
         // control that moves, the subject's silence is not evidence about the PIN.
         $this->writeAllOutcomes();
+        $this->clearReleaseGateFor($outcome);
         $this->fakeStageOrderAndCard($from);
 
         $this->handle($this->payload(['outcome' => $outcome]));
@@ -3964,6 +3981,7 @@ pull request it already names', $notes[0]);
     {
         // The per-outcome control. Without one that MOVES, the subject below is silent for
         // reasons this test cannot distinguish from the `program` tag.
+        $this->clearReleaseGateFor($outcome);
         $stub = $this->stubProgramOutcomeCard(['workflow_stage_id' => $from, 'tags' => ['triaged']]);
 
         $this->handle($this->payload(['outcome' => $outcome]));

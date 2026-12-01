@@ -20,6 +20,9 @@ enum GitHubReadLeg
     /** {@see GitHubReadClient::compareStatus()}. */
     case Compare;
 
+    /** {@see GitHubReadClient::fileAt()}. */
+    case Contents;
+
     /** What the read does, as a finding names it. */
     public function describe(): string
     {
@@ -27,6 +30,7 @@ enum GitHubReadLeg
             self::IssueComments => 'read issue and pull-request comments',
             self::Pulls => 'read pull requests',
             self::Compare => 'compare commits',
+            self::Contents => 'read repository files',
         };
     }
 
@@ -36,7 +40,7 @@ enum GitHubReadLeg
         return match ($this) {
             self::IssueComments => 'Issues or Pull requests READ',
             self::Pulls => 'Pull requests READ',
-            self::Compare => 'Contents READ',
+            self::Compare, self::Contents => 'Contents READ',
         };
     }
 }

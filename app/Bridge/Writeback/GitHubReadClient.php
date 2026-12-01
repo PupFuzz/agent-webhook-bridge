@@ -523,6 +523,37 @@ final class GitHubReadClient
     }
 
     /**
+     * The raw bytes of the file at `$path` on `$ref`, or null when GitHub answers 404.
+     *
+     * ⛔ NULL IS NOT "THE FILE IS ABSENT" ON ITS OWN. GitHub answers 404 for a missing file, a
+     * missing ref, and a repo this token cannot see, alike. A caller that needs "absent" confirms
+     * the repo is readable ({@see probeRepo()}) before concluding it. Throws RequestException on
+     * any other non-2xx.
+     */
+    public function fileAt(string $repo, string $path, string $ref): ?string
+    {
+        $segments = implode('/', array_map(rawurlencode(...), explode('/', $path)));
+        $response = $this->http()
+            ->replaceHeaders(['Accept' => 'application/vnd.github.raw+json'])
+            ->get(self::API_BASE."/repos/{$repo}/contents/{$segments}", ['ref' => $ref]);
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        return $response->throw()->body();
+    }
+
+    /**
+     * The repo's top-level listing (`GET /repos/{repo}/contents`) — the permission {@see fileAt()}
+     * needs (Contents READ). Throws RequestException on any non-2xx; a 2xx answers yes and its body
+     * is not read.
+     */
+    public function probeContents(string $repo): void
+    {
+        $this->http()->get(self::API_BASE."/repos/{$repo}/contents")->throw();
+    }
+
+    /**
      * The repo's recently-MERGED pull requests, most recently updated first — the evidence
      * half of the multi-board exposure audit (card#9850 / DL-404): which cards does this
      * repo's own merged work actually cite?
