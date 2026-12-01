@@ -195,6 +195,8 @@
     {"id":"promote_released.scan_complete","kind":"pass_summary","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
     {"id":"promote_released.stages_identical","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
     {"id":"promote_released.stages_missing","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
-    {"id":"promote_released.writeback_not_configured","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"}
+    {"id":"promote_released.writeback_not_configured","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
+    {"id":"release_gate_hold.declared","kind":"declined","surface":["log"],"site":"ReleaseGateHold::holdsWith","since":"0.111.0"},
+    {"id":"release_gate_hold.unmeasured","kind":"declined","surface":["log","alert_channel"],"site":"ReleaseGateHold::reportUnmeasured","since":"0.111.0"}
   ]
 }
