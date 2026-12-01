@@ -2,6 +2,19 @@
 
 An ergonomic snapshot of the **last 10 releases**, trimmed each release (doc-retention discipline, roundtable #29). The **full, never-truncated** per-version history is the canonical record in [`docs/CHANGELOG.md`](CHANGELOG.md).
 
+**Row shape.** A row summarises its release and points at the CHANGELOG section; it never copies the section. Its Highlights cell is exactly one of these two forms:
+
+```
+**<Bump>** &mdash; <Summary>. See [`docs/CHANGELOG.md`](CHANGELOG.md) `## [X.Y.Z]`.
+**<Bump>** &mdash; <Summary>. &#9888; **Has upgrade steps:** see [`docs/CHANGELOG.md`](CHANGELOG.md) `## [X.Y.Z]` &sect; Upgrade warnings.
+```
+
+- `<Bump>` is `Patch` or `Minor`, the size [`VERSIONING.md`](../VERSIONING.md) § Bump sizing gave the release.
+- `<Summary>` is one sentence saying what an installer gets, in plain words. It carries no advisory IDs, package version lists, card numbers or upgrade instructions; those stay in the CHANGELOG section.
+- Use the second form when the version's CHANGELOG section has a `### Upgrade warnings` heading, and the first form when it has none. The &#9888; marker is the only upgrade content a row carries.
+
+Rows for v0.111.0 and earlier predate this shape and are left as written; they leave the table through the last-10 trim.
+
 | Version | Date | Highlights |
 | --- | --- | --- |
 | v0.110.1 | 2026-11-26 | **Patch &mdash; `laravel/framework` 13.44.1 (GHSA-c25c-x5r7-2v5m, high; preventive &mdash; the bridge uses none of Laravel's validation, so the `multiple_of` / numeric-comparison rules the advisory names are not reachable); `symfony/http-kernel`, `routing` and `mailer` 8.1.12 (CVE-2026-133743, CVE-2026-133746, CVE-2026-133754, CVE-2026-133751, CVE-2026-133755) and `league/commonmark` 2.10.9 (GHSA-jj45-w5cj-2hc8, medium), preventive &mdash; the bridge renders no Symfony inline fragment or Markdown, declares no route host and sends no mail.** Bundles the PRs since v0.110.0, enumerated in [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.110.1]`. **No migration**, no `.env` change, no client snapshot change. Run `composer install` on deploy as usual. |
