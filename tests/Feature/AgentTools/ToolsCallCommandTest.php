@@ -632,6 +632,7 @@ class ToolsCallCommandTest extends TestCase
     {
         return match ($tool) {
             'board_my_cards' => [],
+            'board_next_card' => [],
             'board_create_card' => ['title' => 't', 'description' => PlainCardText::DESCRIPTION],
             'board_correct_card' => ['card_id' => 42, 'name' => 'n'],
             'board_take_card' => ['card_id' => 42],

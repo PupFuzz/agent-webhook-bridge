@@ -19,9 +19,17 @@ use Illuminate\Support\Facades\Log;
  * a column's name: the In Progress column, then the columns work is pulled from (both the
  * writeback.json mappings', through {@see StartColumns} — the same reading `board_take_card`'s
  * start form uses), then every other column, then the FINISHED ones ({@see FinishedStages}: the
- * board's terminal declaration united with the mappings' terminal floor). Columns of one rank keep
- * the board's column order. Where no mapping names one In Progress column, nothing is ranked
- * first and {@see $unmappedReason} says why.
+ * board's terminal declaration united with the mappings' terminal floor). Where no mapping names
+ * one In Progress column, nothing is ranked first and {@see $unmappedReason} says why.
+ *
+ * ⭐ AMONG THE PULL COLUMNS, PRIORITIZED BEFORE BACKLOG, keyed on each column's `external_id`
+ * ({@see StageKey}) — never on where the board draws them. This is the coordination framework's
+ * ruled pick order (`PICK_PRECEDENCE`, coord plugin `_vendor/pick-order.py.txt`; declared in its
+ * `docs/SPRINT.md` § Ordering), and the framework's own suggested board draws Backlog first, so
+ * column order alone hands out Backlog first. A pull column with neither key, and every column of
+ * any other rank, keeps the board's column order. ⚠ The bridge holds its own copy of the two keys:
+ * no check can see the framework's list from here, so a change to it must be carried by hand
+ * (`docs/board-tools.md` § `board_next_card` says so).
  *
  * ⛔ NOT kanban's per-stage `lane_type`. kanban creates every stage `in_progress` unless told
  * otherwise, and the reference board types "Shipped to dev" `waiting` — a rank read off it would
@@ -42,6 +50,9 @@ final class BoardCardRank
     private const OTHER = 2;
 
     private const FINISHED = 3;
+
+    /** The pull columns' ruled order, by {@see StageKey}; a pull column not named here follows them. */
+    private const PULL_PRECEDENCE = [StageKey::PRIORITIZED, StageKey::BACKLOG];
 
     /**
      * @param  list<int>  $pull
@@ -98,7 +109,8 @@ final class BoardCardRank
     }
 
     /**
-     * Every stage the board read carried, in rank order — the order `cards_by_stage` is emitted in.
+     * Every stage the board read carried, in rank order (pull columns by {@see PULL_PRECEDENCE}) — the
+     * order `cards_by_stage` is emitted in.
      *
      * @return list<int>
      */
@@ -106,7 +118,7 @@ final class BoardCardRank
     {
         $stages = array_values(array_unique([...array_keys($this->structure->stageNames), ...$this->structure->stageIds]));
         $column = array_flip($stages);
-        usort($stages, fn (int $a, int $b): int => [$this->rank($a), $column[$a]] <=> [$this->rank($b), $column[$b]]);
+        usort($stages, fn (int $a, int $b): int => [$this->rank($a), $this->pullPlace($a), $column[$a]] <=> [$this->rank($b), $this->pullPlace($b), $column[$b]]);
 
         return $stages;
     }
@@ -158,6 +170,17 @@ final class BoardCardRank
     public function isFinished(int $stageId): bool
     {
         return $this->rank($stageId) === self::FINISHED;
+    }
+
+    /** A pull column's place in {@see PULL_PRECEDENCE}; 0 for a column of any other rank, which keeps column order. */
+    private function pullPlace(int $stageId): int
+    {
+        if ($this->rank($stageId) !== self::PULL) {
+            return 0;
+        }
+        $place = array_search(StageKey::of($this->structure, $stageId), self::PULL_PRECEDENCE, true);
+
+        return $place === false ? count(self::PULL_PRECEDENCE) : $place;
     }
 
     private function rank(int $stageId): int

@@ -227,6 +227,50 @@ class BoardSeatCardsTest extends TestCase
         $this->assertEquals(50, $first['position']);   // a whole float encodes as 50 on the wire
     }
 
+    /**
+     * The pull columns are ordered Prioritized before Backlog by their `external_id`, whatever order
+     * the board draws them in — here Backlog first, the coordination framework's suggested drawing.
+     * Without an `external_id` a column has no ruled place and the board's column order stands.
+     *
+     * @return array<string, array{bool, list<string>}>
+     */
+    public static function pullColumnKeys(): array
+    {
+        return [
+            'columns carry external ids' => [true, ['In Progress', 'Prioritized', 'Backlog', 'Done']],
+            'columns carry none' => [false, ['In Progress', 'Backlog', 'Prioritized', 'Done']],
+        ];
+    }
+
+    /** @param  list<string>  $expected */
+    #[DataProvider('pullColumnKeys')]
+    public function test_prioritized_is_ranked_before_backlog_by_its_external_id_whatever_the_drawing_order(bool $externalIds, array $expected): void
+    {
+        File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => ['o/mine' => [
+            'board_id' => 10,
+            'stages' => ['started' => 49, 'merged' => 53],
+            'started_from_stages' => [48, 54],
+        ]]]));
+        $preload = self::preload();
+        if ($externalIds) {
+            $keys = [48 => 'stage-backlog', 54 => 'stage-prioritized', 49 => 'stage-in-progress', 53 => 'stage-done'];
+            foreach ($preload['data']['workflows'][0]['stages'] as $i => $stage) {
+                $preload['data']['workflows'][0]['stages'][$i]['external_id'] = $keys[$stage['id']];
+            }
+        }
+        $this->board([
+            self::row(221, 48, self::HOME, null, 1),       // Backlog
+            self::row(222, 54, self::HOME, null, 1),       // Prioritized
+            self::row(223, 49, self::HOME, null, 1),       // In Progress
+            self::row(224, 53, self::HOME, null, 1),       // Done
+        ], $preload);
+
+        $res = $this->tool('board_my_cards');
+
+        $this->assertSame(200, $res['status'], json_encode($res['body']));
+        $this->assertSame($expected, array_keys($res['body']['result']['cards_by_stage']));
+    }
+
     public function test_a_board_no_mapping_declares_is_ranked_by_column_order_with_finished_columns_last_and_says_why(): void
     {
         File::delete($this->dir.'/writeback.json');

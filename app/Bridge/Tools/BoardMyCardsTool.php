@@ -154,6 +154,9 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
      */
     public const DEFAULT_MAX_CARDS = 52;
 
+    /** What a call refused on a read did NOT do — the close of every read refusal this tool throws. */
+    private const NO_CARDS = 'so NO cards were returned — this is not an empty window';
+
     /**
      * How a caller reads one column instead of a whole capped list — ONE spelling, shared by the
      * `limit` refusal and every truncated window `stage` reaches ({@see remedy}).
@@ -261,24 +264,11 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
             throw new ToolRefusalException("board_my_cards: `stage` {$stageFilter} is a terminal column of board {$boardId} ({$this->basisClause($structure->terminalBasis)}), and the `tag` read leaves terminal columns out unless `include_terminal` is true — so it could only answer an empty tag window. Pass `include_terminal: true`, or name a column that is not terminal.");
         }
 
-        $scope = SeatCardScope::forCallingSeat($this->name());
+        $seat = SeatCardsRead::read($this->name(), $client, $boardId, $swimlaneId, $agentName, self::NO_CARDS);
         try {
-            $ownRows = $client->swimlaneCards($boardId, $swimlaneId);
             $sharedRows = $cfg->sharedSwimlaneId === null ? null : $client->swimlaneCards($boardId, $cfg->sharedSwimlaneId);
         } catch (RequestException $e) {
-            throw $this->readRefusal($e, $agentName, 'own+shared', BoardReadRoute::Search, "your board {$boardId}");
-        }
-
-        // The ASSIGNED arm (card#11267): kanban's search cannot select by assignee id, so the board
-        // is walked whole and only the rows assigned to this seat are kept — never a row it does not
-        // hold. Only when the roster gave the seat an id: with none there is nothing to match.
-        $assignedRead = null;
-        if ($scope->kanbanUserId !== null) {
-            try {
-                $assignedRead = $client->boardRowsRead($boardId);
-            } catch (RequestException $e) {
-                throw $this->readRefusal($e, $agentName, 'assigned', BoardReadRoute::Search, "the cards assigned to you on your board {$boardId}");
-            }
+            throw $this->readRefusal($e, $agentName, 'shared', BoardReadRoute::Search, "your board {$boardId}");
         }
 
         $tagRead = null;
@@ -290,9 +280,8 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
             }
         }
 
-        $ownRead = $this->filterSwimlane($ownRows, $swimlaneId, $agentName, 'own');
-        $sharedRead = $sharedRows === null ? null : $this->filterSwimlane($sharedRows, (int) $cfg->sharedSwimlaneId, $agentName, 'shared');
-        $mine = $this->seatCards($scope, $ownRead, $assignedRead->cards ?? [], $swimlaneId);
+        $sharedRead = $sharedRows === null ? null : SeatCardsRead::filterSwimlane($sharedRows, (int) $cfg->sharedSwimlaneId, $this->name(), $agentName, 'shared');
+        $mine = $seat->mine;
 
         // ⛔ THE BOARD AXIS IS READ OVER EVERY ROW THIS CALL READ — before the stage filter
         // and before the cut (r1). DL-302 built it as a defence-in-depth report against a
@@ -302,12 +291,12 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
         // multi-board warning for every row past the cut. A caller-requested narrowing is
         // no reason to stop looking at what was actually read, so this stays exactly the
         // population it was before the cap existed. ⚑ Read isolation is a different axis
-        // and is unaffected: `filterSwimlane()` above still runs over every row.
+        // and is unaffected: `SeatCardsRead::filterSwimlane()` still runs over every row.
         [$observedBoard, $boardObserved] = $this->observedBoard(
-            array_merge($ownRead, $mine, $sharedRead ?? [], $tagRead->cards ?? []),
+            array_merge($seat->laneRows, $mine, $sharedRead ?? [], $tagRead->cards ?? []),
             $boardId,
             $agentName,
-            implode('+', array_keys(array_filter(['own' => true, 'assigned' => $assignedRead !== null, 'shared' => $sharedRead !== null, 'tag' => $tagRead !== null]))),
+            implode('+', array_keys(array_filter(['own' => true, 'assigned' => $seat->assignedRead !== null, 'shared' => $sharedRead !== null, 'tag' => $tagRead !== null]))),
         );
 
         $rank = BoardCardRank::forBoard($structure, $boardId, $agentName);
@@ -317,7 +306,7 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
             'board_observed' => $boardObserved,
             'configured_board_id' => $boardId,
             'swimlane_id' => $swimlaneId,
-            'selection' => $scope->block($assignedRead?->truncated),
+            'selection' => $seat->scope->block($seat->assignedRead?->truncated),
             'stage_rank' => $rank->block(),
             'board_stages' => $this->boardStages($stageNames),
             'cards_by_stage' => $this->groupByStage($triage->kept, $stageNames, $rank, $descriptionCap),
@@ -379,16 +368,7 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
      */
     private function readRefusal(RequestException $e, string $agentName, string $leg, BoardReadRoute $route, string $what): \Throwable
     {
-        $status = BoardCallRefusal::permanentOnRead($e);
-        if ($status === null) {
-            return $e;
-        }
-
-        Log::warning('board_my_cards: the board refused a read', [
-            'agent' => $agentName, 'leg' => $leg, 'route' => $route->name, 'status' => $status,
-        ]);
-
-        return BoardCallRefusal::readRefusal($this->name(), $route, $status, $what, 'so NO cards were returned — this is not an empty window');
+        return BoardCallRefusal::onRead($e, $this->name(), $agentName, $leg, $route, $what, self::NO_CARDS);
     }
 
     /**
@@ -1003,38 +983,8 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
     }
 
     /**
-     * Drop (and log) any row whose own `swimlane_id` field does not match the
-     * scope — the fail-closed read-isolation filter. A row missing the field is
-     * also dropped (fail-closed: we cannot prove it belongs to this lane).
-     *
-     * @param  list<array<string, mixed>>  $rows
-     * @return list<array<string, mixed>>
-     */
-    private function filterSwimlane(array $rows, int $swimlaneId, string $agentName, string $leg): array
-    {
-        $kept = [];
-        foreach ($rows as $row) {
-            $rowSwimlane = $row['swimlane_id'] ?? null;
-            if (is_numeric($rowSwimlane) && (int) $rowSwimlane === $swimlaneId) {
-                $kept[] = $row;
-
-                continue;
-            }
-            Log::warning('board_my_cards: dropped a row whose swimlane_id does not match the configured scope — the upstream search returned an out-of-scope card; read isolation is bridge-enforced', [
-                'agent' => $agentName,
-                'leg' => $leg,
-                'expected_swimlane' => $swimlaneId,
-                'row_swimlane' => is_scalar($rowSwimlane) ? $rowSwimlane : null,
-                'card_id' => is_scalar($row['id'] ?? null) ? $row['id'] : null,
-            ]);
-        }
-
-        return $kept;
-    }
-
-    /**
      * WHICH BOARD THE ROWS SAY THEY ARE ON — the board axis's answer to what
-     * {@see filterSwimlane} is for the lane axis (card#7295, DL-302). Returns
+     * {@see SeatCardsRead::filterSwimlane} is for the lane axis (card#7295, DL-302). Returns
      * `[observed board, observed?]`. Unobserved on ANY row unobserves the SET (the
      * response states ONE board for a row set, so a set that does not unanimously
      * answer has no honest single value — never a majority, never the configured
@@ -1183,38 +1133,6 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
             'coord_cards' => array_map(fn (array $row): array => BoardCardProjection::project($row, $coordStageNames, $descriptionCap), $coordCards),
             'coord_cards_window' => $coordWindow,
         ];
-    }
-
-    /**
-     * The seat's own cards (card#11267): the rows of its lane that {@see SeatCardScope} says are its
-     * own, then the rows of the board walk assigned to it in ANY OTHER lane or in none. A home-lane
-     * row from the walk is skipped — the lane read owns that lane, and its read-isolation filter has
-     * already run — and so is an id the lane read already returned.
-     *
-     * @param  list<array<string, mixed>>  $laneRows  the lane read, after {@see filterSwimlane}
-     * @param  list<array<string, mixed>>  $boardRows  the board walk, empty when the arm did not run
-     * @return list<array<string, mixed>>
-     */
-    private function seatCards(SeatCardScope $scope, array $laneRows, array $boardRows, int $swimlaneId): array
-    {
-        $mine = [];
-        $seen = [];
-        foreach ($laneRows as $row) {
-            $seen[(string) ($row['id'] ?? '')] = true;
-            if ($scope->claimsLaneRow($row)) {
-                $mine[] = $row;
-            }
-        }
-        foreach ($boardRows as $row) {
-            $inLane = is_numeric($row['swimlane_id'] ?? null) && (int) $row['swimlane_id'] === $swimlaneId;
-            if ($inLane || isset($seen[(string) ($row['id'] ?? '')]) || ! $scope->claimsAssignedRow($row)) {
-                continue;
-            }
-            $seen[(string) ($row['id'] ?? '')] = true;
-            $mine[] = $row;
-        }
-
-        return $mine;
     }
 
     /**

@@ -304,6 +304,31 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'board_next_card',
+    description:
+      'Return the ONE card you should work next, and why — or no card, and why not. It ' +
+      'picks from exactly the cards board_my_cards lists as yours, in its triage.order: ' +
+      'High-priority cards first, then the In Progress column, then Prioritized, then ' +
+      'Backlog (by each column\'s role, whatever order the board draws them in), and within ' +
+      'a column by the board\'s position, then card id. ' +
+      'In Review and Blocked/Gated cards are never returned. The answer is card (id, name, ' +
+      'stage, why — e.g. "in progress, yours", "top of Prioritized, nobody holds it" or ' +
+      '"high priority, in Backlog, nobody holds it") and ' +
+      'remaining: how many more cards each of those columns holds. With no card it is ' +
+      'card: null, a reason (no_cards, nothing_to_pull, or columns_unmapped with ' +
+      'unmapped_reason) and the in_review and held counts. Read-only: claim the card with ' +
+      'board_take_card. You decide whether to work it; the order is a default, not an ' +
+      'order. A board fault that cannot clear is REFUSED (422) naming the INSTALL fault — ' +
+      'never an empty answer: do not retry it, tell your operator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        // None: the bridge refuses any key.
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'board_create_card',
     description:
       'Create a card in YOUR OWN swimlane (the swimlane is forced from your bridge ' +

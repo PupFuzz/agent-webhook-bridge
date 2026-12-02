@@ -5757,6 +5757,16 @@ class AgentToolsCallTest extends TestCase
                         : Http::response(['data' => []]);
                 },
             ],
+            'board_next_card' => [
+                'args' => [],
+                // The board-structure read succeeds (member) and the lane search answers nothing,
+                // so the call answers no card.
+                'fake' => function ($request) {
+                    return str_contains($request->url(), '/preload.json')
+                        ? Http::response(['data' => ['workflows' => [['stages' => [['id' => 50, 'name' => 'Backlog', 'position' => 1]]]]]])
+                        : Http::response(['data' => []]);
+                },
+            ],
             'board_create_card' => [
                 'args' => ['title' => 'x', 'description' => PlainCardText::DESCRIPTION, 'tags' => ['priority:high'], 'idempotency_key' => 'k1'],
                 'fake' => $this->archiveAxisFake(live: [], archived: [], newId: 77),
@@ -6073,6 +6083,7 @@ class AgentToolsCallTest extends TestCase
 
         return match ($scenario) {
             'board_my_cards' => ['status' => 200, 'sends' => ['#^GET \\S+/boards/10/preload\\.json#', "#^GET {$search}.*swimlane_id=4#"]],
+            'board_next_card' => ['status' => 200, 'sends' => ['#^GET \\S+/boards/10/preload\\.json#', "#^GET {$search}.*swimlane_id=4#"]],
             'board_my_cards with a shared lane and a coord block' => ['status' => 200, 'sends' => ["#^GET {$search}.*swimlane_id=9#", '#^GET \\S+/boards/12/preload\\.json#']],
             'board_create_card' => ['status' => 200, 'sends' => ["#^GET {$search}.*archived=1#", '#^POST \\S+/tasks\\.json$#', '#^GET \\S+/tasks/77\\.json$#']],
             'board_create_card idempotency hit' => ['status' => 200, 'sends' => ['#^GET \\S+/tasks/7\\.json$#']],
