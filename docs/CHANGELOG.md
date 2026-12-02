@@ -8,6 +8,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-02
+
 ### Added
 
 - **card#14024 (DL-509)** — **`board_next_card`: the one card a seat should work next, and why.** A read tool with no arguments. It picks from exactly the cards `board_my_cards` lists as the seat's own, in the coordination framework's pick order: In Progress, then Prioritized, then Backlog, and within a column the board position (the PM's manual reorder), then card id. The card's priority field is never read, so the answer can differ from `board_my_cards`' `triage.order[0]`, which still lists High-priority cards first. In Review and Blocked/Gated cards are never returned; when there is no card the answer is `card: null` with a `reason` (`no_cards`, `nothing_to_pull`, `columns_unmapped`) and the seat's `in_review` and `held` counts. A returned card carries `why` (for example `in progress, yours` or `top of Prioritized, nobody holds it`), and `remaining` counts the other candidates per column. It writes nothing: the seat claims the card with `board_take_card`. Channel-server snapshot 0.9.86 → 0.9.87. `docs/board-tools.md` § `board_next_card`.
