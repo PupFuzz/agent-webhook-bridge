@@ -745,6 +745,10 @@ the coordination framework's pick order, read from `BoardCardRank` — the same 
 a High card in Backlog leads `triage.order` but is handed out here only after your In Progress and
 Prioritized cards, and the two name different cards by design.
 
+**`board_next_card` decides the pick; `board_my_cards`' triage is a view only.** Marking a card
+High does not change what a seat is handed next. To get a card picked sooner, move it up its
+column (or into Prioritized) on the board.
+
 **In Review and Blocked/Gated are never returned**, matched by `external_id`
 (`stage-in-review`, `stage-blocked-gated`), even where a mapping lists one as a pull column.
 
