@@ -210,10 +210,11 @@ const TOOL_DEFINITIONS = [
       'include_description when you need the SCOPE written on a card. EACH card list is ' +
       'CAPPED by default; every list carries a window block (total / returned / limit / ' +
       'truncated) and truncated: true means there is more behind it. NEVER read a truncated ' +
-      'list as the whole board. The triage block is the ONE order to work your cards in: ' +
-      'triage.order[0] is your next card. Cards with kanban priority 1 (High) outside a ' +
+      'list as the whole board. The triage block orders your cards for review: ' +
+      'cards with kanban priority 1 (High) outside a ' +
       'finished column come first (triage.top_tier), then In Progress, the pull columns, ' +
-      'the rest, the finished columns. Your own list is cut by COLUMN: every top-tier card ' +
+      'the rest, the finished columns. The card to work NEXT is board_next_card\'s, which ' +
+      'does not read priority, so it can differ from triage.order[0]. Your own list is cut by COLUMN: every top-tier card ' +
       'is kept (so the list can exceed limit), each finished column shows at most its most ' +
       'recent card, and the other columns share the rest of limit from the top of each; ' +
       'cards_window.per_stage says how many each column holds and returned. Read more of ' +
@@ -299,6 +300,31 @@ const TOOL_DEFINITIONS = [
             'or its lane_type done columns when it flags none - and the response says which ' +
             'answered in tag_cards.terminal_basis. Refused without tag.',
         },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'board_next_card',
+    description:
+      'Return the ONE card you should work next, and why — or no card, and why not. It ' +
+      'picks from exactly the cards board_my_cards lists as yours, in this order: the In ' +
+      'Progress column, then Prioritized, then Backlog (by each column\'s role, whatever ' +
+      'order the board draws them in), and within a column by the board\'s position (the ' +
+      'PM\'s ranking), then card id. The card\'s priority field is never read, so this is ' +
+      'not board_my_cards\' triage.order. ' +
+      'In Review and Blocked/Gated cards are never returned. The answer is card (id, name, ' +
+      'stage, why — e.g. "in progress, yours" or "top of Prioritized, nobody holds it") and ' +
+      'remaining: how many more cards each of those columns holds. With no card it is ' +
+      'card: null, a reason (no_cards, nothing_to_pull, or columns_unmapped with ' +
+      'unmapped_reason) and the in_review and held counts. Read-only: claim the card with ' +
+      'board_take_card. You decide whether to work it; the order is a default, not an ' +
+      'order. A board fault that cannot clear is REFUSED (422) naming the INSTALL fault — ' +
+      'never an empty answer: do not retry it, tell your operator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        // None: the bridge refuses any key.
       },
       additionalProperties: false,
     },

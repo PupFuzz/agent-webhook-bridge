@@ -301,7 +301,7 @@ Expected (the `-i` is what prints the first two): HTTP **202**, an `X-Channel-De
 The channel-push wake path drawn above is A→B (the bridge pushes; the channel
 server surfaces). The two-way board tools (DL-217) reverse the direction for the
 call itself: an agent invokes one of the board tools (`board_my_cards` /
-`board_create_card` / `board_correct_card` / `board_take_card` / `board_comment_card` /
+`board_next_card` / `board_create_card` / `board_correct_card` / `board_take_card` / `board_comment_card` /
 `board_get_cards` / `board_get_card_comments` / `board_search` / `ci_await` /
 `ci_await_cancel`), the channel
 server on B forwards `{tool, args, client_version}` to the bridge on A over HTTP,

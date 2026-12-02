@@ -8,6 +8,25 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-02
+
+### Added
+
+- **card#14024 (DL-509)** — **`board_next_card`: the one card a seat should work next, and why.** A read tool with no arguments. It picks from exactly the cards `board_my_cards` lists as the seat's own, in the coordination framework's pick order: In Progress, then Prioritized, then Backlog, and within a column the board position (the PM's manual reorder), then card id. The card's priority field is never read, so the answer can differ from `board_my_cards`' `triage.order[0]`, which still lists High-priority cards first. In Review and Blocked/Gated cards are never returned; when there is no card the answer is `card: null` with a `reason` (`no_cards`, `nothing_to_pull`, `columns_unmapped`) and the seat's `in_review` and `held` counts. A returned card carries `why` (for example `in progress, yours` or `top of Prioritized, nobody holds it`), and `remaining` counts the other candidates per column. It writes nothing: the seat claims the card with `board_take_card`. Channel-server snapshot 0.9.86 → 0.9.87. `docs/board-tools.md` § `board_next_card`.
+
+### Changed
+
+- **card#13994** — Release docs only: a `docs/recent-changes.md` row is now a one-sentence summary and a pointer to that version's `docs/CHANGELOG.md` section, with a &#9888; marker when the section has Upgrade warnings, instead of a copy of the section's upgrade steps and advisory detail. That file states the row shape and `VERSIONING.md` step 5 points at it. Rows already in the table are left as written; the shape applies from the next release. Nothing to do on deploy.
+- **card#14024 (DL-509)** — **`board_my_cards` lists Prioritized before Backlog whatever order the board draws them in.** Among the pull columns, the order is now keyed on each column's `external_id` (`stage-prioritized` before `stage-backlog`), the coordination framework's ruled pick order. It used to be the board's drawing order, so a board drawn Backlog first, as the framework's suggested layout is, listed Backlog first. Every other column keeps its place. A column with no `external_id` keeps the board's column order. No config key, no migration.
+
+### Upgrade warnings
+
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.87. Until a seat runs that client it is not offered `board_next_card`.
+
+### Security
+
+- **card#14029** — 🔒 **composer/guzzlehttp/guzzle 8.5.5 → 8.6.1** (`composer.lock` only; repository advisory GHSA-fhrc-5gm6-wm85 (low, `StreamHandler` writes the `Proxy-Authorization` line it builds from proxy credentials after the request's own headers, so on an `https` request through a proxy a header line containing the text `proxy-authorization:` keeps PHP from stripping it and the credentials reach the origin; range `>= 8.0.0, < 8.6.1`, patched in 8.6.1)). Flagged by kanban-board's dependency advisory matrix; the bridge's 8.5.5 is in the same range. Guzzle is transitive (via `laravel/framework`, whose constraint already admits 8.6.1). Guzzle picks `StreamHandler` only when the cURL extension is missing, a handler is set explicitly, or a request sets the `stream` option. The bridge's code sets no handler and no `stream` option and passes no `proxy` option, so on a host with the cURL extension loaded the vulnerable path is not reached and this is preventive. An install is exposed only if its PHP lacks cURL and its host sets a proxy URL with credentials in `HTTPS_PROXY` (or, for CLI runs, `HTTP_PROXY`). 8.6.1 requires `guzzlehttp/psr7 ^3.6`, so `guzzlehttp/psr7` 3.5.1 → 3.6.0 moved too; no other package moved. 8.6.0, which this includes, also rejects request header names and methods that are not HTTP tokens in its handlers; the bridge's methods come from fixed values or `channel_push`'s `POST`/`PUT`/`PATCH` allowlist, and `guzzlehttp/psr7` 3.5.1 already refused a non-token header name when building the request, so no request the bridge sent before is refused now. Run `composer install` on deploy as usual. No migration, no config key.
+
 ## [0.111.0] - 2026-12-01
 
 ### Changed

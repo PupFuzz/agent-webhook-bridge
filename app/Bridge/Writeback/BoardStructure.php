@@ -25,6 +25,7 @@ final class BoardStructure
      * @param  list<int>|null  $swimlaneIds  null ⇒ the read carried no swimlane collection
      * @param  TerminalBasis  $terminalBasis  which declaration `$terminalStageIds` was read from
      * @param  array<int, float>  $stagePositions  id => the stage's board `position`, for each stage that carried one
+     * @param  array<int, string>  $stageExternalIds  id => the stage's `external_id`, for each stage that carried a non-empty one
      */
     public function __construct(
         public readonly array $stageNames,
@@ -33,5 +34,6 @@ final class BoardStructure
         public readonly ?array $swimlaneIds,
         public readonly TerminalBasis $terminalBasis,
         public readonly array $stagePositions = [],
+        public readonly array $stageExternalIds = [],
     ) {}
 }
