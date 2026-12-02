@@ -170,36 +170,53 @@ class BoardNextCardTest extends TestCase
     }
 
     /**
-     * A High-priority card leads, as it leads `board_my_cards`' `triage.order` (DL-464): both tools
-     * answer the same first card.
+     * The pick never reads the board's priority field: column order alone decides. `board_my_cards`'
+     * triage view still puts the High card first — the two tools disagree here on purpose.
      */
-    public function test_a_high_priority_backlog_card_outranks_a_normal_prioritized_card_and_is_triage_order_first(): void
+    public function test_an_in_progress_normal_card_outranks_a_high_priority_backlog_card(): void
     {
         $this->rows = [
-            self::row(401, self::BACKLOG, self::HOME, null, 9, priority: 1),
-            self::row(402, self::PRIORITIZED, self::HOME, null, 1),
+            self::row(401, self::BACKLOG, self::HOME, null, 1, priority: 1),
+            self::row(402, self::IN_PROGRESS, self::HOME, self::ME, 9),
         ];
 
         $next = $this->next();
-        $this->assertSame(401, $next['body']['result']['card']['id'], json_encode($next['body']));
-        $this->assertSame('high priority, in Backlog, nobody holds it', $next['body']['result']['card']['why']);
-        $this->assertSame(self::remaining(0, 1, 0), $next['body']['result']['remaining']);
+        $this->assertSame(402, $next['body']['result']['card']['id'], json_encode($next['body']));
+        $this->assertSame('in progress, yours', $next['body']['result']['card']['why']);
+        $this->assertSame(self::remaining(0, 0, 1), $next['body']['result']['remaining']);
 
         $mine = $this->tool('board_my_cards');
         $this->assertSame(401, $mine['body']['result']['triage']['order'][0], json_encode($mine['body']));
     }
 
-    public function test_among_high_priority_cards_in_progress_leads_then_prioritized_then_backlog(): void
+    public function test_a_high_priority_card_takes_its_columns_place_and_the_why_does_not_cite_priority(): void
     {
         $this->rows = [
             self::row(411, self::BACKLOG, self::HOME, null, 1, priority: 1),
-            self::row(412, self::PRIORITIZED, self::HOME, null, 9, priority: 1),
-            self::row(413, self::IN_PROGRESS, self::HOME, self::ME, 5, priority: 1),
+            self::row(412, self::PRIORITIZED, self::HOME, null, 9),
+            self::row(413, self::PRIORITIZED, self::HOME, null, 5, priority: 1),
         ];
 
-        $this->assertSame('high priority, in progress, yours', $this->next()['body']['result']['card']['why']);
+        $first = $this->next()['body']['result'];
+        $this->assertSame(413, $first['card']['id'], json_encode($first));
+        $this->assertSame('top of Prioritized, nobody holds it', $first['card']['why']);
+
         $this->move(413, self::IN_REVIEW);
         $this->assertSame(412, $this->next()['body']['result']['card']['id']);
+    }
+
+    public function test_within_a_column_the_lower_position_is_answered_even_when_the_other_card_is_high(): void
+    {
+        $this->rows = [
+            self::row(421, self::PRIORITIZED, self::HOME, null, 9, priority: 1),
+            self::row(422, self::PRIORITIZED, self::HOME, null, 2),
+        ];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertSame(422, $res['card']['id'], json_encode($res));
+        $this->assertSame('top of Prioritized, nobody holds it', $res['card']['why']);
+        $this->assertSame(self::remaining(0, 1, 0), $res['remaining']);
     }
 
     public function test_within_a_column_it_answers_the_lowest_position_then_the_lowest_id(): void

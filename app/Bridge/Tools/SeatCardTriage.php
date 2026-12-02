@@ -6,7 +6,6 @@ namespace App\Bridge\Tools;
  * THE SEAT'S TRIAGE VIEW (card#11268, DL-464): the seat's cards in ONE order, and the cut that
  * bounds them. `board_my_cards` builds it over the seat's own cards ({@see SeatCardScope}) and
  * nothing else — the shared lane, `tag_cards` and the coord cards keep DL-365's newest-id cut.
- * `board_next_card` picks from the same order, uncut ({@see whole}).
  *
  * ⭐ THE ORDER: top tier, then every other card in {@see BoardCardRank}'s order (In Progress, the
  * pull columns, the rest, the finished columns; within a column `position`, then id).
@@ -90,18 +89,6 @@ final class SeatCardTriage
         }
 
         return new self($kept, array_map(static fn (array $row): mixed => $row['id'] ?? null, $top), $priorityUnread, $perStage, $total);
-    }
-
-    /**
-     * The seat's cards in triage order, uncut — the order `board_next_card` picks from, so its first
-     * pickable card is the first card of `triage.order` that it may hand out. With `limit` at the
-     * card count no column is cut, so this is {@see cut}'s own order, not a second one.
-     *
-     * @param  list<array<string, mixed>>  $rows
-     */
-    public static function whole(array $rows, BoardCardRank $rank): self
-    {
-        return self::cut($rows, $rank, count($rows), false);
     }
 
     /**

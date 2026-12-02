@@ -17,10 +17,10 @@ use Illuminate\Http\Client\RequestException;
  * a column keyed In Review or Blocked/Gated ({@see StageKey}) is never a candidate, even where a
  * mapping lists it as a pull column — those cards are counted instead (`in_review`, `held`).
  *
- * ⭐ THE ORDER IS `board_my_cards`' `triage.order` ({@see SeatCardTriage::whole}): High-priority
- * cards first, then the rest, each in {@see BoardCardRank}'s order — In Progress, then the pull
- * columns (Prioritized before Backlog), then board `position`, then id. This tool adds no order of
- * its own: its card is the first card of that order it may hand out.
+ * ⭐ THE ORDER IS {@see BoardCardRank}'s ALONE — In Progress, then the pull columns (Prioritized
+ * before Backlog), then board `position`, then id — the coordination framework's ruled pick order
+ * (`PICK_PRECEDENCE`), which never reads the board's priority field. So this is NOT `board_my_cards`'
+ * `triage.order`: that view lifts High-priority cards to the top (DL-464) and this pick does not (DL-509).
  *
  * It writes nothing. The seat claims the card with `board_take_card`; the code says what needs
  * attention and why, and the seat decides.
@@ -65,9 +65,8 @@ final class BoardNextCardTool implements Tool
         $rank = BoardCardRank::forBoard($structure, $boardId, $this->name(), $agentName);
 
         $columns = $this->candidateColumns($rank, $structure);
-        $triage = SeatCardTriage::whole($seat->mine, $rank);
         $candidates = array_values(array_filter(
-            $triage->kept,
+            $rank->sort($seat->mine),
             static fn (array $row): bool => in_array(self::stageOf($row), $columns, true),
         ));
         $selection = $seat->scope->block($seat->assignedRead?->truncated);
@@ -91,7 +90,7 @@ final class BoardNextCardTool implements Tool
 
         $next = $candidates[0];
         $card = BoardCardProjection::withPosition(BoardCardProjection::withSwimlane(BoardCardProjection::project($next, $structure->stageNames, null), $next), $next);
-        $card['why'] = $this->why((int) self::stageOf($next), in_array($card['id'], $triage->topTier, true), $card['assigned_user_id'], $rank, $structure, $seat->scope);
+        $card['why'] = $this->why((int) self::stageOf($next), $card['assigned_user_id'], $rank, $structure, $seat->scope);
 
         return [
             'card' => $card,
@@ -156,20 +155,14 @@ final class BoardNextCardTool implements Tool
     }
 
     /**
-     * Why this card is next: High priority when that put it first, its column's place in the order,
-     * and who holds it. A High card is the top of its column's High cards, not of the column, so its
-     * place says only the column. A card another user holds reaches here only under a selection arm
-     * that keeps the whole lane (`selection` says which).
+     * Why this card is next: its column's place in the order, and who holds it. A card another user
+     * holds reaches here only under a selection arm that keeps the whole lane (`selection` says which).
      */
-    private function why(int $stage, bool $highPriority, ?int $holder, BoardCardRank $rank, BoardStructure $structure, SeatCardScope $scope): string
+    private function why(int $stage, ?int $holder, BoardCardRank $rank, BoardStructure $structure, SeatCardScope $scope): string
     {
-        $column = BoardCardProjection::stageLabel($stage, $structure->stageNames);
-        $place = match (true) {
-            $stage === $rank->inProgress => 'in progress',
-            $highPriority => "in {$column}",
-            default => "top of {$column}",
-        };
-        $place = $highPriority ? "high priority, {$place}" : $place;
+        $place = $stage === $rank->inProgress
+            ? 'in progress'
+            : 'top of '.BoardCardProjection::stageLabel($stage, $structure->stageNames);
         $held = match (true) {
             $holder === null => 'nobody holds it',
             $holder === $scope->kanbanUserId => 'yours',

@@ -22,7 +22,7 @@ The tools that ship today — the table is held against the bridge's own registr
 | Tool | Direction | What it does |
 | --- | --- | --- |
 | `board_my_cards` | read | Return YOUR own cards — every card ASSIGNED to you in any lane or in none, plus the UNASSIGNED cards in your product swimlane (card#11267 / DL-459), grouped by stage and ordered across lanes by stage rank (In Progress, pull columns, the rest, finished), then board position, then id, with a `triage` block giving the ONE order to work them in (High-priority cards first; card#11268 / DL-464) — and the shared cross-system swimlane when configured, and coordination cards addressed to you when the coord leg is configured. Read-proxied — the kanban token never leaves the bridge. |
-| `board_next_card` | read | **The ONE card to work next, and why** (card#14024 / DL-509) — picked from exactly the cards `board_my_cards` lists as yours, in its `triage.order`: High-priority cards first, then In Progress, then Prioritized, then Backlog (by each column's `external_id`, whatever order the board draws them in), then board position, then id. In Review and Blocked/Gated cards are never returned, only counted. Or no card, with a `reason`. Writes nothing: claim it with `board_take_card`. |
+| `board_next_card` | read | **The ONE card to work next, and why** (card#14024 / DL-509) — picked from exactly the cards `board_my_cards` lists as yours, in the framework's pick order: In Progress, then Prioritized, then Backlog (by each column's `external_id`, whatever order the board draws them in), then board position, then id. The board's priority field is never read. In Review and Blocked/Gated cards are never returned, only counted. Or no card, with a `reason`. Writes nothing: claim it with `board_take_card`. |
 | `board_create_card` | write | Create a card in YOUR OWN swimlane. The swimlane is forced from your bridge identity; you cannot target another lane. The card is born **untriaged** and surfaces to the triage pass, and it is **assigned to you** (card#11267 / DL-459) — or left unassigned, with the response naming why. Its title and description are held to the **plain-language card rules** `kbcard` applies (card#11987), so a description is **required**. |
 | `board_correct_card` | write | **Correct a card that is YOURS** — its `name`, `description` or `tags`. Scoped to cards on your own board that carry your own bridge-written mint stamp (the `created_by` payload key, or the legacy `created-by:<you>` tag) **or** are assigned to your own kanban user (DL-376); the response says which of the two authorized it; anything else is **refused, loudly**. A `name` correction is refused on a **pinned** card (DL-342). A new `name` or `description` is held to the plain-language card rules (card#11987). |
 | `board_take_card` | write | **Claim a card for YOURSELF** — write your own kanban user into the board's `assigned_user_id`, so a card you are working is visibly taken even when its column never moved. Scoped to a lane you work, or a card already assigned to you in any lane (card#11267). ⭐ **`start: true` STARTS the card (card#11150 / DL-449):** ONE write moves it into the board's In Progress column AND assigns it to you, both read back — only from a `started_from_stages` column (a card already In Progress is assigned without a move); anything else is refused by name, with a `reason` code, and nothing is written. ⛔ **No argument names a user** (`card_id` and `start` are the whole accepted set): the assignee is resolved server-side — your seat's kanban user id in the coord roster (DL-450) — never from the payload, so a seat can claim a card for itself and for **nobody else**. A card a **different** user holds is **taken over with a warning** and a card comment naming them (card#10869) — except that replacing the **assignee** of a card in a **finished** column is **refused by name** and nothing is written. |
@@ -368,8 +368,9 @@ the same rule, and `board_create_card` assigns the card it creates to you.
 
 ### The triage order and the cut on your own cards (`triage`, `per_stage`, card#11268 / DL-464)
 
-**`triage.order` is the order to work your cards in, and `order[0]` is your next card**
-(rt#595, operator decisions on card#11268, 2026-10-05). It is **cards only**: a pull request shows
+**`triage.order` is your cards in triage order, High first** (rt#595, operator decisions on
+card#11268, 2026-10-05). The card to work **next** is § [`board_next_card`](#board_next_card)'s,
+which does not read priority (DL-509), so it can differ from `order[0]`. It is **cards only**: a pull request shows
 up through the card it belongs to (`pr_url`), and this tool reads nothing from GitHub.
 
 - **The order:** the **top tier**, then every other card in the rank order above — In Progress,
@@ -728,29 +729,30 @@ one another user holds, and `why` then says so.
 
 **⭐ Which of them, and in what order.** The candidates are the cards in the **In Progress** column
 and the **pull** columns — the writeback mapping's `stages.started` and `started_from_stages`, the
-same columns `board_my_cards` ranks first and `board_take_card`'s start form moves from. The order
-is `board_my_cards`' `triage.order` (§ [The triage order](#the-triage-order-and-the-cut-on-your-own-cards-triage-per_stage-card11268--dl-464)),
-read from the same code (`SeatCardTriage::whole`), and the card returned is the first card of it
-that is a candidate — so it is `triage.order[0]` whenever that card is one:
+same columns `board_my_cards` ranks first and `board_take_card`'s start form moves from. The order is
+the coordination framework's pick order, read from `BoardCardRank` — the same column order
+`board_my_cards`' `cards_by_stage` uses:
 
-1. **High-priority cards** (kanban `priority` exactly `1`), in the order below;
-2. then every other card: **In Progress**;
-3. **Prioritized**, then **Backlog** — matched by the column's `external_id` (`stage-prioritized`,
+1. **In Progress**;
+2. **Prioritized**, then **Backlog** — matched by the column's `external_id` (`stage-prioritized`,
    `stage-backlog`), **never by where the board draws it**: the coordination framework's suggested
    board draws Backlog first, so a drawing order would hand Backlog out first. Any other pull column
    comes after these two, in the board's column order;
-4. within a column, the board's `position` (the PM's ranking), then card id.
+3. within a column, the board's `position` (the PM's manual reorder is the priority), then card id.
 
-This tool adds no order of its own. ⚠ `triage.order[0]` can be a card this tool never returns — a
-High-priority card In Review or Blocked/Gated leads the triage order — and then the two name
-different cards by design. **In Review and Blocked/Gated are never returned**, matched by `external_id`
+**The board's priority field is never read** (DL-509). So this is **not** `board_my_cards`'
+`triage.order`, which lifts High-priority cards to the top (§ [The triage order](#the-triage-order-and-the-cut-on-your-own-cards-triage-per_stage-card11268--dl-464)):
+a High card in Backlog leads `triage.order` but is handed out here only after your In Progress and
+Prioritized cards, and the two name different cards by design.
+
+**In Review and Blocked/Gated are never returned**, matched by `external_id`
 (`stage-in-review`, `stage-blocked-gated`), even where a mapping lists one as a pull column.
 
 **The answer, when there is a card:**
 
 | Key | Meaning |
 | --- | --- |
-| `card` | The card, projected as `board_my_cards` projects it (titles only), plus `why`: whether High priority put it first, its place in the order, and who holds it — `in progress, yours`, `top of Prioritized, nobody holds it`, `high priority, in Backlog, held by kanban user <id>`. A High-priority card is the first of its column's High cards, not of the column, so its `why` names only the column. |
+| `card` | The card, projected as `board_my_cards` projects it (titles only), plus `why`: its place in the order and who holds it — `in progress, yours`, `top of Prioritized, nobody holds it`, `top of Backlog, held by kanban user <id>`. |
 | `remaining` | One entry per candidate column, in the order above: `stage_id`, `stage` (the column's name, or `stage:<id>` when the board read carried none) and `count`, how many MORE candidates that column holds after `card`. A list, because two columns can share a name. |
 | `unmapped_reason` | As below; set when the board has pull columns but no single In Progress column (`start_ambiguous`), so In Progress cards were not candidates; null otherwise. |
 | `selection` | As on `board_my_cards`. |
