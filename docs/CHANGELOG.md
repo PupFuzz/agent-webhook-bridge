@@ -12,6 +12,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - **card#13994** — Release docs only: a `docs/recent-changes.md` row is now a one-sentence summary and a pointer to that version's `docs/CHANGELOG.md` section, with a &#9888; marker when the section has Upgrade warnings, instead of a copy of the section's upgrade steps and advisory detail. That file states the row shape and `VERSIONING.md` step 5 points at it. Rows already in the table are left as written; the shape applies from the next release. Nothing to do on deploy.
 
+### Security
+
+- **card#14029** — 🔒 **composer/guzzlehttp/guzzle 8.5.5 → 8.6.1** (`composer.lock` only; repository advisory GHSA-fhrc-5gm6-wm85 (low, `StreamHandler` writes the `Proxy-Authorization` line it builds from proxy credentials after the request's own headers, so on an `https` request through a proxy a header line containing the text `proxy-authorization:` keeps PHP from stripping it and the credentials reach the origin; range `>= 8.0.0, < 8.6.1`, patched in 8.6.1)). Flagged by the dependency advisory ref matrix. Guzzle is transitive (via `laravel/framework`, whose constraint already admits 8.6.1). Guzzle picks `StreamHandler` only when the cURL extension is missing, a handler is set explicitly, or a request sets the `stream` option. The bridge's code sets no handler and no `stream` option and passes no `proxy` option, so on a host with the cURL extension loaded the vulnerable path is not reached and this is preventive. An install is exposed only if its PHP lacks cURL and its host sets a proxy URL with credentials in `HTTPS_PROXY` (or, for CLI runs, `HTTP_PROXY`). 8.6.1 requires `guzzlehttp/psr7 ^3.6`, so `guzzlehttp/psr7` 3.5.1 → 3.6.0 moved too; no other package moved. 8.6.0, which this includes, rejects request header names and methods that are not HTTP tokens and third-party URIs whose string form is malformed; the bridge sends neither. Run `composer install` on deploy as usual. No migration, no config key.
+
 ## [0.111.0] - 2026-12-01
 
 ### Changed
