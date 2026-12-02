@@ -8,9 +8,18 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Added
+
+- **card#14024 (DL-509)** — **`board_next_card`: the one card a seat should work next, and why.** A read tool with no arguments. It picks from exactly the cards `board_my_cards` lists as the seat's own, in the coordination framework's pick order: In Progress, then Prioritized, then Backlog, and within a column the board position (the PM's manual reorder), then card id. The card's priority field is never read, so the answer can differ from `board_my_cards`' `triage.order[0]`, which still lists High-priority cards first. In Review and Blocked/Gated cards are never returned; when there is no card the answer is `card: null` with a `reason` (`no_cards`, `nothing_to_pull`, `columns_unmapped`) and the seat's `in_review` and `held` counts. A returned card carries `why` (for example `in progress, yours` or `top of Prioritized, nobody holds it`), and `remaining` counts the other candidates per column. It writes nothing: the seat claims the card with `board_take_card`. Channel-server snapshot 0.9.86 → 0.9.87. `docs/board-tools.md` § `board_next_card`.
+
 ### Changed
 
 - **card#13994** — Release docs only: a `docs/recent-changes.md` row is now a one-sentence summary and a pointer to that version's `docs/CHANGELOG.md` section, with a &#9888; marker when the section has Upgrade warnings, instead of a copy of the section's upgrade steps and advisory detail. That file states the row shape and `VERSIONING.md` step 5 points at it. Rows already in the table are left as written; the shape applies from the next release. Nothing to do on deploy.
+- **card#14024 (DL-509)** — **`board_my_cards` lists Prioritized before Backlog whatever order the board draws them in.** Among the pull columns, the order is now keyed on each column's `external_id` (`stage-prioritized` before `stage-backlog`), the coordination framework's ruled pick order. It used to be the board's drawing order, so a board drawn Backlog first, as the framework's suggested layout is, listed Backlog first. Every other column keeps its place. A column with no `external_id` keeps the board's column order. No config key, no migration.
+
+### Upgrade warnings
+
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.87. Until a seat runs that client it is not offered `board_next_card`.
 
 ### Security
 

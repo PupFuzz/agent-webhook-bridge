@@ -484,7 +484,7 @@ final class KanbanClient
      * read. The `swimlane_id=` q-term is a kanban QueryParser sibling of
      * `workflow_stage_id=` (functional prerequisite; an un-upgraded kanban routes
      * the unknown token to free-text and returns EMPTY — broken-but-safe, never
-     * the whole board). Returns the RAW rows: the caller (the tool) applies the
+     * the whole board). Returns the RAW rows: the caller (`SeatCardsRead`) applies the
      * defense-in-depth row filter that drops+logs any row whose own `swimlane_id`
      * field does not match — the bridge-enforced read-isolation boundary, since
      * kanban scopes reads by the token user's BOARD membership, never by swimlane.
@@ -494,10 +494,11 @@ final class KanbanClient
      *
      * ⛔ It carries the DL-026 degraded-read warning, and did NOT until card#8586: this read
      * hand-rolled the row extraction, so a 200 whose body carried no card collection became an
-     * EMPTY LANE with no log and no signal. Its only caller is `board_my_cards`, so the seat was
-     * told *"no cards"* — indistinguishable from a lane that genuinely holds none, when what
-     * happened is that kanban's response shape changed or something other than kanban answered
-     * the URL, and the operator's next action differs completely between those two facts. It
+     * EMPTY LANE with no log and no signal. Its callers are the seat's own-card reads
+     * (`board_my_cards`, `board_next_card`), so the seat was told *"no cards"* — indistinguishable
+     * from a lane that genuinely holds none, when what happened is that kanban's response shape
+     * changed or something other than kanban answered the URL, and the operator's next action
+     * differs completely between those two facts. It
      * still returns `[]` rather than throwing (DL-020); it just stops being silent.
      *
      * ⚠ THE SIGNAL IS PER PAGE, deliberately: each page is its own read, and *which* page went
@@ -514,10 +515,10 @@ final class KanbanClient
 
     /**
      * Every live card on a board, and whether the walk stopped at the page ceiling — the read
-     * `board_my_cards` takes a seat's ASSIGNED cards from (card#11267). kanban's search has no term
-     * that selects by assignee id (`@<initials>` matches a user's initials, which do not identify
-     * one), so the board is walked whole and the assignee is matched bridge-side, by the board
-     * tools' `SeatCardScope`. The read is named, so a page answered 200 with no card
+     * `board_my_cards` and `board_next_card` take a seat's ASSIGNED cards from (card#11267). kanban's
+     * search has no term that selects by assignee id (`@<initials>` matches a user's initials, which
+     * do not identify one), so the board is walked whole and the assignee is matched bridge-side, by
+     * the board tools' `SeatCardScope`. The read is named, so a page answered 200 with no card
      * collection is logged per page, as the lane read's is ({@see pagedSearch}).
      */
     public function boardRowsRead(int $boardId): BoardRead
@@ -939,8 +940,9 @@ final class KanbanClient
      * a board's columns and lanes, from ONE request: every stage id, the stages the board declares
      * terminal, the swimlane ids with {@see boardSwimlaneIds}' null-versus-empty split, and each
      * stage's `position` — {@see boardStageOrder}'s map off the same read (card#11267: what a
-     * finished-column test needs, without a second request).
-     * `board_my_cards` reads this once per call.
+     * finished-column test needs, without a second request) — and each stage's `external_id`, which
+     * the board tools read a column's role from (`StageKey`).
+     * `board_my_cards` and `board_next_card` each read this once per call.
      *
      * ⭐ TERMINALITY IS READ FROM THE BOARD'S OWN FLAG WHERE THE BOARD SETS ONE, AND FROM
      * `lane_type: done` ONLY WHERE IT SETS NONE — the precedence, its unit and why a blind switch
@@ -964,6 +966,7 @@ final class KanbanClient
         $declared = [];
         $laneTyped = [];
         $positions = [];
+        $externalIds = [];
         foreach ($stages as $s) {
             if (! isset($s['id']) || ! is_numeric($s['id'])) {
                 continue;
@@ -971,6 +974,9 @@ final class KanbanClient
             $stageIds[] = (int) $s['id'];
             if (is_numeric($s['position'] ?? null)) {
                 $positions[(int) $s['id']] = (float) $s['position'];
+            }
+            if (is_string($s['external_id'] ?? null) && trim($s['external_id']) !== '') {
+                $externalIds[(int) $s['id']] = $s['external_id'];
             }
             // Strict `true`: kanban sends a real boolean, and a stage whose key is ABSENT (any
             // kanban before v0.47.0) must land here as "not flagged" rather than as a read this
@@ -1024,6 +1030,7 @@ final class KanbanClient
             self::idList(is_array($data) ? ($data['swimlanes'] ?? null) : null),
             $basis,
             $positions,
+            $externalIds,
         );
     }
 

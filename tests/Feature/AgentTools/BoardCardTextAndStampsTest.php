@@ -9,8 +9,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
-use Tests\Support\CoordRosterFixture;
+use Tests\Support\BoardToolsHttpSeat;
 use Tests\Support\PlainCardText;
 use Tests\TestCase;
 
@@ -26,58 +25,21 @@ use Tests\TestCase;
  */
 class BoardCardTextAndStampsTest extends TestCase
 {
+    use BoardToolsHttpSeat;
     use RefreshDatabase;
 
     private const BOARD = 10;
 
-    private string $dir;
-
-    private string $token = 'tools-bearer-cardtext';   // gitleaks:allow — test fixture
-
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/tools-cardtext-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-        File::put($this->dir.'/me.yml', "subscriptions: []\nboard_tools:\n  enabled: true\n  transport: http\n"
-            ."  auth:\n    token_path: {$this->dir}/me-tools-token\n"
-            .'  board_id: '.self::BOARD."\n  swimlane_id: 4\n  create_stage_id: 50\n");
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
-        CoordRosterFixture::configure($this->dir.'/coord', ['me' => 7001]);
+        $this->seatWithBoardTools('cardtext', 4, ['me' => 7001], self::BOARD);
     }
 
     protected function tearDown(): void
     {
         File::deleteDirectory($this->dir);
         parent::tearDown();
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{status: int, body: array<string, mixed>}
-     */
-    private function tool(string $tool, array $args): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], (string) json_encode(['tool' => $tool, 'args' => $args]));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['status' => $response->status(), 'body' => $body];
     }
 
     /**

@@ -391,7 +391,10 @@ By default this server is one-way: the bridge pushes wake events, the server
 surfaces them as `notifications/claude/channel`, no reply. When board tools are
 advertised (tri-state — see `BRIDGE_CHANNEL_TOOLS` in the env table: `=1` force-on,
 or **unset with `BRIDGE_TOOLS_ENDPOINT` + a resolvable bearer**), the server ALSO
-advertises the bridge's request/response MCP tools — `board_my_cards`,
+advertises the bridge's request/response MCP tools — `board_my_cards`, `board_next_card`
+(DL-509: the one card to work next from that same list — In Progress, Prioritized, Backlog, then
+board position; priority is never read — and why, or none,
+with a reason),
 `board_create_card`, `board_correct_card` (DL-326, widened by DL-376: correct a card
 you filed or that is assigned to you, instead of minting a second card to say the first
 one is wrong) and

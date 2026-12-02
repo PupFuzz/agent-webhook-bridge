@@ -8,6 +8,7 @@ use App\Bridge\Support\SecretScrubber;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Writeback\KanbanFieldLimits;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Log;
 
 /**
  * WHICH KANBAN 4xx A BOARD TOOL ANSWERS AS A NAMED REFUSAL, AND WHICH IT LEAVES TO
@@ -149,6 +150,25 @@ final class BoardCallRefusal
     public static function readRefusal(string $tool, BoardReadRoute $route, int $status, string $what, string $consequence): ToolRefusalException
     {
         return new ToolRefusalException("{$tool}: the bridge could not read {$what} (the board answered {$status}) — {$consequence}. This is an INSTALL fault, not something your arguments can fix: ".self::readCause($route, $status).'. Retrying will not change it; report it to your operator.', installFault: true, reason: 'board_read_failed');
+    }
+
+    /**
+     * What a tool throws when one of its reads failed: {@see readRefusal}, logged, for a permanent
+     * 4xx; the exception itself otherwise, so the dispatcher answers its retryable 502. `$leg` names
+     * the read in the log line.
+     */
+    public static function onRead(RequestException $e, string $tool, string $agentName, string $leg, BoardReadRoute $route, string $what, string $consequence): \Throwable
+    {
+        $status = self::permanentOnRead($e);
+        if ($status === null) {
+            return $e;
+        }
+
+        Log::warning("{$tool}: the board refused a read", [
+            'agent' => $agentName, 'leg' => $leg, 'route' => $route->name, 'status' => $status,
+        ]);
+
+        return self::readRefusal($tool, $route, $status, $what, $consequence);
     }
 
     /**
