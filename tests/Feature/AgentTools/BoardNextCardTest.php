@@ -8,8 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
-use Tests\Support\CoordRosterFixture;
+use Tests\Support\BoardToolsHttpSeat;
 use Tests\Support\PlainCardText;
 use Tests\TestCase;
 
@@ -23,6 +22,7 @@ use Tests\TestCase;
  */
 class BoardNextCardTest extends TestCase
 {
+    use BoardToolsHttpSeat;
     use RefreshDatabase;
 
     private const ME = 7001;
@@ -45,10 +45,6 @@ class BoardNextCardTest extends TestCase
 
     private const DONE = 53;
 
-    private string $dir;
-
-    private string $token = 'tools-bearer-nextcard';   // gitleaks:allow — test fixture
-
     /** @var list<array<string, mixed>> the board's live rows, edited between calls to stand for a move */
     private array $rows = [];
 
@@ -59,23 +55,8 @@ class BoardNextCardTest extends TestCase
     {
         parent::setUp();
         PlainCardText::legacyBoardFields();
-        $this->dir = sys_get_temp_dir().'/tools-nextcard-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-        File::put($this->dir.'/me.yml', "subscriptions: []\nboard_tools:\n  enabled: true\n  transport: http\n"
-            ."  auth:\n    token_path: {$this->dir}/me-tools-token\n"
-            ."  board_id: 10\n  swimlane_id: ".self::HOME."\n  create_stage_id: 50\n");
+        $this->seatWithBoardTools('nextcard', self::HOME, ['me' => self::ME, 'other' => self::OTHER]);
         $this->pullFrom([self::BACKLOG, self::PRIORITIZED]);
-
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
-        CoordRosterFixture::configure($this->dir.'/coord', ['me' => self::ME, 'other' => self::OTHER]);
         $this->fakeBoard();
     }
 
@@ -127,15 +108,6 @@ class BoardNextCardTest extends TestCase
         });
     }
 
-    /** @return array<string, mixed> */
-    private static function row(int $id, int $stage, ?int $lane, ?int $assignee, float $position, int $priority = 0): array
-    {
-        return [
-            'id' => $id, 'board_id' => 10, 'swimlane_id' => $lane, 'workflow_stage_id' => $stage,
-            'name' => "card {$id}", 'tags' => [], 'assigned_user_id' => $assignee, 'position' => $position, 'priority' => $priority,
-        ];
-    }
-
     /** Stands for a move on the board: the card's row now sits in `$stage`. */
     private function move(int $id, int $stage): void
     {
@@ -153,26 +125,6 @@ class BoardNextCardTest extends TestCase
     private function next(array $args = []): array
     {
         return $this->tool('board_next_card', $args);
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{status: int, body: array<string, mixed>}
-     */
-    private function tool(string $tool, array $args = []): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], (string) json_encode(['tool' => $tool] + ($args === [] ? [] : ['args' => $args])));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['status' => $response->status(), 'body' => $body];
     }
 
     public function test_it_answers_in_progress_then_prioritized_then_backlog_on_a_board_drawn_backlog_first(): void

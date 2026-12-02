@@ -9,7 +9,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
+use Tests\Support\BoardToolsHttpSeat;
 use Tests\Support\CoordRosterFixture;
 use Tests\Support\PlainCardText;
 use Tests\TestCase;
@@ -24,6 +24,7 @@ use Tests\TestCase;
  */
 class BoardSeatCardsTest extends TestCase
 {
+    use BoardToolsHttpSeat;
     use RefreshDatabase;
 
     private const ME = 7001;
@@ -34,23 +35,11 @@ class BoardSeatCardsTest extends TestCase
 
     private const TOPIC = 9;
 
-    private string $dir;
-
-    private string $token = 'tools-bearer-seatcards';   // gitleaks:allow — test fixture
-
     protected function setUp(): void
     {
         parent::setUp();
         PlainCardText::legacyBoardFields();
-        $this->dir = sys_get_temp_dir().'/tools-seatcards-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-        File::put($this->dir.'/me.yml', "subscriptions: []\nboard_tools:\n  enabled: true\n  transport: http\n"
-            ."  auth:\n    token_path: {$this->dir}/me-tools-token\n"
-            ."  board_id: 10\n  swimlane_id: ".self::HOME."\n  create_stage_id: 50\n");
+        $this->seatWithBoardTools('seatcards', self::HOME, ['me' => self::ME, 'other' => self::OTHER]);
 
         // The board's In Progress column and its pull column, as the take's start form reads them
         // (DL-449): what ranks a seat's cards, never a column's name or kanban `lane_type`.
@@ -59,39 +48,12 @@ class BoardSeatCardsTest extends TestCase
             'stages' => ['started' => 49, 'merged' => 53],
             'started_from_stages' => [54],
         ]]]));
-
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
-        CoordRosterFixture::configure($this->dir.'/coord', ['me' => self::ME, 'other' => self::OTHER]);
     }
 
     protected function tearDown(): void
     {
         File::deleteDirectory($this->dir);
         parent::tearDown();
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{status: int, body: array<string, mixed>}
-     */
-    private function tool(string $tool, array $args = []): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], (string) json_encode(['tool' => $tool] + ($args === [] ? [] : ['args' => $args])));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['status' => $response->status(), 'body' => $body];
     }
 
     /**
@@ -112,16 +74,6 @@ class BoardSeatCardsTest extends TestCase
                 ['id' => 53, 'name' => 'Done', 'position' => 4, 'lane_type' => 'done'],
             ]]],
         ]];
-    }
-
-    /** @return array<string, mixed> */
-    private static function row(int $id, int $stage, ?int $lane, ?int $assignee, float $position, int $priority = 0): array
-    {
-        return [
-            'id' => $id, 'board_id' => 10, 'swimlane_id' => $lane, 'workflow_stage_id' => $stage,
-            'name' => "card {$id}", 'tags' => [], 'assigned_user_id' => $assignee, 'position' => $position,
-            'priority' => $priority,
-        ];
     }
 
     /**
