@@ -751,7 +751,8 @@ different cards by design. **In Review and Blocked/Gated are never returned**, m
 | Key | Meaning |
 | --- | --- |
 | `card` | The card, projected as `board_my_cards` projects it (titles only), plus `why`: whether High priority put it first, its place in the order, and who holds it — `in progress, yours`, `top of Prioritized, nobody holds it`, `high priority, in Backlog, held by kanban user <id>`. A High-priority card is the first of its column's High cards, not of the column, so its `why` names only the column. |
-| `remaining` | Column name ⇒ how many MORE candidates that column holds after `card`, for every candidate column, in the order above. |
+| `remaining` | One entry per candidate column, in the order above: `stage_id`, `stage` (the column's name, or `stage:<id>` when the board read carried none) and `count`, how many MORE candidates that column holds after `card`. A list, because two columns can share a name. |
+| `unmapped_reason` | As below; set when the board has pull columns but no single In Progress column (`start_ambiguous`), so In Progress cards were not candidates; null otherwise. |
 | `selection` | As on `board_my_cards`. |
 
 **When there is none:** `card: null`, and

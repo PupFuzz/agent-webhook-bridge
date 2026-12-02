@@ -71,12 +71,12 @@ final class BoardCardRank
      * will not parse ranks by column order alone and says so, because ordering a read is not a
      * reason to fail it.
      */
-    public static function forBoard(BoardStructure $structure, int $boardId, string $agentName): self
+    public static function forBoard(BoardStructure $structure, int $boardId, string $tool, string $agentName): self
     {
         try {
             $mappings = WritebackConfig::loadDefault()?->mappingsOnBoard($boardId) ?? [];
         } catch (ConfigException $e) {
-            Log::warning('board_my_cards: writeback.json will not parse, so the In Progress and pull columns are unknown and the cards are ranked by column order', [
+            Log::warning("{$tool}: writeback.json will not parse, so the In Progress and pull columns are unknown and the cards are ranked by column order", [
                 'agent' => $agentName, 'board_id' => $boardId, 'error' => $e->getMessage(),
             ]);
 

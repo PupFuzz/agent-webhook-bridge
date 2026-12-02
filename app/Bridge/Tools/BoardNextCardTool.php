@@ -62,7 +62,7 @@ final class BoardNextCardTool implements Tool
             throw BoardCallRefusal::onRead($e, $this->name(), $agentName, 'stages', BoardReadRoute::BoardScoped, "the structure of your board {$boardId}", self::NO_CARD_CHOSEN);
         }
         $seat = SeatCardsRead::read($this->name(), $client, $boardId, (int) $cfg->swimlaneId, $agentName, self::NO_CARD_CHOSEN);
-        $rank = BoardCardRank::forBoard($structure, $boardId, $agentName);
+        $rank = BoardCardRank::forBoard($structure, $boardId, $this->name(), $agentName);
 
         $columns = $this->candidateColumns($rank, $structure);
         $triage = SeatCardTriage::whole($seat->mine, $rank);
@@ -96,6 +96,7 @@ final class BoardNextCardTool implements Tool
         return [
             'card' => $card,
             'remaining' => $this->remaining(array_slice($candidates, 1), $columns, $structure),
+            'unmapped_reason' => $rank->unmappedReason,
             'selection' => $selection,
         ];
     }
@@ -138,20 +139,20 @@ final class BoardNextCardTool implements Tool
     }
 
     /**
-     * The cards left in each candidate column after the one returned, keyed by column name, in rank order.
+     * The cards left in each candidate column after the one returned, one entry per column in rank
+     * order — a list, not a map keyed by name, because two columns can share a name.
      *
      * @param  list<array<string, mixed>>  $rest
      * @param  list<int>  $columns
-     * @return array<string, int>
+     * @return list<array{stage_id: int, stage: string, count: int}>
      */
     private function remaining(array $rest, array $columns, BoardStructure $structure): array
     {
-        $counts = [];
-        foreach ($columns as $stage) {
-            $counts[self::columnName($stage, $structure)] = count(array_filter($rest, static fn (array $row): bool => self::stageOf($row) === $stage));
-        }
-
-        return $counts;
+        return array_map(static fn (int $stage): array => [
+            'stage_id' => $stage,
+            'stage' => BoardCardProjection::stageLabel($stage, $structure->stageNames),
+            'count' => count(array_filter($rest, static fn (array $row): bool => self::stageOf($row) === $stage)),
+        ], $columns);
     }
 
     /**
@@ -162,7 +163,7 @@ final class BoardNextCardTool implements Tool
      */
     private function why(int $stage, bool $highPriority, ?int $holder, BoardCardRank $rank, BoardStructure $structure, SeatCardScope $scope): string
     {
-        $column = self::columnName($stage, $structure);
+        $column = BoardCardProjection::stageLabel($stage, $structure->stageNames);
         $place = match (true) {
             $stage === $rank->inProgress => 'in progress',
             $highPriority => "in {$column}",
@@ -182,10 +183,5 @@ final class BoardNextCardTool implements Tool
     private static function stageOf(array $row): ?int
     {
         return is_numeric($row['workflow_stage_id'] ?? null) ? (int) $row['workflow_stage_id'] : null;
-    }
-
-    private static function columnName(int $stage, BoardStructure $structure): string
-    {
-        return $structure->stageNames[$stage] ?? "stage:{$stage}";
     }
 }

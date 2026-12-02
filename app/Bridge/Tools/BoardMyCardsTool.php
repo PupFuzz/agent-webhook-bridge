@@ -299,7 +299,7 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
             implode('+', array_keys(array_filter(['own' => true, 'assigned' => $seat->assignedRead !== null, 'shared' => $sharedRead !== null, 'tag' => $tagRead !== null]))),
         );
 
-        $rank = BoardCardRank::forBoard($structure, $boardId, $agentName);
+        $rank = BoardCardRank::forBoard($structure, $boardId, $this->name(), $agentName);
         $triage = SeatCardTriage::cut($this->onStage($mine, $stageFilter), $rank, $limit, $stageFilter !== null);
         $result = [
             'board_id' => $observedBoard,
@@ -829,7 +829,7 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
      * every list `stage` can narrow, read off {@see SeatCardTriage}'s cut rather than the newest-id
      * one, plus `per_stage` — every column the seat's cards sit in, with how many it holds and how
      * many came back, so a column's share of the cut is visible. `stage` on each entry is the
-     * column's `cards_by_stage` key ({@see stageLabel}, the one spelling both use).
+     * column's `cards_by_stage` key ({@see BoardCardProjection::stageLabel}, the one spelling both use).
      *
      * @param  array<int, string>  $stageNames
      * @return array{total: int, returned: int, limit: int, truncated: bool, stage_filter: ?int, remedy?: string, per_stage: list<array{stage_id: ?int, stage: string, total: int, returned: int}>}
@@ -846,7 +846,7 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
                 ? $this->remedy($triage->truncated(), self::CUT_BY_COLUMN, self::TRIAGE_HOW, ['stage', 'limit'])
                 : $this->stageListRemedy($triage->truncated(), self::CUT_NARROWED_COLUMN, $stageFilter)),
             'per_stage' => array_map(
-                fn (array $column): array => ['stage_id' => $column['stage_id'], 'stage' => $this->stageLabel($column['stage_id'], $stageNames), 'total' => $column['total'], 'returned' => $column['returned']],
+                fn (array $column): array => ['stage_id' => $column['stage_id'], 'stage' => BoardCardProjection::stageLabel($column['stage_id'], $stageNames), 'total' => $column['total'], 'returned' => $column['returned']],
                 $triage->perStage,
             ),
         ];
@@ -1149,23 +1149,12 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
         $grouped = [];
         foreach ($rank->sort($rows) as $row) {
             $stageId = is_numeric($row['workflow_stage_id'] ?? null) ? (int) $row['workflow_stage_id'] : null;
-            $grouped[$this->stageLabel($stageId, $stageNames)][] = BoardCardProjection::withPosition(
+            $grouped[BoardCardProjection::stageLabel($stageId, $stageNames)][] = BoardCardProjection::withPosition(
                 BoardCardProjection::withSwimlane(BoardCardProjection::project($row, $stageNames, $descriptionCap), $row),
                 $row,
             );
         }
 
         return $grouped;
-    }
-
-    /**
-     * A column's key in `cards_by_stage` — and in `per_stage`, which names the same columns by it:
-     * the stage's name, or `stage:<id>` (`stage:?` for no stage) when the board read carried none.
-     *
-     * @param  array<int, string>  $stageNames
-     */
-    private function stageLabel(?int $stageId, array $stageNames): string
-    {
-        return $stageId !== null && isset($stageNames[$stageId]) ? $stageNames[$stageId] : ('stage:'.($stageId ?? '?'));
     }
 }

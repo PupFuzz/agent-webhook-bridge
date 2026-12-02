@@ -942,7 +942,7 @@ final class KanbanClient
      * stage's `position` — {@see boardStageOrder}'s map off the same read (card#11267: what a
      * finished-column test needs, without a second request) — and each stage's `external_id`, which
      * the board tools read a column's role from (`StageKey`).
-     * `board_my_cards` reads this once per call.
+     * `board_my_cards` and `board_next_card` each read this once per call.
      *
      * ⭐ TERMINALITY IS READ FROM THE BOARD'S OWN FLAG WHERE THE BOARD SETS ONE, AND FROM
      * `lane_type: done` ONLY WHERE IT SETS NONE — the precedence, its unit and why a blind switch

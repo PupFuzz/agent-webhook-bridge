@@ -198,6 +198,17 @@ final class BoardCardProjection
     }
 
     /**
+     * The name a read keys or labels a column by: the stage's name, or `stage:<id>` (`stage:?` for
+     * no stage) when the board read carried none.
+     *
+     * @param  array<int, string>  $stageNames
+     */
+    public static function stageLabel(?int $stageId, array $stageNames): string
+    {
+        return $stageId !== null && isset($stageNames[$stageId]) ? $stageNames[$stageId] : ('stage:'.($stageId ?? '?'));
+    }
+
+    /**
      * The projected card plus the lane the row says it is in. ⚠ A PRESENT NULL AND AN ABSENT KEY
      * ARE DIFFERENT ANSWERS ON THIS AXIS — a card really can be in no lane (DL-302's asymmetry,
      * {@see BoardMyCardsTool::observedBoard}). So `null` is reported only when the row said null; a row that

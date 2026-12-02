@@ -7,6 +7,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\BoardToolsHttpSeat;
 use Tests\Support\PlainCardText;
@@ -48,6 +49,9 @@ class BoardNextCardTest extends TestCase
     /** @var list<array<string, mixed>> the board's live rows, edited between calls to stand for a move */
     private array $rows = [];
 
+    /** The Backlog column's name on the board, so a test can give two columns one name. */
+    private string $backlogName = 'Backlog';
+
     /** The status the card search answers with instead of the rows, when set. */
     private ?int $searchStatus = null;
 
@@ -85,7 +89,7 @@ class BoardNextCardTest extends TestCase
                     'swimlanes' => [['id' => self::HOME], ['id' => self::TOPIC]],
                     'workflows' => [['stages' => [
                         ['id' => self::BLOCKED, 'name' => 'Blocked/Gated', 'external_id' => 'stage-blocked-gated', 'position' => 1, 'lane_type' => 'in_progress'],
-                        ['id' => self::BACKLOG, 'name' => 'Backlog', 'external_id' => 'stage-backlog', 'position' => 2, 'lane_type' => 'in_progress'],
+                        ['id' => self::BACKLOG, 'name' => $this->backlogName, 'external_id' => 'stage-backlog', 'position' => 2, 'lane_type' => 'in_progress'],
                         ['id' => self::PRIORITIZED, 'name' => 'Prioritized', 'external_id' => 'stage-prioritized', 'position' => 3, 'lane_type' => 'in_progress'],
                         ['id' => self::IN_PROGRESS, 'name' => 'In Progress', 'external_id' => 'stage-in-progress', 'position' => 4, 'lane_type' => 'in_progress'],
                         ['id' => self::IN_REVIEW, 'name' => 'In Review', 'external_id' => 'stage-in-review', 'position' => 5, 'lane_type' => 'in_progress'],
@@ -106,6 +110,16 @@ class BoardNextCardTest extends TestCase
 
             return Http::response(['message' => 'unexpected request'], 500);
         });
+    }
+
+    /** @return list<array{stage_id: int, stage: string, count: int}> `remaining` on the default board */
+    private static function remaining(int $inProgress, int $prioritized, int $backlog): array
+    {
+        return [
+            ['stage_id' => self::IN_PROGRESS, 'stage' => 'In Progress', 'count' => $inProgress],
+            ['stage_id' => self::PRIORITIZED, 'stage' => 'Prioritized', 'count' => $prioritized],
+            ['stage_id' => self::BACKLOG, 'stage' => 'Backlog', 'count' => $backlog],
+        ];
     }
 
     /** Stands for a move on the board: the card's row now sits in `$stage`. */
@@ -140,19 +154,19 @@ class BoardNextCardTest extends TestCase
         $this->assertSame(303, $first['body']['result']['card']['id']);
         $this->assertSame('In Progress', $first['body']['result']['card']['stage']);
         $this->assertSame('in progress, yours', $first['body']['result']['card']['why']);
-        $this->assertSame(['In Progress' => 0, 'Prioritized' => 1, 'Backlog' => 1], $first['body']['result']['remaining']);
+        $this->assertSame(self::remaining(0, 1, 1), $first['body']['result']['remaining']);
 
         $this->move(303, self::IN_REVIEW);
         $second = $this->next();
         $this->assertSame(302, $second['body']['result']['card']['id'], json_encode($second['body']));
         $this->assertSame('top of Prioritized, nobody holds it', $second['body']['result']['card']['why']);
-        $this->assertSame(['In Progress' => 0, 'Prioritized' => 0, 'Backlog' => 1], $second['body']['result']['remaining']);
+        $this->assertSame(self::remaining(0, 0, 1), $second['body']['result']['remaining']);
 
         $this->move(302, self::IN_REVIEW);
         $third = $this->next();
         $this->assertSame(301, $third['body']['result']['card']['id'], json_encode($third['body']));
         $this->assertSame('top of Backlog, nobody holds it', $third['body']['result']['card']['why']);
-        $this->assertSame(['In Progress' => 0, 'Prioritized' => 0, 'Backlog' => 0], $third['body']['result']['remaining']);
+        $this->assertSame(self::remaining(0, 0, 0), $third['body']['result']['remaining']);
     }
 
     /**
@@ -169,7 +183,7 @@ class BoardNextCardTest extends TestCase
         $next = $this->next();
         $this->assertSame(401, $next['body']['result']['card']['id'], json_encode($next['body']));
         $this->assertSame('high priority, in Backlog, nobody holds it', $next['body']['result']['card']['why']);
-        $this->assertSame(['In Progress' => 0, 'Prioritized' => 1, 'Backlog' => 0], $next['body']['result']['remaining']);
+        $this->assertSame(self::remaining(0, 1, 0), $next['body']['result']['remaining']);
 
         $mine = $this->tool('board_my_cards');
         $this->assertSame(401, $mine['body']['result']['triage']['order'][0], json_encode($mine['body']));
@@ -199,7 +213,7 @@ class BoardNextCardTest extends TestCase
         $res = $this->next();
 
         $this->assertSame(312, $res['body']['result']['card']['id'], json_encode($res['body']));
-        $this->assertSame(['In Progress' => 0, 'Prioritized' => 2, 'Backlog' => 0], $res['body']['result']['remaining']);
+        $this->assertSame(self::remaining(0, 2, 0), $res['body']['result']['remaining']);
     }
 
     /**
@@ -273,6 +287,82 @@ class BoardNextCardTest extends TestCase
         $this->assertNull($res['card']);
         $this->assertSame(BoardNextCardTool::REASON_COLUMNS_UNMAPPED, $res['reason']);
         $this->assertSame('no_mapping_on_board', $res['unmapped_reason']);
+    }
+
+    public function test_two_columns_with_one_name_each_keep_their_own_remaining_count(): void
+    {
+        $this->backlogName = 'Prioritized';
+        $this->rows = [
+            self::row(361, self::PRIORITIZED, self::HOME, null, 1),
+            self::row(362, self::PRIORITIZED, self::HOME, null, 2),
+            self::row(363, self::BACKLOG, self::HOME, null, 3),
+        ];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertSame(361, $res['card']['id'], json_encode($res));
+        $this->assertSame([
+            ['stage_id' => self::IN_PROGRESS, 'stage' => 'In Progress', 'count' => 0],
+            ['stage_id' => self::PRIORITIZED, 'stage' => 'Prioritized', 'count' => 1],
+            ['stage_id' => self::BACKLOG, 'stage' => 'Prioritized', 'count' => 1],
+        ], $res['remaining']);
+    }
+
+    /**
+     * Two mappings naming different In Progress columns: nothing ranks first, the pull columns
+     * still answer a card, and the card answer says why In Progress was not ranked.
+     */
+    public function test_an_ambiguous_in_progress_mapping_still_answers_a_card_and_says_why(): void
+    {
+        File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
+            'o/mine' => ['board_id' => 10, 'stages' => ['started' => self::IN_PROGRESS, 'merged' => self::DONE], 'started_from_stages' => [self::BACKLOG]],
+            'o/two' => ['board_id' => 10, 'stages' => ['started' => self::IN_REVIEW, 'merged' => self::DONE], 'started_from_stages' => [self::PRIORITIZED]],
+        ]]));
+        $this->rows = [self::row(371, self::BACKLOG, self::HOME, null, 1)];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertSame(371, $res['card']['id'], json_encode($res));
+        $this->assertSame('start_ambiguous', $res['unmapped_reason']);
+    }
+
+    public function test_a_mapping_with_no_in_progress_column_answers_no_card_and_says_why(): void
+    {
+        File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => ['o/mine' => [
+            'board_id' => 10, 'stages' => ['merged' => self::DONE], 'started_from_stages' => [self::BACKLOG],
+        ]]]));
+        $this->rows = [self::row(381, self::BACKLOG, self::HOME, null, 1)];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertNull($res['card'], json_encode($res));
+        $this->assertSame(BoardNextCardTool::REASON_COLUMNS_UNMAPPED, $res['reason']);
+        $this->assertSame('start_unmapped', $res['unmapped_reason']);
+    }
+
+    public function test_a_card_answer_on_a_fully_mapped_board_carries_a_null_unmapped_reason(): void
+    {
+        $this->rows = [self::row(391, self::BACKLOG, self::HOME, null, 1)];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertSame(391, $res['card']['id'], json_encode($res));
+        $this->assertArrayHasKey('unmapped_reason', $res);
+        $this->assertNull($res['unmapped_reason']);
+    }
+
+    public function test_an_unreadable_writeback_config_is_logged_under_this_tools_name(): void
+    {
+        Log::spy();
+        File::put($this->dir.'/writeback.json', '{not json');
+        $this->rows = [self::row(395, self::BACKLOG, self::HOME, null, 1)];
+
+        $res = $this->next()['body']['result'];
+
+        $this->assertSame('writeback_config_unreadable', $res['unmapped_reason'], json_encode($res));
+        Log::shouldHaveReceived('warning')
+            ->withArgs(static fn (string $message): bool => str_starts_with($message, 'board_next_card: writeback.json will not parse'))
+            ->once();
     }
 
     public function test_it_takes_no_argument(): void
