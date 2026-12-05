@@ -8,6 +8,12 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.112.1] - 2026-12-04
+
+### Security
+
+- **card#14076** — 🔒 **composer/laravel/framework v13.44.1 → v13.45.0 and composer/nesbot/carbon 3.15.1 → 3.15.2** (`composer.lock` only). Repository advisories, all medium and patched in these versions. laravel/framework (range `< 13.45.0`): GHSA-c7rh-m4h3-jw44 (the `distinct` validation rule skips items whose array keys are invalid UTF-8, so duplicates pass), GHSA-jrc9-gpx2-4p3r (`distinct` takes quadratic time on a large wildcard array) and GHSA-w89r-9vfr-qfrm (`distinct` skips entries under an empty-string key in a two-wildcard attribute); GHSA-hr84-34m6-4g4j (with `trustProxies(at: '*')` every `X-Forwarded-For` entry was trusted, so the client chose its own IP; the published range text, `>13.19.0, 13.45.0< `, is malformed). nesbot/carbon (ranges `<= 3.15.1`): GHSA-2v85-79j8-g549 (`isoFormat()` / `translatedFormat()` take quadratic time in the format string's length) and GHSA-5m4p-gmwq-gpww (`CarbonInterval::fromString()` takes quadratic time in the number of parts). Flagged by kanban-board's dependency advisory matrix; the bridge locked the same versions. None is reachable from the bridge's code, so this is preventive: the bridge validates no request with Laravel's validator, so the `distinct` rule is never run; `bootstrap/app.php` removes the framework's `TrustProxies` middleware and nothing else sets a trusted proxy, so `$request->ip()` is the TCP peer; and the bridge's code calls neither Carbon method nor `CarbonInterval::fromString()`. `composer.json`'s `laravel/framework` constraint already admits 13.45.0, and Carbon is transitive (via `laravel/framework`, whose constraint already admits 3.15.2); no other package moved. 13.45.0 also makes `Request::isJson()` match the `Content-Type` case-insensitively, so the board-tools HTTP door now accepts a body sent as `Application/JSON`, which it refused with `422` before; Laravel reads such a body as JSON too, so the field values it reads are the body's. Run `composer install` on deploy as usual. No migration, no config key.
+
 ## [0.112.0] - 2026-12-02
 
 ### Added
