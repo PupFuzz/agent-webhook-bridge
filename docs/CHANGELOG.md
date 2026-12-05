@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#14128** — **CI only: the daily dependency audit can accept one reviewed advisory, and accepts laravel/framework GHSA-hr84-34m6-4g4j at v13.45.0.** The audit, its selftest and fixtures are refreshed from the coord plugin's v0.79.0 template. The refresh adds the acceptance input, `.github/dependency-audit-accept.json`: an entry names one advisory whose published range the audit cannot read, the exact lockfile versions someone reviewed, a reason, a reviewer, a date and an optional expiry. At a listed version, that advisory's `SOURCE2-RANGE-UNPARSEABLE` error becomes a printed `NOTICE[ACCEPTED]`. Any version not listed stays red, and the entry never clears a finding. The one entry accepts GHSA-hr84-34m6-4g4j at v13.45.0, the advisory's own patched version. Its published range (`>13.19.0, 13.45.0< `) is malformed and GitHub has no reviewed record of it, so the audit has been red on `dev` at the patched version, where a new advisory would not stand out. The entry expires 2027-03-05. A withdrawn reviewed record is now printed as a notice instead of failing the run. The refresh also changes when a range made of comma-separated pieces is read as alternatives. It used to be read that way when every piece had both bounds. Now it is read that way when no two pieces share a version, so `< 5.2.8, >= 6.0.0 < 6.2.7` is now read, and two bounded pieces that overlap are now left unread. A lockfile entry with no version is now reported as an unreadable version instead of stopping jq, and a failed global-record lookup now says whether GitHub answered 404 or 403. The caller's jobs now each grant their own permissions, and its report job accepts a population whose lockfiles only source 1 can read. The template's findings export and its deprecated bump-job inputs are left out (DL-505), and so is this repo's inert `bump_prs` / `ADVISORY_BUMP_TOKEN` declaration, which `main`'s caller no longer passes. `CLAUDE_TESTING.md` § CI lists what a refresh must keep. Nothing to do on deploy.
+
 ## [0.112.1] - 2026-12-04
 
 ### Security

@@ -7,10 +7,11 @@
 # `dependency-ref-matrix.yml`, which must live on the DEFAULT branch — see that file.
 # The pair is documented in the coord plugin's `docs/DEPENDENCY-AUDIT.md`.
 #
-# THIS REPO DROPS THE TEMPLATE'S LOCKFILE BUMP PATH (DL-505): no `bump` job, no `affected`
-# output. The inert `bump_prs` input and `ADVISORY_BUMP_TOKEN` secret below are the only trace
-# of it, and they go once `main`'s caller stops passing them. CLAUDE_TESTING.md § CI owns the
-# list of differences a template refresh must keep.
+# THIS REPO LEAVES OUT THE TEMPLATE'S FINDINGS EXPORT (DL-505): no `affected` output, no findings
+# file and no upload step, because nothing here reads them (the advisory-notices workflow that
+# would is not installed). It also leaves out the template's deprecated bump-job inputs and
+# secrets, which no caller here passes. CLAUDE_TESTING.md § CI owns the list of differences a
+# template refresh must keep.
 #
 # WHY THE CALLEE LIVES ON THE INTEGRATION BRANCH. The caller couples to it with
 # `uses: …@<integration>` rather than a SHA pin, so this implementation can be iterated
@@ -64,19 +65,6 @@ on:
         description: The git ref to audit (the caller passes one matrix leg per audited branch).
         required: true
         type: string
-      # INERT — read by nothing. Declared only because the caller on `main` still passes it, and a
-      # `workflow_call` refuses an input or secret its callee does not declare, which would error
-      # both legs of the scheduled audit. Delete it, and ADVISORY_BUMP_TOKEN below, once a release
-      # carries a caller that no longer passes them (DL-505).
-      bump_prs:
-        description: Inert; read by nothing (DL-505). Kept until `main`'s caller stops passing it.
-        required: false
-        type: boolean
-        default: false
-    secrets:
-      ADVISORY_BUMP_TOKEN:
-        description: Inert; read by nothing (DL-505). Kept until `main`'s caller stops passing it.
-        required: false
     outputs:
       population:
         description: >-
@@ -91,12 +79,14 @@ on:
         description: '`audited` only when both sources completed; `error` otherwise.'
         value: ${{ jobs.audit.outputs.status }}
 
-permissions:
-  contents: read
-
+# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level (card#11434), as in the caller;
+# the selftest reds if a top-level `permissions:` comes back.
 jobs:
   audit:
     runs-on: ubuntu-latest
+    # Checks out the audited ref and reads public advisories; nothing here writes.
+    permissions:
+      contents: read
     # Bounds a hung network seam (scanner, registry, advisory reads) well short of the
     # 6-hour default.
     timeout-minutes: 30
@@ -166,6 +156,14 @@ jobs:
           # at the verdict. (Default: the package whose repo-level advisories motivated this
           # gate; replace it if it ever stops carrying any.)
           ADVISORY_CONTROL_REPO="thephpleague/commonmark"
+          # ACCEPT_FILE — this repo's REVIEWED per-advisory acceptance input, read from the audited
+          # ref's checkout. It accepts one advisory BY ID whose range this audit cannot read, at the
+          # resolved versions the entry lists, with a reason, a reviewer and a date (an expiry is
+          # recommended). It is optional: no file means nothing is accepted. Its format and rules:
+          # the coord plugin's `docs/DEPENDENCY-AUDIT.md` § "Accepting one advisory". Keep it under
+          # review like code (CODEOWNERS on it is a good idea), since an entry in it turns one
+          # advisory's RED into a printed NOTICE.
+          ACCEPT_FILE=".github/dependency-audit-accept.json"
           OSV_SCANNER_BIN="${OSV_SCANNER_BIN:?pinned install step did not export OSV_SCANNER_BIN}"
           # CUSTOMIZE-BEGIN audit-seams
           # The network seams, each a function defined in this block, isolated here so the
@@ -205,6 +203,10 @@ jobs:
           mkdir -p "$WORK/adv" "$WORK/rev"
           AUDIT_ERRORS=0; FINDINGS=0; FATAL=0
           ERROR_LINES=""; FINDING_LINES=""; ERROR_CODES=""
+          # NOTICES are neither findings nor errors and move no counter: a withdrawn advisory, and an
+          # advisory the acceptance input accepts (card#11434). Printed at the verdict and exported
+          # by ID (`withdrawn`, `accepted`), so a reader of the run sees every one of them.
+          NOTICE_LINES=""; WITHDRAWN_IDS=""; ACCEPTED_IDS=""; ACCEPT_LINES=""
           N_MANIFESTS=0; N_PACKAGES=0; N_RESOLVED=0; N_UNRESOLVED=0; N_REPOS=0; N_SUPPORTED=0
           # ONE representation of each manifest list — newline-separated, the machine form.
           # Every display and every JSON rendering is DERIVED from it below, so the statement
@@ -220,6 +222,16 @@ jobs:
             printf 'AUDIT-ERROR[%s] %s\n' "$1" "$2" >&2
           }
           fatal() { err "$1" "$2"; FATAL=1; }   # cannot continue; the statement is still emitted
+          # ONE LINE PER RECORD (card#11434 r1). Free text — an acceptance entry's reason, an upstream
+          # advisory's range or patched text, a reviewed record's reason — is rendered into lines that
+          # are later split on newlines and tabs. `oneline` turns CR, LF and TAB into a space. The
+          # programs that start with "$ONELINE_JQ": the population statement's acceptance lines, the
+          # notices' `kind<TAB>id<TAB>line` records, the SOURCE2-RANGE-UNPARSEABLE detail, and the
+          # source-1 and source-2 finding lines. At the first three, free text cannot forge a line
+          # (or, through the notice records, an ID into an exported list): a selftest mutant
+          # removes `oneline` from each and requires its forging leg to see the forgery. The two
+          # finding-line sites use the helper too, but no mutant pins them.
+          ONELINE_JQ='def oneline: tostring | gsub("[\\r\\n\\t]"; " ");'
           # Version comparison and range matching, as one jq program reused by every leg.
           # A version it cannot parse, a range form it does not recognise, and a comparison it
           # cannot decide each come back as an explicit marker the caller turns into a RED.
@@ -241,11 +253,31 @@ jobs:
           #                                                                 unless eq_after_version)
           #   The COMMA IS AMBIGUOUS across publishers, and a wrong guess FAILS OPEN. So:
           #     every piece is a single term     -> comma = AND  (GitHub, Composer, PEP 440)
-          #     every piece is a bounded interval -> comma = OR  (websockets/ws GHSA-96hv-2xvq-fx4p:
-          #                                         ">= 1.1.0 < 5.2.5, >= 6.0.0 < 6.2.4, ...", where
-          #                                         the reviewed global advisory lists each piece as
-          #                                         its own range)
-          #     any other mix                    -> RANGE-UNPARSEABLE
+          #     otherwise, where no two
+          #       pieces share a version          -> comma = OR  (websockets/ws GHSA-37g9-w4hg-h9qr:
+          #                                         "< 5.2.8, >= 6.0.0 < 6.2.7, ...": of every two
+          #                                         pieces, the lower bound of one is above the upper
+          #                                         bound of the other; and GHSA-96hv-2xvq-fx4p,
+          #                                         ">= 1.1.0 < 5.2.5, >= 6.0.0 < 6.2.4, ...", whose
+          #                                         reviewed global advisory lists each piece as its
+          #                                         own range)
+          #     otherwise                        -> RANGE-UNPARSEABLE
+          #   GitHub's format gives the comma one meaning, AND between the two bounds of ONE range;
+          #   a field holding several ranges is outside it, so the format does not say what such a
+          #   comma means. A reading of the commas puts the pieces in groups, ANDs each group and
+          #   ORs the groups. An advisory never means "no version" (the empty-interval rule below),
+          #   so a reading with a group that describes no version is a misread. Where no two pieces
+          #   share a version, every group of two or more describes none, so OR, each piece its own
+          #   group, is the one reading left. Where two pieces share a version, ANDing them is a
+          #   second reading, and the range is not read: "< 2.0, >= 1.0 < 3.0", bounded pieces
+          #   that overlap (">= 1.0 < 3.0, >= 2.0 < 4.0", AND reads 1.5 clean), or the lone
+          #   ">= 2.0.0" and "< 2.0.5" of ">= 1.0.0 < 1.5.3, >= 2.0.0, < 2.0.5", which GitHub's
+          #   comma form pairs into one range. Every two pieces are tested, not only neighbours: no
+          #   source this grammar follows groups pieces that are not neighbours, but a range not
+          #   read is still decided by agreed and the reviewed record, and the acceptance input can
+          #   accept it, while a range that is read skips agreed and the record, and an AFFECTED it
+          #   reads cannot be accepted. An `=` of a full version ("= 1.2.3") is never apart from
+          #   another piece (apart), so a field holding one is not read by this rule.
           #   A conjunction must describe ONE non-empty interval: at most one lower and one upper
           #   bound, and `=` only alone. ANDing GitHub's own invalid example "> 2.0, < 2.3, > 3.0,
           #   < 3.2" gives an empty set, which would read 2.1 as clean; this block refuses it
@@ -284,22 +316,32 @@ jobs:
           #   flags more than Composer does (`<= 2.3` flags 2.3.5). `< X` admits the pre-releases
           #   of X, and `> 1.2` admits 1.2.x (npm reads it as `>= 1.3.0`). npm excludes a
           #   pre-release from a range that names no pre-release on its core; that rule is not
-          #   applied.
+          #   applied. The comma-OR rule refuses wherever any two pieces share a version,
+          #   neighbours or not, and wherever a piece is an `=` of a full version. A field it reads is
+          #   decided by its own text and patched text alone, so where the maintainer's text is
+          #   itself wrong, neither the reviewed record nor the acceptance input clears the
+          #   AFFECTED it reads.
           #   A BARE version ("1.17.0") is NOT read (pm ruling on card#11106, comment 10035): the
           #   same text means one version in axios GHSA-654m-c8p4-x5fp (reviewed record "= 1.15.2")
           #   and a lower bound in axios GHSA-r4gj-5m52-g5wh (reviewed record ">= 1.17.0, < 1.20.0").
           #   Like any unread range, what every reading agrees on decides it first (agreed, below;
           #   card#11604), then the reviewed global record (reviewed_hit).
           VMATCH_JQ='
+            # A lockfile entry with no version reaches here as "" (or null): that is no version,
+            # so it takes the VERSION-UNPARSEABLE verdict like any other unreadable one. Without
+            # the first arm, `"" | split("+")[0]` is null and the next `split` is a jq error.
             def vparse:
-              . as $v
-              | ($v | sub("^[vV]"; "") | split("+")[0]) as $s
-              | ($s | split("-")) as $p
-              | ($p[0] | split(".")) as $core
-              | if ($core | length) == 0 or ($core | any(test("^[0-9]+$") | not))
-                then null
-                else {c: ($core | map(tonumber)), pre: (($p | length) > 1), tag: ($p[1:] | join("-"))}
-                end;
+              if (type != "string") or . == "" then null
+              else
+                . as $v
+                | ($v | sub("^[vV]"; "") | split("+")[0]) as $s
+                | ($s | split("-")) as $p
+                | ($p[0] | split(".")) as $core
+                | if ($core | length) == 0 or ($core | any(test("^[0-9]+$") | not))
+                  then null
+                  else {c: ($core | map(tonumber)), pre: (($p | length) > 1), tag: ($p[1:] | join("-"))}
+                  end
+              end;
             def pad($n): . + [range(0; $n - length) | 0];
             def belowtag: .tag | test("^(?:(?:alpha|a|beta|b|rc)(?:[.-]?[0-9]+)*(?:[.-]?dev)?|dev)$"; "i");
             def vcmp($a; $b):   # -1, 0 or 1; null = UNDECIDABLE
@@ -332,6 +374,9 @@ jobs:
                 else [ $chunks[] | scan("(>=|<=|>|<|=)\\s*([^\\s<>=,;&|]+)") | {op: .[0], b: (.[1] | vparse)} ]
                      | if any(.b == null) then null else . end
                 end;
+            def empty_pair($l; $u):  # a lower bound {op, b} and an upper one -> true when no version is between them; null = UNDECIDABLE
+              vcmp($l.b; $u.b) as $c
+              | if $c == null then null else $c > 0 or ($c == 0 and ($l.op == ">" or $u.op == "<")) end;
             # $keep (only `agreed` passes true) keeps a lower/upper pair whose order is
             # undecidable as {lo, hi, unordered: true} instead of refusing it; holds decides it.
             def interval_of($keep):  # [{op, b}] ANDed -> ONE non-empty {lo, hi, eq}, or null
@@ -345,17 +390,20 @@ jobs:
                 | map(select(.op == "<=" or .op == "<")) as $u
                 | map(select(.op == "=")) as $e
                 | if ($l | length) > 1 or ($u | length) > 1 then null
-                  elif ($l | length) == 1 and ($u | length) == 1 and vcmp($l[0].b; $u[0].b) == null
+                  elif ($l | length) == 1 and ($u | length) == 1 and empty_pair($l[0]; $u[0]) == null
                   then (if $keep then {lo: $l[0], hi: $u[0], eq: null, unordered: true}
                         else null end)   # UNDECIDABLE: bounds that cannot be ordered cannot be shown non-empty
-                  elif ($l | length) == 1 and ($u | length) == 1
-                       and (vcmp($l[0].b; $u[0].b) as $c
-                            | $c > 0 or ($c == 0 and ($l[0].op == ">" or $u[0].op == "<")))
+                  elif ($l | length) == 1 and ($u | length) == 1 and empty_pair($l[0]; $u[0])
                   then null   # EMPTY: an advisory never means "no version" — this is a misread
                   else {lo: $l[0], hi: $u[0], eq: $e[0]} end
               end;
             def interval: interval_of(false);
-            def bounded: . != null and .lo != null and .hi != null;
+            # Two pieces are apart when the lower bound of one is above the upper bound of the
+            # other. A refused piece (null), an `=` of a full version and an undecidable order are
+            # never apart.
+            def apart($a; $b):
+              ($a.lo != null and $b.hi != null and empty_pair($a.lo; $b.hi))
+              or ($b.lo != null and $a.hi != null and empty_pair($b.lo; $a.hi));
             def alternative($keep):  # one ||-alternative -> [interval] ORed, or null
               gsub("^\\s+|\\s+$"; "") as $a
               | (($a | capture("^(?<a>[^\\s,]+)\\s+(?:-|through)\\s+(?<b>[^\\s,]+)$")) // null) as $hy
@@ -367,7 +415,10 @@ jobs:
                   | if ($pieces | any(. == null)) then null
                     elif ($pieces | length) == 1 then [ $pieces[0] | interval_of($keep) ]
                     elif ($pieces | all(length == 1)) then [ $pieces | add | interval_of($keep) ]   # comma = AND
-                    elif ($pieces | all(interval | bounded)) then [ $pieces[] | interval_of($keep) ] # comma = OR
+                    elif ($pieces | map(interval)) as $iv
+                         | [ range(0; $iv | length) as $i | range($i + 1; $iv | length) as $j
+                             | apart($iv[$i]; $iv[$j]) ] | all
+                    then [ $pieces[] | interval_of($keep) ]   # comma = OR: no two pieces share a version
                     else null end
                 end
               | if . == null or any(. == null) then null else . end;
@@ -601,8 +652,10 @@ jobs:
             #   AFFECTED when any entry holds the version. CLEAN only when every entry is read and
             #   none holds it. RANGE-UNPARSEABLE (fail closed, as for any unread range) when an entry
             #   is not read or cannot be compared and none holds, when the lookup was not made or
-            #   failed, when the record is not reviewed, is withdrawn or names another advisory, and
-            #   when it lists no entry for this package. The patched text is not read on this path.
+            #   failed, when the record is not reviewed or names another advisory, and when it lists
+            #   no entry for this package. WITHDRAWN (card#11434) when the record is withdrawn: its
+            #   ranges are not used, and the entry is a printed NOTICE naming the advisory, neither a
+            #   finding nor an error. The patched text is not read on this path.
             #   Each case has a §G row in dependency-audit.selftest.sh, and each guard that decides a
             #   verdict has a §M mutant. The not-looked-up and lookup-failed branches only name their
             #   reason (the identity guard refuses those entries too), so their reasons are asserted.
@@ -611,7 +664,7 @@ jobs:
               elif $rec.lookup_failed != null then {hit: null, why: "the lookup of its global record failed: \($rec.lookup_failed)"}
               elif $rec.ghsa_id != $id then {hit: null, why: "the global record returned is \($rec.ghsa_id // "unnamed"), not \($id)"}
               elif $rec.type != "reviewed" then {hit: null, why: "its global record is not reviewed (type \($rec.type // "none"))"}
-              elif $rec.withdrawn_at != null then {hit: null, why: "its reviewed global record is withdrawn"}
+              elif $rec.withdrawn_at != null then {hit: null, withdrawn: true, why: "its reviewed global record is withdrawn"}
               else [ ($rec.vulnerabilities // [])[] | is_pkg | in_range($ver; .vulnerable_version_range // "") ] as $h
                 | if ($h | length) == 0 then {hit: null, why: "its reviewed global record lists no range for this package"}
                   else ($h | map(if . == "RANGE-UNPARSEABLE" then null else . end) | any3) as $x
@@ -642,7 +695,7 @@ jobs:
                         else
                           reviewed_hit($ver; $id; $reviewed[$id]) as $rv
                           | select($rv.hit != false)
-                          | {verdict: (if $rv.hit == true then "AFFECTED" else "RANGE-UNPARSEABLE" end),
+                          | {verdict: (if $rv.withdrawn == true then "WITHDRAWN" elif $rv.hit == true then "AFFECTED" else "RANGE-UNPARSEABLE" end),
                              ghsa: $id, severity: ($adv.severity // ""), range: $vr.r,
                              patched: "range not read, and no reading of it is agreed at this version; \($rv.why)",
                              reviewed: $rv.why,
@@ -671,6 +724,86 @@ jobs:
                 ]
               end'
           # --- end dep-audit-lib
+          # --- dep-audit-accept
+          # THE ACCEPTANCE INPUT (card#11434). A source-2 entry whose range this audit does not read,
+          # and that neither what every reading agrees on (agreed, card#11604) nor a reviewed global
+          # record decides, is SOURCE2-RANGE-UNPARSEABLE at that version until the dependency moves to
+          # a version one of them decides or GitHub reviews the advisory. The one reviewed way out
+          # at the version held is an entry in the adopting repo's ACCEPT_FILE accepting THAT advisory:
+          #   {"accepted": [{"advisory": "GHSA-xxxx-xxxx-xxxx", "versions": ["1.2.3"], "reason": "...",
+          #                  "reviewer": "...", "date": "YYYY-MM-DD", "expires": "YYYY-MM-DD"}]}
+          # THE RULES, each with a §A leg in dependency-audit.selftest.sh:
+          #   ACCEPTS: only a source-2 entry that would otherwise be SOURCE2-RANGE-UNPARSEABLE, of the
+          #     advisory the entry names, at a resolved version the entry's `versions` lists (exact
+          #     string match). Any other version of the package stays SOURCE2-RANGE-UNPARSEABLE: an
+          #     acceptance covers the versions somebody reviewed, never the next one. A finding (a
+          #     read range, a bare version equal to the version, or a reviewed record, that holds
+          #     the version) is never cleared, and neither is any other error.
+          #   REFUSED (ACCEPT-ENTRY-REFUSED; the entry accepts nothing): an entry that is not a JSON
+          #     object, an advisory that is not a GHSA ID, a `versions` that is missing, empty, not a
+          #     list, or holds a member that is not a non-blank string, a blank reason, a blank
+          #     reviewer, a date that is not a YYYY-MM-DD calendar day, or an expiry that is present
+          #     and is not one.
+          #   EXPIRED: an expiry before today (UTC). The entry accepts nothing and is printed as
+          #     expired, so the advisory reds again. The expiry day itself still accepts. An expiry
+          #     is recommended, not required.
+          #   ACCEPT-FILE-UNPARSEABLE: a file that is present and is not a JSON object with an
+          #     "accepted" array; nothing in it accepts. No file at all accepts nothing.
+          #   PRINTED: every entry, with what became of it, in the population statement; every
+          #     acceptance used, as a NOTICE at the verdict, exported in the population's `accepted`.
+          read_acceptances() {   # -> $WORK/accept.json, [entry] of the entries that accept
+            local today refused
+            printf '[]' > "$WORK/accept.json"
+            if [ ! -e "$ACCEPT_FILE" ]; then
+              ACCEPT_LINES="    none: no $ACCEPT_FILE on this ref"$'\n'
+              return 0
+            fi
+            if ! jq -e 'type == "object" and (.accepted | type == "array")' "$ACCEPT_FILE" >/dev/null 2>&1; then
+              err ACCEPT-FILE-UNPARSEABLE "$ACCEPT_FILE is not a JSON object with an \"accepted\" array, so nothing in it accepts anything"
+              ACCEPT_LINES="    unparseable: $ACCEPT_FILE, nothing in it accepts anything"$'\n'
+              return 0
+            fi
+            today="$(date -u +%F)"
+            if ! jq -c --arg today "$today" '
+                def blank: type != "string" or gsub("^\\s+|\\s+$"; "") == "";
+                def day: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+                         and ((. + "T00:00:00Z" | try (fromdateiso8601 | todate[0:10]) catch null) == .);
+                .accepted | to_entries[] | (.key + 1) as $n | .value as $e
+                | if ($e | type) != "object" then {n: $n, status: "refused", advisory: "?", why: ["not a JSON object"]}
+                  else [ (if ($e.advisory | type) == "string" and ($e.advisory | test("^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$"))
+                          then empty else "advisory \($e.advisory | tojson) is not a GHSA ID" end),
+                         (if ($e.versions | type) == "array" and ($e.versions | length) > 0
+                             and all($e.versions[]; blank | not)
+                          then empty else "versions \($e.versions | tojson) is not a non-empty list of versions" end),
+                         (if ($e.reason | blank) then "no reason" else empty end),
+                         (if ($e.reviewer | blank) then "no reviewer" else empty end),
+                         (if ($e.date | day) then empty else "no date: \($e.date | tojson) is not a YYYY-MM-DD calendar day" end),
+                         (if $e.expires == null or ($e.expires | day) then empty
+                          else "expiry \($e.expires | tojson) is not a YYYY-MM-DD calendar day" end) ] as $why
+                    | {n: $n, advisory: ($e.advisory | tostring), why: $why, entry: $e,
+                       status: (if ($why | length) > 0 then "refused"
+                                elif $e.expires != null and $e.expires < $today then "expired"
+                                else "accepted" end)}
+                  end' "$ACCEPT_FILE" > "$WORK/accept.ndjson"; then
+              err ACCEPT-FILE-UNPARSEABLE "$ACCEPT_FILE could not be read entry by entry, so nothing in it accepts anything"
+              ACCEPT_LINES="    unparseable: $ACCEPT_FILE, nothing in it accepts anything"$'\n'
+              return 0
+            fi
+            ACCEPT_LINES="$(jq -r "$ONELINE_JQ"'
+                (if .status == "accepted" then "    accepted \(.advisory) at \(.entry.versions | join(", ")): \(.entry.reason) (by \(.entry.reviewer) on \(.entry.date), \(if .entry.expires == null then "no expiry" else "expires \(.entry.expires)" end))"
+                 elif .status == "expired" then "    expired \(.advisory): expired \(.entry.expires), so it no longer accepts (\(.entry.reason); by \(.entry.reviewer) on \(.entry.date))"
+                 else "    refused entry \(.n) (\(.advisory)): \(.why | join("; "))" end) | oneline' "$WORK/accept.ndjson")"$'\n'
+            [ -s "$WORK/accept.ndjson" ] || ACCEPT_LINES="    none: $ACCEPT_FILE lists no entry"$'\n'
+            # Process substitution, NOT a pipe, so each err() below counts in the parent shell.
+            # jq composes the whole `<n> (<advisory>): <why>` text, so no field is split in bash:
+            # the advisory is the adopter's own string and CAN be empty, and a tab-delimited `read`
+            # collapses an empty field (tab is IFS whitespace) and prints the reason in its slot.
+            while IFS= read -r refused; do
+              err ACCEPT-ENTRY-REFUSED "$ACCEPT_FILE entry $refused, so it accepts nothing"
+            done < <(jq -r "$ONELINE_JQ"'select(.status == "refused") | "\(.n) (\(.advisory)): \(.why | join("; "))" | oneline' "$WORK/accept.ndjson")
+            jq -s 'map(select(.status == "accepted") | .entry)' "$WORK/accept.ndjson" > "$WORK/accept.json"
+          }
+          # --- end dep-audit-accept
           # --- dep-audit-discovery
           # Discovery is by lockfile NAME over the tree that is actually checked out, so the
           # audited set is a property of the ref, not of a config file someone forgot to update.
@@ -719,7 +852,7 @@ jobs:
             fi
             FINDINGS=$((FINDINGS + n))
             if [ "$n" -gt 0 ]; then
-              FINDING_LINES="${FINDING_LINES}$(jq -r '.results[]?.packages[]? as $p | $p.vulnerabilities[]? | "  SOURCE1 \($p.package.ecosystem):\($p.package.name)@\($p.package.version) \(.id)"' "$WORK/osv.json")"$'\n'
+              FINDING_LINES="${FINDING_LINES}$(jq -r "$ONELINE_JQ"'.results[]?.packages[]? as $p | $p.vulnerabilities[]? | "  SOURCE1 \($p.package.ecosystem):\($p.package.name)@\($p.package.version) \(.id)" | oneline' "$WORK/osv.json")"$'\n'
             fi
           }
           # --- end dep-audit-source1
@@ -790,8 +923,13 @@ jobs:
               return 0
             fi
             local eco name version repo npm_total=0 npm_ok=0
-            : > "$WORK/resolved.tsv"
-            while IFS=$'\t' read -r eco name version repo; do
+            # A lockfile entry with no `version` gives an EMPTY version field, and tab is an IFS
+            # whitespace character: a tab-delimited `read` collapses the empty field and reads the
+            # repo as the version. So the packages rows are read with their tabs turned into US
+            # (\x1f), which `read` does not collapse — @tsv escapes a tab inside a value, so every
+            # raw tab is a separator — and resolved.rows is written US-delimited for the same reason.
+            : > "$WORK/resolved.rows"
+            while IFS=$'\x1f' read -r eco name version repo; do
               [ -n "$name" ] || continue
               if [ "$eco" = npm ]; then
                 npm_total=$((npm_total + 1))
@@ -814,18 +952,18 @@ jobs:
               fi
               if [ -n "$repo" ]; then
                 N_RESOLVED=$((N_RESOLVED + 1))
-                printf '%s\t%s\t%s\t%s\n' "$eco" "$name" "$version" "$repo" >> "$WORK/resolved.tsv"
+                printf '%s\037%s\037%s\037%s\n' "$eco" "$name" "$version" "$repo" >> "$WORK/resolved.rows"
               else
                 N_UNRESOLVED=$((N_UNRESOLVED + 1))
                 printf '%s\t%s\t%s\n' "$eco" "$name" "$version" >> "$WORK/unresolved.tsv"
               fi
-            done < "$PKG_TSV"
+            done < <(tr '\t' '\037' < "$PKG_TSV")
             if [ "$npm_total" -gt 0 ] && [ "$npm_ok" -eq 0 ]; then
               # Some npm packages legitimately carry no repository field; ALL of them failing is
               # the registry hop being broken, which would shrink source 2's population silently.
               fatal SOURCE2-NPM-RESOLUTION-EMPTY "$npm_total npm package(s) and NOT ONE resolved to a repository — the registry hop is failing, not the packages"
             fi
-            N_REPOS=$(cut -f4 "$WORK/resolved.tsv" 2>/dev/null | sort -u | grep -c . || true)
+            N_REPOS=$(cut -d $'\x1f' -f4 "$WORK/resolved.rows" 2>/dev/null | sort -u | grep -c . || true)
           }
           # ⛔ FETCHES, RECORDS NOTHING, AND IS NEVER COMMAND-SUBSTITUTED. It reports its outcome
           # through ADV_CACHE / ADV_FAIL_CODE / ADV_FAIL_DETAIL and its exit status; the CALLER
@@ -861,7 +999,7 @@ jobs:
           # a lookup that fails is written into the map as {lookup_failed: why}, and the matcher
           # turns that entry into RANGE-UNPARSEABLE, so no failure here can read as clean.
           reviewed_records() {   # stdin: GHSA IDs, one per line -> $WORK/reviewed.json, {<id>: record}
-            local id rec
+            local id rec why
             while IFS= read -r id; do
               # The ID comes from a payload and is built into an API path, so it is checked first.
               if ! [[ $id =~ ^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$ ]]; then
@@ -871,7 +1009,17 @@ jobs:
               rec="$WORK/rev/$id.json"   # cached per run
               if [ ! -f "$rec" ]; then
                 if ! reviewed_advisory_fetch "$id" > "$rec.part" 2> "$WORK/rev.err" < /dev/null; then
-                  jq -nc --arg w "the lookup exited non-zero: $(tr '\n' ' ' < "$WORK/rev.err" | cut -c1-200)" '{lookup_failed: $w}' > "$rec"
+                  # A 404 and a 403 call for different actions, so each is named. The status is read
+                  # from the shipped seam's `gh api` error line, which ends "(HTTP <code>)"; a seam
+                  # that reports otherwise gets the generic line. GITHUB_TOKEN has been measured
+                  # getting 403 where an anonymous read of the same unreviewed advisory got 404, so
+                  # the 403 line does not claim access is the cause.
+                  why="$(tr '\n' ' ' < "$WORK/rev.err" | cut -c1-200)"
+                  case "$why" in
+                    *"(HTTP 404)"*) why="HTTP 404, GitHub has no global record of $id: it is missing or not yet reviewed, and no token or permission change makes a lookup decide it: $why" ;;
+                    *"(HTTP 403)"*) why="HTTP 403, the token was refused: an access problem, or a record that does not exist (GITHUB_TOKEN has answered 403 for an unreviewed advisory); https://github.com/advisories/$id answers 404 when no record exists: $why" ;;
+                  esac
+                  jq -nc --arg w "the lookup exited non-zero: $why" '{lookup_failed: $w}' > "$rec"
                 elif ! jq -e 'type == "object"' "$rec.part" >/dev/null 2>&1; then
                   jq -nc --arg w "the lookup returned a payload that is not a JSON object: $(head -c 200 "$rec.part" | tr '\n' ' ')" '{lookup_failed: $w}' > "$rec"
                 else
@@ -905,11 +1053,11 @@ jobs:
               fatal SOURCE2-CONTROL-EMPTY "the control repo '$ADVISORY_CONTROL_REPO' returned ZERO advisories — either this token cannot read another org's repository advisories, or the control repo no longer carries any. Source 2 is blind either way."
               return 0
             fi
-            [ -s "$WORK/resolved.tsv" ] || return 0
-            local eco name version repo adv hits verdicts n_adv
-            # `< "$WORK/resolved.tsv"` and NOT a pipe: a piped `while` body runs in a subshell,
+            [ -s "$WORK/resolved.rows" ] || return 0
+            local eco name version repo adv hits verdicts n_adv notes kind id line
+            # `< "$WORK/resolved.rows"` and NOT a pipe: a piped `while` body runs in a subshell,
             # where every err() below would increment a counter that dies at the `done`.
-            while IFS=$'\t' read -r eco name version repo; do
+            while IFS=$'\x1f' read -r eco name version repo; do
               if ! fetch_advisories "$repo"; then
                 err "$ADV_FAIL_CODE" "$ADV_FAIL_DETAIL"
                 continue
@@ -929,6 +1077,33 @@ jobs:
                           --slurpfile reviewed "$WORK/reviewed.json" "$VMATCH_JQ" "$adv")" \
                   || { err SOURCE2-MATCH-FAILED "range matching against the reviewed global records failed for $name@$version ($repo)"; continue; }
               fi
+              # THE ACCEPTANCE INPUT (dep-audit-accept): an entry that is RANGE-UNPARSEABLE becomes
+              # ACCEPTED when an ACCEPT_FILE entry accepts its advisory AT THIS VERSION. No other
+              # verdict, and no other version, is touched.
+              hits="$(printf '%s' "$hits" | jq -c --arg version "$version" --slurpfile acc "$WORK/accept.json" '
+                        $acc[0] as $a
+                        | map(.ghsa as $g
+                              | [$a[] | select(.advisory == $g) | select(any(.versions[]; . == $version))] as $m
+                              | if .verdict == "RANGE-UNPARSEABLE" and ($m | length) > 0
+                                then .verdict = "ACCEPTED" | .accepted = $m[0] else . end)')" \
+                || { err SOURCE2-MATCH-FAILED "could not apply $ACCEPT_FILE to $name@$version ($repo)"; continue; }
+              notes="$(printf '%s' "$hits" | jq -r --arg p "$name" --arg v "$version" --arg r "$repo" "$ONELINE_JQ"'.[]
+                        | if .verdict == "WITHDRAWN" then
+                            ["W", .ghsa, "  NOTICE[WITHDRAWN] \($p)@\($v) \(.ghsa) [\(.range)]: \(.reviewed), and its range is not read; not a finding and not an error (repo-level on \($r))"]
+                          elif .verdict == "ACCEPTED" then
+                            ["A", .ghsa, "  NOTICE[ACCEPTED] \($p)@\($v) \(.ghsa) [\(.range)]: \(.reviewed // .patched); accepted by \(.accepted.reviewer) on \(.accepted.date), \(if .accepted.expires == null then "no expiry" else "expires \(.accepted.expires)" end): \(.accepted.reason)"]
+                          else empty end
+                        | map(oneline) | join("\t")')" \
+                || { err SOURCE2-MATCH-FAILED "could not read the notices for $name@$version ($repo)"; continue; }
+              # Tab is IFS whitespace (collapses an empty field): kind is W/A and id a GHSA the matcher already matched; the tab-IFS read cannot shift them.
+              while IFS=$'\t' read -r kind id line; do
+                case "$kind" in
+                  W) WITHDRAWN_IDS="${WITHDRAWN_IDS}$id"$'\n' ;;
+                  A) ACCEPTED_IDS="${ACCEPTED_IDS}$id"$'\n' ;;
+                  *) continue ;;   # the one empty line an empty $notes feeds
+                esac
+                NOTICE_LINES="${NOTICE_LINES}$line"$'\n'
+              done <<< "$notes"
               verdicts="$(printf '%s' "$hits" | jq -r '.[].verdict' | sort -u)"
               case "$verdicts" in
                 *VERSION-UNPARSEABLE*)
@@ -947,7 +1122,7 @@ jobs:
               esac
               case "$verdicts" in
                 *RANGE-UNPARSEABLE*)
-                  err SOURCE2-RANGE-UNPARSEABLE "$name@$version ($repo): an advisory range this audit does not recognise, or cannot read without guessing (an ambiguous comma, bounds that describe no version, or versions it cannot order), and that no reviewed global record of the advisory decides — $(printf '%s' "$hits" | jq -r '[.[] | select(.verdict == "RANGE-UNPARSEABLE") | "\(.ghsa) \"\(.range)\"\(if .reviewed then " (\(.reviewed))" else "" end)"] | join("; ")')"
+                  err SOURCE2-RANGE-UNPARSEABLE "$name@$version ($repo): an advisory range this audit does not recognise, or cannot read without guessing (an ambiguous comma, bounds that describe no version, or versions it cannot order), and that no reviewed global record of the advisory decides — $(printf '%s' "$hits" | jq -r "$ONELINE_JQ"'[.[] | select(.verdict == "RANGE-UNPARSEABLE") | "\(.ghsa) \"\(.range)\"\(if .reviewed then " (\(.reviewed))" else "" end)"] | join("; ") | oneline')"
                   ;;
               esac
               local n
@@ -958,9 +1133,9 @@ jobs:
                 err SOURCE2-UNCOUNTABLE "could not count the AFFECTED verdicts for $name@$version ($repo) (got '$n')"
               elif [ "$n" -gt 0 ]; then
                 FINDINGS=$((FINDINGS + n))
-                FINDING_LINES="${FINDING_LINES}$(printf '%s' "$hits" | jq -r --arg p "$name" --arg v "$version" --arg r "$repo" '.[] | select(.verdict == "AFFECTED") | "  SOURCE2 \($p)@\($v) \(.ghsa) \(.severity) [\(.range)] \(.patched) (repo-level on \($r))"')"$'\n'
+                FINDING_LINES="${FINDING_LINES}$(printf '%s' "$hits" | jq -r --arg p "$name" --arg v "$version" --arg r "$repo" "$ONELINE_JQ"'.[] | select(.verdict == "AFFECTED") | "  SOURCE2 \($p)@\($v) \(.ghsa) \(.severity) [\(.range)] \(.patched) (repo-level on \($r))" | oneline')"$'\n'
               fi
-            done < "$WORK/resolved.tsv"
+            done < "$WORK/resolved.rows"
           }
           # --- end dep-audit-source2
           # --- dep-audit-report
@@ -990,6 +1165,8 @@ jobs:
               printf '  UNRESOLVED PACKAGES (named, never dropped):\n'
               sed 's/^/    /' "$WORK/unresolved.tsv"
             fi
+            printf '  ACCEPTANCE INPUT %s (every entry, and what became of it):\n' "$ACCEPT_FILE"
+            printf '%s' "$ACCEPT_LINES"
             return 0
           }
           emit_outputs() {
@@ -999,8 +1176,10 @@ jobs:
               echo "AUDIT-ERROR[NO-GITHUB-OUTPUT] GITHUB_OUTPUT is unset; the population cannot be exported" >&2
               exit 1
             fi
-            local status=audited
+            local status=audited withdrawn accepted
             [ "$AUDIT_ERRORS" -eq 0 ] || status=error
+            withdrawn="$(list_json "$(printf '%s' "$WITHDRAWN_IDS" | sort -u)")"
+            accepted="$(list_json "$(printf '%s' "$ACCEPTED_IDS" | sort -u)")"
             # `error_codes` carries the NAMED reasons alongside the count, so a consumer can
             # assert on the exported population rather than on log text — a log line is
             # written by a printf that no counter has to agree with, which is exactly how a
@@ -1017,10 +1196,12 @@ jobs:
               --argjson codes "$(list_json "$ERROR_CODES")" \
               --argjson supported "$(list_json "$SUPPORTED_MANIFESTS")" \
               --argjson unsupported "$(list_json "$UNSUPPORTED_MANIFESTS")" \
+              --argjson withdrawn "$withdrawn" --argjson accepted "$accepted" \
               '{ref: $ref, status: $status, manifests: $manifests, packages: $packages,
                 resolved: $resolved, unresolved: $unresolved, advisory_repos: $repos,
                 findings: $findings, errors: $errors, error_codes: $codes,
-                supported_manifests: $supported, unsupported_manifests: $unsupported}')"
+                supported_manifests: $supported, unsupported_manifests: $unsupported,
+                withdrawn: $withdrawn, accepted: $accepted}')"
             {
               printf 'population=%s\n' "$POPULATION_JSON"
               printf 'findings=%s\n' "$FINDINGS"
@@ -1028,6 +1209,7 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           }
           verdict() {
+            [ -z "$NOTICE_LINES" ]  || printf 'NOTICES (not findings, not errors):\n%s' "$NOTICE_LINES"
             [ -z "$FINDING_LINES" ] || printf 'FINDINGS:\n%s' "$FINDING_LINES"
             [ -z "$ERROR_LINES" ]   || printf 'ERRORS:\n%s' "$ERROR_LINES"
             if [ "$AUDIT_ERRORS" -gt 0 ]; then
@@ -1043,6 +1225,7 @@ jobs:
           # --- end dep-audit-report
           # --- dep-audit-main
           discover_manifests
+          read_acceptances
           if [ "$FATAL" -eq 0 ]; then run_source1; fi
           if [ "$FATAL" -eq 0 ]; then resolve_population; fi
           if [ "$FATAL" -eq 0 ]; then run_source2; fi
