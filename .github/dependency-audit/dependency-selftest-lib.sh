@@ -106,7 +106,7 @@ extract_parsed() {
 
 # The callee's blocks, in the order its step runs them.
 BLOCK_NAMES="dep-audit-lib dep-audit-accept dep-audit-discovery dep-audit-source1 dep-audit-source2
-            dep-audit-report dep-audit-main"
+            dep-audit-source3 dep-audit-report dep-audit-main"
 BLOCKS=""
 need_workflows "$CALLEE"
 for name in $BLOCK_NAMES; do
@@ -152,7 +152,7 @@ $blocks" 2>&1
   return "$rc"
 }
 
-seam() {  # writes a prelude file from the named behaviours: $1=osv $2=advisory $3=registry [$4=reviewed, default REV_FIXTURE]
+seam() {  # writes a prelude file from the named behaviours: $1=osv $2=advisory $3=registry [$4=reviewed, default REV_FIXTURE] [$5=packagist, default PKS_FIXTURE]
   local f="$TMP/seam.sh"
   cat > "$f" <<PRELUDE
 FIX="$FIX"
@@ -160,6 +160,7 @@ osv_scan() { $1 }
 advisory_fetch() { $2 }
 registry_repo_lookup() { $3 }
 reviewed_advisory_fetch() { ${4:-$REV_FIXTURE} }
+packagist_fetch() { ${5:-$PKS_FIXTURE} }
 PRELUDE
   printf '%s' "$f"
 }
@@ -170,6 +171,16 @@ REG_NONE='return 1;'
 # The reviewed global records (fixtures/reviewed/<GHSA>.json). A GHSA with no fixture exits
 # non-zero, as `gh api` does on a 404, so a leg that needs a record nobody vendored reds.
 REV_FIXTURE='cat "$FIX/reviewed/$1.json";'
+# Packagist's advisory API (source 3) as measured: it answers each asked name that is a key of
+# the answer file, matching the name exactly, and omits every other one. Each call's names are
+# appended to $TMP/pks_calls, one line per call. `pks_from <answer file>` builds the same stub over
+# another file. fixtures/packagist/advisories.json lists the control package (league/commonmark)
+# only with rows below every version the fixture lockfiles pin, so source 3 adds no verdict to a
+# leg that is about another source.
+pks_from() {
+  printf '%s' 'printf "%s\n" "$*" >> "'"$TMP"'/pks_calls"; jq -c "{advisories: (.advisories as \$a | [\$ARGS.positional[] | select(. as \$n | \$a | has(\$n)) | {(.): \$a[.]}] | add // [])}" --args "$@" < "'"$1"'";'
+}
+PKS_FIXTURE="$(pks_from "$FIX/packagist/advisories.json")"
 
 mkrepo() {  # $1=name, then pairs of "src:dest"
   local d="$TMP/$1"; shift; mkdir -p "$d"

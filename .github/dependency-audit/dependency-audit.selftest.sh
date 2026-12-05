@@ -7,12 +7,8 @@
 # between the `# --- <name>` markers of workflows/dependency-audit.yml and
 # workflows/dependency-ref-matrix.yml. Nothing here re-implements the audit, so an assertion
 # cannot keep passing against logic the templates no longer ship. The extraction, the harness and
-# the assertions are in `dependency-selftest-lib.sh` beside this file.
-#
-# THIS REPO'S COPY leaves out the template's legs for the `affected` output and the source-1
-# export (and the fixtures/osv/ and fixtures/affected/ files they read), because its callee leaves
-# out that export (DL-505), and the leg for the template's deprecated bump-job inputs, which its
-# callee does not declare. CLAUDE_TESTING.md § CI owns the list.
+# the assertions are in `dependency-selftest-lib.sh` beside this file; the notices workflow has its
+# own suites, `dependency-advisory-notices.selftest.sh` and its shape one.
 #
 # ZERO NETWORK IN EVERY LEG. The network seams (`osv_scan`, `advisory_fetch`,
 # `registry_repo_lookup`, `reviewed_advisory_fetch`) live in the yml's CUSTOMIZE zone precisely
@@ -70,7 +66,7 @@ ok "reporting-job block extracted from the shipped caller ($(printf '%s' "$REPOR
 # ── §S the SHIPPED seams: not executed here (they are the network), contract asserted ────
 SEAMS="$(sed -n '/CUSTOMIZE-BEGIN audit-seams/,/CUSTOMIZE-END audit-seams/p' "$CALLEE")"
 missing=""
-for fn in 'osv_scan()' 'advisory_fetch()' 'registry_repo_lookup()' 'reviewed_advisory_fetch()'; do
+for fn in 'osv_scan()' 'advisory_fetch()' 'registry_repo_lookup()' 'reviewed_advisory_fetch()' 'packagist_fetch()'; do
   case "$SEAMS" in *"$fn"*) :;; *) missing="$missing $fn";; esac
 done
 if [ -n "$missing" ]; then
@@ -173,6 +169,9 @@ CORRUPT="$(mkrepo corrupt composer.lock.corrupt:composer.lock)"
 # unparseable population is a NO rather than an empty string that compares equal to nothing.
 pop_has() { jq -e --arg k "$1" --arg v "$2" '(.[$k] // []) | index($v) != null' \
               <<< "$(sed -n 's/^population=//p' "$TMP/gh_output")" >/dev/null 2>&1; }
+# The `affected` output — the AFFECTED rows of every source in machine form, for a reader that
+# must not parse the log. Asserted with `jq -e`, so an absent output is a NO.
+aff() { sed -n 's/^affected=//p' "$TMP/gh_output"; }
 
 # ══ §1 THE DISCRIMINATING PAIR — the same package at two versions ════════════════════════
 out="$(run_audit "$AFFECTED" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")")"; rc=$?
@@ -185,6 +184,11 @@ else
 fi
 [ "$(pop findings)" = "4" ] && ok "…and the population output carries findings=4" \
   || fail "population findings should be 4, got '$(pop findings)'"
+jq -e 'length == 4 and all(.[]; .source == "2" and .ecosystem == "composer" and .package == "league/commonmark"
+         and .version == "2.9.0" and .repo == "thephpleague/commonmark" and (.patched | type == "string"))
+       and any(.[]; .ghsa == "GHSA-f8fg-pg57-v4j8")' <<< "$(aff)" >/dev/null 2>&1 \
+  && ok "…and affected exports the same four rows in machine form, each marked source 2" \
+  || fail "affected should carry the four commonmark rows as source 2, got '$(aff)'"
 has "$out" 'POPULATION STATEMENT' \
   && ok "…and the POPULATION STATEMENT is still emitted on a RED run" \
   || fail "the population statement must be emitted even when the run reds: $out"
@@ -201,7 +205,7 @@ else
 fi
 grep -q 'POPULATION STATEMENT' "$TMP/step_summary" \
   && ok "…and it reaches the step summary, not only stdout" \
-  || fail "the statement never reached GITHUB_STEP_SUMMARY (the aimla lesson: a summary written after an exit is a summary nobody sees)"
+  || fail "the statement never reached GITHUB_STEP_SUMMARY (a summary written after an exit is a summary nobody sees)"
 
 out="$(run_audit "$CLEAN" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")")"; rc=$?
 if [ "$rc" -eq 0 ] && has "$out" 'VERDICT: GREEN'; then
@@ -213,6 +217,9 @@ fi
   && [ "$(pop resolved)" = "1" ] && [ "$(pop unresolved)" = "1" ] \
   && ok "…and the population output names what was read (1 lockfile, 2 production packages, 1 resolved, 1 not)" \
   || fail "clean-leg population wrong: $(sed -n 's/^population=//p' "$TMP/gh_output")"
+[ "$(aff)" = "[]" ] \
+  && ok "…and affected is [] — exported, and empty" \
+  || fail "the clean leg's affected should be [], got '$(aff)'"
 has "$out" 'commonmark-devonly' \
   && fail "a packages-dev entry leaked into the production population" \
   || ok "…and the dev-only package is excluded (2 packages, not 3)"
@@ -299,7 +306,8 @@ fi
 
 # ══ §V THE RANGE GRAMMAR — live advisory range strings through the SHIPPED matcher ═════════
 # Every row except those marked SYNTHETIC is a `vulnerable_version_range` copied verbatim from a
-# published repository advisory, fetched 2026-09-28 (the card 13220 rows 2026-11-13) with
+# published repository advisory, fetched 2026-09-28 (the card 13220 rows 2026-11-13, the card 13874
+# rows 2026-11-25) with
 # `gh api repos/<owner>/<repo>/security-advisories`. The verdicts come from that advisory's own
 # `patched_versions` and, where GitHub reviewed it, from the global advisory's per-range split
 # (`gh api /advisories/<GHSA>`). The grammar and its sources are stated once, above in_range in
@@ -368,7 +376,9 @@ RANGE_TABLE='>= 1.3.0; <=2.10.1#2.10.1#AFFECTED#commonmark GHSA-97jj-33gv-5xf9 (
 < 2.0.0-beta.3#2.0.0-beta.3#clean#SYNTHETIC: identical pre-release tags compare equal
 > 2.0.0-rc.1, < 2.0.0#2.0.0-rc.2#RANGE-UNPARSEABLE#SYNTHETIC: one undecidable bound beside a true one is undecidable
 >= 2.0.0-rc.1 < 2.0.0-rc.5#3.0.0#clean#SYNTHETIC (card 11604): bounds whose pre-release tags cannot be ordered are not read, and an untagged version on a higher core is above both in either order
->= 2.0.0-rc.1 < 2.0.0-rc.5#1.5.0#RANGE-UNPARSEABLE#SYNTHETIC: bounds whose pre-release tags cannot be ordered, so emptiness is undecidable, and a version below them is not decided
+>= 2.0.0-rc.1 < 2.0.0-rc.5#1.5.0#clean#SYNTHETIC (card 13874): bounds whose pre-release tags cannot be ordered are not read, and an untagged version on a lower core is below both in either order
+>= 3.6.0-alpha.1, < 3.6.0-rc.15#3.5.46#clean#@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on a lower core than both bounds, whose tags cannot be ordered
+>= 3.6.0-alpha.1, < 3.6.0-rc.15#3.6.0#RANGE-UNPARSEABLE#@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on the core of both bounds, whose tags cannot be ordered, is not decided
 >= 1.0.0 < 2.0.0#1.0.0-beta#AFFECTED#SYNTHETIC: >= admits the pre-releases of its own core (Composer reads >= X as >= X-dev)
 > 1.0.0, < 2.0.0#1.0.0-p1#RANGE-UNPARSEABLE#SYNTHETIC: a Composer patch tag sits ABOVE its core, an npm tag below
 = 1.2.3#1.2.3-stable#RANGE-UNPARSEABLE#SYNTHETIC: Composer reads -stable as EQUAL to its core, npm below
@@ -452,7 +462,7 @@ PATCHED_TABLE='>=1.13.0#>=1.20.0#1.20.0#clean#axios GHSA-542g-h47m-68v8: EQUAL t
 > = 1.19.10, < 2.1.3#2.1.3#2.1.2#RANGE-UNPARSEABLE#@hono/node-server GHSA-rmxm-3fg6-px4f (card 11604): below the fix, so not decided; this table hands in no reviewed record (§G does)
 >=5.0.0-alpha.1, <5.0.0-beta.3#5.0.0-beta.3#5.2.1#clean#express GHSA-rv95-896h-c2vc (card 11604): an untagged version on a higher core than both bounds, whose tags cannot be ordered
 >=5.0.0-alpha.1, <5.0.0-beta.3#5.0.0-beta.3#5.0.0-alpha.5#RANGE-UNPARSEABLE#express GHSA-rv95-896h-c2vc (card 11604): a tagged version on the core of both bounds is not decided
->=5.0.0-alpha.1, <5.0.0-beta.3#5.0.0-beta.3#4.21.0#RANGE-UNPARSEABLE#express GHSA-rv95-896h-c2vc (card 11604): a version on a lower core than both bounds is not decided
+>=5.0.0-alpha.1, <5.0.0-beta.3#5.0.0-beta.3#4.21.0#clean#express GHSA-rv95-896h-c2vc (card 13874): an untagged version on a lower core than both bounds, whose tags cannot be ordered
 >=5.0.0-alpha.1, <5.0.0-beta.3#5.0.0-beta.3#5.2.1-beta.1#RANGE-UNPARSEABLE#SYNTHETIC (card 11604): a tagged version on a higher core is not decided (the rule reads only an untagged one), and the text names a version that cannot be compared with the fix
 all versions after 1.0#1.5.3#2.0.0#RANGE-UNPARSEABLE#SYNTHETIC (card 11604): a word can name a bound with no version, so text carrying one is not cleared by its fix
 > = 1.0.0 || > = 2.1.3#2.1.3#2.2.0#RANGE-UNPARSEABLE#SYNTHETIC (card 11604): the fix named other than as an exclusive upper bound can begin an interval at it, so not cleared
@@ -821,12 +831,12 @@ if [ "$rc" -ne 0 ] && has "$out" 'SOURCE2 axios@1.19.0 GHSA-542g-h47m-68v8' \
 else
   fail "axios 1.19.0 should red with findings=$AXIOS_WANT_FINDINGS (derived from the fixture) including GHSA-r4gj-5m52-g5wh, not on GHSA-42h9-826w-cgv3, and errors=0 with GHSA-rm8p-cx58-hcvx absent (rc=$rc, findings='$(pop findings)', errors='$(pop errors)'): $out"
 fi
-# card#11434 (backend, sola-coordination#1912 c-6031665181) within card#11604: GHSA-rm8p-cx58-hcvx
-# writes the bare version "1.10.0", patched 1.11.0, and its reviewed global record was withdrawn on
-# 2025-07-24. Between the bare version and the fix no reading of it agrees, so the withdrawn record
-# is reached, and a withdrawn advisory is not a finding and not an error: it is printed as a NOTICE
-# naming it, and exported in the population's `withdrawn`. (Other advisories hold 1.10.5, so the
-# run is RED on findings; this leg asserts the notice, and that the advisory is not an error.)
+# card#11434 within card#11604: GHSA-rm8p-cx58-hcvx writes the bare version "1.10.0", patched
+# 1.11.0, and its reviewed global record was withdrawn on 2025-07-24. Between the bare version and
+# the fix no reading of it agrees, so the withdrawn record is reached, and a withdrawn advisory is
+# not a finding and not an error: it is printed as a NOTICE naming it, and exported in the
+# population's `withdrawn`. (Other advisories hold 1.10.5, so the run is RED on findings; this leg
+# asserts the notice, and that the advisory is not an error.)
 out="$(run_audit "$(axios_repo axios-withdrawn-window 1.10.5)" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_AXIOS")")"; rc=$?
 if [ "$(pop errors)" = "0" ] && pop_has withdrawn GHSA-rm8p-cx58-hcvx \
    && has "$out" 'NOTICE[WITHDRAWN] axios@1.10.5 GHSA-rm8p-cx58-hcvx' \
@@ -932,8 +942,8 @@ accept_file() {  # $1 = repo dir, $2 = the file's content -> writes the repo's a
 }
 REG_FR='case "$1" in follow-redirects) printf %s "follow-redirects/follow-redirects";; *) return 1;; esac'
 FR_SEAM="$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_FR")"; cp "$FR_SEAM" "$TMP/fr-seam.sh"; FR_SEAM="$TMP/fr-seam.sh"
-ACC_8R9P='{"advisory": "GHSA-8r9p-f939-6h3c", "versions": ["1.15.12"], "reason": "follow-redirects is the Node HTTP adapter of axios; the shipped browser bundle uses XHR/fetch", "reviewer": "backend", "date": "2026-10-07", "expires": "2999-12-31"}'
-ACC_Q3JH='{"advisory": "GHSA-q3jh-wrc6-jgq8", "versions": ["1.15.12"], "reason": "as GHSA-8r9p-f939-6h3c: not reachable from the browser bundle", "reviewer": "backend", "date": "2026-10-07", "expires": "2999-12-31"}'
+ACC_8R9P='{"advisory": "GHSA-8r9p-f939-6h3c", "versions": ["1.15.12"], "reason": "follow-redirects is the Node HTTP adapter of axios; the shipped browser bundle uses XHR/fetch", "reviewer": "app-team", "date": "2026-10-07", "expires": "2999-12-31"}'
+ACC_Q3JH='{"advisory": "GHSA-q3jh-wrc6-jgq8", "versions": ["1.15.12"], "reason": "as GHSA-8r9p-f939-6h3c: not reachable from the browser bundle", "reviewer": "app-team", "date": "2026-10-07", "expires": "2999-12-31"}'
 # Without an acceptance file the unread range is RED at 1.15.12, as before: an unread range that no
 # reading decides never passes on its own.
 FR_FIXED="$(fr_repo fr-none 1.15.12)"
@@ -946,7 +956,7 @@ accept_file "$FR_ACC" "{\"accepted\": [$ACC_8R9P, $ACC_Q3JH]}"
 if rev_check "$FR_ACC" "$FR_SEAM" GREEN "" \
    && pop_has accepted GHSA-8r9p-f939-6h3c && pop_has accepted GHSA-q3jh-wrc6-jgq8 \
    && has "$REV_OUT" 'NOTICE[ACCEPTED] follow-redirects@1.15.12 GHSA-8r9p-f939-6h3c' \
-   && has "$REV_OUT" 'accepted by backend on 2026-10-07, expires 2999-12-31' \
+   && has "$REV_OUT" 'accepted by app-team on 2026-10-07, expires 2999-12-31' \
    && has "$REV_OUT" 'accepted GHSA-q3jh-wrc6-jgq8 at 1.15.12: as GHSA-8r9p-f939-6h3c: not reachable'; then
   ok "follow-redirects 1.15.12 with both advisories accepted at 1.15.12 → GREEN, each acceptance printed with its versions, reviewer, date and reason, and exported in accepted"
 else
@@ -1177,6 +1187,35 @@ if [ "$rc" -ne 0 ] && grep -q 'SOURCE1 .*GHSA-glob-al00-0001' "$TMP/source1.out"
 else
   fail "a source-1 finding must red and be counted (rc=$rc): $out"
 fi
+# A source 1 (global-database) finding reaches the `affected` output, not only the log. Its
+# record names no fixed event, so its row says so.
+jq -e 'length == 1 and .[0].source == "1" and .[0].ecosystem == "Packagist" and .[0].package == "some/pkg"
+         and .[0].ghsa == "GHSA-glob-al00-0001" and .[0].patched == "no fixed version in its OSV record"' \
+     <<< "$(aff)" >/dev/null 2>&1 \
+  && ok "…and affected carries it as a source 1 row, naming no fix where its record names none" \
+  || fail "the source-1 finding should be exported as one source 1 row, got '$(aff)'"
+# THE GLOBAL-ONLY CONTROL: zod 4.4.3, GHSA-mrhx-c7xc-m3w5, an advisory only the global database
+# carries (no repository advisory). The export must EQUAL fixtures/affected/zod-source1.json.
+OSV_ZOD='cat "$FIX/osv/zod-global-only.json";'
+out="$(run_audit "$CLEAN" "$(seam "$OSV_ZOD" "$ADV_FIXTURE" "$REG_NONE")")"; rc=$?
+if [ "$rc" -ne 0 ] && [ "$(pop findings)" = "1" ] && [ "$(pop errors)" = "0" ] \
+   && jq -e --slurpfile want "$FIX/affected/zod-source1.json" '. == $want[0]' <<< "$(aff)" >/dev/null 2>&1; then
+  ok "a global-only advisory (zod 4.4.3) → RED (findings=1, errors=0), exported as fixtures/affected/zod-source1.json, fix 4.6.6"
+else
+  fail "zod 4.4.3 should red on its one finding and export exactly fixtures/affected/zod-source1.json (rc=$rc, findings='$(pop findings)', errors='$(pop errors)', affected='$(aff)'): $out"
+fi
+OSV_RANGES='cat "$FIX/osv/synthetic-ranges.json";'
+out="$(run_audit "$CLEAN" "$(seam "$OSV_RANGES" "$ADV_FIXTURE" "$REG_NONE")")"; rc=$?
+if [ "$rc" -ne 0 ] && [ "$(pop findings)" = "2" ] && [ "$(pop errors)" = "0" ] \
+   && jq -e 'length == 2
+             and .[0].ghsa == "GHSA-synt-h000-0001" and .[0].range == "< 1.2.3 || >= 2.0.0, < 2.0.5"
+             and .[0].patched == "patched in \"1.2.3, 2.0.5\"" and .[0].severity == "moderate"
+             and .[1].ghsa == "GHSA-synt-h000-0002" and .[1].range == "<= 3.0.0"
+             and .[1].patched == "no fixed version in its OSV record"' <<< "$(aff)" >/dev/null 2>&1; then
+  ok "a source 1 record's fixes: every fixed event of THIS package's SEMVER/ECOSYSTEM ranges; another package's range, a GIT range and a last_affected bound name no fix"
+else
+  fail "the synthetic multi-range record should export two rows, fixes 1.2.3 and 2.0.5 only on the first (rc=$rc, affected='$(aff)'): $out"
+fi
 
 # a seam that reads stdin must not eat the loop driving it — a truncated population is the
 # silent-shrinkage class this whole gate exists to prevent, and it would look like a clean run
@@ -1333,7 +1372,7 @@ range_mutant "three-valued OR in in_range replaced by plain any" \
   1 "SYNTHETIC: two pre-release tags on one core cannot be ordered" clean
 range_mutant "undecidable-order interval rule removed" \
   's/and empty_pair(\$l\[0\]; \$u\[0\]) == null$/and false/' \
-  1 "SYNTHETIC: bounds whose pre-release tags cannot be ordered, so emptiness is undecidable, and a version below them is not decided" clean
+  1 "@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on the core of both bounds, whose tags cannot be ordered, is not decided" clean
 range_mutant ">= admitting the pre-releases of its own core removed" \
   's/^ *or (\$ver\.pre and (\$bound\.pre | not) and vcmp(\$ver | \.pre = false; \$bound) == 0)$//' \
   1 "SYNTHETIC: >= admits the pre-releases of its own core (Composer reads >= X as >= X-dev)" clean
@@ -1487,15 +1526,18 @@ range_mutant "the range grammar reads an => after a version as >= (card 11642 r3
 range_mutant "an => that no version precedes refused (card 11642 r3)" \
   's/^\( *\)test("\[^\\\\s<>=,;|&\]\\\\s\*=\\\\s\*\[<>=\]");$/\1test("=\\\\s*[<>]");/' \
   1 "SYNTHETIC (card 11642 r3): an => that no version precedes has one reading (>=), so the range is read and the fix, its exclusive upper bound, is outside it" RANGE-UNPARSEABLE patched_rows
-range_mutant "an unordered pair never cleared (the higher-core reading removed)" \
+range_mutant "an unordered pair never cleared (the other-core reading removed)" \
   's/^\( *\)elif (ranges_of(\$range; true) | .*$/\1elif false then "clean"/' \
   1 "express GHSA-rv95-896h-c2vc (card 11604): an untagged version on a higher core than both bounds, whose tags cannot be ordered" RANGE-UNPARSEABLE patched_rows
 range_mutant "an unordered pair read as not holding a tagged version on a higher core" \
   's/(if (\$ver\.pre | not) and vcmp(/(if vcmp(/' \
   1 "SYNTHETIC (card 11604): a tagged version on a higher core is not decided (the rule reads only an untagged one), and the text names a version that cannot be compared with the fix" clean patched_rows
 range_mutant "an unordered pair read as not holding any untagged version" \
-  's/ and vcmp(\$ver; \.hi\.b | core) == 1 then false/ then false/' \
-  1 "SYNTHETIC: bounds whose pre-release tags cannot be ordered, so emptiness is undecidable, and a version below them is not decided" clean
+  's/ and vcmp(\$ver; \.hi\.b | core) != 0 then false/ then false/' \
+  1 "@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on the core of both bounds, whose tags cannot be ordered, is not decided" clean
+range_mutant "an unordered pair not cleared for an untagged version on a lower core (card 13874)" \
+  's/ and vcmp(\$ver; \.hi\.b | core) != 0 then false/ and vcmp($ver; .hi.b | core) == 1 then false/' \
+  1 "@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on a lower core than both bounds, whose tags cannot be ordered" RANGE-UNPARSEABLE
 # THE REVIEWED GLOBAL RECORD (card#11106, pm ruling 2026-10-06), each guard removed on its own
 # against a §G row. A failed lookup and a record that was never looked up have their own branch
 # only for the reason they print: with either branch removed, the record-identity guard below
