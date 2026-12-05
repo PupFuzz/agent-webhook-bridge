@@ -1,0 +1,12 @@
+{
+  "accepted": [
+    {
+      "advisory": "GHSA-hr84-34m6-4g4j",
+      "versions": ["v13.45.0"],
+      "reason": "13.45.0 is the advisory's own patched version (>=13.45.0); the published range is malformed (\">13.19.0, 13.45.0< \"), so the audit cannot read it",
+      "reviewer": "kanban-solo",
+      "date": "2026-12-05",
+      "expires": "2027-03-05"
+    }
+  ]
+}

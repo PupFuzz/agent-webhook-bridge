@@ -31,4 +31,4 @@ jobs:
         with:
           persist-credentials: false
       - name: Dependency-audit selftest (no network)
-        run: bash .github/dependency-audit/dependency-audit.selftest.sh
+        run: bash .github/dependency-audit/dependency-audit.selftest.sh --workflows .github/workflows
