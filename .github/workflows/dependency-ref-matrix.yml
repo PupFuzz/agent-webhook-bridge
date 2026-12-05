@@ -66,7 +66,7 @@ jobs:
     # or cancelled leg is precisely the state whose population would otherwise go unexamined.
     needs: audit
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # Reads only the audit job's outputs; it checks nothing out and calls no API, so it gets no token scope.
     permissions: {}
     timeout-minutes: 5
