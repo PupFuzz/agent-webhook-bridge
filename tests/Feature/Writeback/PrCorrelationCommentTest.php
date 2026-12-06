@@ -1116,7 +1116,7 @@ class PrCorrelationCommentTest extends TestCase
         $this->github = new GitHubIssueCommentsStub(postStatus: 403);
         $this->fakePeers();
 
-        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'feat: a thing (closes DL-42)', merged: true));
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'feat: a thing (closes DL-42) card#5', merged: true));
 
         $this->assertCount(2, array_filter($this->cards->log, fn (array $e) => $e['method'] === 'PATCH' && isset($e['data']['workflow_stage_id'])));   // control: both cards reported
         $this->assertCount(1, $this->github->posts(702));
@@ -1128,7 +1128,7 @@ class PrCorrelationCommentTest extends TestCase
         $this->github = new GitHubIssueCommentsStub(listStatus: 403);
         $this->fakePeers();
 
-        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'feat: a thing (closes DL-42)', merged: true));
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'feat: a thing (closes DL-42) card#5', merged: true));
 
         $this->assertCount(1, array_filter($this->github->requests, fn (array $r) => $r['method'] === 'GET'));
     }
