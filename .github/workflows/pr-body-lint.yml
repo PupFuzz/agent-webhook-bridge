@@ -57,7 +57,10 @@ jobs:
 
       - name: vendored linter passes its own selftest
         working-directory: .github/pr-body-lint
-        run: python3 pr-body-lint.selftest.py
+        # `--report-only` declares that the lint step below judges the body with the PR's own copy
+        # through `report.py`, never the base's. The selftest's docstring owns what the flag skips
+        # and what it checks about this file.
+        run: python3 pr-body-lint.selftest.py --report-only
 
       - name: lint this PR's body (reporting-only; exits 0 on findings)
         # The body reaches the program through `env:`, never through the script text: interpolated
