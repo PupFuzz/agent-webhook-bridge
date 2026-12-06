@@ -31,9 +31,9 @@ use Illuminate\Support\Facades\Log;
  * DL-021). Deterministic up to one kanban read: it turns a `pull_request` event
  * into a `kanban_move_card` target by (a) deriving the move OUTCOME from
  * GitHub-CONTROLLED fields (the action + `pull_request.merged` + `base.ref`),
- * never the PR title; (b) correlating the card by the `DL-NNN` token in the PR
- * title or head branch against the mapped board's `dl_number`, OR the native-id
- * card token (FR-7). Which spellings either token accepts is
+ * never the PR title; (b) correlating the card by the native-id card token (FR-7),
+ * read beside the `DL-NNN` token in the PR title or head branch, which is resolved
+ * against the mapped board's `dl_number`. Which spellings either token accepts is
  * {@see DlTokenGrammar}'s and {@see CardTokenGrammar}'s to say. Which
  * board+stage the move targets is decided by the durable handler from operator
  * config — this classifier only supplies which card + outcome.
@@ -48,6 +48,9 @@ use Illuminate\Support\Facades\Log;
  * wins, nothing dropped). A `DL-NNN` that resolves to no card falls through to a
  * present `card#`; a token present but resolving to nothing is warned loudly (a
  * decision-logged-but-unstamped card — never a silent no-op).
+ *
+ * A DL ALONE SELECTS NO CARD (DL-511): with no card token it moves nothing and warns;
+ * {@see self::cardTokenVerdict()} owns the rule.
  *
  * A card token that is PRESENT BUT UNREADABLE — a card-shaped spelling this grammar
  * rejects, `card_4811` — is its own state and not "absent" (card#6027 / DL-287): read
@@ -357,9 +360,10 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         $conflictDl = null;
 
         // FR-7 try-in-order-with-fallback (framework #112): resolve on the OUTCOME
-        // of a token, not its mere presence. (1) DL resolves → use it. (2) DL
-        // unresolved → fall through to a present card#. (4) a token was present but
-        // nothing resolved → a high-value miss, warn loudly. The board-scope guard
+        // of a token, not its mere presence. (1) DL resolves and a card# agrees → use
+        // the DL; with no card# the DL selects nothing (DL-511). (2) DL unresolved →
+        // fall through to a present card#. (4) a token was present but nothing
+        // resolved → a high-value miss, warn loudly. The board-scope guard
         // for the card# fallback lives in KanbanMoveCardHandler (it already gates
         // DL and card# moves identically), so the classifier stays classify-time-
         // read-free on that path.
@@ -386,9 +390,10 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 // the intended card#. The explicit card# is the specific, intentional
                 // token, so on a conflict it is authoritative: warn LOUDLY and fall
                 // through to the card# path below (which builds the move AND stamps
-                // refs). When the card# agrees with the DL (or no card token is present
-                // in any spelling) the DL wins, byte-identically to before; the third
-                // state — present but UNREADABLE — is DL-287's, immediately below.
+                // refs). When the card# agrees with the DL the DL wins. With no card
+                // token that parses, the DL selects nothing (DL-511), and an UNREADABLE
+                // one naming a card the DL did not resolve to is DL-287's refusal,
+                // immediately below.
                 $verdict = $this->cardTokenVerdict($cardResolution, $cardIds);
                 if ($verdict === CardTokenVerdict::NearMissRefusal) {
                     // DL-287: a card-SHAPED token that does not parse, naming a card
@@ -412,20 +417,21 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                         $overlayTargets,
                     ));
                 }
-                if ($verdict !== CardTokenVerdict::CardTokenAuthoritative) {
-                    // (1)/(3) DL resolved → it wins. A co-present card# that names the
-                    // SAME card is redundant, logged for the ledger (nothing dropped).
-                    if ($cardToken !== null) {
-                        Log::info("kanban_move_card: PR carries both {$dl} and card#{$cardToken} — DL wins (FR-7 precedence); the card# names the same card, so nothing is dropped", ['catalog_id' => 'card_move_classifier.pr_dl_wins_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-                    } elseif ($verdict === CardTokenVerdict::NearMissRedundant) {
-                        // The same ledger line for the unreadable spelling of it: it
-                        // recovers to a card the DL already resolved to, so nothing is
-                        // dropped and there is nothing to refuse. This is the leg that
-                        // separates "the guard can see the shape" from "the guard
-                        // refuses the shape" — the latter would reject ordinary prose.
-                        Log::info("kanban_move_card: PR carries {$dl} and a card-SHAPED token that does not parse ("
-                            .CardTokenGrammar::describe()."), but it appears to name card#{$cardResolution['nearMissId']} — the SAME card the DL resolved to, so nothing is dropped and the DL wins (near-miss card token, DL-287)", ['catalog_id' => 'card_move_classifier.pr_dl_wins_near_miss_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-                    }
+                if ($verdict === CardTokenVerdict::NoCardToken) {
+                    // A DL names a decision, not a card: the card it resolves to need not
+                    // be the one this PR is about, so with no card token it selects
+                    // nothing (DL-511). The near-miss probe runs because nothing moves, so
+                    // its "no move" clause is true here.
+                    Log::warning('kanban_move_card: PR carries '.$dl.' (resolves to card(s) '.implode(',', $cardIds).') but names no card — a DL alone selects no card, so no move. '
+                        .'Name the card this PR is about ('.CardTokenGrammar::describe().') to move it (DL-only subject, DL-511)', ['catalog_id' => 'card_move_classifier.pr_dl_only_no_card_token', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
+                    $this->warnTokenNearMiss($this->titleAndHead($payload), 'PR title/head');
+
+                    return new ClassifyResult(targets: $overlayTargets);
+                }
+                if ($verdict === CardTokenVerdict::DlWins) {
+                    // (1)/(3) DL resolved and the card# names one of its cards → the DL
+                    // wins, logged for the ledger (nothing dropped).
+                    Log::info("kanban_move_card: PR carries both {$dl} and card#{$cardToken} — DL wins (FR-7 precedence); the card# names the same card, so nothing is dropped", ['catalog_id' => 'card_move_classifier.pr_dl_wins_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
 
                     // The DL-resolved card(s) also carry the PR provenance refs, with
                     // the resolved DL EXCLUDED — the card already carries its
@@ -436,7 +442,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                     // shaped), so its own PR refs are foreign to this card — without
                     // this gate, add-if-missing would be the only poison guard. The
                     // explicit-card# path below stamps regardless (its card# token
-                    // asserts "this PR tracks this card"); no such assertion exists here.
+                    // asserts "this PR tracks this card"); here the card# vouches for one
+                    // card, and the stamp lands on every card the DL resolved to.
                     $stampRefs = DlTokenGrammar::sole($this->titleAndHead($payload)) !== null
                         ? $this->stampRefs($this->titleAndHead($payload), $this->prNumber($payload), $this->prUrl($payload), $dl)
                         : [];
@@ -650,20 +657,22 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * DL's card and drop the intended `card#`; on a conflict the explicit `card#` is
      * authoritative.
      *
+     * THE DL-511 HALF. With no card token that parses, the DL selects NOTHING: a DL names
+     * a decision, and the card a board says carries it need not be the card this subject
+     * is about. Each caller turns {@see CardTokenVerdict::NoCardToken} into its own no-op.
+     *
      * THE DL-287 HALF, and why the token is THREE-state. This predicate used to take a
      * `?int` token, so a card-SHAPED token the grammar rejects (`card_4811`) arrived as
      * null and was read as "no card token" — the guard switched itself off for exactly
      * the subject that needed it, and the DL's card moved and was stamped with a PR
      * that never touched it (card#6027). An UNREADABLE token is now its own state,
      * carrying the id {@see CardTokenGrammar::nearMissCardId} recovers: naming one of
-     * the DL's own cards is REDUNDANT (nothing is dropped — the DL still wins, exactly
-     * as an agreeing parsed token does), and anything else is REFUSED.
+     * the DL's own cards leaves the subject with no card token, and anything else is
+     * REFUSED, so the refusal still alerts.
      *
      * HARD BOUND: the recovered id may REFUSE or WARN, never SELECT. It is read here
      * ONLY as a member test against ids the DL resolved on its own; no branch returns
-     * it, and no caller may move a card by it. The redundancy arm is deliberately the
-     * narrow POSITIVE test, so anything the probe cannot pin to a resolved card lands
-     * on the refusing side rather than the permissive one.
+     * it, and no caller may move a card by it.
      *
      * @param  array{token: ?int, nearMissId: ?int}  $cardState
      * @param  list<int>  $cardIds
@@ -675,13 +684,11 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 ? CardTokenVerdict::DlWins
                 : CardTokenVerdict::CardTokenAuthoritative;
         }
-        if ($cardState['nearMissId'] === null) {
-            return CardTokenVerdict::DlWins;   // no card token, readable or not — the ordinary DL-only subject
+        if ($cardState['nearMissId'] !== null && ! in_array($cardState['nearMissId'], $cardIds, true)) {
+            return CardTokenVerdict::NearMissRefusal;
         }
 
-        return in_array($cardState['nearMissId'], $cardIds, true)
-            ? CardTokenVerdict::NearMissRedundant
-            : CardTokenVerdict::NearMissRefusal;
+        return CardTokenVerdict::NoCardToken;
     }
 
     /**
@@ -1028,11 +1035,12 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * The card ids a PR correlates to, for the draft overlay — the SAME DL→card /
      * card#-fallback resolution the move path uses (FR-7 try-in-order, incl. the
      * DL-218 conflict rule via {@see self::cardTokenVerdict()}): a DL that resolves wins (all
-     * matching cards, one-to-many DL-148) UNLESS a co-present `card#` names a
-     * DIFFERENT card — a conflict, where the explicit `card#` wins (the intended card
-     * gets the overlay, not the foreign-DL card); an unresolved DL falls through to a
-     * present `card#`; neither → empty. Deliberately does NOT log any FR-7 diagnostic
-     * (precedence / conflict / high-value-miss / fallthrough) — on an opened-as-draft
+     * matching cards, one-to-many DL-148) when a co-present `card#` names one of them; a
+     * `card#` naming a DIFFERENT card is a conflict, where the explicit `card#` wins (the
+     * intended card gets the overlay, not the foreign-DL card); a DL with no `card#`
+     * selects nothing (DL-511); an unresolved DL falls through to a present `card#`;
+     * neither → empty. Deliberately does NOT log any FR-7 diagnostic
+     * (precedence / conflict / DL-only / high-value-miss / fallthrough) — on an opened-as-draft
      * PR the move path already emits them for the same tokens, so repeating them here
      * would double-log the identical event.
      *
@@ -1074,7 +1082,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             $sourceRepo = $writeback->boardIsShared($mapping->boardId) ? $repo : null;
             $cardIds = $this->correlateDl(WriteOp::Write, $mapping, $dl, $sourceRepo);
             $verdict = $cardIds !== [] ? $this->cardTokenVerdict($cardResolution, $cardIds) : null;
-            if ($verdict === CardTokenVerdict::DlWins || $verdict === CardTokenVerdict::NearMissRedundant) {
+            if ($verdict === CardTokenVerdict::DlWins) {
                 return ['ids' => $cardIds, 'uncorroborated' => false];
             }
         }
@@ -1102,8 +1110,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * do NOT stamp the foreign DL); a ref whose card token is present but UNREADABLE
      * beside a resolving DL refuses the `started` move instead (DL-287), since nothing
      * here can say which card the branch meant. No target when: not a created-branch
-     * push, a dependabot branch, no token in the ref, the repo is unmapped, or nothing
-     * resolves.
+     * push, a dependabot branch, no token in the ref, the repo is unmapped, nothing
+     * resolves, or the ref carries a DL and no card token (DL-511, warned).
      *
      * @param  array<mixed>  $payload
      */
@@ -1153,7 +1161,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 // `card-4811-guard-DL-219` where DL-219 resolves elsewhere must not
                 // hijack the `started` move to the DL's card. On a conflict the
                 // explicit card# is authoritative — warn LOUDLY and fall through to the
-                // card# path below. When the card# agrees (or is absent) the DL wins.
+                // card# path below. When the card# agrees the DL wins; when no card
+                // token parses the DL starts nothing (DL-511).
                 $verdict = $this->cardTokenVerdict($cardState, $cardIds);
                 if ($verdict === CardTokenVerdict::NearMissRefusal) {
                     // DL-287 on this surface: a branch like `card_4811-guard-DL-9`.
@@ -1166,13 +1175,17 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
 
                     return new ClassifyResult(targets: $this->moveTargets($cardIds, $repo, 'started', cardTokenNearMiss: true));
                 }
-                if ($verdict !== CardTokenVerdict::CardTokenAuthoritative) {
-                    if ($cardToken !== null) {
-                        Log::info("kanban_move_card: branch carries both {$dl} and card#{$cardToken} — DL wins (FR-7 precedence); the card# names the same card, so nothing is dropped", ['catalog_id' => 'card_move_classifier.branch_dl_wins_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-                    } elseif ($verdict === CardTokenVerdict::NearMissRedundant) {
-                        Log::info("kanban_move_card: branch carries {$dl} and a card-SHAPED token that does not parse ("
-                            .CardTokenGrammar::describe()."), but it appears to name card#{$cardState['nearMissId']} — the SAME card the DL resolved to, so nothing is dropped and the DL wins (near-miss card token, DL-287)", ['catalog_id' => 'card_move_classifier.branch_dl_wins_near_miss_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-                    }
+                if ($verdict === CardTokenVerdict::NoCardToken) {
+                    // DL-511 on this surface: the branch names a decision and no card, so
+                    // it starts none. The near-miss probe runs for the reason the PR arm's does.
+                    Log::warning('kanban_move_card: branch carries '.$dl.' (resolves to card(s) '.implode(',', $cardIds).') but names no card — a DL alone selects no card, so no move. '
+                        .'Name the card this branch is for ('.CardTokenGrammar::describe().') to start it (DL-only subject, DL-511)', ['catalog_id' => 'card_move_classifier.branch_dl_only_no_card_token', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
+                    $this->warnTokenNearMiss($branch, 'branch ref');
+
+                    return new ClassifyResult;
+                }
+                if ($verdict === CardTokenVerdict::DlWins) {
+                    Log::info("kanban_move_card: branch carries both {$dl} and card#{$cardToken} — DL wins (FR-7 precedence); the card# names the same card, so nothing is dropped", ['catalog_id' => 'card_move_classifier.branch_dl_wins_same_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
 
                     return new ClassifyResult(targets: $this->moveTargets($cardIds, $repo, 'started'));
                 }
