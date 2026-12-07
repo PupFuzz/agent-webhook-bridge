@@ -27,7 +27,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Upgrade warnings
 
 - Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.88 (0.9.87 → 0.9.88). Until a seat runs that client, its `fields` schema does not list `stage_id`, and `bridge:check` fails its `board_tools.client_pack_source` leg.
-- Where `BRIDGE_IDLE_NUDGE_INSTALL` is set, run `php artisan bridge:check` after deploying. If its `idle_nudge` leg warns that an agent was found by name outside that room, declare the agent's own Mezzanine seat id as `idle_nudge.seat_id` in its YAML; until then the agent is judged on that seat's idleness, which may be another team's seat with the same name.
+- Where `BRIDGE_IDLE_NUDGE_INSTALL` is set, run `php artisan bridge:check` after deploying. If its `idle_nudge.posture` leg warns that an agent was found by name outside that room, declare the agent's own Mezzanine seat id as `idle_nudge.seat_id` in its YAML; until then the agent is judged on that seat's idleness, which may be another team's seat with the same name.
 
 ### Security
 
