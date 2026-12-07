@@ -239,7 +239,7 @@ idle period, and only for an agent with `channel.route_intents: true`. `payload`
 
 | key | meaning |
 |---|---|
-| `agent`, `source`, `install_id`, `seat_id` | the local agent, `"mezzanine"` (added by DL-424), and the Mezzanine seat it joined to |
+| `agent`, `source`, `install_id`, `seat_id` | the local agent, `"mezzanine"` (added by DL-424), and the Mezzanine seat it joined to; `install_id` is the ROOM Mezzanine serves the seat in (`unassigned` for none), or null when the seat carries none |
 | `verdict` | `idle_past_declared_horizon`, or `suspect` when the seat declared no horizon and the install default was used |
 | `idle_since`, `server_time` | Mezzanine instants (UTC, milliseconds) |
 | `idle_age_s`, `horizon_s`, `horizon_source` | the idle age on Mezzanine's clock, the horizon it was judged against, and `declared` / `default` |

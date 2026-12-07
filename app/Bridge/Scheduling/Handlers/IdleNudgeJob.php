@@ -80,13 +80,12 @@ final class IdleNudgeJob implements JobHandler
 
     public function run(JobContext $ctx): JobOutcome
     {
-        $cfg = IdleNudgeConfig::fromConfig();
-        if (! $cfg->enabled) {
+        if (! IdleNudgeConfig::enabled()) {
             return JobOutcome::ok('idle nudge is OFF for this install (BRIDGE_IDLE_NUDGE_ENABLED=false) — nothing read, nothing pushed');
         }
 
         try {
-            return $this->measuredPass($cfg);
+            return $this->measuredPass();
         } catch (Throwable $e) {
             // Every throw, not only the named ones: a pass that died on anything else would
             // otherwise leave the PREVIOUS pass's record standing, and `bridge:check` would
@@ -113,7 +112,7 @@ final class IdleNudgeJob implements JobHandler
         }
     }
 
-    private function measuredPass(IdleNudgeConfig $cfg): JobOutcome
+    private function measuredPass(): JobOutcome
     {
         try {
             $configs = (new SubscriptionRegistry((string) config('bridge.config_dir')))->agentConfigs();
@@ -121,6 +120,7 @@ final class IdleNudgeJob implements JobHandler
             throw new IdleNudgeUnmeasured('the declared agent YAMLs could not be loaded, so which agents exist is unknown — run bridge:check');
         }
         $sources = IdleNudgeSources::of($configs);
+        $cfg = IdleNudgeConfig::fromConfig($sources);
 
         // Loaded BEFORE any read: a state file this pass cannot parse costs no request, and is
         // never written over.
@@ -207,8 +207,9 @@ final class IdleNudgeJob implements JobHandler
     {
         $judge = fn (?FleetSnapshot $snapshot): Evaluation => $evaluator->evaluate(
             $snapshot,
-            (string) $cfg->install,
+            $cfg->install,
             $sources->mezzanine,
+            $sources->seatIds,
             $state->nudged(),
             $this->unseenLines(...),
             $this->pushTimes(...),
@@ -393,7 +394,7 @@ final class IdleNudgeJob implements JobHandler
             count($evaluation->verdicts),
             $seats === null
                 ? 'no fleet read'
-                : sprintf('seats %d (foreign %d, unmapped %d)', array_sum($seats), $seats['foreign'], $seats['unmapped']),
+                : sprintf('seats %d (matched %d, foreign %d, unmapped %d)', array_sum($seats), $seats['matched'], $seats['foreign'], $seats['unmapped']),
             implode(', ', $parts),
         );
     }

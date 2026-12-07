@@ -164,7 +164,7 @@ class SeatRecordEvaluatorTest extends TestCase
     public function test_with_no_snapshot_read_the_mezzanine_agents_are_unrouted_or_fleet_unmeasured(): void
     {
         $e = (new IdleNudgeEvaluator)->evaluate(
-            null, 'inst-a', ['quiet' => false, 'impl' => true], [],
+            null, 'inst-a', ['quiet' => false, 'impl' => true], [], [],
             fn (string $a): array => $this->fail('no inbox is read without a snapshot'),
             fn (string $a, array $ids): array => $this->fail('no push time is read without a snapshot'),
             0.0, 1800,

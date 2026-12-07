@@ -54,9 +54,7 @@ final class IdleNudgePostureCheck implements Check
 
     public function run(CheckContext $ctx): iterable
     {
-        $cfg = IdleNudgeConfig::fromConfig();
-
-        if (! $cfg->enabled) {
+        if (! IdleNudgeConfig::enabled()) {
             yield Silence::because('the idle nudge is declined (BRIDGE_IDLE_NUDGE_ENABLED=false), so this install reads no fleet snapshot and pushes no nudge');
 
             return;
@@ -77,6 +75,7 @@ final class IdleNudgePostureCheck implements Check
         // only the loaded YAMLs can say — so with `$sources` null both legs are skipped, and the
         // unvalidated line above already says that question is unanswered.
         if ($sources?->mezzanineNeeded() === true) {
+            $cfg = IdleNudgeConfig::fromConfig($sources);
             // ⚑ NOT SET UP IS A `warn`, SET WRONGLY STAYS A `fail` (card#10918 / DL-441). The
             // nudge is on by default, so unset keys are where every install with a push-routed
             // agent starts — a `fail` there would red the deploy gate of an install nobody
@@ -89,6 +88,13 @@ final class IdleNudgePostureCheck implements Check
             } elseif ($cfg->problem !== null) {
                 yield Finding::fail('idle_nudge: enabled but MISCONFIGURED — '.$cfg->problem.'. Every Mezzanine-sourced agent is unmeasured and none is nudged.');
             }
+
+            if ($cfg->roomProblem !== null) {
+                $message = 'idle_nudge: NOT NUDGED — '.$cfg->roomProblem.'. An agent that declares its `seat_id` does not need the key.';
+                yield $cfg->explicitlyEnabled ? Finding::fail($message) : Finding::warn($message);
+            }
+
+            yield from $this->roomSetting($cfg, $sources->nameMatched());
 
             // Its one input is the path somebody set: a file that is missing or readable by
             // others is its own fault, whatever the OTHER keys are.
@@ -143,6 +149,25 @@ final class IdleNudgePostureCheck implements Check
     }
 
     /**
+     * What a set `BRIDGE_IDLE_NUDGE_INSTALL` does, since an install may carry one from when it
+     * chose which seats were judged at all.
+     *
+     * @param  list<string>  $nameMatched
+     * @return iterable<Finding>
+     */
+    private function roomSetting(IdleNudgeConfig $cfg, array $nameMatched): iterable
+    {
+        if ($cfg->install === null) {
+            return;
+        }
+
+        yield $nameMatched === []
+            ? Finding::warn('idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here — every agent read from Mezzanine declares `idle_nudge.seat_id`, which finds its seat in any room. Remove the key.')
+            : Finding::ok('idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL names a Mezzanine ROOM and no longer limits which seats are judged: it only decides between several seats declaring one agent name, for '
+                .implode(', ', $nameMatched).'. Once each of those YAMLs declares `idle_nudge.seat_id`, the key can be removed.');
+    }
+
+    /**
      * Reads only the stored record, so it runs whatever the instance legs found. `$sources` is
      * null when the agent YAMLs did not load: the sub-legs that split seat-record agents from
      * Mezzanine-sourced ones then say less, or are skipped, and every other leg is unchanged.
@@ -189,6 +214,7 @@ final class IdleNudgePostureCheck implements Check
                 .'. No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. ('.$tally.')');
         }
 
+        yield from $this->fleetSeatFaults($agents, is_array($record['outside_room'] ?? null) ? $record['outside_room'] : []);
         yield from $this->seatRecordFaults($agents, $record, $sources);
 
         $routed = array_filter($agents, fn (mixed $code): bool => $code !== 'not_push_routed');
@@ -205,7 +231,7 @@ final class IdleNudgePostureCheck implements Check
         // enabled (a stale cached config, or an env var only the tick's environment carries).
         // Judged over the Mezzanine-sourced agents alone: a seat-record agent never reads a push
         // time, so counting it would hide this cause on any mixed install.
-        // Without the YAMLs the split cannot be drawn, so both readings are skipped and the
+        // Without the YAMLs the split cannot be drawn, so this reading is skipped and the
         // generic all-unmeasured line below speaks for the whole population instead.
         $mezzanineRouted = $sources === null ? [] : array_diff_key($routed, $sources->seatRecords);
         if ($mezzanineRouted !== [] && array_filter($mezzanineRouted, fn (mixed $code): bool => $code !== 'push_time_unreadable') === []) {
@@ -216,23 +242,45 @@ final class IdleNudgePostureCheck implements Check
 
             return;
         }
-        // Judged over the same population, for the same reason: a seat-record agent never reads
-        // `no_declaring_seat`, and one that measured would otherwise bury this reading in an Ok.
-        if ($mezzanineRouted !== [] && array_filter($mezzanineRouted, fn (mixed $code): bool => $code !== 'no_declaring_seat') === []) {
-            yield Finding::warn('idle_nudge: every push-routed Mezzanine-sourced agent read no_declaring_seat on the last pass ('.$tally
-                .') — the expected reading until Mezzanine seats publish `protocol_agent_name`, so none of them can be nudged yet.');
-
-            return;
-        }
-        // The fleet line above already said why nothing Mezzanine-side measured.
-        if ($measured === [] && $fleetUnmeasured === null) {
-            yield Finding::warn('idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass ('.$tally.').');
+        if ($measured === []) {
+            // The fleet and per-seat lines above already said why, where they speak for every agent.
+            if ($fleetUnmeasured === null && array_diff($routed, AgentVerdict::FLEET_SEAT_FAULTS) !== []) {
+                yield Finding::warn('idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass ('.$tally.').');
+            }
 
             return;
         }
 
-        if ($failed === [] && $measured !== []) {
+        if ($failed === []) {
             yield Finding::ok('idle_nudge: last pass measured '.count($measured).' of '.count($routed).' push-routed or seat-record agent(s) ('.$tally.')');
+        }
+    }
+
+    /**
+     * One line per way the last pass found no ONE seat for an agent this bridge declares, and one
+     * for the agents whose seat was found by name outside the configured room.
+     *
+     * @param  array<mixed>  $agents
+     * @param  array<mixed>  $outsideRoom
+     * @return iterable<Finding>
+     */
+    private function fleetSeatFaults(array $agents, array $outsideRoom): iterable
+    {
+        foreach (AgentVerdict::FLEET_SEAT_FAULTS as $fault) {
+            $names = array_keys($agents, $fault, true);
+            if ($names === []) {
+                continue;
+            }
+            yield Finding::warn('idle_nudge: NOT NUDGED on the last pass — '.implode(', ', $names)." ({$fault}): ".match ($fault) {
+                'seat_not_in_snapshot' => 'the fleet snapshot holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares. Correct the id, or issue the seat in Mezzanine.',
+                'no_declaring_seat' => 'no seat in any room of the fleet snapshot declares the agent\'s name as its `protocol_agent_name`, or the one the bridge took is marked `disagreed` (its own roster does not list the name): the only one that does, or, of several, the one in the room BRIDGE_IDLE_NUDGE_INSTALL names. Expected until that seat publishes its name; declaring `idle_nudge.seat_id` in the YAML finds it without one.',
+                'duplicate_declaration' => 'more than one seat in the fleet snapshot answers to it, and BRIDGE_IDLE_NUDGE_INSTALL does not name a room holding exactly one of them. Declare `idle_nudge.seat_id` in the YAML, with the Mezzanine seat_id of the agent\'s own seat.',
+                'seat_claimed_twice' => 'another agent here resolves to the same seat, and one seat\'s idleness nudges at most one agent. Give each YAML its own seat\'s `idle_nudge.seat_id`.',
+            });
+        }
+        if ($outsideRoom !== []) {
+            yield Finding::warn('idle_nudge: found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — '.implode(', ', $outsideRoom)
+                .'. If that is the agent\'s own seat it was moved or is in no room: declare its `idle_nudge.seat_id` in the YAML. If it is another team\'s seat with the same name, the agent is being judged on that seat\'s idleness until its own `idle_nudge.seat_id` is declared.');
         }
     }
 

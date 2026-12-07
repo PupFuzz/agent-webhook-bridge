@@ -10,13 +10,15 @@ use App\Bridge\Support\BridgePaths;
  * PURE: no IO except the one inbox read it is handed as a closure, so every branch is a
  * fixture. The job owns reading, pushing and recording.
  *
- * ⭐ THE JOIN (Mezzanine FLEET-STATE.md § 8.3.3 rule 1, relayed on rt#479). A seat belongs to
- * this bridge only when its own `install_id` is the configured install (strict string
- * equality). Within the install, declarers of a name are counted over `checked`, `unchecked`,
- * `disagreed` — and any check value not in the documented set, counted rather than trusted —
- * BEFORE anything resolves: more than one declarer resolves to NOTHING
- * (`duplicate_declaration`); a lone declarer resolves only when `checked` or `unchecked`
- * (otherwise `no_declaring_seat`). `undeclared` never counts. The bridge never picks one.
+ * ⭐ THE JOIN. An agent whose YAML declares `idle_nudge.seat_id` owns the seat with that id, in
+ * whatever room it sits: Mezzanine promises the id is unique across the site. Any other agent owns
+ * the seat that declares its name (`protocol_agent_name`), also in any room — but names are unique
+ * only within a room, so declarers are counted over `checked`, `unchecked`, `disagreed`, and any
+ * check value not in the documented set, BEFORE anything resolves. Of several, the one in the
+ * configured room is taken; otherwise the name resolves to NOTHING (`duplicate_declaration`). A lone
+ * declarer resolves only when `checked` or `unchecked` (otherwise `no_declaring_seat`). `undeclared`
+ * never counts. A seat two agents resolve to is neither's (`seat_claimed_twice`). With no configured
+ * room nothing resolves by name (`seat_not_identified`): agent names repeat between teams.
  *
  * ⭐ PENDING WORK IS WORK THAT WAS PUSHED AT AN IDLE SEAT. An agent is measurable only when its
  * YAML routes every staged intent to its channel (`channel.route_intents: true`): that is the
@@ -67,7 +69,9 @@ final class IdleNudgeEvaluator
      * agent needs one (every agent is then `not_push_routed`), or the read did not measure and
      * every push-routed agent is `fleet_unmeasured`.
      *
+     * @param  ?string  $room  the room that decides between several seats declaring one name; null ⇒ no agent is found by name
      * @param  array<string, bool>  $agents  declared agent name => its `channel.route_intents`
+     * @param  array<string, string>  $seatIds  agent => its `idle_nudge.seat_id`, where declared
      * @param  array<string, int>  $nudged  agent => the `idle_since` (epoch ms) it was last nudged for
      * @param  callable(string): list<array<mixed>>  $unseenLines  throws {@see InboxUnreadable}
      * @param  callable(string, list<string>): array<string, float|false|null>  $pushTimes  agent + line ids => each
@@ -77,8 +81,9 @@ final class IdleNudgeEvaluator
      */
     public function evaluate(
         ?FleetSnapshot $snapshot,
-        string $install,
+        ?string $room,
         array $agents,
+        array $seatIds,
         array $nudged,
         callable $unseenLines,
         callable $pushTimes,
@@ -95,87 +100,139 @@ final class IdleNudgeEvaluator
             ));
         }
 
-        $tally = ['foreign' => 0, 'unmapped' => 0, 'malformed_name' => 0, 'unknown_agent' => 0, 'declarer' => 0];
-        /** @var array<string, list<array<mixed>>> $declarers */
-        $declarers = [];
-
-        foreach ($snapshot->seats as $seat) {
-            if (! is_string($seat['install_id'] ?? null) || $seat['install_id'] !== $install) {
-                $tally['foreign']++;
-
-                continue;
-            }
-
-            $name = $seat['protocol_agent_name'] ?? null;
-            if ($name === null || ($seat['protocol_agent_name_check'] ?? null) === 'undeclared') {
-                $tally['unmapped']++;
-
-                continue;
-            }
-            if (! is_string($name)) {
-                $tally['malformed_name']++;
-
-                continue;
-            }
-            if (! array_key_exists($name, $agents)) {
-                $tally['unknown_agent']++;
-
-                continue;
-            }
-
-            // A declarer with a malformed seat_id still COUNTS toward a duplicate: a broken
-            // identity is not evidence the seat does not claim the name.
-            $tally['declarer']++;
-            $declarers[$name][] = $seat;
-        }
+        [$tally, $resolved] = $this->seatsOf($snapshot, $room, $agents, $seatIds);
 
         $verdicts = [];
         $names = array_keys($agents);
         sort($names);
         foreach ($names as $agent) {
-            $verdicts[] = $this->agent(
-                $agent, $agents[$agent], $declarers[$agent] ?? [], $snapshot, $install, $nudged, $unseenLines, $pushTimes, $dbNowS, $defaultAfterS,
-            );
+            $seat = $resolved[$agent] ?? 'not_push_routed';
+            $verdicts[] = is_string($seat)
+                ? new AgentVerdict($agent, $seat)
+                : $this->agent(
+                    $agent, $seat, ! isset($seatIds[$agent]) && ($seat['install_id'] ?? null) !== $room,
+                    $snapshot, $nudged, $unseenLines, $pushTimes, $dbNowS, $defaultAfterS,
+                );
         }
 
         return new Evaluation($tally, $verdicts);
     }
 
     /**
-     * @param  list<array<mixed>>  $declared
+     * Every seat bucketed, and for each PUSH-ROUTED agent its seat or the verdict that there is no
+     * one seat that is its own.
+     *
+     * @param  array<string, bool>  $agents
+     * @param  array<string, string>  $seatIds
+     * @return array{array<string, int>, array<string, array<mixed>|string>}
+     */
+    private function seatsOf(FleetSnapshot $snapshot, ?string $room, array $agents, array $seatIds): array
+    {
+        $tally = ['matched' => 0, 'foreign' => 0, 'unmapped' => 0, 'malformed_name' => 0];
+        /** @var array<string, list<array<mixed>>> $found */
+        $found = [];
+        foreach ($snapshot->seats as $seat) {
+            $bucket = $this->unmatchedBucket($seat);
+            foreach (array_keys($agents) as $agent) {
+                if ($this->isSeatOf($seat, (string) $agent, $seatIds[$agent] ?? null)) {
+                    $found[$agent][] = $seat;
+                    $bucket = 'matched';
+                }
+            }
+            $tally[$bucket]++;
+        }
+
+        $resolved = [];
+        $claims = [];
+        foreach (array_keys(array_filter($agents)) as $agent) {
+            $byId = isset($seatIds[$agent]);
+            $seat = $resolved[$agent] = $byId || $room !== null
+                ? $this->resolve($found[$agent] ?? [], $byId, $room)
+                : 'seat_not_identified';
+            if (is_array($seat)) {
+                $claims[$seat['seat_id']][] = $agent;
+            }
+        }
+        foreach ($claims as $claimants) {
+            if (count($claimants) > 1) {
+                $resolved = array_replace($resolved, array_fill_keys($claimants, 'seat_claimed_twice'));
+            }
+        }
+
+        return [$tally, $resolved];
+    }
+
+    /**
+     * `$declaredSeatId` is the agent's `idle_nudge.seat_id`; where it is null the seat is the agent's by name.
+     *
+     * @param  array<mixed>  $seat
+     */
+    private function isSeatOf(array $seat, string $agent, ?string $declaredSeatId): bool
+    {
+        return $declaredSeatId !== null
+            ? ($seat['seat_id'] ?? null) === $declaredSeatId
+            : ($seat['protocol_agent_name'] ?? null) === $agent && ($seat['protocol_agent_name_check'] ?? null) !== 'undeclared';
+    }
+
+    /** @param  array<mixed>  $seat */
+    private function unmatchedBucket(array $seat): string
+    {
+        $name = $seat['protocol_agent_name'] ?? null;
+
+        return match (true) {
+            $name === null || ($seat['protocol_agent_name_check'] ?? null) === 'undeclared' => 'unmapped',
+            ! is_string($name) => 'malformed_name',
+            default => 'foreign',
+        };
+    }
+
+    /**
+     * The one seat that is the agent's, or the verdict that there is none. A seat returned here
+     * carries a non-empty string `seat_id`.
+     *
+     * @param  list<array<mixed>>  $found  every seat {@see self::isSeatOf()} matched, whatever its room
+     * @return array<mixed>|string
+     */
+    private function resolve(array $found, bool $byId, ?string $room): array|string
+    {
+        if (count($found) > 1) {
+            $inRoom = array_values(array_filter($found, fn (array $seat): bool => ($seat['install_id'] ?? null) === $room));
+            $found = count($inRoom) === 1 ? $inRoom : $found;
+        }
+        // A declarer with a malformed seat_id still COUNTS here: a broken identity is not
+        // evidence the seat does not claim the name.
+        if (count($found) > 1) {
+            return 'duplicate_declaration';
+        }
+        if ($found === []) {
+            return $byId ? 'seat_not_in_snapshot' : 'no_declaring_seat';
+        }
+        $seat = $found[0];
+        if (! $byId && ! in_array($seat['protocol_agent_name_check'] ?? null, self::RESOLVING_CHECKS, true)) {
+            return 'no_declaring_seat';
+        }
+
+        return is_string($seat['seat_id'] ?? null) && $seat['seat_id'] !== '' ? $seat : 'malformed_seat_identity';
+    }
+
+    /**
+     * @param  array<mixed>  $seat  as {@see self::resolve()} returned it
      * @param  array<string, int>  $nudged
      * @param  callable(string): list<array<mixed>>  $unseenLines
      * @param  callable(string, list<string>): array<string, float|false|null>  $pushTimes
      */
     private function agent(
         string $agent,
-        bool $routeIntents,
-        array $declared,
+        array $seat,
+        bool $outsideRoom,
         FleetSnapshot $snapshot,
-        string $install,
         array $nudged,
         callable $unseenLines,
         callable $pushTimes,
         float $dbNowS,
         int $defaultAfterS,
     ): AgentVerdict {
-        $verdict = fn (string $code, ?NudgePlan $plan = null): AgentVerdict => new AgentVerdict($agent, $code, $plan);
-
-        if ($routeIntents !== true) {
-            return $verdict('not_push_routed');
-        }
-        if (count($declared) > 1) {
-            return $verdict('duplicate_declaration');
-        }
-        if ($declared === [] || ! in_array($declared[0]['protocol_agent_name_check'] ?? null, self::RESOLVING_CHECKS, true)) {
-            return $verdict('no_declaring_seat');
-        }
-
-        $seat = $declared[0];
-        $seatId = $seat['seat_id'] ?? null;
-        if (! is_string($seatId) || $seatId === '') {
-            return $verdict('malformed_seat_identity');
-        }
+        $verdict = fn (string $code, ?NudgePlan $plan = null): AgentVerdict => new AgentVerdict($agent, $code, $plan, $outsideRoom);
 
         $render = $seat['render_state'] ?? null;
         if (! is_string($render) || ! in_array($render, self::RENDER_STATES, true)) {
@@ -308,8 +365,8 @@ final class IdleNudgeEvaluator
 
         return $verdict('nudge', new NudgePlan(
             agent: $agent,
-            installId: $install,
-            seatId: $seatId,
+            installId: is_string($seat['install_id'] ?? null) ? $seat['install_id'] : null,
+            seatId: $seat['seat_id'],
             idleSinceMs: $idleSinceMs,
             serverTimeMs: $snapshot->serverTimeMs,
             idleAgeS: (int) floor($idleAgeS),

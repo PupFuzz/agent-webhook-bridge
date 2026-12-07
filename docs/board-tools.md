@@ -179,7 +179,9 @@ Any other key — `status` for `stage`, say — is **refused** (422) before any 
   ],                       // ordered by kanban's own `position`, not the payload's order
   "cards_by_stage": {        // keys and cards in RANK order — see § Which cards are yours
     "In Review": [ /* ... */ ],
-    "Backlog":  [ { "id": 1, "name": "...", "stage": "Backlog", "tags": ["..."],
+    "Backlog":  [ { "id": 1, "name": "...", "stage": "Backlog",
+                    "stage_id": 50,           // the column's id, or null — see below
+                    "tags": ["..."],
                     "assigned_user_id": 42,   // who holds it, or null — see below
                     "dl_number": "DL-1", "pr_number": null,
                     "pr_url": null,           // the card's PR url, or null — see below
@@ -235,6 +237,12 @@ Any other key — `status` for `stage`, say — is **refused** (422) before any 
   }
 }
 ```
+
+> **`stage_id` is on EVERY projected card and identifies its column.** Two columns with the same name
+> (a Backlog in each of two workflows) share one `cards_by_stage` key, and each card's `stage_id`
+> separates them. On your own board it is the `id` in `board_stages` and the numeric form `stage`
+> takes; a coordination card's is a column of the coordination board. `null` means the row carried no
+> numeric column id.
 
 > **`source` and `pr_url` are on EVERY projected card (card#9837).** `source` is the repo
 > qualifier kanban's own rule assigns to this card's refs — computed HERE, by the bridge's
@@ -374,7 +382,7 @@ which does not read priority (DL-509), so it can differ from `order[0]`. It is *
 up through the card it belongs to (`pr_url`), and this tool reads nothing from GitHub.
 
 - **The order:** the **top tier**, then every other card in the rank order above — In Progress,
-  the pull columns, the other columns (Backlog among them), the finished columns — and within a
+  the pull columns, the other columns, the finished columns — and within a
   column the board's `position`, then id. `cards_by_stage` keeps its shape: a top-tier card stays
   in its own column there, and `triage.order` is where it leads.
 - **The top tier is a card with kanban `priority` exactly `1` (High) in a column that is not
@@ -1672,9 +1680,9 @@ disagreement kanban's current authorization does not produce; it is refused rath
 ```jsonc
 {
   "configured_board_id": 10,
-  "fields": ["id", "name", "stage", "swimlane_id", "..."],   // the projection this call applied
+  "fields": ["id", "name", "stage", "stage_id", "..."],   // the projection this call applied
   "cards": [
-    { "id": 101, "status": "found",       "card": { "id": 101, "name": "…", "stage": "In Review", "swimlane_id": 4, "position": 1024, "…": "…" } },
+    { "id": 101, "status": "found",       "card": { "id": 101, "name": "…", "stage": "In Review", "stage_id": 51, "swimlane_id": 4, "position": 1024, "…": "…" } },
     { "id": 102, "status": "archived",    "card": { "…": "…" } },
     { "id": 103, "status": "other_board" },   // no card key
     { "id": 104, "status": "not_found" }      // no card key
@@ -1861,8 +1869,8 @@ An argument that would change nothing on this call (`summary_tags` without `summ
 {
   "configured_board_id": 10,
   "filters": { "tags_all": ["lane:A"], "stage": [51], "include_archived": false, "lane": "any" },  // as applied: stage names resolved to ids
-  "fields": ["id", "name", "stage", "..."],
-  "cards": [ { "id": 104, "name": "…", "stage": "In Review", "swimlane_id": null, "position": 1024, "…": "…" } ],
+  "fields": ["id", "name", "stage", "stage_id", "..."],
+  "cards": [ { "id": 104, "name": "…", "stage": "In Review", "stage_id": 51, "swimlane_id": null, "position": 1024, "…": "…" } ],
   "window": { "total": 3, "returned": 3, "limit": 52, "truncated": false, "total_is_lower_bound": false }
 }
 ```

@@ -77,9 +77,9 @@ namespace App\Bridge\Support;
  * indistinguishable from the route an operator needs to see in the very message that quotes
  * it, and no shipped outbound call site of this app uses one (enumerated on card#8433:
  * `KanbanHttpClient`, `GitHubReadClient`, `ChannelPushTransport`, `BoardToolsHttpProbeCheck`).
- * The vendor-prefix rule below still catches a GitHub token sitting in one. This is the same
- * line `GuzzleHttp\Psr7\Utils::redactUriForMessage()` draws for every URI this app puts on
- * the wire, so the two agree rather than disagreeing quietly.
+ * A token with a published form is still caught in one. This is the same line
+ * `GuzzleHttp\Psr7\Utils::redactUriForMessage()` draws for every URI this app puts on the
+ * wire, so the two agree rather than disagreeing quietly.
  */
 final class SecretScrubber
 {
@@ -142,6 +142,15 @@ final class SecretScrubber
     private const REDACTED = '[REDACTED]';
 
     /**
+     * A Mezzanine fleet token, as a (prefix, body alphabet) row. The framework's vocabulary does
+     * not have it. Its alphabet is not published, so the body runs to the next delimiter.
+     */
+    private const FLEET_TOKEN = ['mzr_', '[^\s"\'<>]'];
+
+    /** The lowest floor the framework's own sanitizer gives a vendor prefix in running text. */
+    private const GLUED_TOKEN_FLOOR = 16;
+
+    /**
      * ONE character of a credential VALUE: any backslash escape, or anything that is not a TRUE
      * delimiter of the value AT THIS CALL SITE. `$extraTerminators` is that site's own delimiter
      * set, written as the inside of a character class; the bare `"` and the backslash are common
@@ -180,7 +189,7 @@ final class SecretScrubber
      * echoed request inside it, a third-party handler's exception message — could carry:
      * the credential-bearing components of any embedded URL, JSON values of a sensitive
      * key, query/form `key=value` pairs, `Bearer`/`Basic`/`token` auth-scheme values, and
-     * unambiguous vendor token prefixes.
+     * tokens with a published form ({@see self::publishedTokenPatterns()}).
      */
     public static function text(string $text): string
     {
@@ -308,17 +317,56 @@ final class SecretScrubber
             $text,
         );
 
-        // Defense-in-depth: unambiguous secret PREFIXES redacted wherever they appear,
-        // even un-keyed / in an unexpected body shape — these tokens never occur in
-        // prose. Covers GitHub PATs/OAuth/app tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`)
-        // and fine-grained PATs (`github_pat_`), and Mezzanine fleet tokens (`mzr_`), whose
-        // alphabet is not pinned here — so that one runs to the next delimiter rather than
-        // stopping at the first character outside a guessed charset.
-        return (string) preg_replace(
-            '/\b(?:gh[opusr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|mzr_[^\s"\'<>]+)/',
-            self::REDACTED,
+        // Tokens recognised by their published form, at the edges and body lengths
+        // {@see self::tokenInRunningText()} and each row require. An AWS secret access key has no
+        // such form, so only the key-name rules above reach it. The second pass is for a token
+        // straight after a JSON escape (`\n`, `\u003C`), whose last character would otherwise read
+        // as a letter in front of the token and hide it.
+        $tokens = self::publishedTokenPatterns();
+        $text = (string) preg_replace($tokens, self::REDACTED, $text);
+
+        return (string) preg_replace_callback(
+            '~(\\\\(?:u[0-9A-Fa-f]{4}|[bfnrt]))([^\\\\]+)~',
+            static fn (array $m): string => $m[1].preg_replace($tokens, self::REDACTED, $m[2]),
             $text,
         );
+    }
+
+    /**
+     * The bridge's own {@see self::FLEET_TOKEN}, then every row of the shared vocabulary
+     * ({@see PastedSecretShape::VENDOR_TOKENS}) and an AWS key id as one alternation. The fleet
+     * token goes first because its body is the widest: a vendor row's match could take its prefix
+     * and leave the rest of it standing.
+     *
+     * @return list<string>
+     */
+    private static function publishedTokenPatterns(): array
+    {
+        $vendorRows = array_map(self::tokenInRunningText(...), array_values(PastedSecretShape::VENDOR_TOKENS));
+
+        return [
+            '~'.self::tokenInRunningText(self::FLEET_TOKEN).'~',
+            '~'.implode('|', [...$vendorRows, PastedSecretShape::AWS_KEY_ID]).'~',
+        ];
+    }
+
+    /**
+     * At a word edge a prefix and one body character are enough, so a token cut short upstream is
+     * still redacted. Glued to other text (`note%3Dghp_…`), it takes {@see self::GLUED_TOKEN_FLOOR}
+     * body characters. A row's own edges and minimum apply as well. The body stops where a second
+     * full token of its row begins, so both copies of a token pasted twice are redacted.
+     *
+     * Case-sensitive, unlike {@see PastedSecretShape::vendorTokenPattern()}: in running text an
+     * upper-case match is a variable name (`GITHUB_PAT_…`), and an upper-cased token is not usable.
+     *
+     * @param  array{0: string, 1: string}  $row  prefix, body alphabet
+     */
+    private static function tokenInRunningText(array $row): string
+    {
+        [$prefix, $body] = $row;
+        $full = $prefix.$body.'{'.self::GLUED_TOKEN_FLOOR.'}';
+
+        return "(?:\\b|(?={$full})){$prefix}(?:{$body}+(?={$full})|{$body}+)";
     }
 
     /**

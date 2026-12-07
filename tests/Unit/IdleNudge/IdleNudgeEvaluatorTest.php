@@ -71,8 +71,9 @@ class IdleNudgeEvaluatorTest extends TestCase
      * @param  array<string, bool>  $agents
      * @param  array<string, int>  $nudged
      * @param  list<array<string, mixed>>|null  $lines  null = the inbox cannot be read
+     * @param  array<string, string>  $seatIds
      */
-    private function evaluate(array $seats, array $agents = ['pm' => true], array $nudged = [], ?array $lines = null, float $transitS = 0.05, ?callable $pushTimes = null): Evaluation
+    private function evaluate(array $seats, array $agents = ['pm' => true], array $nudged = [], ?array $lines = null, float $transitS = 0.05, ?callable $pushTimes = null, ?string $room = self::INSTALL, array $seatIds = []): Evaluation
     {
         $lines ??= [$this->line('d1:pm:0', 600)];
         // Default: each line was last pushed when it was staged, so its push time IS its ts.
@@ -83,8 +84,9 @@ class IdleNudgeEvaluatorTest extends TestCase
 
         return (new IdleNudgeEvaluator)->evaluate(
             new FleetSnapshot($this->serverMs(), $seats, $transitS),
-            self::INSTALL,
+            $room,
             $agents,
+            $seatIds,
             $nudged,
             fn (string $agent): array => $lines,
             $pushTimes,
@@ -229,30 +231,111 @@ class IdleNudgeEvaluatorTest extends TestCase
         $this->assertSame('duplicate_declaration', $this->only($e)->code);
     }
 
-    public function test_foreign_and_malformed_install_ids_never_join(): void
+    /** @return iterable<string, array{0: mixed}> */
+    public static function otherRooms(): iterable
+    {
+        yield 'another room' => ['room-b'];
+        yield 'in no room' => ['unassigned'];
+        yield 'no room on the wire' => [null];
+    }
+
+    #[DataProvider('otherRooms')]
+    public function test_a_lone_declarer_is_found_whatever_its_room_and_marked_outside_the_configured_one(mixed $room): void
+    {
+        $v = $this->only($this->evaluate([$this->seat(['install_id' => $room])]));
+
+        $this->assertSame('nudge', $v->code);
+        $this->assertTrue($v->outsideRoom);
+        $this->assertSame($room, $v->plan?->installId);
+        $this->assertFalse($this->only($this->evaluate([$this->seat()]))->outsideRoom);
+    }
+
+    public function test_of_several_declarers_only_the_one_in_the_configured_room_is_taken(): void
+    {
+        $mine = $this->seat(['seat_id' => 'mine']);
+        $theirs = $this->seat(['seat_id' => 'theirs', 'install_id' => 'room-b']);
+
+        $v = $this->only($this->evaluate([$theirs, $mine]));
+        $this->assertSame('nudge', $v->code);
+        $this->assertSame('mine', $v->plan?->seatId);
+        $this->assertFalse($v->outsideRoom);
+
+        $this->assertSame('duplicate_declaration', $this->only($this->evaluate([$theirs, $mine], room: 'room-c'))->code);
+        $this->assertSame('duplicate_declaration', $this->only($this->evaluate([$theirs, $mine, $this->seat(['seat_id' => 'mine-2'])]))->code);
+    }
+
+    public function test_a_disagreed_declarer_in_the_configured_room_is_not_passed_over_for_a_checked_one_elsewhere(): void
     {
         $e = $this->evaluate([
-            $this->seat(['install_id' => 'inst-b']),
-            $this->seat(['install_id' => null]),
-            $this->seat(['install_id' => 7]),
+            $this->seat(['protocol_agent_name_check' => 'disagreed']),
+            $this->seat(['seat_id' => 'theirs', 'install_id' => 'room-b']),
         ]);
 
         $this->assertSame('no_declaring_seat', $this->only($e)->code);
-        $this->assertSame(3, $e->seatTally['foreign']);
+    }
+
+    public function test_with_no_configured_room_only_an_agent_with_a_seat_id_is_judged(): void
+    {
+        $e = $this->evaluate(
+            [$this->seat(), $this->seat(['seat_id' => 'seat-2', 'protocol_agent_name' => 'impl'])],
+            ['impl' => true, 'pm' => true, 'quiet' => false],
+            room: null,
+            seatIds: ['pm' => 'seat-1'],
+        );
+
+        $this->assertSame(['seat_not_identified', 'nudge', 'not_push_routed'], array_map(fn (AgentVerdict $v): string => $v->code, $e->verdicts));
+        $this->assertFalse($e->verdicts[0]->measured());
+    }
+
+    public function test_a_declared_seat_id_finds_the_seat_in_any_room_and_whatever_name_it_declares(): void
+    {
+        // Its namesakes are all present, one of them in the configured room: the id alone decides.
+        $seats = [
+            $this->seat(),
+            $this->seat(['seat_id' => 'seat-2', 'install_id' => 'room-b']),
+            $this->seat(['seat_id' => 'seat-9', 'install_id' => 'unassigned', 'protocol_agent_name' => null, 'protocol_agent_name_check' => null]),
+        ];
+
+        $v = $this->only($this->evaluate($seats, seatIds: ['pm' => 'seat-9']));
+
+        $this->assertSame('nudge', $v->code);
+        $this->assertSame('seat-9', $v->plan?->seatId);
+        $this->assertSame('unassigned', $v->plan?->installId);
+        $this->assertFalse($v->outsideRoom);
+    }
+
+    public function test_a_declared_seat_id_the_snapshot_lacks_never_falls_back_to_the_name(): void
+    {
+        $e = $this->evaluate([$this->seat()], seatIds: ['pm' => 'seat-gone']);
+
+        $this->assertSame('seat_not_in_snapshot', $this->only($e)->code);
+        $this->assertFalse($this->only($e)->measured());
+        $this->assertSame(0, $e->seatTally['matched']);
+    }
+
+    public function test_two_agents_resolving_to_one_seat_are_both_refused(): void
+    {
+        $both = fn (array $seatIds): array => array_map(
+            fn (AgentVerdict $v): string => $v->code,
+            $this->evaluate([$this->seat()], ['pm' => true, 'pm-copy' => true], seatIds: $seatIds)->verdicts,
+        );
+
+        $this->assertSame(['seat_claimed_twice', 'seat_claimed_twice'], $both(['pm' => 'seat-1', 'pm-copy' => 'seat-1']));
+        $this->assertSame(['seat_claimed_twice', 'seat_claimed_twice'], $both(['pm-copy' => 'seat-1']));
+        $this->assertSame(['nudge', 'seat_not_in_snapshot'], $both(['pm-copy' => 'seat-2']));
     }
 
     public function test_the_seat_tally_is_closed(): void
     {
         $e = $this->evaluate([
-            $this->seat(['install_id' => 'inst-b']),
             $this->seat(['seat_id' => 's2', 'protocol_agent_name' => null]),
             $this->seat(['seat_id' => 's3', 'protocol_agent_name' => ['pm']]),
             $this->seat(['seat_id' => 's4', 'protocol_agent_name' => 'someone-else']),
+            $this->seat(['seat_id' => 's5', 'protocol_agent_name' => 'someone-else', 'install_id' => 'room-b']),
             $this->seat(),
         ], ['pm' => true]);
 
-        $this->assertSame(['foreign' => 1, 'unmapped' => 1, 'malformed_name' => 1, 'unknown_agent' => 1, 'declarer' => 1], $e->seatTally);
-        $this->assertSame(5, array_sum($e->seatTally));
+        $this->assertSame(['matched' => 1, 'foreign' => 2, 'unmapped' => 1, 'malformed_name' => 1], $e->seatTally);
     }
 
     public function test_already_nudged_for_this_idle_since_is_not_nudged_again(): void
@@ -278,6 +361,7 @@ class IdleNudgeEvaluatorTest extends TestCase
             new FleetSnapshot($this->serverMs(), [$this->seat()], 0.05),
             self::INSTALL,
             ['pm' => true],
+            [],
             [],
             fn (string $agent): array => throw new InboxUnreadable('no'),
             fn (string $agent, array $ids): array => [],

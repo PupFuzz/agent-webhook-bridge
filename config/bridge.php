@@ -319,9 +319,10 @@ return [
     | Mezzanine is read only for an agent that declares no `idle_nudge.seat_record` and sets
     | `channel.route_intents: true`; the keys below bind only then (DL-424).
     |
-    | install — REQUIRED when Mezzanine is: the Mezzanine install id this bridge serves. The
-    | fleet token reads every install. ⚠ One bridge per (install, agent name): two
-    | bridges declaring the same agent names against one install each nudge.
+    | install — a Mezzanine ROOM, and not a filter: a seat is looked for in every room. It
+    | decides between several seats declaring one agent name, and is REQUIRED only for an agent
+    | read from Mezzanine that declares no `idle_nudge.seat_id`: unset, that agent is not
+    | nudged. ⚠ One bridge per seat: two bridges declaring the same seat each nudge.
     | token_path — a FILE holding the fleet_read token (0600), never the value.
     |
     */

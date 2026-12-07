@@ -12,7 +12,8 @@ final class NudgePlan
      */
     public function __construct(
         public readonly string $agent,
-        public readonly string $installId,
+        /** The room Mezzanine serves the seat in; null when the seat carries none. */
+        public readonly ?string $installId,
         public readonly string $seatId,
         public readonly int $idleSinceMs,
         public readonly int $serverTimeMs,
