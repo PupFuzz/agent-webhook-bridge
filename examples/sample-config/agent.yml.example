@@ -126,6 +126,12 @@ subscriptions:
 # idle_nudge:
 #   seat_record: ~/.cache/coord/your-agent-lane-wake-offer.json
 #   seat_agent: your-agent            # optional; default = this YAML's agent name
+#
+# Without a seat_record, the idle nudge reads this agent from Mezzanine. seat_id is
+# the seat's id there; it finds the seat in any room. Undeclared, the seat is found by
+# this YAML's agent name, which another team's seat may also carry.
+# idle_nudge:
+#   seat_id: your-mezzanine-seat-id
 
 # ----------------------------------------------------------------------------
 # surface (optional): inbox/surfacing behaviour.

@@ -4,6 +4,7 @@ namespace Tests\Feature\IdleNudge;
 
 use App\Bridge\IdleNudge\FleetSnapshotReader;
 use App\Bridge\IdleNudge\IdleNudgeConfig;
+use App\Bridge\IdleNudge\IdleNudgeSources;
 use App\Bridge\IdleNudge\IdleNudgeUnmeasured;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -38,7 +39,6 @@ class FleetSnapshotReaderTest extends TestCase
             'bridge.idle_nudge.enabled' => true,
             'bridge.idle_nudge.base_url' => 'https://mezzanine.example',
             'bridge.idle_nudge.token_path' => $this->dir.'/fleet-token',
-            'bridge.idle_nudge.install' => 'inst-a',
             'bridge.idle_nudge.timeout' => '5',
             'bridge.idle_nudge.default_after' => '1800',
         ]);
@@ -63,7 +63,7 @@ class FleetSnapshotReaderTest extends TestCase
 
     private function read(): void
     {
-        (new FleetSnapshotReader)->read(IdleNudgeConfig::fromConfig());
+        (new FleetSnapshotReader)->read(IdleNudgeConfig::fromConfig(IdleNudgeSources::of([])));
     }
 
     private function assertUnmeasured(string $expectedReason): void
@@ -81,7 +81,7 @@ class FleetSnapshotReaderTest extends TestCase
     {
         Http::fake(['mezzanine.example/api/fleet/snapshot' => Http::response(self::envelope(), 200)]);
 
-        $snapshot = (new FleetSnapshotReader)->read(IdleNudgeConfig::fromConfig());
+        $snapshot = (new FleetSnapshotReader)->read(IdleNudgeConfig::fromConfig(IdleNudgeSources::of([])));
 
         $this->assertCount(1, $snapshot->seats);
         $this->assertSame(1789387200000, $snapshot->serverTimeMs);
@@ -131,7 +131,6 @@ class FleetSnapshotReaderTest extends TestCase
         yield 'installs not a list' => [self::envelope(['installs' => ['a' => 1]]), 'the fleet snapshot installs member is not a list'];
         yield 'seats not a list' => [self::envelope(['installs' => [['install_id' => 'inst-a', 'seats' => 'x']]]), 'an installs[] entry of the fleet snapshot carries no seats list'];
         yield 'a seat not an object' => [self::envelope(['installs' => [['install_id' => 'inst-a', 'seats' => ['x']]]]), 'a seat in the fleet snapshot is not a JSON object'];
-        yield 'configured install absent' => [self::envelope(['installs' => [['install_id' => 'inst-b', 'seats' => []]]]), 'configured install not present in snapshot (BRIDGE_IDLE_NUDGE_INSTALL)'];
     }
 
     #[DataProvider('malformed')]

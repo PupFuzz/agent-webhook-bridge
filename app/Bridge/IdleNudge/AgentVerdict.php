@@ -15,6 +15,8 @@ final class AgentVerdict
         'not_push_routed',
         'duplicate_declaration',
         'no_declaring_seat',
+        'seat_not_in_snapshot',
+        'seat_claimed_twice',
         'malformed_seat_identity',
         'unrecognised_state',
         'served_retired',
@@ -39,6 +41,17 @@ final class AgentVerdict
     ];
 
     /**
+     * The verdicts `idle_nudge.posture` names per agent because a measured fleet snapshot held no
+     * ONE seat that is this agent's.
+     */
+    public const FLEET_SEAT_FAULTS = [
+        'seat_not_in_snapshot',
+        'no_declaring_seat',
+        'duplicate_declaration',
+        'seat_claimed_twice',
+    ];
+
+    /**
      * The seat-record verdicts `idle_nudge.posture` names per agent: the record the operator
      * declared is not one the pass could act on, or has not moved since its notice.
      */
@@ -58,6 +71,8 @@ final class AgentVerdict
         public readonly string $agent,
         public readonly string $code,
         public readonly NudgePlan|SeatOfferPlan|null $plan = null,
+        /** The seat was found by NAME, in a room other than the configured one. */
+        public readonly bool $outsideRoom = false,
     ) {}
 
     public function measured(): bool

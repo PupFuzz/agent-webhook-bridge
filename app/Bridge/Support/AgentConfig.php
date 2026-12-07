@@ -26,7 +26,7 @@ use Symfony\Component\Yaml\Yaml;
  * `echo_suppression` (lists OTHER agents only; self is derived from the filename
  * + identity ids), `classifier`, `channel`, `surface`, `board_tools` (DL-217 —
  * the channel-identity-scoped board window; absent ⇒ no-op), `idle_nudge` (the
- * seat's own offer record the idle nudge reads; absent ⇒ Mezzanine-sourced).
+ * seat's own offer record the idle nudge reads, or the Mezzanine seat it is looked up as).
  */
 final class AgentConfig
 {
@@ -58,6 +58,8 @@ final class AgentConfig
         public readonly ?string $idleNudgeSeatRecord = null,
         /** `idle_nudge.seat_agent` — the `agent` the seat record must carry; null ⇒ the agent name. */
         public readonly ?string $idleNudgeSeatAgent = null,
+        /** `idle_nudge.seat_id` — this agent's Mezzanine seat; null ⇒ its seat is found by the agent name. */
+        public readonly ?string $idleNudgeSeatId = null,
         /**
          * `surface.inbox_reader` — false ⇒ the operator declares that nothing runs `bridge:inbox`
          * for this agent, so its staged lines are a backstop no reader consumes, never a backlog.
@@ -155,6 +157,7 @@ final class AgentConfig
         $idleNudge = self::requireMapping($raw, 'idle_nudge');
         $seatRecord = self::declaredIdleNudgeSeatRecord($idleNudge);
         $seatAgent = self::declaredIdleNudgeSeatAgent($idleNudge, $seatRecord, $agentName);
+        $seatId = self::declaredIdleNudgeSeatId($idleNudge, $seatRecord, $agentName);
 
         return new self(
             agentName: $agentName,
@@ -170,6 +173,7 @@ final class AgentConfig
             boardTools: $boardTools,
             idleNudgeSeatRecord: $seatRecord,
             idleNudgeSeatAgent: $seatAgent,
+            idleNudgeSeatId: $seatId,
             surfaceInboxReader: $inboxReader,
         );
     }
@@ -185,6 +189,21 @@ final class AgentConfig
         $declared = self::idleNudgeString($section, 'seat_agent', 'idle_nudge.seat_agent must be a non-empty agent name');
         if ($declared !== null && $seatRecord === null) {
             Log::warning("{$agentName}.yml: idle_nudge.seat_agent has no effect without idle_nudge.seat_record — this agent stays Mezzanine-sourced");
+        }
+
+        return $declared;
+    }
+
+    /**
+     * `idle_nudge.seat_id` — the `seat_id` Mezzanine serves this agent's seat under.
+     *
+     * @param  array<mixed>  $section
+     */
+    private static function declaredIdleNudgeSeatId(array $section, ?string $seatRecord, string $agentName): ?string
+    {
+        $declared = self::idleNudgeString($section, 'seat_id', 'idle_nudge.seat_id must be a non-empty string');
+        if ($declared !== null && $seatRecord !== null) {
+            Log::warning("{$agentName}.yml: idle_nudge.seat_id has no effect beside idle_nudge.seat_record — this agent is judged from its seat record, never from Mezzanine");
         }
 
         return $declared;

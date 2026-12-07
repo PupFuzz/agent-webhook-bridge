@@ -59,7 +59,7 @@ final class FleetSnapshotReader
             throw new IdleNudgeUnmeasured($this->refusal($response));
         }
 
-        return $this->parse($response->json(), (string) $cfg->install, $transitS);
+        return $this->parse($response->json(), $transitS);
     }
 
     private function token(string $path): string
@@ -102,7 +102,7 @@ final class FleetSnapshotReader
         return 'the fleet snapshot answered HTTP '.$status.' ('.($named ?? 'other').')';
     }
 
-    private function parse(mixed $body, string $install, float $transitS): FleetSnapshot
+    private function parse(mixed $body, float $transitS): FleetSnapshot
     {
         if (! is_array($body) || ($body !== [] && array_is_list($body))) {
             throw new IdleNudgeUnmeasured('the fleet snapshot body is not a JSON object');
@@ -128,13 +128,9 @@ final class FleetSnapshotReader
         }
 
         $seats = [];
-        $installPresent = false;
         foreach ($installs as $group) {
             if (! is_array($group) || ! is_array($group['seats'] ?? null) || ! array_is_list($group['seats'])) {
                 throw new IdleNudgeUnmeasured('an installs[] entry of the fleet snapshot carries no seats list');
-            }
-            if (($group['install_id'] ?? null) === $install) {
-                $installPresent = true;
             }
             foreach ($group['seats'] as $seat) {
                 if (! is_array($seat) || ($seat !== [] && array_is_list($seat))) {
@@ -142,10 +138,6 @@ final class FleetSnapshotReader
                 }
                 $seats[] = $seat;
             }
-        }
-
-        if (! $installPresent) {
-            throw new IdleNudgeUnmeasured('configured install not present in snapshot (BRIDGE_IDLE_NUDGE_INSTALL)');
         }
 
         return new FleetSnapshot($serverTimeMs, $seats, $transitS);

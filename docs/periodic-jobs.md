@@ -383,14 +383,15 @@ done `bridge:check`'s `idle_nudge.posture` leg `warn`s, naming what is missing;
 `BRIDGE_IDLE_NUDGE_ENABLED=false` declines the nudge instead:
 
 1. The `BRIDGE_IDLE_NUDGE_*` Mezzanine keys bind only while some agent needs Mezzanine
-   ([`config-schema.md`](config-schema.md) § 1 owns them; the install id is then required, because
-   the fleet token reads every install). Unset, on the default install that never wrote
+   ([`config-schema.md`](config-schema.md) § 1 owns them, including when
+   `BRIDGE_IDLE_NUDGE_INSTALL` is not needed). Unset, on the default install that never wrote
    `BRIDGE_IDLE_NUDGE_ENABLED` at all, they are a `warn` naming every one; unset under an EXPLICIT
    `BRIDGE_IDLE_NUDGE_ENABLED` in any enabling spelling (`true`, `1`, `yes`, `on`) — an operator who
    already opted in — or SET but invalid, either way, a `fail` (review rounds 1–2, card#10918).
 2. Per seat-record agent: `idle_nudge.seat_record` in its YAML, plus `idle_nudge.seat_agent` where the
    seat's `$COORD_AGENT` is not the bridge agent name ([`config-schema.md`](config-schema.md)
-   § 2 owns both keys and the `~` caveat). Per Mezzanine install: place the `fleet_read` token in a
+   § 2 owns both keys and the `~` caveat). Per Mezzanine-sourced agent: `idle_nudge.seat_id`, its seat's
+   id in Mezzanine (same section). Per Mezzanine install: place the `fleet_read` token in a
    `0600` file and point `BRIDGE_IDLE_NUDGE_TOKEN_PATH` at it — [`config-schema.md`](config-schema.md)
    § *Handling a secret VALUE* owns how.
 3. Insert ONE instance (`bridge:jobs add … --handler=idle_nudge`); `bridge:check` fails on two.
@@ -408,6 +409,12 @@ overwritten only at the next turn END, so a turn that starts after an offer and 
 can get one notice while it works — rt#562's *Known limits* owns that and the others.
 
 **A Mezzanine-sourced agent (DL-380)** — the rest of this section, up to *Where the rules live*.
+
+**Which seat is the agent's (DL-513).** The one with the `idle_nudge.seat_id` its YAML declares, in
+whatever room Mezzanine serves it, `unassigned` included; with no `seat_id`, the one declaring the
+agent's name in any room. The room is reported (`payload.install_id`), never a filter. An agent whose
+seat is missing, answered to by several seats, or shared with another agent here is not nudged, and
+`bridge:check` names it. Seats no agent here declares are counted and never acted on.
 
 **What it acts on.** Only an agent whose YAML sets `channel.route_intents: true` is measurable:
 that is the operator's declared intent that the agent be woken for its intents, and a nudge is a
@@ -429,17 +436,18 @@ among them a per-agent → shared inbox layout flip, and an old event replayed a
 `IdleNudgeSources`; the offer record's field contract in `SeatRecordReader`; every unmeasured fleet
 reason in `FleetSnapshotReader`; the dedupe record in `IdleNudgeState`. `bridge:check`'s
 `idle_nudge.posture` leg reads the last pass's structured record and says why no nudge fired —
-including, per seat-record agent, a record that was absent, unreadable or malformed, or that has not
+including an agent whose seat the snapshot did not hold, and, per seat-record agent, a record that was absent, unreadable or malformed, or that has not
 changed for a whole horizon since its notice (`offer_stale`).
 
 ⚠ **A Mezzanine-sourced agent reads `unmeasured` until Mezzanine ships `protocol_agent_name`
-(card#9375) and `idle_since` / `idle_nudge_after_s` (card#9418)** — `no_declaring_seat`, by design.
+(card#9375) and `idle_since` / `idle_nudge_after_s` (card#9418)** — `no_declaring_seat`, by design;
+one that declares `idle_nudge.seat_id` needs only the second.
 A seat-record agent does not wait on either. ⚠ A needed fleet read that does not measure — or
 anything on the Mezzanine-sourced half that throws — makes only the Mezzanine-sourced agents
 `fleet_unmeasured`: seat-record agents are judged before that half runs, and the pass still fails the
 job row afterwards.
-⚠ **One bridge per (install, agent name).** Two bridges declaring the same agent names against one
-install each nudge; nothing here can see the other.
+⚠ **One bridge per seat.** Two bridges declaring the same seat each nudge; nothing here can see the
+other.
 
 ## Staleness of things that are NOT the tick
 

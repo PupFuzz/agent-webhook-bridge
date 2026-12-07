@@ -6,10 +6,12 @@ use App\Bridge\Check\Checks\IdleNudgePostureCheck;
 use App\Bridge\IdleNudge\AgentVerdict;
 use App\Bridge\IdleNudge\IdleNudgeConfig;
 use App\Bridge\IdleNudge\IdleNudgePassRecord;
+use App\Bridge\IdleNudge\IdleNudgeSources;
 use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
+use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -283,11 +285,10 @@ class IdleNudgePostureCheckTest extends TestCase
     {
         config(['bridge.idle_nudge.timeout' => '99', 'bridge.idle_nudge.install' => null, 'bridge.idle_nudge.enabled_explicit' => null]);
 
-        $cfg = IdleNudgeConfig::fromConfig();
-        $this->assertSame(
-            'BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in 1…30 (refused, not clamped); BRIDGE_IDLE_NUDGE_INSTALL is unset — it is REQUIRED: the fleet token reads every install, '
-            .'and without the install id this bridge serves, a seat of another install named like a local agent would be nudged here',
-            $cfg->problem,
+        $cfg = IdleNudgeConfig::fromConfig(IdleNudgeSources::of((new SubscriptionRegistry($this->dir))->agentConfigs()));
+        $this->assertStringStartsWith(
+            'BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in 1…30 (refused, not clamped); BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for pm — one of the two is REQUIRED',
+            (string) $cfg->problem,
         );
         $this->assertSame([], $cfg->unsetKeys);
         $this->assertOne(Severity::Fail, 'MISCONFIGURED — BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in 1…30 (refused, not clamped); BRIDGE_IDLE_NUDGE_INSTALL is unset');
@@ -358,31 +359,81 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->assertOne(Severity::Unvalidated, 'no readable last-pass record');
     }
 
-    private const NO_DECLARING_SEAT = 'Warn: idle_nudge: every push-routed Mezzanine-sourced agent read no_declaring_seat on the last pass (%s) — the expected reading until Mezzanine seats publish `protocol_agent_name`, so none of them can be nudged yet.';
+    private const ROOM_SETTING = 'Ok: idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL names a Mezzanine ROOM and no longer limits which seats are judged: it only decides between several seats declaring one agent name, for pm. Once each of those YAMLs declares `idle_nudge.seat_id`, the key can be removed.';
 
-    /** @return list<string> */
+    /** @return list<string> every line but the standing one about the configured room */
     private function lines(): array
     {
-        return array_map(fn (Finding $f): string => $f->severity->name.': '.$f->message, $this->findings());
+        return array_values(array_diff(
+            array_map(fn (Finding $f): string => $f->severity->name.': '.$f->message, $this->findings()),
+            [self::ROOM_SETTING],
+        ));
     }
 
-    public function test_every_push_routed_agent_on_no_declaring_seat_is_named_as_the_expected_reading(): void
+    public function test_a_configured_room_says_what_it_now_means_while_an_agent_is_found_by_name(): void
     {
-        // Today's live reading: no seat publishes protocol_agent_name.
+        $this->assertOne(Severity::Ok, substr(self::ROOM_SETTING, strlen('Ok: ')));
+    }
+
+    public function test_a_configured_room_nothing_reads_is_to_be_removed(): void
+    {
+        $this->agentYaml('pm', "channel:\n  url: http://127.0.0.1:8788/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-pm\n");
+
+        $this->assertOne(Severity::Warn, 'BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here');
+    }
+
+    public function test_no_room_is_asked_for_once_every_agent_declares_its_seat_id(): void
+    {
+        $this->agentYaml('pm', "channel:\n  url: http://127.0.0.1:8788/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-pm\n");
+        config(['bridge.idle_nudge.install' => null, 'bridge.idle_nudge.enabled_explicit' => true]);
+
+        $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_contains($l, 'BRIDGE_IDLE_NUDGE_INSTALL')));
+    }
+
+    /** @return array<string, array{string, string}> verdict => what its line must say */
+    public static function fleetSeatFaults(): array
+    {
+        return [
+            'declared id absent' => ['seat_not_in_snapshot', 'holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares'],
+            'name declared by no seat' => ['no_declaring_seat', 'no seat in any room of the fleet snapshot declares the agent\'s name'],
+            'several answer to it' => ['duplicate_declaration', 'the bridge never picks one. Declare `idle_nudge.seat_id`'],
+            'two agents, one seat' => ['seat_claimed_twice', 'another agent here resolves to the same seat'],
+        ];
+    }
+
+    public function test_every_fleet_seat_fault_has_its_own_line(): void
+    {
+        $this->assertEqualsCanonicalizing(AgentVerdict::FLEET_SEAT_FAULTS, array_column(self::fleetSeatFaults(), 0));
+    }
+
+    /** The other agent measured, so no all-unmeasured reading speaks for the one with no seat. */
+    #[DataProvider('fleetSeatFaults')]
+    public function test_an_agent_whose_seat_was_not_found_is_named_beside_one_that_measured(string $code, string $says): void
+    {
+        $this->nudgeInstance(lastRunAt: Carbon::now());
+        $this->record(['measured' => true, 'agents' => ['impl' => $code, 'pm' => 'not_idle'], 'outside_room' => [], 'failed_agents' => []]);
+
+        $this->assertOne(Severity::Warn, "NOT NUDGED on the last pass — impl ({$code}): ");
+        $this->assertOne(Severity::Warn, $says);
+        $this->assertOne(Severity::Ok, 'last pass measured 1 of 2');
+    }
+
+    public function test_agents_whose_seats_were_all_not_found_are_named_once_with_no_second_all_unmeasured_line(): void
+    {
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['impl' => 'no_declaring_seat', 'pm' => 'no_declaring_seat', 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $this->assertSame([sprintf(self::NO_DECLARING_SEAT, 'no_declaring_seat 2, not_push_routed 1')], $this->lines());
+        $lines = $this->lines();
+        $this->assertCount(1, $lines, implode("\n", $lines));
+        $this->assertStringContainsString('impl, pm (no_declaring_seat)', $lines[0]);
     }
 
-    public function test_a_measured_seat_record_agent_does_not_hide_the_no_declaring_seat_reading_from_the_mezzanine_agents(): void
+    public function test_a_seat_found_by_name_outside_the_configured_room_is_named(): void
     {
-        $this->agentYaml('seat', "idle_nudge:\n  seat_record: /home/seat/.cache/coord/seat-lane-wake-offer.json\n");
         $this->nudgeInstance(lastRunAt: Carbon::now());
-        $this->record(['measured' => true, 'seats' => null, 'fleet_unmeasured' => null, 'seat_records' => ['seat' => '/home/seat/.cache/coord/seat-lane-wake-offer.json'],
-            'agents' => ['impl' => 'no_declaring_seat', 'pm' => 'no_declaring_seat', 'seat' => 'nudge'], 'failed_agents' => []]);
+        $this->record(['measured' => true, 'agents' => ['pm' => 'not_idle'], 'outside_room' => ['pm'], 'failed_agents' => []]);
 
-        $this->assertSame([sprintf(self::NO_DECLARING_SEAT, 'no_declaring_seat 2, nudge 1')], $this->lines());
+        $this->assertOne(Severity::Warn, 'found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — pm.');
     }
 
     public function test_a_seat_record_only_install_with_nothing_measured_is_not_told_about_mezzanine(): void
@@ -401,7 +452,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->record(['measured' => true, 'agents' => ['impl' => 'push_time_unreadable', 'pm' => 'push_time_unreadable', 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
         $this->assertOne(Severity::Warn, 'every push-routed Mezzanine-sourced agent read push_time_unreadable on the last pass (not_push_routed 1, push_time_unreadable 2)');
-        $message = $this->findings()[0]->message;
+        $message = $this->lines()[0];
         $this->assertStringContainsString('(a) `php artisan migrate` was not run', $message);
         $this->assertStringContainsString("(b) the webhook receiver's resolved config does not have the nudge enabled", $message);
         $this->assertStringContainsString('reload PHP-FPM', $message);
@@ -443,7 +494,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->record(['measured' => true, 'agents' => ['pm' => 'nudge'], 'failed_agents' => ['pm']]);
 
         $this->assertOne(Severity::Warn, 'the last pass FAILED to push to pm');
-        $this->assertSame([], array_filter($this->findings(), fn (Finding $f) => $f->severity === Severity::Ok));
+        $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_starts_with($l, 'Ok: ')));
     }
 
     public function test_a_measured_pass_is_ok_with_its_tally(): void
@@ -632,7 +683,7 @@ class IdleNudgePostureCheckTest extends TestCase
         // The whole output: the `no_declaring_seat` reading would be false guidance here.
         $this->assertSame(
             ['Warn: idle_nudge: the last pass could not read the fleet snapshot — the fleet snapshot answered HTTP 401 (token_expired). No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. (fleet_unmeasured 1)'],
-            array_map(fn (Finding $f): string => $f->severity->name.': '.$f->message, $this->findings()),
+            $this->lines(),
         );
     }
 
@@ -647,7 +698,7 @@ class IdleNudgePostureCheckTest extends TestCase
                 'Warn: idle_nudge: the last pass could not read the fleet snapshot — the fleet snapshot answered HTTP 401 (token_expired). No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. (fleet_unmeasured 1, nudge 1)',
                 'Ok: idle_nudge: last pass measured 1 of 2 push-routed or seat-record agent(s) (fleet_unmeasured 1, nudge 1)',
             ],
-            array_map(fn (Finding $f): string => $f->severity->name.': '.$f->message, $this->findings()),
+            $this->lines(),
         );
     }
 
@@ -711,13 +762,13 @@ class IdleNudgePostureCheckTest extends TestCase
     }
 
     /** Without the YAMLs the Mezzanine/seat-record split is unknown: the generic reading speaks instead. */
-    public function test_agent_yamls_that_do_not_load_skip_only_the_mezzanine_split_readings(): void
+    public function test_agent_yamls_that_do_not_load_skip_only_the_mezzanine_split_reading(): void
     {
         $this->agentYaml('broken', "idle_nudge:\n  seat_record: relative/offer.json\n");
         $this->nudgeInstance(lastRunAt: Carbon::now());
-        $this->record(['measured' => true, 'agents' => ['impl' => 'no_declaring_seat', 'pm' => 'no_declaring_seat'], 'failed_agents' => []]);
+        $this->record(['measured' => true, 'agents' => ['impl' => 'push_time_unreadable', 'pm' => 'push_time_unreadable'], 'failed_agents' => []]);
 
-        $this->assertOne(Severity::Warn, 'every push-routed or seat-record agent was UNMEASURED on the last pass (no_declaring_seat 2)');
+        $this->assertOne(Severity::Warn, 'every push-routed or seat-record agent was UNMEASURED on the last pass (push_time_unreadable 2)');
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f): bool => str_contains($f->message, 'Mezzanine-sourced agent read')));
     }
 
