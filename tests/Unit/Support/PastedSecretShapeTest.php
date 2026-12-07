@@ -92,7 +92,7 @@ class PastedSecretShapeTest extends TestCase
     }
 
     /** AWS's documented example key id, assembled so no committed line reads as a credential. */
-    private static function awsKeyId(): string
+    public static function awsKeyId(): string
     {
         return 'AKIA'.'IOSFODNN7'.'EXAMPLE';
     }
