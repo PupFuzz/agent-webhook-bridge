@@ -620,15 +620,15 @@ class SecretScrubberTest extends TestCase
      * Every credential shape the shared vocabulary names, each with a body longer than any floor.
      * Keyed off `PastedSecretShape::VENDOR_TOKENS`, so a row added there with no sample fails here.
      *
-     * @return array<string, array{0: string}>
+     * @return array<string, array{0: string, 1: string}>
      */
     public static function vocabularyTokens(): array
     {
         $samples = PastedSecretShapeTest::vendorTokenRows();
-        $tokens = ['aws-key-id' => [PastedSecretShapeTest::awsKeyId()]];
+        $tokens = ['aws-key-id' => [PastedSecretShapeTest::awsKeyId(), 'aws-key-id']];
         foreach (array_keys(PastedSecretShape::VENDOR_TOKENS) as $row) {
             foreach ($samples[$row][1] as $sample) {
-                $tokens["{$row} {$sample}"] = [$sample.'CANARY0123456789'];
+                $tokens["{$row} {$sample}"] = [$sample.'CANARY0123456789', $row];
             }
         }
 
@@ -636,7 +636,7 @@ class SecretScrubberTest extends TestCase
     }
 
     #[DataProvider('vocabularyTokens')]
-    public function test_text_redacts_every_vocabulary_token_wherever_it_sits(string $token): void
+    public function test_text_redacts_every_vocabulary_token_wherever_it_sits(string $token, string $row): void
     {
         foreach ([
             'alone' => '%s',
@@ -651,14 +651,43 @@ class SecretScrubberTest extends TestCase
             'a JSON-escaped URL path' => '{"note":"https:\/\/hooks.example\/in\/%s\/send"}',
             'after a percent escape' => 'body was note%%3D%s&board=8',
         ] as $where => $template) {
-            $this->assertSame(sprintf($template, '[REDACTED]'), SecretScrubber::text(sprintf($template, $token)), $where);
+            $expected = sprintf($template, '[REDACTED]');
+            if ($where === 'sentence end' && $row === 'gh-installation-token') {
+                // The row's stated cost, pinned on its own below.
+                $expected = rtrim($expected, '.');
+            }
+            $this->assertSame($expected, SecretScrubber::text(sprintf($template, $token)), $where);
         }
+    }
+
+    public function test_text_redacts_a_whole_installation_token_in_the_jwt_format(): void
+    {
+        $scrubbed = SecretScrubber::text('refused '.PastedSecretShapeTest::installationToken().' here');
+
+        $this->assertSame('refused [REDACTED] here', $scrubbed);
+    }
+
+    /** The `gh-installation-token` row's stated cost: its body admits `.` and `-`. */
+    public function test_a_dot_or_hyphen_straight_after_an_installation_token_is_redacted_with_it(): void
+    {
+        $token = PastedSecretShapeTest::legacyInstallationToken();
+
+        $this->assertSame('refused [REDACTED] Retry', SecretScrubber::text("refused {$token}. Retry"));
+        $this->assertSame('refused [REDACTED] retry', SecretScrubber::text("refused {$token}- retry"));
+    }
+
+    public function test_a_classic_token_still_ends_at_a_dot_or_hyphen(): void
+    {
+        $token = 'ghp'.'_CANARY0123456789abcd';
+
+        $this->assertSame('refused [REDACTED]. Retry', SecretScrubber::text("refused {$token}. Retry"));
+        $this->assertSame('refused [REDACTED]- retry', SecretScrubber::text("refused {$token}- retry"));
     }
 
     /** A token cut short by whoever composed the text is still most of a credential. */
     public function test_text_redacts_a_vendor_prefix_with_a_short_body(): void
     {
-        foreach (['ghp'.'_a', 'github'.'_pat_a', 'glpat'.'-a', 'xoxb'.'-a', 'mzr'.'_a'] as $fragment) {
+        foreach (['ghp'.'_a', 'ghs'.'_a', 'github'.'_pat_a', 'glpat'.'-a', 'xoxb'.'-a', 'mzr'.'_a'] as $fragment) {
             $this->assertSame('cut at [REDACTED]', SecretScrubber::text('cut at '.$fragment));
             $this->assertSame('{"note":"cut\n[REDACTED]"}', SecretScrubber::text('{"note":"cut\n'.$fragment.'"}'));
         }

@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Security
+
+- **card#14251** — 🔒 **A GitHub installation token in the `ghs_<app id>_<JWT>` format is now redacted whole.** `ghs_` shared the alphanumeric row of the other GitHub tokens, so in text the bridge relays (`SecretScrubber::text()`) a match stopped at the `_` after the app id and the JWT after it was printed in `bridge:check` output, a job's `last_error`, logs and fault markers. `ghs_` now has its own row, `gh-installation-token`, whose body admits `.`, `-` and `_`, mirroring the coordination framework's vocabulary at agent-board-framework `0328052e`; it also covers the older 36-character form. A `.` or `-` written straight after an installation token is now redacted with it, and so is a snake_case name that starts with `ghs_`. Other GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghr_`) still end at the first character outside their alphanumeric body. Text stored before the upgrade is not rewritten. Nothing to configure.
+
 ## [0.113.0] - 2026-12-07
 
 ### Added

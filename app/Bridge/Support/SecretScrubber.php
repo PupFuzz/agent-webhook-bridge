@@ -359,6 +359,10 @@ final class SecretScrubber
      * Case-sensitive, unlike {@see PastedSecretShape::vendorTokenPattern()}: in running text an
      * upper-case match is a variable name (`GITHUB_PAT_…`), and an upper-cased token is not usable.
      *
+     * ⚠ THE `gh-installation-token` ROW'S COST: its body admits `.` and `-` (the JWT in a
+     * `ghs_<app id>_<JWT>` token), so a `.` or `-` written straight after such a token is redacted
+     * with it, and so is a snake_case name that starts with `ghs_` at a word edge.
+     *
      * @param  array{0: string, 1: string}  $row  prefix, body alphabet
      */
     private static function tokenInRunningText(array $row): string
