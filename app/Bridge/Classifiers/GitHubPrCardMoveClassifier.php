@@ -1104,12 +1104,11 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * reports `uncorroborated` false whenever its `token` is null, and a null token
      * yields no ids for the flag to describe anyway.
      *
-     * ONLY A SET IS GATED ON A CARD TOKEN (DL-511). `$clearing` resolves the DL's cards whatever
-     * the token verdict says, except where a parsed `card#` names a different card (DL-218): a
-     * marker set before DL-511, or while the title still named one of the DL's cards, must come
-     * off on `ready_for_review` or it pins the card (DL-178). Clear-if-ours nulls only the bridge's
-     * own marker, which is why the clear is not gated, as the handler's set-only corroboration
-     * gate is not.
+     * ONLY A SET IS GATED ON A CARD TOKEN (DL-511). With `$clearing`, a DL with no card token
+     * still resolves to its cards, as it did before DL-511: a marker set before DL-511, or while
+     * the title still named one of the DL's cards, must come off on `ready_for_review` or it pins
+     * the card (DL-178). Every other verdict clears what it did before: the DL-287 refusal
+     * nothing, and a `card#` naming a different card that card.
      *
      * @param  array<mixed>  $payload
      * @return array{ids: list<int>, uncorroborated: bool}
@@ -1123,7 +1122,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             $sourceRepo = $writeback->boardIsShared($mapping->boardId) ? $repo : null;
             $cardIds = $this->correlateDl(WriteOp::Write, $mapping, $dl, $sourceRepo);
             $verdict = $cardIds !== [] ? $this->cardTokenVerdict($cardResolution, $cardIds) : null;
-            if ($verdict === CardTokenVerdict::DlWins || ($clearing && $verdict !== null && $verdict !== CardTokenVerdict::CardTokenAuthoritative)) {
+            if ($verdict === CardTokenVerdict::DlWins || ($clearing && $verdict === CardTokenVerdict::NoCardToken)) {
                 return ['ids' => $cardIds, 'uncorroborated' => false];
             }
         }

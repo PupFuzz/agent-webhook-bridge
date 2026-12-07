@@ -866,7 +866,6 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         return [
             'DL only' => ['DL-42 wip'],
             'beside an unreadable token naming the DL\'s card' => ['DL-42 wip (card_5)'],
-            'beside an unreadable token naming another card' => ['DL-42 wip (card_9)'],
         ];
     }
 
@@ -885,6 +884,17 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->assertCount(1, $clear);
         $this->assertSame('5', $clear[0]->targetId);
         $this->assertSame('clear', $clear[0]->payload['action']);
+    }
+
+    public function test_ready_for_review_beside_a_near_miss_naming_another_card_clears_nothing(): void
+    {
+        // The DL-287 refusal clears nothing, as before DL-511: which card the PR is about is unknown.
+        $this->enableDraftOverlay();
+        $this->fakeBoardCards();   // DL-42 → card 5
+
+        $r = $this->classify('pull_request.ready_for_review', ['title' => 'DL-42 wip (card_9)', 'head' => ['ref' => 'f']]);
+
+        $this->assertSame([], $this->targetsNamed($r, 'kanban_block_reason'));
     }
 
     public function test_conflicting_card_token_overrides_the_dl_and_warns(): void

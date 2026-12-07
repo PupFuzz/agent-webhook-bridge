@@ -712,7 +712,7 @@ fails **closed at load** — never a silent no-op.
 
 ## Optional: PR draft → `block_reason` overlay (DL-193)
 
-Set **`draft_overlay: true`** on a mapping and the writeback mirrors a PR's **draft** state onto its correlated card's **`block_reason`** field — so a card whose PR is a draft is visibly *blocked*. This is an **overlay only**: it writes one field, it **never moves the card** between stages/columns. It rides the same DL/`card#` correlation as the move path, (move ALL matching cards, one-to-many). A `DL-NNN` alone SETS the marker on no card (DL-511); a `ready_for_review` still CLEARS it from the DL's cards, so a marker set before DL-511, or while the title named a card, does not stay behind and pin the card, and off/absent ⇒ the draft actions are ignored (byte-identical to today).
+Set **`draft_overlay: true`** on a mapping and the writeback mirrors a PR's **draft** state onto its correlated card's **`block_reason`** field — so a card whose PR is a draft is visibly *blocked*. This is an **overlay only**: it writes one field, it **never moves the card** between stages/columns. It rides the same DL/`card#` correlation as the move path and marks ALL matching cards (one-to-many). A `DL-NNN` alone SETS the marker on no card (DL-511). The CLEAR is unchanged by DL-511: a `ready_for_review` naming a DL and no card token still clears the marker from the DL's cards, so a marker set before DL-511, or while the title named a card, does not stay behind and pin the card, and off/absent ⇒ the draft actions are ignored (byte-identical to today).
 
 ```jsonc
 "your-org/your-repo": {
