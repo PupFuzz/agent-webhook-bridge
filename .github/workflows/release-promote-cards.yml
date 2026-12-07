@@ -125,7 +125,7 @@ jobs:
           fi
 
       - name: Promote tracking cards
-        uses: PupFuzz/agent-board-toolkit/promote@27e4d7bd8a3f0288b36beabc15adbe3511c69e6f  # v0.53.1
+        uses: PupFuzz/agent-board-toolkit/promote@4ab5ff805158d37e2b7babc8a2f90dacf050583a  # v0.54.0
         with:
           writeback-token: ${{ secrets.KANBAN_WRITEBACK_TOKEN }}
           expected-host: ${{ vars.KANBAN_EXPECTED_HOST }}
