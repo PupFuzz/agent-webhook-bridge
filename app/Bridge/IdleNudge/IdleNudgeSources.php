@@ -115,6 +115,12 @@ final class IdleNudgeSources
         return $agents;
     }
 
+    /** Whether some agent needing Mezzanine declares its `idle_nudge.seat_id`, and so needs no configured room. */
+    public function anySeatIdMatched(): bool
+    {
+        return array_intersect_key(array_filter($this->mezzanine), $this->seatIds) !== [];
+    }
+
     /** @return list<string> every declared agent */
     public function declared(): array
     {

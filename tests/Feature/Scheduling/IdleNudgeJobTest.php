@@ -321,7 +321,23 @@ class IdleNudgeJobTest extends TestCase
         $this->assertSame(['matched' => 0, 'foreign' => 2, 'unmapped' => 0, 'malformed_name' => 0], $record['seats']);
     }
 
-    public function test_an_unset_install_is_a_misconfiguration_and_reads_nothing(): void
+    public function test_an_unset_install_refuses_only_the_agent_with_no_seat_id(): void
+    {
+        config(['bridge.idle_nudge.install' => null]);
+        $this->agent('pm', true, 8788, seatId: 'seat-pm');
+        $this->seats[] = $this->seat('impl', 'seat-impl');
+        $this->stage('pm', 'd1:pm:0', 600);
+        $this->stage('impl', 'd2:impl:0', 600);
+
+        $this->pass();
+
+        $this->assertSame(['http://127.0.0.1:8788/'], array_map(fn (Request $r): string => $r->url(), $this->pushes()));
+        $record = IdleNudgePassRecord::read();
+        $this->assertSame(['impl' => 'seat_not_identified', 'pm' => 'nudge', 'quiet' => 'not_push_routed'], $record['agents']);
+        $this->assertNull($record['fleet_unmeasured']);
+    }
+
+    public function test_an_unset_install_with_no_seat_id_anywhere_is_a_misconfiguration_and_reads_nothing(): void
     {
         config(['bridge.idle_nudge.install' => '']);
         $this->stage('pm', 'd1:pm:0', 600);

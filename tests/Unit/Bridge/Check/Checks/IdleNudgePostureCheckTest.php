@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\MaterializesChecks;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
@@ -390,13 +391,33 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_contains($l, 'BRIDGE_IDLE_NUDGE_INSTALL')));
     }
 
+    #[TestWith([null, Severity::Warn])]
+    #[TestWith([true, Severity::Fail])]
+    public function test_an_unset_room_names_only_the_agent_with_no_seat_id(?bool $explicit, Severity $severity): void
+    {
+        $this->agentYaml('impl', "channel:\n  url: http://127.0.0.1:8789/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-impl\n");
+        config(['bridge.idle_nudge.install' => null, 'bridge.idle_nudge.enabled_explicit' => $explicit]);
+
+        $this->assertOne($severity, 'NOT NUDGED — BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for pm — one of the two is REQUIRED');
+        $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_contains($l, 'NOT SET UP') || str_contains($l, 'MISCONFIGURED')));
+    }
+
+    public function test_an_unset_room_that_refuses_one_agent_is_named_beside_another_unset_key(): void
+    {
+        $this->agentYaml('impl', "channel:\n  url: http://127.0.0.1:8789/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-impl\n");
+        config(['bridge.idle_nudge.install' => null, 'bridge.idle_nudge.base_url' => null, 'bridge.idle_nudge.enabled_explicit' => null]);
+
+        $this->assertOne(Severity::Warn, 'NOT SET UP');
+        $this->assertOne(Severity::Warn, 'BRIDGE_IDLE_NUDGE_INSTALL is unset');
+    }
+
     /** @return array<string, array{string, string}> verdict => what its line must say */
     public static function fleetSeatFaults(): array
     {
         return [
             'declared id absent' => ['seat_not_in_snapshot', 'holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares'],
-            'name declared by no seat' => ['no_declaring_seat', 'no seat in any room of the fleet snapshot declares the agent\'s name'],
-            'several answer to it' => ['duplicate_declaration', 'the bridge never picks one. Declare `idle_nudge.seat_id`'],
+            'name declared by no seat' => ['no_declaring_seat', 'or the one the bridge took is marked `disagreed` (its own roster does not list the name): the only one that does, or, of several, the one in the room BRIDGE_IDLE_NUDGE_INSTALL names'],
+            'several answer to it' => ['duplicate_declaration', 'and BRIDGE_IDLE_NUDGE_INSTALL does not name a room holding exactly one of them. Declare `idle_nudge.seat_id`'],
             'two agents, one seat' => ['seat_claimed_twice', 'another agent here resolves to the same seat'],
         ];
     }

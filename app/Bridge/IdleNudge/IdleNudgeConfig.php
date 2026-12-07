@@ -16,9 +16,10 @@ use App\Bridge\Support\UrlValidator;
  *
  * ⚑ `install` IS A ROOM, AND NOT A FILTER. Mezzanine groups seats by room, and
  * {@see IdleNudgeEvaluator} looks in every room. The value decides only between several seats
- * declaring one agent name. ⛔ It is still REQUIRED while some agent declares no
- * `idle_nudge.seat_id`: with neither, nothing the operator wrote says which team's seats these are,
- * and an install that left it unset has never been nudged.
+ * declaring one agent name. ⛔ It is still REQUIRED for an agent that declares no
+ * `idle_nudge.seat_id`: with neither, nothing the operator wrote says which team's seat is the
+ * agent's. Such an agent is refused alone (`roomProblem`) while another declares its `seat_id`;
+ * when none does, no agent is usable and the unset key is part of `problem`.
  *
  * ⚑ `problem` IS ABOUT THE MEZZANINE KEYS ONLY, and binds only when some agent needs Mezzanine
  * ({@see IdleNudgeSources::mezzanineNeeded()}): an install whose agents are all seat-record-
@@ -71,6 +72,10 @@ final class IdleNudgeConfig
          * @var list<string>
          */
         public readonly array $unsetKeys,
+        /** Why the agents with no `seat_id` are refused while the others are judged; null when none is. */
+        public readonly ?string $roomProblem,
+        /** Somebody wrote `BRIDGE_IDLE_NUDGE_ENABLED`, in any enabling spelling. */
+        public readonly bool $explicitlyEnabled,
     ) {}
 
     /**
@@ -85,7 +90,7 @@ final class IdleNudgeConfig
     /** Read only while {@see self::enabled()}: the problems it names are those of a nudge that is on. */
     public static function fromConfig(IdleNudgeSources $sources): self
     {
-        $explicit = config('bridge.idle_nudge.enabled_explicit');
+        $explicitlyEnabled = config('bridge.idle_nudge.enabled_explicit') !== null;
         $install = self::nonEmptyString(config('bridge.idle_nudge.install'));
         $rawToken = self::nonEmptyString(config('bridge.idle_nudge.token_path'));
         $timeout = self::positiveInt(config('bridge.idle_nudge.timeout'));
@@ -106,10 +111,15 @@ final class IdleNudgeConfig
                 $invalid = $e->getMessage();
             }
         }
+        $roomProblem = null;
         $nameMatched = $sources->nameMatched();
         if ($install === null && $nameMatched !== []) {
-            $unset['BRIDGE_IDLE_NUDGE_INSTALL'] = 'BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for '.implode(', ', $nameMatched)
+            $roomProblem = 'BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for '.implode(', ', $nameMatched)
                 .' — one of the two is REQUIRED: the fleet token reads every team\'s seats, and agent names repeat between teams. Declare the Mezzanine seat_id in each agent\'s YAML (the key is then not needed), or set the key to the room those seats are in';
+            if (! $sources->anySeatIdMatched()) {
+                $unset['BRIDGE_IDLE_NUDGE_INSTALL'] = $roomProblem;
+                $roomProblem = null;
+            }
         }
         if ($rawToken === null) {
             $unset['BRIDGE_IDLE_NUDGE_TOKEN_PATH'] = 'BRIDGE_IDLE_NUDGE_TOKEN_PATH is unset — the fleet_read token is read from a FILE, never inline';
@@ -126,7 +136,7 @@ final class IdleNudgeConfig
         // spelling `env()` passed through — an operator who acted and left the job unusable: a
         // plain MISCONFIGURED `problem` (the preflight's `fail`).
         // Only null (nobody touched the key) keeps them in `unsetKeys` (the NOT-SET-UP `warn`).
-        $unsetKeys = ($invalid === null && $explicit === null) ? array_keys($unset) : [];
+        $unsetKeys = ($invalid === null && ! $explicitlyEnabled) ? array_keys($unset) : [];
 
         return new self(
             baseUrl: $baseUrl,
@@ -136,6 +146,8 @@ final class IdleNudgeConfig
             defaultAfterS: $defaultAfter ?? 0,
             problem: $problem,
             unsetKeys: $unsetKeys,
+            roomProblem: $roomProblem,
+            explicitlyEnabled: $explicitlyEnabled,
         );
     }
 

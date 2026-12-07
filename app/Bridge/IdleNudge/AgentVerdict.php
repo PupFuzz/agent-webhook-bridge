@@ -13,6 +13,8 @@ final class AgentVerdict
     /** The verdicts that are NOT measurements. Everything else is one. */
     public const UNMEASURED = [
         'not_push_routed',
+        // Neither an `idle_nudge.seat_id` nor a configured room says which seat is the agent's.
+        'seat_not_identified',
         'duplicate_declaration',
         'no_declaring_seat',
         'seat_not_in_snapshot',

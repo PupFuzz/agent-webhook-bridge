@@ -264,6 +264,29 @@ class IdleNudgeEvaluatorTest extends TestCase
         $this->assertSame('duplicate_declaration', $this->only($this->evaluate([$theirs, $mine, $this->seat(['seat_id' => 'mine-2'])]))->code);
     }
 
+    public function test_a_disagreed_declarer_in_the_configured_room_is_not_passed_over_for_a_checked_one_elsewhere(): void
+    {
+        $e = $this->evaluate([
+            $this->seat(['protocol_agent_name_check' => 'disagreed']),
+            $this->seat(['seat_id' => 'theirs', 'install_id' => 'room-b']),
+        ]);
+
+        $this->assertSame('no_declaring_seat', $this->only($e)->code);
+    }
+
+    public function test_with_no_configured_room_only_an_agent_with_a_seat_id_is_judged(): void
+    {
+        $e = $this->evaluate(
+            [$this->seat(), $this->seat(['seat_id' => 'seat-2', 'protocol_agent_name' => 'impl'])],
+            ['impl' => true, 'pm' => true, 'quiet' => false],
+            room: null,
+            seatIds: ['pm' => 'seat-1'],
+        );
+
+        $this->assertSame(['seat_not_identified', 'nudge', 'not_push_routed'], array_map(fn (AgentVerdict $v): string => $v->code, $e->verdicts));
+        $this->assertFalse($e->verdicts[0]->measured());
+    }
+
     public function test_a_declared_seat_id_finds_the_seat_in_any_room_and_whatever_name_it_declares(): void
     {
         // Its namesakes are all present, one of them in the configured room: the id alone decides.

@@ -89,6 +89,11 @@ final class IdleNudgePostureCheck implements Check
                 yield Finding::fail('idle_nudge: enabled but MISCONFIGURED — '.$cfg->problem.'. Every Mezzanine-sourced agent is unmeasured and none is nudged.');
             }
 
+            if ($cfg->roomProblem !== null) {
+                $message = 'idle_nudge: NOT NUDGED — '.$cfg->roomProblem.'. An agent that declares its `seat_id` does not need the key.';
+                yield $cfg->explicitlyEnabled ? Finding::fail($message) : Finding::warn($message);
+            }
+
             yield from $this->roomSetting($cfg, $sources->nameMatched());
 
             // Its one input is the path somebody set: a file that is missing or readable by
@@ -268,8 +273,8 @@ final class IdleNudgePostureCheck implements Check
             }
             yield Finding::warn('idle_nudge: NOT NUDGED on the last pass — '.implode(', ', $names)." ({$fault}): ".match ($fault) {
                 'seat_not_in_snapshot' => 'the fleet snapshot holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares. Correct the id, or issue the seat in Mezzanine.',
-                'no_declaring_seat' => 'no seat in any room of the fleet snapshot declares the agent\'s name as its `protocol_agent_name`, or the only one that does is marked `disagreed` (its own roster does not list the name). Expected until that seat publishes its name; declaring `idle_nudge.seat_id` in the YAML finds it without one.',
-                'duplicate_declaration' => 'more than one seat in the fleet snapshot answers to it, and the bridge never picks one. Declare `idle_nudge.seat_id` in the YAML, with the Mezzanine seat_id of the agent\'s own seat.',
+                'no_declaring_seat' => 'no seat in any room of the fleet snapshot declares the agent\'s name as its `protocol_agent_name`, or the one the bridge took is marked `disagreed` (its own roster does not list the name): the only one that does, or, of several, the one in the room BRIDGE_IDLE_NUDGE_INSTALL names. Expected until that seat publishes its name; declaring `idle_nudge.seat_id` in the YAML finds it without one.',
+                'duplicate_declaration' => 'more than one seat in the fleet snapshot answers to it, and BRIDGE_IDLE_NUDGE_INSTALL does not name a room holding exactly one of them. Declare `idle_nudge.seat_id` in the YAML, with the Mezzanine seat_id of the agent\'s own seat.',
                 'seat_claimed_twice' => 'another agent here resolves to the same seat, and one seat\'s idleness nudges at most one agent. Give each YAML its own seat\'s `idle_nudge.seat_id`.',
             });
         }

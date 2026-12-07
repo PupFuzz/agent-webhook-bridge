@@ -320,9 +320,9 @@ return [
     | `channel.route_intents: true`; the keys below bind only then (DL-424).
     |
     | install — a Mezzanine ROOM, and not a filter: a seat is looked for in every room. It
-    | decides between several seats declaring one agent name, and is REQUIRED only while an
-    | agent read from Mezzanine declares no `idle_nudge.seat_id`. ⚠ One bridge per seat: two
-    | bridges declaring the same seat each nudge.
+    | decides between several seats declaring one agent name, and is REQUIRED only for an agent
+    | read from Mezzanine that declares no `idle_nudge.seat_id`: unset, that agent is not
+    | nudged. ⚠ One bridge per seat: two bridges declaring the same seat each nudge.
     | token_path — a FILE holding the fleet_read token (0600), never the value.
     |
     */
