@@ -101,8 +101,8 @@ use Illuminate\Support\Facades\Log;
  *
  * A MERGE WHOSE CORRELATION FAILS IS REPORTED ON THE PR (DL-390; a close was too, until DL-436
  * stopped a close moving anything). Every merge's move target carries
- * {@see PrCorrelationComment::evidence()} for the handler's refusals, and the no-op arms that ARE correlation failures — a DL no card carries with no parsed card token
- * to fall back to, and a token present but unreadable — emit a `github_pr_correlation_comment`
+ * {@see PrCorrelationComment::evidence()} for the handler's refusals, and the no-op arms that ARE correlation failures — a DL with no parsed card token
+ * beside it, whether or not a card carries that DL, and a token present but unreadable — emit a `github_pr_correlation_comment`
  * target of their own — on a merge, only when the PR carries the closure evidence that token would
  * have needed had it resolved ({@see claimsClosure()}). A PR carrying no token at all is not a
  * correlation failure and emits none.
@@ -424,9 +424,12 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                     // its "no move" clause is true here.
                     Log::warning('kanban_move_card: PR carries '.$dl.' (resolves to card(s) '.implode(',', $cardIds).') but names no card — a DL alone selects no card, so no move. '
                         .'Name the card this PR is about ('.CardTokenGrammar::describe().') to move it (DL-only subject, DL-511)', ['catalog_id' => 'card_move_classifier.pr_dl_only_no_card_token', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-                    $this->warnTokenNearMiss($this->titleAndHead($payload), 'PR title/head');
+                    $nearMiss = $this->warnTokenNearMiss($this->titleAndHead($payload), 'PR title/head');
 
-                    return new ClassifyResult(targets: $overlayTargets);
+                    return new ClassifyResult(targets: array_merge(
+                        $this->dlOnlyCommentTargets($payload, $repo, $mapping, $moveOutcome, $dl, $nearMiss),
+                        $overlayTargets,
+                    ));
                 }
                 if ($verdict === CardTokenVerdict::DlWins) {
                     // (1)/(3) DL resolved and the card# names one of its cards → the DL
@@ -605,6 +608,38 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 + ($cardId !== null ? ['card_id' => $cardId] : [])
                 + $evidence,
         )];
+    }
+
+    /**
+     * The PR comment for a merge whose DL resolved but which carries no card token (DL-511).
+     *
+     * Posted on the same closure evidence as the other classifier-decided causes: a title that only
+     * mentions a DL would move nothing with a card token either, and a `[no-close]` title or a
+     * revert closes nothing. Not where no declared board maps the outcome to a stage, as for
+     * {@see noClosingFormTargets()}: naming a card would move nothing there.
+     *
+     * `$nearMiss` (a card-shaped token that does not parse is present) changes the cause, not the
+     * count: the author did name a card, so they are told its spelling was not read.
+     *
+     * @param  array<mixed>  $payload
+     * @return list<ReactionTarget>
+     */
+    private function dlOnlyCommentTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, string $dl, bool $nearMiss): array
+    {
+        $title = $this->prTitle($payload);
+        if (! $mapping->anyDeclaredBoardMaps($outcome)
+            || ! ($this->claimsClosure($title, $outcome, $dl, null) || $this->claimsClosureOfUnreadableToken($payload, $outcome, $dl))) {
+            return [];
+        }
+
+        return $this->correlationCommentTargets(
+            $payload,
+            $repo,
+            $outcome,
+            $nearMiss ? PrCorrelationComment::TOKEN_UNREADABLE : PrCorrelationComment::DL_WITHOUT_CARD_TOKEN,
+            $dl,
+            ClosureGrammar::closesDl($title, $dl),
+        );
     }
 
     /**
@@ -831,9 +866,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
     /**
      * Does this event carry the closure evidence the gate needs to move what `$dl` resolved to, or
      * `$cardId`? {@see closureFilter()} asks it per card. The DL-390 report asks it with NO card, for
-     * a DL that resolved to nothing (where no card token parses, so on a merge only `Closes DL-NNN`
-     * can answer yes) and for the near-miss refusal's DL, so a merge that claims to finish nothing is never
-     * reported as a correlation failure by a second copy of this gate.
+     * a DL with no parsed card token beside it (so on a merge only `Closes DL-NNN` can answer yes),
+     * so a merge that claims to finish nothing is never reported as a correlation failure by a second copy of this gate.
      */
     private function claimsClosure(string $title, string $outcome, ?string $dl, ?int $cardId): bool
     {
@@ -853,8 +887,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * unreadable spelling ({@see ClosureGrammar::closesUnreadableCardToken()}). A card-shaped head
      * ref is not such evidence since card#10850 / DL-436, for the reason a parsed one is not: the
      * branch names the card, it does not claim the work is done. Asked only where no CARD token parses:
-     * with no token at all, and beside a DL that resolved to nothing or to a card the unreadable
-     * token appears not to name (the DL-287 refusal), where the DL's own claim is asked separately.
+     * with no token at all, and beside a DL, whatever it resolved to, where the DL's own claim is
+     * asked separately.
      * A closing verb before a DL-SHAPED spelling ({@see ClosureGrammar::closesUnreadableDlToken()})
      * counts only where `$dl` is null: beside a DL that parsed, the unreadable token those arms
      * report is card-shaped, and `Closes DL_7` claims nothing about it.

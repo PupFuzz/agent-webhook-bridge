@@ -13,8 +13,8 @@ use App\Bridge\Writeback\WriteOp;
 
 /**
  * Posts the correlation-failure comment for a merge the CLASSIFIER could not correlate
- * (DL-390): a DL no card carries, or a token that does not parse — and, since card#10850 / DL-436,
- * a merge from the card's own branch whose title closes nothing. Those events emit no move target,
+ * (DL-390): a DL no card carries, a DL with no card token beside it (DL-511), or a token that does
+ * not parse — and, since card#10850 / DL-436, a merge from the card's own branch whose title closes nothing. Those events emit no move target,
  * so without this reaction nothing downstream of classify would ever see them. The refusals the
  * move handler makes itself are reported from inside {@see KanbanMoveCardHandler}, through the same
  * {@see PrCorrelationCommenter}.

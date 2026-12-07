@@ -775,11 +775,27 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
         $result = $this->classify($eventType, $pr);
 
-        $this->assertSame([], $result->targets);
+        $this->assertSame([], $this->targetsNamed($result, 'kanban_move_card'));
         Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.pr_dl_only_no_card_token'
             && str_contains((string) $msg, 'DL-42')
             && str_contains((string) $msg, 'names no card'))->once();
         Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_the_dl_only_merge_comment_follows_the_stage_the_merge_outcome_maps_to(): void
+    {
+        // `merged` is mapped and `merged_to_main` is not: naming a card would move nothing on a
+        // merge into main, so the comment's cause would be false there.
+        $this->fakeBoardCards();   // DL-42 → card 5
+        $this->writeMapping(['stages' => ['opened' => 50, 'merged' => 52]]);
+
+        $dev = $this->classify('pull_request.closed', $this->mergedPrTitled('Ship it (closes DL-42)', 'f'));
+        $main = $this->classify('pull_request.closed', $this->mergedPrTitled('Ship it (closes DL-42)', 'f', 'main'));
+
+        $comment = $this->targetsNamed($dev, PrCorrelationComment::HANDLER);
+        $this->assertCount(1, $comment);
+        $this->assertSame(PrCorrelationComment::DL_WITHOUT_CARD_TOKEN, $comment[0]->payload['cause']);
+        $this->assertSame([], $main->targets);
     }
 
     public function test_a_dl_beside_an_agreeing_card_token_keeps_dl_wins_precedence(): void

@@ -1466,6 +1466,109 @@ class PrCorrelationCommentTest extends TestCase
         $this->assertSame([], GitHubWriteDebt::owed());
     }
 
+    // --- DL-511: a merge that names a DL and no card -----------------------------------------------
+
+    public function test_a_merge_that_closes_a_dl_and_names_no_card_posts_one_comment_saying_no_card_moved(): void
+    {
+        $this->dlCards = ['42' => [5]];
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/@octocat-thing', title: 'fix: a @octocat thing (closes DL-42)', merged: true));
+
+        $body = $this->onlyComment(702);
+        $this->assertStringStartsWith('<!-- agent-webhook-bridge:pr-correlation outcome=merged -->', $body);
+        $this->assertStringContainsString('<!-- cause=dl_without_card_token card=none -->', $body);
+        $this->assertStringContainsString('**Board not updated: no card was moved for this pull request.**', $body);
+        $this->assertSame(
+            '- **Cause:** `dl_without_card_token`. This pull request names DL-42 and no card. A DL names a decision, not a card, so on its own it moves none (DL-511). '
+                .'To correlate the next pull request, name its card: `card-<id>` in the head branch or `card#<id>` in the title. '
+                .'A merge moves that card only when the title also closes it: `(closes card#<id>)`.',
+            $this->causeLine($body),
+        );
+        $this->assertSame(
+            "# only if this pull request finishes a card:\n"
+                ."kbcard patch --task <card-id> --pr 702 --pr-url <this pull request's URL>\nkbcard move --task <card-id> --column <column>",
+            $this->remedy($body),
+        );
+        $this->assertStringNotContainsString('card#5', $body);   // the card the DL resolves to is the board's, not this PR's
+        $this->assertStringNotContainsString('@', $body);
+        $this->assertSame([], $this->cards->patchesTo(5));
+    }
+
+    public function test_a_redelivered_dl_only_merge_posts_no_second_comment(): void
+    {
+        $this->dlCards = ['42' => [5]];
+        $this->fakePeers();
+        $pr = $this->closedPr(702, head: 'fix/thing-abc', title: 'fix: a thing (closes DL-42)', merged: true);
+
+        $this->dispatch('d1', $pr);
+        $this->dispatch('d2', $pr);
+
+        $this->assertStringContainsString('cause=dl_without_card_token', $this->onlyComment(702));
+    }
+
+    public function test_a_dl_only_merge_with_no_github_token_posts_nothing_and_still_logs_that_no_card_moved(): void
+    {
+        File::delete($this->dir.'/github/token');
+        $this->dlCards = ['42' => [5]];
+        $this->fakePeers();
+        Log::spy();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'fix: a thing (closes DL-42)', merged: true));
+
+        $this->assertSame([], $this->github->requests);
+        foreach (['card_move_classifier.pr_dl_only_no_card_token', 'pr_correlation_comment.no_token'] as $id) {
+            Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []) => ($context['catalog_id'] ?? null) === $id)->once();
+        }
+    }
+
+    /** The unreadable token names the DL's own card, so the DL-287 refusal and its comment never run. */
+    public function test_a_merge_with_an_unreadable_token_naming_the_dls_own_card_posts_one_token_unreadable_comment(): void
+    {
+        $this->dlCards = ['42' => [77]];
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/card_77-thing', title: 'fix: a thing (closes DL-42)', merged: true));
+
+        $body = $this->onlyComment(702);
+        $this->assertStringContainsString('cause=token_unreadable', $body);
+        $this->assertStringContainsString('(it appears to name card 77)', $body);
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, mixed>, 2: string, 3: string}> */
+    public static function dlOnlyPullRequestsThatPostNothing(): array
+    {
+        $closes = 'fix: a thing (closes DL-42)';
+        $merged = ['merged' => true];
+
+        return [
+            'opened' => ['opened', ['merged' => false], 'fix/thing-abc', $closes],
+            'opened as a draft' => ['opened', ['merged' => false, 'draft' => true], 'fix/thing-abc', $closes],
+            'converted to draft' => ['converted_to_draft', ['merged' => false, 'draft' => true], 'fix/thing-abc', $closes],
+            'closed without merging' => ['closed', ['merged' => false], 'fix/thing-abc', $closes],
+            'merged with [no-close]' => ['closed', $merged, 'fix/thing-abc', $closes.' [no-close]'],
+            'a merged revert' => ['closed', $merged, 'revert-611-fix/thing-abc', 'Revert "'.$closes.'"'],
+            'merged, the title only mentions the DL' => ['closed', $merged, 'fix/thing-abc', 'docs: explain the DL-42 rule'],
+            'merged, an agreeing card token beside the DL' => ['closed', $merged, 'card-5-thing', $closes],
+        ];
+    }
+
+    /** @param  array<string, mixed>  $extra */
+    #[DataProvider('dlOnlyPullRequestsThatPostNothing')]
+    public function test_a_pull_request_naming_a_dl_posts_nothing_unless_it_merges_claiming_the_dl_with_no_card(string $action, array $extra, string $head, string $title): void
+    {
+        $this->dlCards = ['42' => [5]];
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->pr($action, 702, $head, $title, $extra));
+
+        $this->assertSame([], $this->github->requests);
+    }
+
     // --- the posting identity ----------------------------------------------------------------------
 
     public function test_without_the_receivers_token_file_a_gh_token_in_the_environment_is_not_used(): void
@@ -1565,8 +1668,7 @@ class PrCorrelationCommentTest extends TestCase
                 'html_url' => 'https://github.com/'.self::REPO.'/pull/'.$number,
                 'head' => ['ref' => $head],
                 'base' => ['ref' => 'dev'],
-                'draft' => false,
-            ] + $extra,
+            ] + $extra + ['draft' => false],
             'repository' => ['full_name' => self::REPO],
             'sender' => ['id' => 555],
         ];
