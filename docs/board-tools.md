@@ -433,8 +433,9 @@ for, and the old response gave no hint it was oversized or partial.
   derived on 2026-09-07 from the larger of the two measurements above, 310.3 chars per card,
   against a target of 16,384 chars for one list: 16,384 / 310.3 = 52.8. ⚠ That rate is for the
   card shape of that date. Cards have gained fields since (`assigned_user_id`, `source`,
-  `pr_url`, `swimlane_id`, `position`, `stage_id`), so a typical full titles-only list is now
-  about 26,000 chars, over that target. The cap stays at 52.
+  `pr_url`, `swimlane_id`, `position`, `stage_id`), so a full titles-only list is now
+  estimated at about 25,500 chars, over that target: (310.3 + about 180 for those fields)
+  × 52. That is an estimate from the field sizes, not a measurement of a live board. The cap stays at 52.
 - **It bounds ONE list.** An install with a shared lane *and* a coord leg has three lists
   and can return three capped ones, and a call passing `tag` adds a fourth. ⚠ **Your own list
   can exceed it** (card#11268 / DL-464): its High-priority cards outside finished columns are
@@ -1726,8 +1727,9 @@ search and the by-id read) at the cap, plus 1 shared membership-control request 
 read never adds to that ceiling — it is paid only when some id resolves as `found` or `archived`,
 which costs fewer than 3 reads, so a call where every id misses never pays it — against the same
 per-minute budget the writeback's own card moves draw on. A 429 that lands on a writeback move
-while that budget is exhausted is currently handled as a PERMANENT failure rather than retried, not
-something this tool fixes — tracked separately as card#10849.
+while that budget is exhausted is recorded as an owed write and retried by the bridge with backoff
+(card#10849 / DL-440, [`writeback.md`](writeback.md) § *Failure behaviour (what retries vs not)*), so the move is late
+rather than lost.
 
 ## `board_get_card_comments`
 

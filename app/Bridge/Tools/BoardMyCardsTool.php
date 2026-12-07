@@ -132,7 +132,8 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
      * The figure was derived on 2026-09-07: the larger of two measured titles-only
      * responses was 121,032 chars / 390 cards = 310.3 chars per card, and 16,384 chars
      * for one list / 310.3 = 52.8. ⚠ That rate is for the card shape of that date. Cards
-     * have gained fields since, so a typical full list is now about 26,000 chars.
+     * have gained fields since, so a full list is now estimated at about 25,500 chars:
+     * (310.3 + about 180 for the added fields) × 52, not measured on a live board.
      *
      * ⚠ It bounds ONE list. An install with a shared lane AND a coord leg can
      * return three saturated lists, and a call passing `tag` a fourth.
