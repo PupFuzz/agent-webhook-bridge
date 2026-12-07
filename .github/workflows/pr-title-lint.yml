@@ -9,10 +9,9 @@ name: PR title correlation-key lint
 #   DIFFERENT card moves and this one still does not (card#10031).
 #
 #   ⛔ A `DL-<number>` NO LONGER SATISFIES THE CORRELATION REQUIREMENT. It was a second
-#   accept arm and it was bound to nothing: it matched the DL SHAPE, while the
-#   writeback resolves a DL's VALUE against `payload.dl_number` on the board, where a
-#   DL belongs to whatever card owns it and not to this branch. It survives as a
-#   DIAGNOSTIC on the failure path.
+#   accept arm and it was bound to nothing: it matched the DL SHAPE, while a DL alone
+#   selects no card in the writeback (DL-511), so a DL-only title moves nothing. It
+#   survives as a DIAGNOSTIC on the failure path.
 #
 #   CLOSURE (card#8294) — a PR that CORRELATES a card must also CLAIM that merging
 #   it finishes that card, with the closing form DL-305 accepts (since card#10850 /
@@ -317,12 +316,9 @@ jobs:
           # class is the whole alphabet.
           #
           # ⛔ THE DL ARM IS GONE FROM THE ACCEPT-CHECK (card#10031). It matched the DL
-          # SHAPE while the writeback resolves a DL's VALUE against `payload.dl_number`
-          # on the board, where a DL is bound to no one card — so a title carrying only a DL
-          # (no co-present card#, so the writeback's DL-218 conflict guard never fires)
-          # greened here while FR-7 try-in-order resolved the DL and moved WHICHEVER
-          # card owns it. It survives below as a DIAGNOSTIC on the failure path, which
-          # is the only thing it was ever able to tell an author truthfully.
+          # SHAPE, and a DL alone selects no card in the writeback (DL-511), so a title
+          # carrying only a DL greened here while its merge moved nothing. It survives
+          # below as a DIAGNOSTIC on the failure path.
           #
           # WHY NOT RESOLVE THE DL HERE instead — the narrower predicate is the fix,
           # not the cheap half of one. The authority for DL -> card is the BOARD, not a
@@ -474,7 +470,7 @@ jobs:
               # and withheld it from `dl-1234<U+0663>`. A diagnostic's bound REDS
               # NOTHING, so neither cost a change to what this gate accepts.
               if [[ "$title_lc" =~ (^|[^0-9a-z_])dl-[0123456789]+ ]]; then
-                echo "The title's 'DL-<number>' token is NOT a substitute and no longer satisfies this gate: a DL number is bound to no one card, so the writeback can resolve it to a DIFFERENT card and move that one while card $card_id never moves (card#10031). Keep the DL if it is relevant — it just cannot stand in for 'card#$card_id'."
+                echo "The title's 'DL-<number>' token is NOT a substitute and no longer satisfies this gate: a DL alone selects no card (DL-511), so card $card_id never moves on it. Keep the DL if it is relevant — it just cannot stand in for 'card#$card_id'."
               fi
               echo "Fix: add 'card-$card_id' to the PR title, then re-save (the 'edited' event re-runs this check)."
             fi

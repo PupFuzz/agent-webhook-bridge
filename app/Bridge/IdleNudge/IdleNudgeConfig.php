@@ -14,9 +14,12 @@ use App\Bridge\Support\UrlValidator;
  * ⛔ A NUMBER OUTSIDE ITS BOUND IS REFUSED, NEVER CLAMPED (the `JobsConfig` rule): clamping
  * turns a typo into a silently different install.
  *
- * ⛔ THE INSTALL ID IS REQUIRED. Mezzanine's fleet token reads the WHOLE fleet, and agent names
- * recur across installs; with no install to filter on, a foreign seat named like a local agent
- * would nudge the local seat on somebody else's idleness.
+ * ⚑ `install` IS A ROOM, AND NOT A FILTER. Mezzanine groups seats by room, and
+ * {@see IdleNudgeEvaluator} looks in every room. The value decides only between several seats
+ * declaring one agent name. ⛔ It is still REQUIRED for an agent that declares no
+ * `idle_nudge.seat_id`: with neither, nothing the operator wrote says which team's seat is the
+ * agent's. Such an agent is refused alone (`roomProblem`) while another declares its `seat_id`;
+ * when none does, no agent is usable and the unset key is part of `problem`.
  *
  * ⚑ `problem` IS ABOUT THE MEZZANINE KEYS ONLY, and binds only when some agent needs Mezzanine
  * ({@see IdleNudgeSources::mezzanineNeeded()}): an install whose agents are all seat-record-
@@ -56,7 +59,6 @@ final class IdleNudgeConfig
     public const DEFAULT_AFTER_MAX = 86400;
 
     private function __construct(
-        public readonly bool $enabled,
         public readonly ?string $baseUrl,
         public readonly ?string $tokenPath,
         public readonly ?string $install,
@@ -70,6 +72,10 @@ final class IdleNudgeConfig
          * @var list<string>
          */
         public readonly array $unsetKeys,
+        /** Why the agents with no `seat_id` are refused while the others are judged; null when none is. */
+        public readonly ?string $roomProblem,
+        /** Somebody wrote `BRIDGE_IDLE_NUDGE_ENABLED`, in any enabling spelling. */
+        public readonly bool $explicitlyEnabled,
     ) {}
 
     /**
@@ -81,10 +87,10 @@ final class IdleNudgeConfig
         return (bool) config('bridge.idle_nudge.enabled');
     }
 
-    public static function fromConfig(): self
+    /** Read only while {@see self::enabled()}: the problems it names are those of a nudge that is on. */
+    public static function fromConfig(IdleNudgeSources $sources): self
     {
-        $enabled = self::enabled();
-        $explicit = config('bridge.idle_nudge.enabled_explicit');
+        $explicitlyEnabled = config('bridge.idle_nudge.enabled_explicit') !== null;
         $install = self::nonEmptyString(config('bridge.idle_nudge.install'));
         $rawToken = self::nonEmptyString(config('bridge.idle_nudge.token_path'));
         $timeout = self::positiveInt(config('bridge.idle_nudge.timeout'));
@@ -94,41 +100,45 @@ final class IdleNudgeConfig
         $invalid = null;
         /** @var array<string, string> $unset key => why it is required */
         $unset = [];
-        if ($enabled) {
-            $rawBaseUrl = config('bridge.idle_nudge.base_url');
-            if (self::nonEmptyString($rawBaseUrl) === null) {
-                $unset['BRIDGE_IDLE_NUDGE_BASE_URL'] = 'BRIDGE_IDLE_NUDGE_BASE_URL is unset — the Mezzanine the fleet snapshot is read from';
-            } else {
-                try {
-                    $baseUrl = rtrim(UrlValidator::secureHttpUrl($rawBaseUrl, 'BRIDGE_IDLE_NUDGE_BASE_URL'), '/');
-                } catch (ConfigException $e) {
-                    // UrlValidator composes its message through SecretScrubber::url().
-                    $invalid = $e->getMessage();
-                }
+        $rawBaseUrl = config('bridge.idle_nudge.base_url');
+        if (self::nonEmptyString($rawBaseUrl) === null) {
+            $unset['BRIDGE_IDLE_NUDGE_BASE_URL'] = 'BRIDGE_IDLE_NUDGE_BASE_URL is unset — the Mezzanine the fleet snapshot is read from';
+        } else {
+            try {
+                $baseUrl = rtrim(UrlValidator::secureHttpUrl($rawBaseUrl, 'BRIDGE_IDLE_NUDGE_BASE_URL'), '/');
+            } catch (ConfigException $e) {
+                // UrlValidator composes its message through SecretScrubber::url().
+                $invalid = $e->getMessage();
             }
-            if ($install === null) {
-                $unset['BRIDGE_IDLE_NUDGE_INSTALL'] = 'BRIDGE_IDLE_NUDGE_INSTALL is unset — it is REQUIRED: the fleet token reads every install, and without the install id this bridge serves, a seat of another install named like a local agent would be nudged here';
-            }
-            if ($rawToken === null) {
-                $unset['BRIDGE_IDLE_NUDGE_TOKEN_PATH'] = 'BRIDGE_IDLE_NUDGE_TOKEN_PATH is unset — the fleet_read token is read from a FILE, never inline';
-            }
-
-            $invalid ??= match (true) {
-                $timeout === null || $timeout < self::TIMEOUT_MIN || $timeout > self::TIMEOUT_MAX => 'BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in '.self::TIMEOUT_MIN.'…'.self::TIMEOUT_MAX.' (refused, not clamped)',
-                $defaultAfter === null || $defaultAfter < self::DEFAULT_AFTER_MIN || $defaultAfter > self::DEFAULT_AFTER_MAX => 'BRIDGE_IDLE_NUDGE_DEFAULT_AFTER must be a whole number of seconds in '.self::DEFAULT_AFTER_MIN.'…'.self::DEFAULT_AFTER_MAX.' (refused, not clamped)',
-                default => null,
-            };
         }
+        $roomProblem = null;
+        $nameMatched = $sources->nameMatched();
+        if ($install === null && $nameMatched !== []) {
+            $roomProblem = 'BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for '.implode(', ', $nameMatched)
+                .' — one of the two is REQUIRED: the fleet token reads every team\'s seats, and agent names repeat between teams. Declare the Mezzanine seat_id in each agent\'s YAML (the key is then not needed), or set the key to the room those seats are in';
+            if (! $sources->anySeatIdMatched()) {
+                $unset['BRIDGE_IDLE_NUDGE_INSTALL'] = $roomProblem;
+                $roomProblem = null;
+            }
+        }
+        if ($rawToken === null) {
+            $unset['BRIDGE_IDLE_NUDGE_TOKEN_PATH'] = 'BRIDGE_IDLE_NUDGE_TOKEN_PATH is unset — the fleet_read token is read from a FILE, never inline';
+        }
+
+        $invalid ??= match (true) {
+            $timeout === null || $timeout < self::TIMEOUT_MIN || $timeout > self::TIMEOUT_MAX => 'BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in '.self::TIMEOUT_MIN.'…'.self::TIMEOUT_MAX.' (refused, not clamped)',
+            $defaultAfter === null || $defaultAfter < self::DEFAULT_AFTER_MIN || $defaultAfter > self::DEFAULT_AFTER_MAX => 'BRIDGE_IDLE_NUDGE_DEFAULT_AFTER must be a whole number of seconds in '.self::DEFAULT_AFTER_MIN.'…'.self::DEFAULT_AFTER_MAX.' (refused, not clamped)',
+            default => null,
+        };
         $reasons = [...($invalid === null ? [] : [$invalid]), ...array_values($unset)];
         $problem = $reasons === [] ? null : implode('; ', $reasons);
-        // Reached with `$unset` non-empty only while `enabled` is true, so a set key here is an
-        // explicit enable in whatever spelling `env()` passed through — an operator who acted
-        // and left the job unusable: a plain MISCONFIGURED `problem` (the preflight's `fail`).
+        // Read only while the nudge is on, so a set key here is an explicit enable in whatever
+        // spelling `env()` passed through — an operator who acted and left the job unusable: a
+        // plain MISCONFIGURED `problem` (the preflight's `fail`).
         // Only null (nobody touched the key) keeps them in `unsetKeys` (the NOT-SET-UP `warn`).
-        $unsetKeys = ($invalid === null && $explicit === null) ? array_keys($unset) : [];
+        $unsetKeys = ($invalid === null && ! $explicitlyEnabled) ? array_keys($unset) : [];
 
         return new self(
-            enabled: $enabled,
             baseUrl: $baseUrl,
             tokenPath: $rawToken === null ? null : PathHelper::expandUser($rawToken),
             install: $install,
@@ -136,6 +146,8 @@ final class IdleNudgeConfig
             defaultAfterS: $defaultAfter ?? 0,
             problem: $problem,
             unsetKeys: $unsetKeys,
+            roomProblem: $roomProblem,
+            explicitlyEnabled: $explicitlyEnabled,
         );
     }
 

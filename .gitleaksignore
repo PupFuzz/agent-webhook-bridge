@@ -18,3 +18,11 @@ dffa0c3ac1fb9fd1c4c6b2dbdc9a3f9e46d862a3:examples/channel-servers/tests/bridge-b
 5d9203c787515b5ba065199cfff759d02347dc19:tests/Feature/Writeback/ProtocolInvalidLabelTest.php:github-pat:316
 5d9203c787515b5ba065199cfff759d02347dc19:tests/Feature/Writeback/GitHubTokenResolverTest.php:github-pat:368
 5d9203c787515b5ba065199cfff759d02347dc19:tests/Feature/Writeback/TwoOwnerTokenControlTest.php:github-pat:105
+
+# card#14139 (PR #1107): line 35 of the coord framework's vendored source-3 selftest lists GitHub
+# advisory IDs (`WEBAUTHN_IDS="GHSA-…"`), which generic-api-key reads as a key. They are public
+# advisory identifiers, not credentials. The file is vendored verbatim, so it carries no inline
+# marker. Unlike the entries above, the line stays at HEAD and a squash merge gives it a new commit,
+# so this entry has no commit: it suppresses this rule at this path and line in every commit. A
+# template refresh that moves the line makes the scan red again, naming the new line.
+.github/dependency-audit/dependency-audit-sources.selftest.sh:generic-api-key:35

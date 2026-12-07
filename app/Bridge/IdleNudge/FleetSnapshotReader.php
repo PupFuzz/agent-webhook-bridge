@@ -30,6 +30,9 @@ final class FleetSnapshotReader
 {
     public const PATH = '/api/fleet/snapshot';
 
+    /** Both carry one body shape: Mezzanine's 2 only marks that `install_id` names a room. */
+    private const API_VERSIONS = [1, 2];
+
     /** @var array<int, list<string>> the documented refusal `error` tokens, per status */
     private const KNOWN_ERRORS = [
         401 => ['unauthenticated', 'token_revoked', 'token_expired', 'token_wrong_surface'],
@@ -59,7 +62,7 @@ final class FleetSnapshotReader
             throw new IdleNudgeUnmeasured($this->refusal($response));
         }
 
-        return $this->parse($response->json(), (string) $cfg->install, $transitS);
+        return $this->parse($response->json(), $transitS);
     }
 
     private function token(string $path): string
@@ -102,13 +105,13 @@ final class FleetSnapshotReader
         return 'the fleet snapshot answered HTTP '.$status.' ('.($named ?? 'other').')';
     }
 
-    private function parse(mixed $body, string $install, float $transitS): FleetSnapshot
+    private function parse(mixed $body, float $transitS): FleetSnapshot
     {
         if (! is_array($body) || ($body !== [] && array_is_list($body))) {
             throw new IdleNudgeUnmeasured('the fleet snapshot body is not a JSON object');
         }
-        if (($body['api_version'] ?? null) !== 1) {
-            throw new IdleNudgeUnmeasured('the fleet snapshot api_version is not 1 — this build reads only version 1');
+        if (! in_array($body['api_version'] ?? null, self::API_VERSIONS, true)) {
+            throw new IdleNudgeUnmeasured('the fleet snapshot api_version is not one this build reads (the integers '.implode(' and ', self::API_VERSIONS).')');
         }
         $serverTimeMs = FleetSnapshot::instantMs($body['server_time'] ?? null);
         if ($serverTimeMs === null) {
@@ -128,13 +131,9 @@ final class FleetSnapshotReader
         }
 
         $seats = [];
-        $installPresent = false;
         foreach ($installs as $group) {
             if (! is_array($group) || ! is_array($group['seats'] ?? null) || ! array_is_list($group['seats'])) {
                 throw new IdleNudgeUnmeasured('an installs[] entry of the fleet snapshot carries no seats list');
-            }
-            if (($group['install_id'] ?? null) === $install) {
-                $installPresent = true;
             }
             foreach ($group['seats'] as $seat) {
                 if (! is_array($seat) || ($seat !== [] && array_is_list($seat))) {
@@ -142,10 +141,6 @@ final class FleetSnapshotReader
                 }
                 $seats[] = $seat;
             }
-        }
-
-        if (! $installPresent) {
-            throw new IdleNudgeUnmeasured('configured install not present in snapshot (BRIDGE_IDLE_NUDGE_INSTALL)');
         }
 
         return new FleetSnapshot($serverTimeMs, $seats, $transitS);

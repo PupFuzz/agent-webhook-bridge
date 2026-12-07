@@ -1,0 +1,311 @@
+{
+  "advisories": {
+    "league/commonmark": [
+      {
+        "advisoryId": "PKSA-nyyp-2pk1-frkz",
+        "packageName": "league/commonmark",
+        "title": "XSS vulnerability with double-encoded entities",
+        "link": "https://github.com/thephpleague/commonmark/issues/353",
+        "cve": "CVE-2019-10010",
+        "affectedVersions": "<0.18.3",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-3v43-877x-qgmq"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "league/commonmark/CVE-2019-10010.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-g6p7-7rfc-zbp2",
+        "packageName": "league/commonmark",
+        "title": "XSS vulnerability with unsafe link protocols",
+        "link": "https://github.com/thephpleague/commonmark/issues/337",
+        "cve": "CVE-2018-20583",
+        "affectedVersions": ">=0.15.6,<0.18.1",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-qx76-c53f-5c7q"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "league/commonmark/CVE-2018-20583.yaml"
+          }
+        ]
+      }
+    ],
+    "psr/log": [],
+    "symfony/mailer": [
+      {
+        "advisoryId": "PKSA-vqxj-j8fm-1q3k",
+        "packageName": "symfony/mailer",
+        "title": "CVE-2026-133751: Mailer's require_tls Can Be Bypassed by a Man in the Middle",
+        "link": "https://symfony.com/cve-2026-133751",
+        "cve": "CVE-2026-133751",
+        "affectedVersions": ">=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "symfony/mailer/CVE-2026-133751.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-9r8k-3vgs-8f3v",
+        "packageName": "symfony/mailer",
+        "title": "CVE-2026-133755: Mailer Trusts Replies That a Man in the Middle Injects Right After STARTTLS",
+        "link": "https://symfony.com/cve-2026-133755",
+        "cve": "CVE-2026-133755",
+        "affectedVersions": ">=7.3.0,<7.4.0|>=7.4.0,<7.4.24|>=8.0.0,<8.1.0|>=8.1.0,<8.1.12",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "symfony/mailer/CVE-2026-133755.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-28rh-rzzn-djk4",
+        "packageName": "symfony/mailer",
+        "title": "CVE-2026-45068: Argument Injection in SendmailTransport via Dash-Prefixed Recipient Address",
+        "link": "https://symfony.com/cve-2026-45068",
+        "cve": "CVE-2026-45068",
+        "affectedVersions": ">=2.0.0,<3.0.0|>=3.0.0,<4.0.0|>=4.0.0,<5.0.0|>=5.0.0,<5.1.0|>=5.1.0,<5.2.0|>=5.2.0,<5.3.0|>=5.3.0,<5.4.0|>=5.4.0,<5.4.52|>=6.0.0,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.40|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.12|>=8.0.0,<8.0.12",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-xx3c-qf5g-hc39"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "symfony/mailer/CVE-2026-45068.yaml"
+          }
+        ]
+      }
+    ],
+    "web-auth/webauthn-lib": [
+      {
+        "advisoryId": "PKSA-mstn-ywch-n48d",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "StringStream::read() allocates the length declared by CBOR data before checking it (denial of service)",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-rxc4-cg58-jrpw",
+        "cve": null,
+        "affectedVersions": ">=2.1.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-rxc4-cg58-jrpw.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-cc3j-tk8g-4j9v",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "SimpleFakeCredentialGenerator decoys can be told apart from real credentials, allowing username enumeration",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-8gvp-8vj9-p3q7",
+        "cve": null,
+        "affectedVersions": ">=4.9.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-8gvp-8vj9-p3q7.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-2h5m-mtv3-857q",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "Metadata status report check reads a single report and ignores REVOKED",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-p8cj-mmjr-5c2m",
+        "cve": null,
+        "affectedVersions": ">=3.0.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-p8cj-mmjr-5c2m.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-ktqk-pv7f-ynkv",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "Attestation certificates sent as PEM text allow forged packed/TPM attestations and an unauthenticated denial of service",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-c9p6-r72h-rp3x",
+        "cve": null,
+        "affectedVersions": ">=4.0.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-c9p6-r72h-rp3x.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-f652-rtjq-ksry",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "CheckMetadataStatement skips the attestation trust path verification under the null AAGUID",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-2jv3-c2vg-rhc4",
+        "cve": null,
+        "affectedVersions": ">=3.0.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-2jv3-c2vg-rhc4.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-3yvx-trwt-wx7f",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "FidoAllianceCompliantMetadataService accepts a metadata BLOB that does not chain to a trust anchor",
+        "link": "https://github.com/web-auth/webauthn-framework/security/advisories/GHSA-p653-gg6c-rrjw",
+        "cve": null,
+        "affectedVersions": ">=4.9.0,<5.3.13",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-auth/webauthn-lib/GHSA-p653-gg6c-rrjw.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-zk1n-qbm6-d3rq",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "Webauthn: SimpleFakeCredentialGenerator with an empty secret produces predictable fake credentials, weakening username enumeration protection",
+        "link": "https://github.com/advisories/GHSA-gq4g-fpc9-vjfq",
+        "cve": null,
+        "affectedVersions": ">=4.9.0,<5.3.5",
+        "severity": "low",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-gq4g-fpc9-vjfq"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-n72g-8zd8-6dm2",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "Webauthn Framework: allowed_origins collapses URL-like origins to host-only values, bypassing exact origin validation",
+        "link": "https://github.com/advisories/GHSA-f7pm-6hr8-7ggm",
+        "cve": "CVE-2026-30964",
+        "affectedVersions": ">=5.2.0,<5.2.4",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-f7pm-6hr8-7ggm"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-3mms-4n3p-ym65",
+        "packageName": "web-auth/webauthn-lib",
+        "title": "The FIDO2/Webauthn Support for PHP library allows enumeration of valid usernames ",
+        "link": "https://github.com/advisories/GHSA-875x-g8p7-5w27",
+        "cve": "CVE-2024-39912",
+        "affectedVersions": ">=4.5.0,<4.9.0",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-875x-g8p7-5w27"
+          }
+        ]
+      }
+    ],
+    "web-token/jwt-library": [
+      {
+        "advisoryId": "PKSA-58h1-qnck-61bt",
+        "packageName": "web-token/jwt-library",
+        "title": "JWSVerifier uses algorithm from unprotected header, enabling algorithm confusion attacks",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-jc38-x7x8-2xc8",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-5739-39v2-5754"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-jc38-x7x8-2xc8.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-237v-kv6c-dpkr",
+        "packageName": "web-token/jwt-library",
+        "title": "RSA1_5 (RSAES-PKCS1-v1_5) decryption lacks implicit rejection, exposing a Bleichenbacher/Marvin padding oracle",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-5739-39v2-5754",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-3prj-6hqw-cm82"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-5739-39v2-5754.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-66dc-42nb-26yy",
+        "packageName": "web-token/jwt-library",
+        "title": "Chacha20Poly1305 key-encryption algorithm discards the Poly1305 authentication tag, performing no authentication on decryption",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-6vvh-pxr4-25r7",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-jc38-x7x8-2xc8"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-6vvh-pxr4-25r7.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-qw7k-npv6-3pbk",
+        "packageName": "web-token/jwt-library",
+        "title": "PBES2-HS*+A*KW unwrap accepts an unbounded p2c iteration count, enabling CPU-amplification denial of service",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-3prj-6hqw-cm82",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-6vvh-pxr4-25r7"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-3prj-6hqw-cm82.yaml"
+          }
+        ]
+      }
+    ]
+  }
+}

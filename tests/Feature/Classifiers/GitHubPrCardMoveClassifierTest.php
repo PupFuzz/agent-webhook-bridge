@@ -126,7 +126,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
             // only on an explicit closing form. Drop the `Closes ` and this asserts the
             // bare-mention no-op instead, which is what
             // `test_a_bare_mention_on_a_merged_pr_moves_nothing` pins.
-            'title' => 'folded release, Closes DL-42', 'head' => ['ref' => 'feature/x'],
+            'title' => 'folded release, Closes DL-42 (card#5)', 'head' => ['ref' => 'feature/x'],
         ]);
 
         $this->assertCount(1, $this->targetsNamed($r, 'kanban_promote_released'));
@@ -188,7 +188,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
     {
         $this->fakeBoardCards();
 
-        $result = $this->classify('pull_request.opened', ['title' => 'feat: DL-42 ship it', 'head' => ['ref' => 'feat/x']]);
+        $result = $this->classify('pull_request.opened', ['title' => 'feat: DL-42 ship it (card#5)', 'head' => ['ref' => 'feat/x']]);
 
         $this->assertCount(1, $result->targets);
         $t = $result->targets[0];
@@ -203,10 +203,10 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
         // Both titles CLOSE the DL (card#7348 / DL-305) — this test is about which
         // merge STAGE the base ref selects, so it must get past the closure gate to ask.
-        $main = $this->classify('pull_request.closed', ['title' => 'Closes DL-42', 'merged' => true, 'base' => ['ref' => 'main']]);
+        $main = $this->classify('pull_request.closed', ['title' => 'Closes DL-42 (card#5)', 'merged' => true, 'base' => ['ref' => 'main']]);
         $this->assertSame('merged_to_main', $main->targets[0]->payload['outcome']);
 
-        $dev = $this->classify('pull_request.closed', ['title' => 'Closes DL-42', 'merged' => true, 'base' => ['ref' => 'dev']]);
+        $dev = $this->classify('pull_request.closed', ['title' => 'Closes DL-42 (card#5)', 'merged' => true, 'base' => ['ref' => 'dev']]);
         $this->assertSame('merged', $dev->targets[0]->payload['outcome']);
     }
 
@@ -216,18 +216,22 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         // mapped `closed_unmerged` stage (Won't Do on the installs that reported it) is never
         // targeted, and nothing else rides the event either — no stamp, no correlation comment.
         $this->fakeBoardCards();
-        $r = $this->classify('pull_request.closed', ['title' => 'DL-42 (closes DL-42)', 'merged' => false]);
+        $r = $this->classify('pull_request.closed', ['title' => 'DL-42 (closes DL-42) card#5', 'merged' => false]);
         $this->assertSame([], $r->targets);
 
-        $control = $this->classify('pull_request.closed', ['title' => 'DL-42 (closes DL-42)', 'merged' => true]);
+        $control = $this->classify('pull_request.closed', ['title' => 'DL-42 (closes DL-42) card#5', 'merged' => true]);
         $this->assertSame('merged', $this->targetsNamed($control, 'kanban_move_card')[0]->payload['outcome']);
     }
 
     public function test_dl_token_from_head_branch_when_title_has_none(): void
     {
+        // The DL is read off the head branch: beside an agreeing card token it wins, and
+        // the ledger line names it.
         $this->fakeBoardCards();
-        $r = $this->classify('pull_request.opened', ['title' => 'no ref here', 'head' => ['ref' => 'fix/DL-42-thing']]);
+        Log::spy();
+        $r = $this->classify('pull_request.opened', ['title' => 'no DL here (card#5)', 'head' => ['ref' => 'fix/DL-42-thing']]);
         $this->assertSame(5, $r->targets[0]->payload['card_id']);
+        Log::shouldHaveReceived('info')->withArgs(fn ($msg) => str_contains((string) $msg, 'both DL-42 and card#5'))->once();
     }
 
     public function test_unmapped_repo_is_noop(): void
@@ -265,7 +269,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
         // `Closes DL-42` closes everything that DL tracks — the claim is made about the
         // DL, and DL-148 makes the resolution one-to-many (card#7348 / DL-305).
-        $r = $this->classify('pull_request.closed', ['title' => 'Closes DL-42', 'merged' => true, 'base' => ['ref' => 'main']]);
+        $r = $this->classify('pull_request.closed', ['title' => 'Closes DL-42 (card#5)', 'merged' => true, 'base' => ['ref' => 'main']]);
 
         $this->assertCount(2, $r->targets);
         $ids = array_map(fn ($t) => $t->payload['card_id'], $r->targets);
@@ -301,7 +305,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
     {
         $this->fakeBoardCards();
 
-        $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/feat/DL-42-thing']);
+        $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/card-5-DL-42-thing']);
 
         $this->assertCount(1, $r->targets);
         $t = $r->targets[0];
@@ -318,7 +322,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
             ['id' => 7, 'payload' => ['dl_number' => 'DL-9']],
         ]])]);
 
-        $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/feat/DL-42-bundle']);
+        $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/card-5-DL-42-bundle']);
 
         $this->assertEqualsCanonicalizing([5, 6], array_map(fn ($t) => $t->payload['card_id'], $r->targets));
         foreach ($r->targets as $t) {
@@ -534,7 +538,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->useRefCorrelation(['owner/repo' => ['board_id' => 8, 'stages' => ['opened' => 50]]]);
         Http::fake(['*/boards/8/tasks/by-ref.json*' => Http::response(['data' => [['id' => 7]]])]);
 
-        $result = $this->classify('pull_request.opened', ['title' => 'Fix DL-9 thing', 'head' => ['ref' => 'f']]);
+        $result = $this->classify('pull_request.opened', ['title' => 'Fix DL-9 thing card#7', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(1, $result->targets);
         Http::assertSent(fn ($r) => str_contains($r->url(), '/boards/8/tasks/by-ref.json')
@@ -549,7 +553,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         ]);
         Http::fake(['*/boards/8/tasks/by-ref.json*' => Http::response(['data' => [['id' => 7]]])]);
 
-        $result = $this->classify('pull_request.opened', ['title' => 'Fix DL-9 thing', 'head' => ['ref' => 'f']]);
+        $result = $this->classify('pull_request.opened', ['title' => 'Fix DL-9 thing card#7', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(1, $result->targets);
         Http::assertSent(fn ($r) => str_contains(urldecode($r->url()), 'source=owner/repo'));
@@ -749,18 +753,148 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         Log::shouldNotHaveReceived('warning');
     }
 
-    public function test_dl_only_move_targets_the_resolved_card(): void
+    /** @return array<string, array{0: string, 1: array<string, mixed>}> */
+    public static function dlOnlyPullRequests(): array
     {
-        // FR-7 (1): a lone resolving DL with no card# → move that card, no warn.
-        $this->fakeBoardCards();
+        return [
+            'opened' => ['pull_request.opened', ['title' => 'Ship DL-42', 'head' => ['ref' => 'f']]],
+            'opened, DL in the head branch only' => ['pull_request.opened', ['title' => 'Ship it', 'head' => ['ref' => 'fix/DL-42-thing']]],
+            'merged with a closing form naming the DL' => ['pull_request.closed', ['number' => 160, 'title' => 'Ship it (closes DL-42)', 'merged' => true, 'base' => ['ref' => 'dev'], 'head' => ['ref' => 'f']]],
+        ];
+    }
+
+    /** @param array<string, mixed> $pr */
+    #[DataProvider('dlOnlyPullRequests')]
+    public function test_a_dl_only_pr_whose_dl_resolves_moves_no_card_and_warns(string $eventType, array $pr): void
+    {
+        // A DL names a decision, not a card, so a PR carrying no card token correlates to
+        // nothing even when a card on the board carries that DL: the card the DL resolves
+        // to need not be the card this PR is about. (Let the DL select ⇒ card 5 moves ⇒ RED.)
+        $this->fakeBoardCards();   // DL-42 → card 5
         Log::spy();
 
-        // DL-42 correlates to card 5.
-        $result = $this->classify('pull_request.opened', ['title' => 'Ship DL-42', 'head' => ['ref' => 'f']]);
+        $result = $this->classify($eventType, $pr);
 
-        $this->assertCount(1, $result->targets);
-        $this->assertSame(5, $result->targets[0]->payload['card_id']);
+        $this->assertSame([], $this->targetsNamed($result, 'kanban_move_card'));
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.pr_dl_only_no_card_token'
+            && str_contains((string) $msg, 'DL-42')
+            && str_contains((string) $msg, 'names no card'))->once();
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_the_dl_only_merge_comment_follows_the_stage_the_merge_outcome_maps_to(): void
+    {
+        // `merged` is mapped and `merged_to_main` is not: naming a card would move nothing on a
+        // merge into main, so the comment's cause would be false there.
+        $this->fakeBoardCards();   // DL-42 → card 5
+        $this->writeMapping(['stages' => ['opened' => 50, 'merged' => 52]]);
+
+        $dev = $this->classify('pull_request.closed', $this->mergedPrTitled('Ship it (closes DL-42)', 'f'));
+        $main = $this->classify('pull_request.closed', $this->mergedPrTitled('Ship it (closes DL-42)', 'f', 'main'));
+
+        $comment = $this->targetsNamed($dev, PrCorrelationComment::HANDLER);
+        $this->assertCount(1, $comment);
+        $this->assertSame(PrCorrelationComment::DL_WITHOUT_CARD_TOKEN, $comment[0]->payload['cause']);
+        $this->assertSame([], $main->targets);
+    }
+
+    public function test_a_dl_beside_an_agreeing_card_token_keeps_dl_wins_precedence(): void
+    {
+        // The DL-wins path is untouched: with a card token present that names one of the
+        // DL's cards, the DL still selects EVERY card it resolves to (DL-148), not just
+        // the one the card token names.
+        Http::fake(['*/tasks/search.json*' => Http::response(['data' => [
+            ['id' => 5, 'payload' => ['dl_number' => 'DL-42']],
+            ['id' => 6, 'payload' => ['dl_number' => 'DL-42']],
+        ]])]);
+        Log::spy();
+
+        $result = $this->classify('pull_request.opened', ['title' => 'Ship DL-42 (card#5)', 'head' => ['ref' => 'f']]);
+
+        $this->assertEqualsCanonicalizing([5, 6], array_map(fn ($t) => $t->payload['card_id'], $this->targetsNamed($result, 'kanban_move_card')));
+        Log::shouldHaveReceived('info')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.pr_dl_wins_same_card')->once();
         Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_a_card_token_only_pr_still_moves_its_card(): void
+    {
+        Http::fake();
+        Log::spy();
+
+        $result = $this->classify('pull_request.opened', ['number' => 161, 'title' => 'Ship it (card#5)', 'head' => ['ref' => 'card-5-ship']]);
+
+        $move = $this->targetsNamed($result, 'kanban_move_card');
+        $this->assertCount(1, $move);
+        $this->assertSame(5, $move[0]->payload['card_id']);
+        $this->assertSame('opened', $move[0]->payload['outcome']);
+        Http::assertNothingSent();   // no DL, so no board read at classify time
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_a_dl_only_branch_create_push_starts_no_card_and_warns(): void
+    {
+        // The push surface reads the same DL out of the branch ref the PR later carries.
+        $this->fakeBoardCards();   // DL-42 → card 5
+        Log::spy();
+
+        $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/feat/DL-42-thing']);
+
+        $this->assertSame([], $r->targets);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.branch_dl_only_no_card_token'
+            && str_contains((string) $msg, 'DL-42')
+            && str_contains((string) $msg, 'names no card'))->once();
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_a_dl_only_draft_pr_overlays_no_card(): void
+    {
+        // The draft overlay shares the move path's correlation, so a DL alone marks no
+        // card blocked either — and stays silent, as that path always does.
+        $this->enableDraftOverlay();
+        $this->fakeBoardCards();   // DL-42 → card 5
+        Log::spy();
+
+        $r = $this->classify('pull_request.converted_to_draft', ['title' => 'DL-42 wip', 'head' => ['ref' => 'f']]);
+
+        $this->assertSame([], $r->targets);
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function draftsReadyWithoutACardToken(): array
+    {
+        return [
+            'DL only' => ['DL-42 wip'],
+            'beside an unreadable token naming the DL\'s card' => ['DL-42 wip (card_5)'],
+        ];
+    }
+
+    #[DataProvider('draftsReadyWithoutACardToken')]
+    public function test_ready_for_review_still_clears_the_dls_cards_without_a_card_token(string $title): void
+    {
+        // Only SETTING the marker is gated on a card token (DL-511). A marker set before that
+        // rule, or while the title still carried `card#5`, must still come off, or it pins the
+        // card (DL-178); clear-if-ours cannot touch a human's reason. (Gate the clear ⇒ no target ⇒ RED.)
+        $this->enableDraftOverlay();
+        $this->fakeBoardCards();   // DL-42 → card 5
+
+        $r = $this->classify('pull_request.ready_for_review', ['title' => $title, 'head' => ['ref' => 'f']]);
+
+        $clear = $this->targetsNamed($r, 'kanban_block_reason');
+        $this->assertCount(1, $clear);
+        $this->assertSame('5', $clear[0]->targetId);
+        $this->assertSame('clear', $clear[0]->payload['action']);
+    }
+
+    public function test_ready_for_review_beside_a_near_miss_naming_another_card_clears_nothing(): void
+    {
+        // The DL-287 refusal clears nothing, as before DL-511: which card the PR is about is unknown.
+        $this->enableDraftOverlay();
+        $this->fakeBoardCards();   // DL-42 → card 5
+
+        $r = $this->classify('pull_request.ready_for_review', ['title' => 'DL-42 wip (card_9)', 'head' => ['ref' => 'f']]);
+
+        $this->assertSame([], $this->targetsNamed($r, 'kanban_block_reason'));
     }
 
     public function test_conflicting_card_token_overrides_the_dl_and_warns(): void
@@ -1060,7 +1194,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->fakeBoardCards();   // DL-42 → card 5
 
         $result = $this->classify('pull_request.converted_to_draft', [
-            'number' => 143, 'title' => 'DL-42 wip', 'head' => ['ref' => 'f'],
+            'number' => 143, 'title' => 'DL-42 wip (card#5)', 'head' => ['ref' => 'f'],
         ]);
 
         $overlay = $this->targetsNamed($result, 'kanban_block_reason');
@@ -1213,13 +1347,13 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         Log::shouldHaveReceived('warning')->once();   // TOTAL
     }
 
-    public function test_a_near_miss_naming_the_dls_own_card_is_redundant_not_refused(): void
+    public function test_a_near_miss_naming_the_dls_own_card_selects_nothing(): void
     {
-        // THE leg that distinguishes the shipped rule from refuse-on-the-bare-SHAPE:
-        // a card-shaped token that does not parse but names the SAME card the DL
-        // resolved to drops nothing, so it is REDUNDANT — info, DL wins, no warning
-        // and no refusal, mirroring the agreeing arm the parsed token already had.
-        // (Refuse on the shape alone ⇒ this move is flagged + warned ⇒ RED.)
+        // A card-shaped token that does not parse is not a card token, so beside a DL it
+        // leaves the subject DL-only: nothing moves, even though the misspelling names the
+        // card the DL resolved to (the recovered id may refuse or warn, never select). The
+        // no-move warning and the near-miss line both fire, and the near-miss line's own
+        // "no move" clause is true here. (Let the DL win ⇒ card 7 moves ⇒ RED.)
         $this->fakeBoardCards();   // DL-9 → card 7
         Log::spy();
 
@@ -1227,33 +1361,25 @@ class GitHubPrCardMoveClassifierTest extends TestCase
             'number' => 149, 'title' => 'Fix DL-9 thing (card_7)', 'head' => ['ref' => 'f'],
         ]);
 
-        $move = $this->targetsNamed($result, 'kanban_move_card');
-        $this->assertCount(1, $move);
-        $this->assertSame(7, $move[0]->payload['card_id']);
-        $this->assertArrayNotHasKey('card_token_near_miss', $move[0]->payload);
-        $this->assertSame(149, $move[0]->payload['stamp_pr']);   // an ordinary DL move — it still stamps
-        Log::shouldHaveReceived('info')->withArgs(fn ($msg) => str_contains((string) $msg, 'card#7')
-            && str_contains((string) $msg, 'SAME card the DL resolved to'))->once();
-        Log::shouldNotHaveReceived('warning');
+        $this->assertSame([], $result->targets);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.pr_dl_only_no_card_token')->once();
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.token_near_miss_no_move'
+            && str_contains((string) $msg, 'name a card'))->once();
+        Log::shouldHaveReceived('warning')->twice();
     }
 
-    public function test_the_redundant_arm_exists_on_the_push_surface_too(): void
+    public function test_a_near_miss_naming_the_dls_own_card_starts_nothing_on_the_push_surface_either(): void
     {
-        // Both surfaces have both arms — a push whose ref misspells the DL's own card
-        // still starts it, and says so once. Without this leg the push redundancy
-        // branch is a decoration: nothing would red if it vanished.
         $this->fakeBoardCards();   // DL-9 → card 7
         Log::spy();
 
         $r = $this->classifyPush(['created' => true, 'ref' => 'refs/heads/card_7-guard-DL-9']);
 
-        $this->assertCount(1, $r->targets);
-        $this->assertSame(7, $r->targets[0]->payload['card_id']);
-        $this->assertSame('started', $r->targets[0]->payload['outcome']);
-        $this->assertArrayNotHasKey('card_token_near_miss', $r->targets[0]->payload);
-        Log::shouldHaveReceived('info')->withArgs(fn ($msg) => str_contains((string) $msg, 'card#7')
-            && str_contains((string) $msg, 'SAME card the DL resolved to'))->once();
-        Log::shouldNotHaveReceived('warning');
+        $this->assertSame([], $r->targets);
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.branch_dl_only_no_card_token')->once();
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx) => ($ctx['catalog_id'] ?? null) === 'card_move_classifier.token_near_miss_no_move'
+            && str_contains((string) $msg, 'branch ref'))->once();
+        Log::shouldHaveReceived('warning')->twice();
     }
 
     public function test_a_pure_overlay_event_inherits_the_refusal_with_no_diagnostic(): void
@@ -1631,7 +1757,8 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
     public function test_dl_resolved_target_carries_pr_refs_but_never_stamp_dl(): void
     {
-        // card#4852: a DL-only feature PR (no card#) resolves to card 5. The move target
+        // card#4852: a feature PR whose DL resolves to card 5, beside an agreeing card#, so
+        // the DL wins (a DL alone selects nothing since DL-511). The move target
         // now carries the PR provenance (stamp_pr + stamp_pr_url) so release-promote and
         // kanban's by-ref source derivation can correlate — but NEVER stamp_dl: the card
         // already carries the dl_number that resolved it, so re-stamping delivers nothing
@@ -1639,7 +1766,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         // stamp_pr_url ⇒ RED.)
         $this->fakeBoardCards();
         $result = $this->classify('pull_request.opened', [
-            'title' => 'DL-42 ship it', 'number' => 77, 'html_url' => 'https://github.com/owner/repo/pull/77',
+            'title' => 'DL-42 ship it (card#5)', 'number' => 77, 'html_url' => 'https://github.com/owner/repo/pull/77',
         ]);
 
         $p = $result->targets[0]->payload;
@@ -1659,7 +1786,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         // DL-win branch ⇒ stamp_pr/stamp_pr_url appear ⇒ RED.)
         $this->fakeBoardCards();
         $result = $this->classify('pull_request.opened', [
-            'title' => 'DL-42 hardening against the DL-218 class', 'number' => 99,
+            'title' => 'DL-42 hardening against the DL-218 class (card#5)', 'number' => 99,
             'html_url' => 'https://github.com/owner/repo/pull/99',
         ]);
 
@@ -1682,7 +1809,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
         $result = $this->classify('pull_request.closed', [
             'number' => 148, 'merged' => true, 'base' => ['ref' => 'dev'],
-            'title' => 'bundled fix, Closes DL-9', 'head' => ['ref' => 'f'],
+            'title' => 'bundled fix, Closes DL-9 (card#7)', 'head' => ['ref' => 'f'],
             'html_url' => 'https://github.com/owner/repo/pull/148',
         ]);
 
@@ -1810,7 +1937,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->enableDraftOverlay();
         $this->fakeBoardCards();   // DL-42 → card 5
 
-        $r = $this->classify('pull_request.converted_to_draft', ['title' => 'DL-42 wip', 'head' => ['ref' => 'f']]);
+        $r = $this->classify('pull_request.converted_to_draft', ['title' => 'DL-42 wip (card#5)', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(1, $r->targets);
         $t = $r->targets[0];
@@ -1854,7 +1981,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->enableDraftOverlay();
         $this->fakeBoardCards();
 
-        $r = $this->classify('pull_request.ready_for_review', ['title' => 'DL-42', 'head' => ['ref' => 'f']]);
+        $r = $this->classify('pull_request.ready_for_review', ['title' => 'DL-42 card#5', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(1, $r->targets);
         $this->assertSame('kanban_block_reason', $r->targets[0]->handler);
@@ -1869,7 +1996,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->enableDraftOverlay();
         $this->fakeBoardCards();
 
-        $r = $this->classify('pull_request.opened', ['title' => 'DL-42', 'draft' => true, 'head' => ['ref' => 'f']]);
+        $r = $this->classify('pull_request.opened', ['title' => 'DL-42 card#5', 'draft' => true, 'head' => ['ref' => 'f']]);
 
         $this->assertCount(2, $r->targets);
         $byHandler = [];
@@ -1888,7 +2015,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->enableDraftOverlay();
         $this->fakeBoardCards();
 
-        $r = $this->classify('pull_request.opened', ['title' => 'DL-42', 'head' => ['ref' => 'f']]);
+        $r = $this->classify('pull_request.opened', ['title' => 'DL-42 card#5', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(1, $r->targets);
         $this->assertSame('kanban_move_card', $r->targets[0]->handler);
@@ -1908,7 +2035,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
             ['id' => 7, 'payload' => ['dl_number' => 'DL-9']],  // different DL, not matched
         ]])]);
 
-        $r = $this->classify('pull_request.converted_to_draft', ['title' => 'DL-42', 'head' => ['ref' => 'f']]);
+        $r = $this->classify('pull_request.converted_to_draft', ['title' => 'DL-42 card#5', 'head' => ['ref' => 'f']]);
 
         $this->assertCount(2, $r->targets);
         $this->assertEqualsCanonicalizing(['5', '6'], array_map(fn ($t) => $t->targetId, $r->targets));
@@ -1997,7 +2124,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->enableRevive();
         $this->fakeBoardCards();
 
-        $r = $this->classify('pull_request.reopened', ['title' => 'feat: DL-42 ship it', 'head' => ['ref' => 'feat/x']]);
+        $r = $this->classify('pull_request.reopened', ['title' => 'feat: DL-42 ship it (card#5)', 'head' => ['ref' => 'feat/x']]);
 
         $this->assertCount(1, $r->targets);
         $this->assertSame('kanban_move_card', $r->targets[0]->handler);
@@ -2010,7 +2137,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         // today: it collapses to the `opened` outcome.
         $this->fakeBoardCards();
 
-        $r = $this->classify('pull_request.reopened', ['title' => 'feat: DL-42 ship it', 'head' => ['ref' => 'feat/x']]);
+        $r = $this->classify('pull_request.reopened', ['title' => 'feat: DL-42 ship it (card#5)', 'head' => ['ref' => 'feat/x']]);
 
         $this->assertCount(1, $r->targets);
         $this->assertSame('opened', $r->targets[0]->payload['outcome']);
@@ -2485,7 +2612,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
 
         $r = $this->classify('pull_request.closed', [
             'number' => 150, 'merged' => true, 'base' => ['ref' => 'dev'],
-            'title' => 'bundled fix, Closes DL-9', 'head' => ['ref' => 'f'],
+            'title' => 'bundled fix, Closes DL-9 (card#7)', 'head' => ['ref' => 'f'],
         ]);
 
         $this->assertEqualsCanonicalizing([7, 8], array_map(fn ($t) => $t->payload['card_id'], $this->targetsNamed($r, 'kanban_move_card')));
@@ -2596,7 +2723,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->assertSame([], $this->targetsNamed($lexical, 'kanban_move_card'), 'a closing form beside the marker must not close');
 
         $dl = $this->classify('pull_request.closed', $this->mergedPrTitled(
-            'docs: cite the ruling [no-close] (closes DL-9)', 'fix/streaming-timeout'));
+            'docs: cite the ruling [no-close] (closes DL-9) card#7', 'fix/streaming-timeout'));
         $this->assertSame([], $this->targetsNamed($dl, 'kanban_move_card'), 'a closing DL form beside the marker must not close');
     }
 
@@ -2613,7 +2740,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->assertSame([4811], array_map(fn ($t) => $t->payload['card_id'], $this->targetsNamed($lexical, 'kanban_move_card')));
 
         $dl = $this->classify('pull_request.closed', $this->mergedPrTitled(
-            'docs: cite the ruling (closes DL-9)', 'fix/streaming-timeout'));
+            'docs: cite the ruling (closes DL-9) card#7', 'fix/streaming-timeout'));
         $this->assertSame([7], array_map(fn ($t) => $t->payload['card_id'], $this->targetsNamed($dl, 'kanban_move_card')));
 
         // …and PROSE RESEMBLING the marker still closes: it is a literal, not a grammar

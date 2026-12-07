@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Support;
 
+use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\SecretScrubber;
 use App\Bridge\Support\UntrustedText;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -613,6 +614,125 @@ class SecretScrubberTest extends TestCase
         // it was before this change. These keywords are not followed by prose in the bodies
         // this class reads, and a short-but-real token must not slip through on a length floor.
         $this->assertSame('Bearer [REDACTED] required', SecretScrubber::text('Bearer authentication required'));
+    }
+
+    /**
+     * Every credential shape the shared vocabulary names, each with a body longer than any floor.
+     * Keyed off `PastedSecretShape::VENDOR_TOKENS`, so a row added there with no sample fails here.
+     *
+     * @return array<string, array{0: string}>
+     */
+    public static function vocabularyTokens(): array
+    {
+        $samples = PastedSecretShapeTest::vendorTokenRows();
+        $tokens = ['aws-key-id' => [PastedSecretShapeTest::awsKeyId()]];
+        foreach (array_keys(PastedSecretShape::VENDOR_TOKENS) as $row) {
+            foreach ($samples[$row][1] as $sample) {
+                $tokens["{$row} {$sample}"] = [$sample.'CANARY0123456789'];
+            }
+        }
+
+        return $tokens;
+    }
+
+    #[DataProvider('vocabularyTokens')]
+    public function test_text_redacts_every_vocabulary_token_wherever_it_sits(string $token): void
+    {
+        foreach ([
+            'alone' => '%s',
+            'prose' => 'upstream refused %s for this host',
+            'sentence end' => 'upstream refused %s.',
+            'single quotes' => "bad value '%s' given",
+            'parentheses' => 'bad value (%s), given',
+            'a JSON value under a benign key' => '{"note":"%s","board_id":8}',
+            'after a JSON-escaped newline' => '{"note":"refused:\n%s\nretry"}',
+            'after a JSON unicode escape' => '{"note":"refused \u003C%s\u003E"}',
+            'a URL path' => 'GET https://hooks.example/in/%s/send failed',
+            'a JSON-escaped URL path' => '{"note":"https:\/\/hooks.example\/in\/%s\/send"}',
+            'after a percent escape' => 'body was note%%3D%s&board=8',
+        ] as $where => $template) {
+            $this->assertSame(sprintf($template, '[REDACTED]'), SecretScrubber::text(sprintf($template, $token)), $where);
+        }
+    }
+
+    /** A token cut short by whoever composed the text is still most of a credential. */
+    public function test_text_redacts_a_vendor_prefix_with_a_short_body(): void
+    {
+        foreach (['ghp'.'_a', 'github'.'_pat_a', 'glpat'.'-a', 'xoxb'.'-a', 'mzr'.'_a'] as $fragment) {
+            $this->assertSame('cut at [REDACTED]', SecretScrubber::text('cut at '.$fragment));
+            $this->assertSame('{"note":"cut\n[REDACTED]"}', SecretScrubber::text('{"note":"cut\n'.$fragment.'"}'));
+        }
+    }
+
+    public function test_text_redacts_both_copies_of_a_token_pasted_twice(): void
+    {
+        $token = 'ghp'.'_CANARY0123456789abcd';
+
+        $this->assertSame('refused [REDACTED][REDACTED] here', SecretScrubber::text("refused {$token}{$token} here"));
+    }
+
+    public function test_text_redacts_a_mezzanine_token_glued_to_what_precedes_it(): void
+    {
+        $token = 'mzr'.'_a.b~c/d-e_9CANARY01';
+
+        $this->assertSame('{"note":"refused:\n[REDACTED]"}', SecretScrubber::text('{"note":"refused:\n'.$token.'"}'));
+        $this->assertSame('note%3D[REDACTED] sent', SecretScrubber::text('note%3D'.$token.' sent'));
+    }
+
+    public function test_text_redacts_a_whole_mezzanine_token_joined_to_another_token(): void
+    {
+        $joined = 'glpat'.'-CANARY0123456789-'.'mzr'.'_a.b~c/CANARY';
+
+        $this->assertStringNotContainsString('CANARY', SecretScrubber::text("refused {$joined} here"));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function ordinaryText(): array
+    {
+        return [
+            'words ending in sk-' => ['task-promotion-reconcile-sweep, risk-assessment-for-release and disk-usage-threshold-check ran'],
+            'a capitalised and a glued word' => ['Task-promotion-reconcile-sweep and DESK-sk-short'],
+            'a branch name' => ['head fix/13439-task-promotion-reconcile-sweep is behind'],
+            'a worktree path' => ['/srv/worktrees/awb-13439-disk-usage-threshold-check/app is missing'],
+            'a Windows path' => ['C:\\new\\task-promotion-reconcile-sweep\\risk-assessment-for-release'],
+            'a word ending in sk- after a JSON escape' => ['{"note":"ran:\ntask-promotion-reconcile-sweep\u003Crisk-assessment-for-release"}'],
+            'a short sk- name' => ['sk-learn and sk-ssh-ed25519@openssh.com'],
+            'a commit SHA' => ['head 8300e4870123456789abcdef0123456789abcdef is not on dev'],
+            'an upper-case SHA' => ['8300E4870123456789ABCDEF0123456789ABCDEF'],
+            'a delivery UUID' => ['delivery 0d9f6c1e-5a52-4f0e-9a52-1f3c5d7e9b11 was replayed'],
+            'a URL' => ['GET https://api.github.example/repos/acme/task-board/pulls/1110/files returned 404'],
+            'environment variable names' => ['set GITHUB_PAT_FOR_BOARD_WRITEBACK or GHS_TOKEN'],
+            'bare prefixes' => ['a ghp_, glpat- or xoxb- prefix, or AKIA, is expected'],
+            'a class name' => ['App\\Bridge\\Support\\SecretScrubber::text() threw'],
+            'names holding ghs_ inside a word' => ['highs_total and laughs_bot were skipped'],
+        ];
+    }
+
+    #[DataProvider('ordinaryText')]
+    public function test_the_vocabulary_leaves_ordinary_text_alone(string $text): void
+    {
+        $this->assertSame($text, SecretScrubber::text($text));
+    }
+
+    /** The accepted cost of the `sk-` row: a long hyphenated name that starts with it reads as a key. */
+    public function test_a_long_name_starting_with_sk_is_redacted(): void
+    {
+        $this->assertSame('key type [REDACTED]@openssh.com', SecretScrubber::text('key type sk-ecdsa-sha2-nistp256@openssh.com'));
+    }
+
+    public function test_a_failed_match_returns_no_unredacted_text(): void
+    {
+        $token = 'glpat'.'-CANARY0123456789';
+        $jit = (string) ini_set('pcre.jit', '0');
+        $limit = (string) ini_set('pcre.backtrack_limit', '1');
+        try {
+            $scrubbed = SecretScrubber::text("refused {$token} here");
+        } finally {
+            ini_set('pcre.jit', $jit);
+            ini_set('pcre.backtrack_limit', $limit);
+        }
+
+        $this->assertSame('', $scrubbed);
     }
 
     public function test_url_still_applies_the_text_rules_to_what_survives(): void

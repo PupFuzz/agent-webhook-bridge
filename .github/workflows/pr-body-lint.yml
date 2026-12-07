@@ -57,7 +57,10 @@ jobs:
 
       - name: vendored linter passes its own selftest
         working-directory: .github/pr-body-lint
-        run: python3 pr-body-lint.selftest.py
+        # `--report-only` declares that the lint step below judges the body with the PR's own copy
+        # through `report.py`, never the base's. The selftest's docstring owns what the flag skips
+        # and what it checks about this file.
+        run: python3 pr-body-lint.selftest.py --report-only
 
       - name: lint this PR's body (reporting-only; exits 0 on findings)
         # The body reaches the program through `env:`, never through the script text: interpolated
@@ -68,9 +71,10 @@ jobs:
         # header owns that split). Drop it and every PR is judged as a release again.
         # The author's account type comes through the same door and is a pass-through, not a rule:
         # `user.type` is GitHub's own `User` | `Bot` | `Organization`, set by the account kind and
-        # not choosable by the PR's author. The lint waives only the `Built:` and
-        # `**Coordinated in:**` rows for `Bot`, since a dependency bot can declare neither
-        # truthfully; every other rule still applies. Drop it and every PR is asked for both rows.
+        # not choosable by the PR's author. For `Bot` the lint waives a MISSING `Built:`,
+        # `**Coordinated in:**`, `Origin:` or `Design-approved:` line, since a dependency bot can
+        # declare none of them truthfully; a `Built:` line a bot body does carry is still judged,
+        # and every other rule still applies. Drop it and every PR is asked for all of those rows.
         env:
           COORD_PR_BODY: ${{ github.event.pull_request.body }}
           COORD_PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}

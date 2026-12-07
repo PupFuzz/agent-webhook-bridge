@@ -8,11 +8,11 @@ making it blocking. So this wrapper has exactly two outcomes:
   exit 0 — the lint returned a VERDICT. Clean or not, it is published: each finding as a
            `::warning::` annotation, and all of them in the job summary.
   exit 1 — the lint returned NO verdict, announced by `::error::`. That is its own input fault
-           (rc 2: the body could not be read), or a crash.
+           (rc 2: usage, an unreadable body, or a crash), or no JSON verdict on stdout.
 
 The verdict is read from the program's `--json` document, not from its exit code alone: the lint
-answers 1 for "findings", and an uncaught Python exception ALSO exits 1. Trusting the code would
-report a crash as "has findings" and publish nothing, which is a broken check reading as a
+answers 1 for "findings", and a program that is not the lint (or an older copy, where an uncaught
+exception exits 1) can answer 1 too. Trusting the code would report such a crash as "has findings" and publish nothing, which is a broken check reading as a
 working one. So rc 1 counts as findings only when stdout is the lint's own JSON document and
 that document agrees with the code; anything else is a crash.
 
@@ -68,7 +68,7 @@ def main(argv):
         doc = None
     if proc.returncode not in (0, 1):
         return unmeasured("pr-body-lint exited %d (0 = clean, 1 = findings; anything else is a "
-                          "fault, 2 = the body could not be read)." % proc.returncode, proc)
+                          "fault: 2 = usage, input, or a crash)." % proc.returncode, proc)
     if not (isinstance(doc, dict) and doc.get("tool") == "pr-body-lint"
             and isinstance(doc.get("clean"), bool) and isinstance(doc.get("findings"), list)):
         return unmeasured("pr-body-lint exited %d without its JSON verdict on stdout, so it "

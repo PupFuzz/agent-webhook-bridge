@@ -179,7 +179,9 @@ Any other key — `status` for `stage`, say — is **refused** (422) before any 
   ],                       // ordered by kanban's own `position`, not the payload's order
   "cards_by_stage": {        // keys and cards in RANK order — see § Which cards are yours
     "In Review": [ /* ... */ ],
-    "Backlog":  [ { "id": 1, "name": "...", "stage": "Backlog", "tags": ["..."],
+    "Backlog":  [ { "id": 1, "name": "...", "stage": "Backlog",
+                    "stage_id": 50,           // the column's id, or null — see below
+                    "tags": ["..."],
                     "assigned_user_id": 42,   // who holds it, or null — see below
                     "dl_number": "DL-1", "pr_number": null,
                     "pr_url": null,           // the card's PR url, or null — see below
@@ -235,6 +237,12 @@ Any other key — `status` for `stage`, say — is **refused** (422) before any 
   }
 }
 ```
+
+> **`stage_id` is on EVERY projected card and identifies its column.** Two columns with the same name
+> (a Backlog in each of two workflows) share one `cards_by_stage` key, and each card's `stage_id`
+> separates them. On your own board it is the `id` in `board_stages` and the numeric form `stage`
+> takes; a coordination card's is a column of the coordination board. `null` means the row carried no
+> numeric column id.
 
 > **`source` and `pr_url` are on EVERY projected card (card#9837).** `source` is the repo
 > qualifier kanban's own rule assigns to this card's refs — computed HERE, by the bridge's
@@ -374,7 +382,7 @@ which does not read priority (DL-509), so it can differ from `order[0]`. It is *
 up through the card it belongs to (`pr_url`), and this tool reads nothing from GitHub.
 
 - **The order:** the **top tier**, then every other card in the rank order above — In Progress,
-  the pull columns, the other columns (Backlog among them), the finished columns — and within a
+  the pull columns, the other columns, the finished columns — and within a
   column the board's `position`, then id. `cards_by_stage` keeps its shape: a top-tier card stays
   in its own column there, and `triage.order` is where it leads.
 - **The top tier is a card with kanban `priority` exactly `1` (High) in a column that is not
@@ -421,17 +429,17 @@ measured at **121,032 chars / 390 cards** on one seat and **81,067 chars / 292 c
 another (2026-09-07). That overflows the context window of the very seat the tool exists
 for, and the old response gave no hint it was oversized or partial.
 
-- **The cap is 52 cards per list, and that figure is derived, not chosen.** The two measurements
-  above are 310.3 and 277.6 chars per card; the cap has to hold at the **larger** rate, or
-  the fatter of the two measured seats is still over budget. The budget is **16,384 chars
-  for one list** — this install's *existing* ceiling for a single opted-in card body
-  (`board_tools.description_max_bytes`), so a whole titles-only window costs no more than
-  one description already does. 16,384 / 310.3 = 52.8 ⇒ **52 cards per list**.
+- **The cap is 52 cards per list: a cap on the number of cards, not on characters.** It was
+  derived on 2026-09-07 from the larger of the two measurements above, 310.3 chars per card,
+  against a target of 16,384 chars for one list: 16,384 / 310.3 = 52.8. ⚠ That rate is for the
+  card shape of that date. Cards have gained fields since (`assigned_user_id`, `source`,
+  `pr_url`, `swimlane_id`, `position`, `stage_id`), so a full titles-only list is now
+  estimated at about 25,500 chars, over that target: (310.3 + about 180 for those fields)
+  × 52. That is an estimate from the field sizes, not a measurement of a live board. The cap stays at 52.
 - **It bounds ONE list.** An install with a shared lane *and* a coord leg has three lists
-  and can return three capped ones, and a call passing `tag` adds a fourth. That is a bound,
-  not a promise of the budget. ⚠ **Your own list can exceed it** (card#11268 / DL-464): its
-  High-priority cards outside finished columns are never cut, so its size is the larger of `limit`
-  and how many such cards you hold, and its size in characters can pass the budget above.
+  and can return three capped ones, and a call passing `tag` adds a fourth. ⚠ **Your own list
+  can exceed it** (card#11268 / DL-464): its High-priority cards outside finished columns are
+  never cut, so its size is the larger of `limit` and how many such cards you hold.
 - **`cards_window` is how a capped read says it is capped.** `total` is the population
   **before** the cut — that is what makes `truncated` worth reading. ⛔ **Never treat a
   `truncated: true` list as the whole board**, exactly as you must never treat a truncated
@@ -1633,7 +1641,7 @@ on another board or gone. This tool answers **every id you name, with a status**
 
 | Arg | Required | Notes |
 | --- | --- | --- |
-| `ids` | yes | A non-empty **list of positive integers** — the ids `board_my_cards` (or anything else) reports. At most `BoardGetCardsTool::MAX_IDS` per call (the schema's `maxItems` states the number and a test holds the two equal) — `board_my_cards`' own per-list **card-count** cap, but **not the same response budget**: this tool's `{id,status,card}` wrapper plus `swimlane_id`/`position` cost about 66 bytes/card more than `board_my_cards`' card (measured; stable across card-name length — see the `MAX_IDS` docblock), so a full default answer here runs roughly a fifth over the 16,384-char budget that cap was sized to (§ *The default is capped* above owns that budget's own derivation). Soft either way — nothing here truncates for it. A decorated string (`"42"`), a float, zero, a repeated id or an over-long list is **refused** (422) before any request. |
+| `ids` | yes | A non-empty **list of positive integers** — the ids `board_my_cards` (or anything else) reports. At most `BoardGetCardsTool::MAX_IDS` per call (the schema's `maxItems` states the number and a test holds the two equal) — `board_my_cards`' own per-list **card-count** cap, and not a bound on response size: a default card here has the same fields as one in `board_my_cards`' own list, and the `{id,status,card}` wrapper adds a little to each (§ *The default is capped* above says what a full list costs). Nothing here truncates for size. A decorated string (`"42"`), a float, zero, a repeated id or an over-long list is **refused** (422) before any request. |
 | `fields` | no | Which card fields to return, from `BoardCardProjection::FIELDS` (the schema's `enum` restates it and a test holds the two equal). **Omitted, or `null` ⇒ every field except `description`.** Naming `description` returns each card's body **and** `description_truncated`, cut to the same per-card `description_max_bytes` `board_my_cards` uses. `[]` returns statuses only — `card` is **omitted** on a `found`/`archived` entry rather than sent empty, so it is never present as an empty value of either JSON type. An unknown name is **refused**. |
 
 That is the whole accepted set; any other key is refused (and `include_description` is told to name
@@ -1672,9 +1680,9 @@ disagreement kanban's current authorization does not produce; it is refused rath
 ```jsonc
 {
   "configured_board_id": 10,
-  "fields": ["id", "name", "stage", "swimlane_id", "..."],   // the projection this call applied
+  "fields": ["id", "name", "stage", "stage_id", "..."],   // the projection this call applied
   "cards": [
-    { "id": 101, "status": "found",       "card": { "id": 101, "name": "…", "stage": "In Review", "swimlane_id": 4, "position": 1024, "…": "…" } },
+    { "id": 101, "status": "found",       "card": { "id": 101, "name": "…", "stage": "In Review", "stage_id": 51, "swimlane_id": 4, "position": 1024, "…": "…" } },
     { "id": 102, "status": "archived",    "card": { "…": "…" } },
     { "id": 103, "status": "other_board" },   // no card key
     { "id": 104, "status": "not_found" }      // no card key
@@ -1719,8 +1727,9 @@ search and the by-id read) at the cap, plus 1 shared membership-control request 
 read never adds to that ceiling — it is paid only when some id resolves as `found` or `archived`,
 which costs fewer than 3 reads, so a call where every id misses never pays it — against the same
 per-minute budget the writeback's own card moves draw on. A 429 that lands on a writeback move
-while that budget is exhausted is currently handled as a PERMANENT failure rather than retried, not
-something this tool fixes — tracked separately as card#10849.
+while that budget is exhausted is recorded as an owed write and retried by the bridge with backoff
+(card#10849 / DL-440, [`writeback.md`](writeback.md) § *Failure behaviour (what retries vs not)*), so the move is late
+rather than lost.
 
 ## `board_get_card_comments`
 
@@ -1861,8 +1870,8 @@ An argument that would change nothing on this call (`summary_tags` without `summ
 {
   "configured_board_id": 10,
   "filters": { "tags_all": ["lane:A"], "stage": [51], "include_archived": false, "lane": "any" },  // as applied: stage names resolved to ids
-  "fields": ["id", "name", "stage", "..."],
-  "cards": [ { "id": 104, "name": "…", "stage": "In Review", "swimlane_id": null, "position": 1024, "…": "…" } ],
+  "fields": ["id", "name", "stage", "stage_id", "..."],
+  "cards": [ { "id": 104, "name": "…", "stage": "In Review", "stage_id": 51, "swimlane_id": null, "position": 1024, "…": "…" } ],
   "window": { "total": 3, "returned": 3, "limit": 52, "truncated": false, "total_is_lower_bound": false }
 }
 ```

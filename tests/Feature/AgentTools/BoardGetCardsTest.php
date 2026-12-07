@@ -265,7 +265,7 @@ class BoardGetCardsTest extends TestCase
 
         $this->assertSame(BoardCardProjection::defaultFields(), $res['body']['result']['fields']);
         $card = $res['body']['result']['cards'][0]['card'];
-        $this->assertSame(['id', 'name', 'stage', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id', 'position'], array_keys($card));
+        $this->assertSame(['id', 'name', 'stage', 'stage_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id', 'position'], array_keys($card));
         // JSON has one number type: a whole-number position reads back as 1024 on both hops.
         $this->assertSame(1024, $card['position']);
         $this->assertSame(1.5, $res['body']['result']['cards'][1]['card']['position']);

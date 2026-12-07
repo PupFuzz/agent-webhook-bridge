@@ -36,11 +36,14 @@ on:
     - cron: '41 6 * * *'
   workflow_dispatch:
 
-permissions:
-  contents: read
-
+# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level (card#11434): each job gets only
+# what it uses, and an adopter whose posture requires per-job grants needs no local divergence.
+# There is deliberately no top-level `permissions:` key; the selftest reds if one comes back.
 jobs:
   audit:
+    # The callee checks out the audited ref and reads public advisories; nothing here writes.
+    permissions:
+      contents: read
     strategy:
       # ⛔ LOAD-BEARING, NOT STYLE. With the default (fail-fast: true) a real advisory on one
       # ref CANCELS the other leg, so the ref that matters most can go unmeasured — and a gate
@@ -63,7 +66,9 @@ jobs:
     # or cancelled leg is precisely the state whose population would otherwise go unexamined.
     needs: audit
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    # Reads only the audit job's outputs; it checks nothing out and calls no API, so it gets no token scope.
+    permissions: {}
     timeout-minutes: 5
     steps:
       - name: A green must be a green over an AUDITED population
@@ -86,7 +91,7 @@ jobs:
           # accept a run that cannot say what it read.
           fail() { printf 'REPORT: RED — %s\n' "$1" >&2; exit 1; }
           [ "${AUDIT_RESULT:-}" = "success" ] \
-            || fail "the audit matrix concluded '${AUDIT_RESULT:-<absent>}', not success — at least one audited ref did not complete. A leg that did not finish measured nothing."
+            || fail "the audit matrix concluded '${AUDIT_RESULT:-<absent>}', not success — at least one audited ref reported a finding or an error, or did not finish (that leg's run says which). A leg that did not finish measured nothing."
           [ -n "${AUDIT_POPULATION:-}" ] \
             || fail "the audit reported NO population output. A run that cannot say what it read is not evidence that anything was read."
           printf '%s' "$AUDIT_POPULATION" | jq -e 'type == "object"' >/dev/null 2>&1 \
@@ -97,8 +102,16 @@ jobs:
             || fail "population status is '$(pop_str status)', not 'audited' — a source did not complete."
           [ "$(pop_int manifests)" -ge 1 ] \
             || fail "population reports $(pop_int manifests) lockfile(s) — this run audited NOTHING and must not read as clean."
-          [ "$(pop_int packages)" -ge 1 ] \
-            || fail "population reports $(pop_int packages) package(s) — the lockfiles were found but nothing was resolved from them."
+          # Only the lockfiles source 2 supports carry packages, so a population that names none of
+          # those must name the ones source 1 alone read instead.
+          supported="$(printf '%s' "$AUDIT_POPULATION" | jq -r 'if has("supported_manifests") then .supported_manifests | length else "unstated" end')"
+          if [ "$supported" = 0 ]; then
+            [ "$(printf '%s' "$AUDIT_POPULATION" | jq -r '.unsupported_manifests // [] | length')" -ge 1 ] \
+              || fail "population names no lockfile source 2 supports and none it does not — this run found nothing and must not read as clean."
+          else
+            [ "$(pop_int packages)" -ge 1 ] \
+              || fail "population reports $(pop_int packages) package(s), source-2-supported lockfiles: $supported — the lockfiles were found but nothing was resolved from them."
+          fi
           [ "$(pop_int errors)" -eq 0 ] \
             || fail "population reports $(pop_int errors) source error(s) — an unreadable source is not a clean one."
           printf 'REPORT: population asserted — %s\n' "$AUDIT_POPULATION"

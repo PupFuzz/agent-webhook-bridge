@@ -579,7 +579,7 @@ class BoardMyCardsTagReadTest extends TestCase
         // span lanes), not the tag read's: they ride every call, with or without `tag`.
         $this->assertSame(['board_id', 'board_observed', 'configured_board_id', 'swimlane_id', 'selection', 'stage_rank', 'board_stages', 'cards_by_stage', 'cards_window', 'triage'], array_keys($default));
         $this->assertSame(['board_id=10 swimlane_id=4'], self::sentSearches());
-        $this->assertSame(['id', 'name', 'stage', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id'], array_keys($default['cards_by_stage']['Backlog'][0]));
+        $this->assertSame(['id', 'name', 'stage', 'stage_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id'], array_keys($default['cards_by_stage']['Backlog'][0]));
 
         $tagged = $this->through($door, ['tag' => 'lane:A'])['body']['result'];
         $this->assertArrayHasKey('tag_cards', $tagged);

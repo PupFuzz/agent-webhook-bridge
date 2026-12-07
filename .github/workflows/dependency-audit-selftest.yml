@@ -1,9 +1,10 @@
 name: Dependency-audit selftest
 
-# The scheduled dependency audit (dependency-ref-matrix.yml -> dependency-audit.yml) runs only on
-# a clock, so nothing on a PR would otherwise execute its shell. This selftest extracts the
-# callee's and the caller's marked blocks verbatim and runs them against the vendored fixtures in
-# .github/dependency-audit/, with no network.
+# The scheduled dependency audit (dependency-ref-matrix.yml -> dependency-audit.yml) and the
+# notices workflow it starts (dependency-advisory-notices.yml) run only on a clock, so nothing on a
+# PR would otherwise execute their shell. These selftests extract the workflows' marked blocks
+# verbatim and run them against the vendored fixtures in .github/dependency-audit/, with no
+# network. Each step runs even when an earlier one failed, so one red suite does not hide another.
 #
 # Its own workflow rather than a job in laravel-tests.yml: every job there is a PHPUnit job, and
 # GenClientCapabilitiesTest holds that file to it. Not a required status check.
@@ -31,4 +32,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Dependency-audit selftest (no network)
-        run: bash .github/dependency-audit/dependency-audit.selftest.sh
+        run: bash .github/dependency-audit/dependency-audit.selftest.sh --workflows .github/workflows
+      - name: Dependency-audit sources selftest (no network)
+        if: ${{ !cancelled() }}
+        run: bash .github/dependency-audit/dependency-audit-sources.selftest.sh --workflows .github/workflows
+      - name: Advisory-notices selftest (no network)
+        if: ${{ !cancelled() }}
+        run: bash .github/dependency-audit/dependency-advisory-notices.selftest.sh --workflows .github/workflows
+      - name: Advisory-notices shape selftest
+        if: ${{ !cancelled() }}
+        run: bash .github/dependency-audit/dependency-advisory-notices-shape.selftest.sh --workflows .github/workflows

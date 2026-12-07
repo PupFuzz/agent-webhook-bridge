@@ -1,0 +1,39 @@
+name: DL traceability selftest
+
+# Runs the coord plugin's selftest for the DL-traceability gate against THIS repo's copy of the
+# gate (.github/workflows/dl-traceability.yml), with no network. The selftest extracts the gate's
+# shell verbatim and asserts it blocks a token-less code PR, passes a docs-only one, and that each
+# fail-closed branch is what closes its leg. It is vendored unedited from the plugin's
+# `templates/traceability/`; the plugin's `docs/DL-TRACEABILITY.md` § 8 owns what it proves.
+# The path argument is required: the suite's default looks for `workflows/` beside itself, which
+# is not where this repo keeps the gate.
+#
+# Its own workflow rather than a job in laravel-tests.yml: every job there is a PHPUnit job, and
+# GenClientCapabilitiesTest holds that file to it. Intended as an informational check rather than
+# a required one; whether it is required is a branch-protection setting, not something this file shows.
+
+on:
+  push:
+    branches: [main, dev]
+  # No `branches:` filter on pull_request, for the reason the gate's own header gives: a stacked
+  # PR (base = another feature branch) that edits the gate would otherwise never run this.
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  dl-traceability-selftest:
+    name: DL traceability selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: DL traceability selftest (no network)
+        run: bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml

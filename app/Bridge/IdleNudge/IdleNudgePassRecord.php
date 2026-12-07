@@ -47,6 +47,9 @@ final class IdleNudgePassRecord
      * ({@see IdleNudgeSources::recordAgentOf()}), so a verdict printed after the YAML changed
      * still names the value that produced it.
      *
+     * ⚑ `outside_room` names the agents whose seat was found by NAME outside the configured room —
+     * a seat that was moved, or another team's seat with the same name; nothing here can tell.
+     *
      * @param  list<string>  $failedAgents  agents whose push in THIS pass threw
      * @param  array<string, ?string>  $seatRecords  seat-record agent => the path the pass read
      * @param  array<string, string>  $recordAgents  seat-record agent => the name its record had to carry
@@ -54,8 +57,12 @@ final class IdleNudgePassRecord
     public static function measured(Evaluation $evaluation, int $accepted, array $failedAgents, ?string $fleetUnmeasured = null, array $seatRecords = [], array $recordAgents = []): void
     {
         $agents = [];
+        $outsideRoom = [];
         foreach ($evaluation->verdicts as $v) {
             $agents[$v->agent] = $v->code;
+            if ($v->outsideRoom) {
+                $outsideRoom[] = $v->agent;
+            }
         }
 
         self::write([
@@ -66,6 +73,7 @@ final class IdleNudgePassRecord
             'record_agents' => (object) $recordAgents,
             'verdicts' => $evaluation->verdictTally(),
             'agents' => (object) $agents,
+            'outside_room' => $outsideRoom,
             'pushes' => ['accepted_by_transport' => $accepted, 'failed' => count($failedAgents)],
             'failed_agents' => $failedAgents,
         ]);

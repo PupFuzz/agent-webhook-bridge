@@ -1,0 +1,230 @@
+{
+  "advisories": {
+    "web-token/jwt-library": [
+      {
+        "advisoryId": "PKSA-58h1-qnck-61bt",
+        "packageName": "web-token/jwt-library",
+        "title": "JWSVerifier uses algorithm from unprotected header, enabling algorithm confusion attacks",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-jc38-x7x8-2xc8",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-5739-39v2-5754"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-jc38-x7x8-2xc8.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-237v-kv6c-dpkr",
+        "packageName": "web-token/jwt-library",
+        "title": "RSA1_5 (RSAES-PKCS1-v1_5) decryption lacks implicit rejection, exposing a Bleichenbacher/Marvin padding oracle",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-5739-39v2-5754",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-3prj-6hqw-cm82"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-5739-39v2-5754.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-66dc-42nb-26yy",
+        "packageName": "web-token/jwt-library",
+        "title": "Chacha20Poly1305 key-encryption algorithm discards the Poly1305 authentication tag, performing no authentication on decryption",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-6vvh-pxr4-25r7",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-jc38-x7x8-2xc8"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-6vvh-pxr4-25r7.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-qw7k-npv6-3pbk",
+        "packageName": "web-token/jwt-library",
+        "title": "PBES2-HS*+A*KW unwrap accepts an unbounded p2c iteration count, enabling CPU-amplification denial of service",
+        "link": "https://github.com/web-token/jwt-framework/security/advisories/GHSA-3prj-6hqw-cm82",
+        "cve": null,
+        "affectedVersions": "<3.4.10|>=4.0.0,<4.0.7|>=4.1.0,<4.1.7",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-6vvh-pxr4-25r7"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "web-token/jwt-library/GHSA-3prj-6hqw-cm82.yaml"
+          }
+        ]
+      }
+    ],
+    "laravel/framework": [
+      {
+        "advisoryId": "PKSA-3r5d-mb8f-1qw9",
+        "packageName": "laravel/framework",
+        "title": "Laravel Framework: CRLF injection in default email rule ",
+        "link": "https://github.com/advisories/GHSA-5vg9-5847-vvmq",
+        "cve": null,
+        "affectedVersions": "<12.60.0|>=13.0.0,<=13.9.0",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-5vg9-5847-vvmq"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-mdq4-51ck-6kdq",
+        "packageName": "laravel/framework",
+        "title": "Laravel CRLF injection in default email rule",
+        "link": "https://github.com/laravel/framework/security/advisories/GHSA-5vg9-5847-vvmq",
+        "cve": "CVE-2026-48019",
+        "affectedVersions": ">=9.0.0,<10.0.0|>=10.0.0,<11.0.0|>=11.0.0,<12.0.0|>=12.0.0,<12.60.0|>=13.0.0,<13.10.0",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "laravel/framework/CVE-2026-48019.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-p3rx-dfwp-73ny",
+        "packageName": "laravel/framework",
+        "title": "Image upload bypass",
+        "link": "https://github.com/laravel/framework/pull/39666",
+        "cve": "CVE-2021-43617",
+        "affectedVersions": ">=8.0.0,<8.71.0",
+        "severity": null,
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "laravel/framework/CVE-2021-43617.yaml"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-ckwp-rt7t-c46m",
+        "packageName": "laravel/framework",
+        "title": "SQL Server LIMIT / OFFSET SQL Injection",
+        "link": "https://github.com/laravel/framework/security/advisories/GHSA-4mg9-vhxq-vm7j",
+        "cve": null,
+        "affectedVersions": ">=6.0.0,<6.20.26|>=7.0.0,<7.30.5|>=8.0.0,<8.40.0",
+        "severity": "medium",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-7852-w36x-6mf6"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "laravel/framework/2021-04-28.yaml"
+          }
+        ]
+      }
+    ],
+    "amphp/http-client": [
+      {
+        "advisoryId": "PKSA-z5wt-cmw5-2sq5",
+        "packageName": "amphp/http-client",
+        "title": "Denial of Service via HTTP/2 CONTINUATION Frames",
+        "link": "https://github.com/amphp/http-client/security/advisories/GHSA-w8gf-g2vq-j2f4",
+        "cve": "CVE-2024-2653",
+        "affectedVersions": ">=4.0.0-rc10,<=4.0.0",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "amphp/http-client/CVE-2024-2653.yaml"
+          },
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-qjfw-cvjf-f4fm"
+          }
+        ]
+      },
+      {
+        "advisoryId": "PKSA-58fs-7xtr-x4q5",
+        "packageName": "amphp/http-client",
+        "title": "Header leakage on cross-domain redirects",
+        "link": "https://github.com/amphp/http-client/releases/tag/v4.4.0",
+        "cve": null,
+        "affectedVersions": ">=4,<4.4.0",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "amphp/http-client/2020-06-16.yaml"
+          },
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-w8gf-g2vq-j2f4"
+          }
+        ]
+      }
+    ],
+    "symfony/http-foundation": [
+      {
+        "advisoryId": "PKSA-xmwy-rmx5-m7h4",
+        "packageName": "symfony/http-foundation",
+        "title": "CVE-2026-108082: ReDoS in HeaderUtils::split() Reachable Through the Cache-Control Request Header",
+        "link": "https://symfony.com/cve-2026-108082",
+        "cve": "CVE-2026-108082",
+        "affectedVersions": ">=5.4.1,<5.4.54|>=6.0.1,<6.1.0|>=6.1.0,<6.2.0|>=6.2.0,<6.3.0|>=6.3.0,<6.4.0|>=6.4.0,<6.4.46|>=7.0.0,<7.1.0|>=7.1.0,<7.2.0|>=7.2.0,<7.3.0|>=7.3.0,<7.4.0|>=7.4.0,<7.4.19|>=8.0.0,<8.1.0|>=8.1.0,<8.1.7",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-r925-mgvr-h9cc"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "symfony/http-foundation/CVE-2026-108082.yaml"
+          }
+        ]
+      }
+    ],
+    "phpseclib/phpseclib": [
+      {
+        "advisoryId": "PKSA-t5xz-td8w-f35v",
+        "packageName": "phpseclib/phpseclib",
+        "title": "phpseclib a large prime can cause a denial of service",
+        "link": "https://github.com/advisories/GHSA-hg35-mp25-qf6h",
+        "cve": "CVE-2024-27354",
+        "affectedVersions": ">=3.0.0,<3.0.36|>=2.0.0,<2.0.47|>=1.0.0,<1.0.23",
+        "severity": "high",
+        "sources": [
+          {
+            "name": "GitHub",
+            "remoteId": "GHSA-2528-jw5q-ww88"
+          },
+          {
+            "name": "FriendsOfPHP/security-advisories",
+            "remoteId": "phpseclib/phpseclib/CVE-2024-27354.yaml"
+          }
+        ]
+      }
+    ]
+  }
+}

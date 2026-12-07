@@ -60,6 +60,16 @@ class BoardCardProjectionTest extends TestCase
         $this->assertArrayNotHasKey('swimlane_id', BoardCardProjection::select($card, ['id', 'swimlane_id']));
     }
 
+    public function test_stage_id_is_the_rows_own_column_even_when_the_board_read_named_none(): void
+    {
+        $stageOf = static fn (array $row): array => BoardCardProjection::select(BoardCardProjection::project($row, [50 => 'Backlog'], null), ['stage', 'stage_id']);
+
+        $this->assertSame(['stage' => 'Backlog', 'stage_id' => 50], $stageOf(['workflow_stage_id' => 50]));
+        $this->assertSame(['stage' => null, 'stage_id' => 51], $stageOf(['workflow_stage_id' => 51]));
+        $this->assertSame(['stage' => null, 'stage_id' => null], $stageOf(['workflow_stage_id' => null]));
+        $this->assertSame(['stage' => null, 'stage_id' => null], $stageOf([]));
+    }
+
     public function test_position_is_a_float_when_kanban_sends_one_and_absent_when_it_does_not(): void
     {
         $this->assertSame(['position' => 1024.0], BoardCardProjection::withPosition([], ['position' => 1024]));

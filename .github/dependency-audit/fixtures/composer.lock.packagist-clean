@@ -1,0 +1,46 @@
+{
+    "_readme": [
+        "This is a FIXTURE, not a real lockfile. See fixtures/README.md."
+    ],
+    "content-hash": "0000000000000000000000000000000000000000",
+    "packages": [
+        {
+            "name": "psr/log",
+            "version": "3.0.2",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/php-fig/log.git",
+                "reference": "0000000000000000000000000000000000000000"
+            }
+        },
+        {
+            "name": "symfony/mailer",
+            "version": "v7.4.24",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/symfony/mailer.git",
+                "reference": "0000000000000000000000000000000000000000"
+            }
+        },
+        {
+            "name": "vendor/private-package",
+            "version": "1.0.0",
+            "dist": {
+                "type": "zip",
+                "url": "https://example.invalid/private-package.zip"
+            }
+        },
+        {
+            "name": "web-auth/webauthn-lib",
+            "version": "5.3.13",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/web-auth/webauthn-lib.git",
+                "reference": "0000000000000000000000000000000000000000"
+            }
+        }
+    ],
+    "packages-dev": [],
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
