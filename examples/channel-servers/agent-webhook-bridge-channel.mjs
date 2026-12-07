@@ -202,8 +202,9 @@ const TOOL_DEFINITIONS = [
       'another user holds is theirs, not yours). They are grouped by stage and ordered ' +
       'ACROSS lanes the way you should work them: the In Progress column, then the columns ' +
       'work is pulled from, then the rest, then finished ones (stage_rank names them); within ' +
-      'a column by the board\'s own position (the PM\'s ranking), then card id. Each card carries swimlane_id and ' +
-      'position. The selection block says whether your assigned cards could be read ' +
+      'a column by the board\'s own position (the PM\'s ranking), then card id. Each card carries swimlane_id, ' +
+      'position and stage_id, its column\'s id: two columns can share a name, their cards are ' +
+      'then listed under one cards_by_stage key, and stage_id tells them apart. The selection block says whether your assigned cards could be read ' +
       '(assignee_arm). Also returns any shared/coordination cards your bridge identity is ' +
       'scoped to. Read-only; ' +
       'the kanban token never leaves the bridge. Titles only by default — pass ' +
@@ -613,7 +614,7 @@ const TOOL_DEFINITIONS = [
           type: 'array',
           items: {
             type: 'string',
-            enum: ['id', 'name', 'stage', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'],
+            enum: ['id', 'name', 'stage', 'stage_id', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'],
           },
           description:
             'Which card fields to return. Omit it for every field EXCEPT description. ' +
@@ -768,7 +769,7 @@ const TOOL_DEFINITIONS = [
           type: 'array',
           items: {
             type: 'string',
-            enum: ['id', 'name', 'stage', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'],
+            enum: ['id', 'name', 'stage', 'stage_id', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'],
           },
           minItems: 1,
           description:
