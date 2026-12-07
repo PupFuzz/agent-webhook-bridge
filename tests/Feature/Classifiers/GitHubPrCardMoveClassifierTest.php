@@ -860,6 +860,33 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         Log::shouldNotHaveReceived('warning');
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function draftsReadyWithoutACardToken(): array
+    {
+        return [
+            'DL only' => ['DL-42 wip'],
+            'beside an unreadable token naming the DL\'s card' => ['DL-42 wip (card_5)'],
+            'beside an unreadable token naming another card' => ['DL-42 wip (card_9)'],
+        ];
+    }
+
+    #[DataProvider('draftsReadyWithoutACardToken')]
+    public function test_ready_for_review_still_clears_the_dls_cards_without_a_card_token(string $title): void
+    {
+        // Only SETTING the marker is gated on a card token (DL-511). A marker set before that
+        // rule, or while the title still carried `card#5`, must still come off, or it pins the
+        // card (DL-178); clear-if-ours cannot touch a human's reason. (Gate the clear ⇒ no target ⇒ RED.)
+        $this->enableDraftOverlay();
+        $this->fakeBoardCards();   // DL-42 → card 5
+
+        $r = $this->classify('pull_request.ready_for_review', ['title' => $title, 'head' => ['ref' => 'f']]);
+
+        $clear = $this->targetsNamed($r, 'kanban_block_reason');
+        $this->assertCount(1, $clear);
+        $this->assertSame('5', $clear[0]->targetId);
+        $this->assertSame('clear', $clear[0]->payload['action']);
+    }
+
     public function test_conflicting_card_token_overrides_the_dl_and_warns(): void
     {
         // DL-218 / card#4811 incident: a DL in the title resolves to a card DIFFERENT

@@ -1037,7 +1037,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      */
     private function blockReasonTargets(array $payload, string $repo, string $action, WritebackMapping $mapping, WritebackConfig $writeback): array
     {
-        $resolution = $this->correlatedCardIds($payload, $repo, $mapping, $writeback);
+        $resolution = $this->correlatedCardIds($payload, $repo, $mapping, $writeback, clearing: $action === 'clear');
         $corroboration = $resolution['uncorroborated']
             ? ['card_token_uncorroborated' => true, 'pr_number' => $this->prNumber($payload)]
             : [];
@@ -1071,14 +1071,14 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * DL-218 conflict rule via {@see self::cardTokenVerdict()}): a DL that resolves wins (all
      * matching cards, one-to-many DL-148) when a co-present `card#` names one of them; a
      * `card#` naming a DIFFERENT card is a conflict, where the explicit `card#` wins (the
-     * intended card gets the overlay, not the foreign-DL card); a DL with no `card#`
-     * selects nothing (DL-511); an unresolved DL falls through to a present `card#`;
+     * intended card gets the overlay, not the foreign-DL card); on a set, a DL with no
+     * `card#` selects nothing (DL-511); an unresolved DL falls through to a present `card#`;
      * neither → empty. Deliberately does NOT log any FR-7 diagnostic
      * (precedence / conflict / DL-only / high-value-miss / fallthrough) — on an opened-as-draft
      * PR the move path already emits them for the same tokens, so repeating them here
      * would double-log the identical event.
      *
-     * A DL-287 near-miss REFUSAL is inherited here through the same predicate and with
+     * A DL-287 near-miss REFUSAL is inherited by a SET through the same predicate and with
      * the same silence: the overlay simply does not land on the DL's card (there is no
      * `card#` to fall through to — the token did not parse), and a pure-overlay action
      * carries no move outcome, so the move path never ran to say why. Naming it here
@@ -1104,10 +1104,17 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * reports `uncorroborated` false whenever its `token` is null, and a null token
      * yields no ids for the flag to describe anyway.
      *
+     * ONLY A SET IS GATED ON A CARD TOKEN (DL-511). `$clearing` resolves the DL's cards whatever
+     * the token verdict says, except where a parsed `card#` names a different card (DL-218): a
+     * marker set before DL-511, or while the title still named one of the DL's cards, must come
+     * off on `ready_for_review` or it pins the card (DL-178). Clear-if-ours nulls only the bridge's
+     * own marker, which is why the clear is not gated, as the handler's set-only corroboration
+     * gate is not.
+     *
      * @param  array<mixed>  $payload
      * @return array{ids: list<int>, uncorroborated: bool}
      */
-    private function correlatedCardIds(array $payload, string $repo, WritebackMapping $mapping, WritebackConfig $writeback): array
+    private function correlatedCardIds(array $payload, string $repo, WritebackMapping $mapping, WritebackConfig $writeback, bool $clearing): array
     {
         $dl = $this->dlToken($payload);
         $cardResolution = $this->cardTokenResolution($payload);
@@ -1116,7 +1123,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             $sourceRepo = $writeback->boardIsShared($mapping->boardId) ? $repo : null;
             $cardIds = $this->correlateDl(WriteOp::Write, $mapping, $dl, $sourceRepo);
             $verdict = $cardIds !== [] ? $this->cardTokenVerdict($cardResolution, $cardIds) : null;
-            if ($verdict === CardTokenVerdict::DlWins) {
+            if ($verdict === CardTokenVerdict::DlWins || ($clearing && $verdict !== null && $verdict !== CardTokenVerdict::CardTokenAuthoritative)) {
                 return ['ids' => $cardIds, 'uncorroborated' => false];
             }
         }
