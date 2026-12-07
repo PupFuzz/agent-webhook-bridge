@@ -40,6 +40,8 @@ final class PastedSecretShape
      * `plugins/coord/_vendor/credential-prefix.py.txt` at agent-board-framework `a38d5eb9`. Each row
      * is a (prefix, body alphabet) pair of Python `re` source, used here verbatim as PCRE, even where
      * the start anchor makes part of a row moot (the `sk-` row's lookbehinds always hold at offset 0).
+     * {@see SecretScrubber::text()} builds its token rule from the same rows, so a row added here is
+     * also redacted in running text.
      * A hand copy until card#13420 replaces it with a check against the framework's pinned published
      * copy.
      */
