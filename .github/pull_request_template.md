@@ -30,6 +30,10 @@
      colon would be read as the answer and PASS an unfilled row. -->
 **Coordinated in:**
 
+<!-- Where this change came from: one kind from `ORIGIN_KINDS` in `.github/pr-body-lint/pr-body-lint.py`,
+     then its reference. Left EMPTY on purpose: the lint reports an empty row and prints every form. -->
+**Origin:**
+
 ## Test plan
 
 <!-- Bullets covering what was tested. Acceptable items:
