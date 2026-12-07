@@ -127,24 +127,15 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
 {
     /**
      * The number of cards each list in the response is cut to when the caller
-     * names no `limit` (card#8985). DERIVED FROM THE MEASUREMENT, not chosen for
-     * roundness, and the derivation is the reason it is odd:
+     * names no `limit` (card#8985). It caps the number of CARDS, not characters.
      *
-     *   - Measured titles-only responses, 2026-09-07: 121,032 chars / 390 cards
-     *     = 310.3 chars per card, and 81,067 / 292 = 277.6.
-     *   - The LARGER rate is the one the cap has to hold at — sizing on the mean
-     *     would leave the fatter of the two measured seats still over budget.
-     *   - Budget: 16,384 chars for one card list, which is this repo's OWN
-     *     existing ceiling for a single opted-in card body — the constant
-     *     `BoardToolsConfig::DEFAULT_DESCRIPTION_MAX_BYTES`.
-     *     A whole titles-only board window costing no more than one description
-     *     is a bound this install has already accepted somewhere, rather than a
-     *     fresh number invented here.
-     *   - 16,384 / 310.3 = 52.8 ⇒ 52 cards per list.
+     * The figure was derived on 2026-09-07: the larger of two measured titles-only
+     * responses was 121,032 chars / 390 cards = 310.3 chars per card, and 16,384 chars
+     * for one list / 310.3 = 52.8. ⚠ That rate is for the card shape of that date. Cards
+     * have gained fields since, so a typical full list is now about 26,000 chars.
      *
      * ⚠ It bounds ONE list. An install with a shared lane AND a coord leg can
-     * return three saturated lists, and a call passing `tag` a fourth; that is a
-     * bound, not a promise of the budget.
+     * return three saturated lists, and a call passing `tag` a fourth.
      *
      * ⛔ WHICH 52 IS NOT A DETAIL — see {@see SeatCardTriage} for the seat's own list and
      * `cardWindow` for the others. A cap that kept the OLDEST cards bounds the response and

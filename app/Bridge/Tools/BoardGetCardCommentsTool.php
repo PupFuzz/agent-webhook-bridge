@@ -53,8 +53,8 @@ final class BoardGetCardCommentsTool implements Tool
      * A page when `limit` is not given. CHOSEN, not measured: kanban caps one comment at
      * {@see KanbanFieldLimits::COMMENT_MAX} characters, so no count of
      * comments bounds the response's bytes, and this repo holds no measurement of real comment
-     * sizes. Ten keeps a page of short result notes inside the 16 KiB single-list budget the door
-     * sizes its other reads to ({@see BoardMyCardsTool::DEFAULT_MAX_CARDS}).
+     * sizes. Ten keeps a page of short result notes inside the 16 KiB target
+     * {@see BoardMyCardsTool::DEFAULT_MAX_CARDS} was derived against.
      */
     public const DEFAULT_LIMIT = 10;
 
