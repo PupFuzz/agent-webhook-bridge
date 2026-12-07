@@ -30,6 +30,9 @@ final class FleetSnapshotReader
 {
     public const PATH = '/api/fleet/snapshot';
 
+    /** Both carry one body shape: Mezzanine's 2 only marks that `install_id` names a room. */
+    private const API_VERSIONS = [1, 2];
+
     /** @var array<int, list<string>> the documented refusal `error` tokens, per status */
     private const KNOWN_ERRORS = [
         401 => ['unauthenticated', 'token_revoked', 'token_expired', 'token_wrong_surface'],
@@ -107,8 +110,8 @@ final class FleetSnapshotReader
         if (! is_array($body) || ($body !== [] && array_is_list($body))) {
             throw new IdleNudgeUnmeasured('the fleet snapshot body is not a JSON object');
         }
-        if (($body['api_version'] ?? null) !== 1) {
-            throw new IdleNudgeUnmeasured('the fleet snapshot api_version is not 1 — this build reads only version 1');
+        if (! in_array($body['api_version'] ?? null, self::API_VERSIONS, true)) {
+            throw new IdleNudgeUnmeasured('the fleet snapshot api_version is not one this build reads (the integers '.implode(' and ', self::API_VERSIONS).')');
         }
         $serverTimeMs = FleetSnapshot::instantMs($body['server_time'] ?? null);
         if ($serverTimeMs === null) {

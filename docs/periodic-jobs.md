@@ -412,9 +412,12 @@ can get one notice while it works — rt#562's *Known limits* owns that and the 
 
 **Which seat is the agent's (DL-513).** The one with the `idle_nudge.seat_id` its YAML declares, in
 whatever room Mezzanine serves it, `unassigned` included; with no `seat_id`, the one declaring the
-agent's name in any room. The room is reported (`payload.install_id`), never a filter. An agent whose
-seat is missing, answered to by several seats, or shared with another agent here is not nudged, and
-`bridge:check` names it. Seats no agent here declares are counted and never acted on.
+agent's name in any room. The room is reported (`payload.install_id`), never a filter. Of several
+seats declaring the name, the one in the `BRIDGE_IDLE_NUDGE_INSTALL` room is taken. An agent whose seat
+is missing, whose name several seats declare without exactly one of them in that room, or whose seat is
+shared with another agent here is not nudged, and `bridge:check` names it. So is an agent with neither a
+`seat_id` nor a configured room, and only that agent (DL-514). Seats no agent here declares are
+counted and never acted on.
 
 **What it acts on.** Only an agent whose YAML sets `channel.route_intents: true` is measurable:
 that is the operator's declared intent that the agent be woken for its intents, and a nudge is a

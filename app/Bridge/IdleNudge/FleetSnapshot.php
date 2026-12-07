@@ -6,7 +6,7 @@ use DateTimeImmutable;
 use Exception;
 
 /**
- * One parsed `GET /api/fleet/snapshot` envelope (Mezzanine, `api_version` 1 — rt#479
+ * One parsed `GET /api/fleet/snapshot` envelope (Mezzanine, `api_version` 1 or 2 — rt#479
  * issuecomment-5657433728 and -5657493757).
  *
  * ⚑ SEATS STAY RAW ARRAYS. Every per-seat member is judged by {@see IdleNudgeEvaluator},

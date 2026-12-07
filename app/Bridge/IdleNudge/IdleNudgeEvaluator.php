@@ -17,7 +17,8 @@ use App\Bridge\Support\BridgePaths;
  * check value not in the documented set, BEFORE anything resolves. Of several, the one in the
  * configured room is taken; otherwise the name resolves to NOTHING (`duplicate_declaration`). A lone
  * declarer resolves only when `checked` or `unchecked` (otherwise `no_declaring_seat`). `undeclared`
- * never counts. A seat two agents resolve to is neither's (`seat_claimed_twice`).
+ * never counts. A seat two agents resolve to is neither's (`seat_claimed_twice`). With no configured
+ * room nothing resolves by name (`seat_not_identified`): agent names repeat between teams.
  *
  * ⭐ PENDING WORK IS WORK THAT WAS PUSHED AT AN IDLE SEAT. An agent is measurable only when its
  * YAML routes every staged intent to its channel (`channel.route_intents: true`): that is the
@@ -68,7 +69,7 @@ final class IdleNudgeEvaluator
      * agent needs one (every agent is then `not_push_routed`), or the read did not measure and
      * every push-routed agent is `fleet_unmeasured`.
      *
-     * @param  ?string  $room  the room that decides between several seats declaring one name; null ⇒ none does
+     * @param  ?string  $room  the room that decides between several seats declaring one name; null ⇒ no agent is found by name
      * @param  array<string, bool>  $agents  declared agent name => its `channel.route_intents`
      * @param  array<string, string>  $seatIds  agent => its `idle_nudge.seat_id`, where declared
      * @param  array<string, int>  $nudged  agent => the `idle_since` (epoch ms) it was last nudged for
@@ -109,7 +110,7 @@ final class IdleNudgeEvaluator
             $verdicts[] = is_string($seat)
                 ? new AgentVerdict($agent, $seat)
                 : $this->agent(
-                    $agent, $seat, $room !== null && ! isset($seatIds[$agent]) && ($seat['install_id'] ?? null) !== $room,
+                    $agent, $seat, ! isset($seatIds[$agent]) && ($seat['install_id'] ?? null) !== $room,
                     $snapshot, $nudged, $unseenLines, $pushTimes, $dbNowS, $defaultAfterS,
                 );
         }
@@ -144,7 +145,10 @@ final class IdleNudgeEvaluator
         $resolved = [];
         $claims = [];
         foreach (array_keys(array_filter($agents)) as $agent) {
-            $seat = $resolved[$agent] = $this->resolve($found[$agent] ?? [], isset($seatIds[$agent]), $room);
+            $byId = isset($seatIds[$agent]);
+            $seat = $resolved[$agent] = $byId || $room !== null
+                ? $this->resolve($found[$agent] ?? [], $byId, $room)
+                : 'seat_not_identified';
             if (is_array($seat)) {
                 $claims[$seat['seat_id']][] = $agent;
             }
@@ -191,7 +195,7 @@ final class IdleNudgeEvaluator
      */
     private function resolve(array $found, bool $byId, ?string $room): array|string
     {
-        if (count($found) > 1 && ! $byId && $room !== null) {
+        if (count($found) > 1) {
             $inRoom = array_values(array_filter($found, fn (array $seat): bool => ($seat['install_id'] ?? null) === $room));
             $found = count($inRoom) === 1 ? $inRoom : $found;
         }

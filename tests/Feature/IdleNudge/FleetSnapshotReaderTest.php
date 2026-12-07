@@ -11,6 +11,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
 
@@ -77,9 +78,11 @@ class FleetSnapshotReaderTest extends TestCase
         }
     }
 
-    public function test_a_valid_envelope_parses_and_sends_the_bearer(): void
+    #[TestWith([1])]
+    #[TestWith([2])]
+    public function test_a_valid_envelope_of_either_version_parses_and_sends_the_bearer(int $version): void
     {
-        Http::fake(['mezzanine.example/api/fleet/snapshot' => Http::response(self::envelope(), 200)]);
+        Http::fake(['mezzanine.example/api/fleet/snapshot' => Http::response(self::envelope(['api_version' => $version]), 200)]);
 
         $snapshot = (new FleetSnapshotReader)->read(IdleNudgeConfig::fromConfig(IdleNudgeSources::of([])));
 
@@ -122,8 +125,12 @@ class FleetSnapshotReaderTest extends TestCase
     {
         yield 'not json' => ['<html>ok</html>', 'the fleet snapshot body is not a JSON object'];
         yield 'a list' => [[1, 2], 'the fleet snapshot body is not a JSON object'];
-        yield 'api_version 2' => [self::envelope(['api_version' => 2]), 'the fleet snapshot api_version is not 1 — this build reads only version 1'];
-        yield 'api_version "1"' => [self::envelope(['api_version' => '1']), 'the fleet snapshot api_version is not 1 — this build reads only version 1'];
+        $version = 'the fleet snapshot api_version is not one this build reads (the integers 1 and 2)';
+        yield 'api_version 3' => [self::envelope(['api_version' => 3]), $version];
+        yield 'api_version "1"' => [self::envelope(['api_version' => '1']), $version];
+        yield 'api_version "2"' => [self::envelope(['api_version' => '2']), $version];
+        yield 'api_version null' => [self::envelope(['api_version' => null]), $version];
+        yield 'api_version absent' => [array_diff_key(self::envelope(), ['api_version' => true]), $version];
         yield 'no server_time' => [self::envelope(['server_time' => null]), 'the fleet snapshot server_time is absent or not an rfc3339 instant'];
         yield 'fold lagging' => [self::envelope(['fleet' => ['fold' => 'lagging']]), "Mezzanine's fold is lagging (fleet.fold), so no seat's state can be trusted to be current"];
         yield 'fold stalled' => [self::envelope(['fleet' => ['fold' => 'stalled']]), "Mezzanine's fold is stalled (fleet.fold), so no seat's state can be trusted to be current"];
