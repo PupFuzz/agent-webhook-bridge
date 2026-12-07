@@ -29,7 +29,7 @@ final class BoardCardProjection
      *
      * @var list<string>
      */
-    public const FIELDS = ['id', 'name', 'stage', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'];
+    public const FIELDS = ['id', 'name', 'stage', 'stage_id', 'position', 'swimlane_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'description'];
 
     /** The field that is opt-in on every read: a body is ~2 KB, so it is never part of a default. */
     public const OPT_IN_FIELD = 'description';
@@ -111,9 +111,12 @@ final class BoardCardProjection
 
     /**
      * Project a raw kanban card row to the board tools' card shape (DL-217): id, name,
-     * stage, tags, assigned_user_id, dl_number, pr_number, pr_url, source, updated_at —
+     * stage, stage_id, tags, assigned_user_id, dl_number, pr_number, pr_url, source, updated_at —
      * plus, ONLY when the caller opted in (DL-245), description + description_truncated.
      * Nothing else leaves the bridge.
+     *
+     * `stage_id` is what identifies the column: a board can give two columns one name (a "Backlog"
+     * in each of two workflows), so `stage` and the `cards_by_stage` key cannot.
      *
      * `source` (card#9837) is the repo qualifier kanban applies to this card's refs, derived
      * by {@see ExternalReferenceNormalizer::sourceFor} (the bridge's mirror of kanban's own
@@ -158,6 +161,7 @@ final class BoardCardProjection
             'id' => is_numeric($row['id'] ?? null) ? (int) $row['id'] : null,
             'name' => is_scalar($row['name'] ?? null) ? (string) $row['name'] : null,
             'stage' => $stageId !== null && isset($stageNames[$stageId]) ? $stageNames[$stageId] : null,
+            'stage_id' => $stageId,
             'tags' => $tags,
             'assigned_user_id' => is_numeric($row['assigned_user_id'] ?? null) ? (int) $row['assigned_user_id'] : null,
             'dl_number' => is_scalar($payload['dl_number'] ?? null) ? $payload['dl_number'] : null,

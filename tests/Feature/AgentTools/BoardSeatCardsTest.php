@@ -223,6 +223,27 @@ class BoardSeatCardsTest extends TestCase
         $this->assertSame($expected, array_keys($res['body']['result']['cards_by_stage']));
     }
 
+    public function test_cards_in_two_columns_with_one_name_are_told_apart_by_stage_id(): void
+    {
+        $preload = self::preload();
+        $preload['data']['workflows'][] = ['stages' => [['id' => 60, 'name' => 'Backlog', 'position' => 1, 'lane_type' => 'in_progress']]];
+        $this->board([
+            self::row(231, 48, self::HOME, null, 1),
+            self::row(232, 60, self::HOME, null, 1),
+            ['workflow_stage_id' => null] + self::row(233, 48, self::HOME, null, 1),
+        ], $preload);
+
+        $res = $this->tool('board_my_cards');
+
+        $this->assertSame(200, $res['status'], json_encode($res['body']));
+        $byStage = $res['body']['result']['cards_by_stage'];
+        $this->assertSame(['Backlog', 'stage:?'], array_keys($byStage));
+        $this->assertSame([231 => 48, 232 => 60], array_column($byStage['Backlog'], 'stage_id', 'id'));
+        $this->assertSame(['Backlog', 'Backlog'], array_column($byStage['Backlog'], 'stage'));
+        $this->assertArrayHasKey('stage_id', $byStage['stage:?'][0]);
+        $this->assertNull($byStage['stage:?'][0]['stage_id'], 'a card in no column says so by name');
+    }
+
     public function test_a_board_no_mapping_declares_is_ranked_by_column_order_with_finished_columns_last_and_says_why(): void
     {
         File::delete($this->dir.'/writeback.json');

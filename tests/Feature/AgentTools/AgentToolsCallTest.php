@@ -1875,7 +1875,7 @@ class AgentToolsCallTest extends TestCase
 
         $this->assertArrayNotHasKey('description', $card);
         $this->assertArrayNotHasKey('description_truncated', $card);
-        $this->assertSame(['id', 'name', 'stage', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id'], array_keys($card));
+        $this->assertSame(['id', 'name', 'stage', 'stage_id', 'tags', 'assigned_user_id', 'dl_number', 'pr_number', 'pr_url', 'source', 'updated_at', 'swimlane_id'], array_keys($card));
     }
 
     public function test_my_cards_include_description_false_is_the_default_shape(): void

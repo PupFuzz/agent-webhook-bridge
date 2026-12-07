@@ -317,9 +317,11 @@ final class SecretScrubber
             $text,
         );
 
-        // Tokens recognised by their published form, wherever they appear. The second pass is for
-        // a token straight after a JSON escape (`\n`, `\u003C`), whose last character would
-        // otherwise read as a letter in front of the token and hide it.
+        // Tokens recognised by their published form, at the edges and body lengths
+        // {@see self::tokenInRunningText()} and each row require. An AWS secret access key has no
+        // such form, so only the key-name rules above reach it. The second pass is for a token
+        // straight after a JSON escape (`\n`, `\u003C`), whose last character would otherwise read
+        // as a letter in front of the token and hide it.
         $tokens = self::publishedTokenPatterns();
         $text = (string) preg_replace($tokens, self::REDACTED, $text);
 
