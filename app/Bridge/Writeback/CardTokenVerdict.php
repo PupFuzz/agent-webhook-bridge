@@ -16,12 +16,12 @@ namespace App\Bridge\Writeback;
  */
 enum CardTokenVerdict
 {
-    /** No card token at all, or a PARSED one naming a card the DL resolved to — the DL wins, nothing is dropped. */
+    /** A PARSED `card#` naming a card the DL resolved to — the DL wins, nothing is dropped. */
     case DlWins;
     /** A PARSED `card#` naming a card the DL did NOT resolve to — the explicit token is authoritative (DL-218). */
     case CardTokenAuthoritative;
-    /** An UNREADABLE card token that names a card the DL resolved to anyway — redundant, so the DL still wins. */
-    case NearMissRedundant;
+    /** No card token parses, and no unreadable one names a card outside the DL's set — the DL selects nothing (DL-511). */
+    case NoCardToken;
     /** An UNREADABLE card token that does not name a card the DL resolved to — the move is refused (DL-287). */
     case NearMissRefusal;
 }

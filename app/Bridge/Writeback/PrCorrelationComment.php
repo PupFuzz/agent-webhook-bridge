@@ -62,7 +62,10 @@ final class PrCorrelationComment
     /** A DL token parsed, no card on the mapped board carries it, and no card token parsed to fall back to. */
     public const DL_UNRESOLVED = 'dl_unresolved';
 
-    /** No card was selected — no token parsed, or only a DL no card carries — and a card- or DL-shaped spelling that does not parse is present. */
+    /** A DL token parsed, a card on the mapped board carries it, and no card token is present, so the DL selected nothing (DL-511). */
+    public const DL_WITHOUT_CARD_TOKEN = 'dl_without_card_token';
+
+    /** No card was selected — no token parsed, or only a DL — and a card- or DL-shaped spelling that does not parse is present. */
     public const TOKEN_UNREADABLE = 'token_unreadable';
 
     /**
@@ -86,6 +89,7 @@ final class PrCorrelationComment
      */
     private const CAUSES = [
         self::DL_UNRESOLVED,
+        self::DL_WITHOUT_CARD_TOKEN,
         self::TOKEN_UNREADABLE,
         self::NO_CLOSING_FORM,
         'card_token_near_miss',
@@ -204,7 +208,7 @@ final class PrCorrelationComment
         $cardId = $payload['card_id'] ?? null;
         $dropped = $refusalContext['dropped'] ?? null;
         $dl = self::dl($payload['dl'] ?? null);
-        if ($cause === self::DL_UNRESOLVED && $dl === null) {
+        if (in_array($cause, [self::DL_UNRESOLVED, self::DL_WITHOUT_CARD_TOKEN], true) && $dl === null) {
             return null;
         }
         $cardId = is_int($cardId) || (is_string($cardId) && ctype_digit($cardId)) ? (int) $cardId : null;
@@ -354,6 +358,13 @@ final class PrCorrelationComment
                 $this->titleClosesDl
                     ? "kbcard patch --task <card-id> --dl {$this->dl} --pr {$this->prNumber} --pr-url <this pull request's URL>\nkbcard move --task <card-id> --column <column>"
                     : $byHand,
+            ],
+            self::DL_WITHOUT_CARD_TOKEN => [
+                $notMoved,
+                "This pull request names {$this->dl} and no card. A DL names a decision, not a card, so on its own it moves none (DL-511). "
+                    .'To correlate the next pull request, name its card: `card-<id>` in the head branch or `card#<id>` in the title. '
+                    .'A merge moves that card only when the title also closes it: `(closes card#<id>)`.',
+                "# only if this pull request finishes a card:\n{$byHand}",
             ],
             self::NO_CLOSING_FORM => [
                 "Board not updated: {$card} was not moved, because this pull request's title carries no closing form naming it.",

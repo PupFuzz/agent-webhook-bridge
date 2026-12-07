@@ -429,17 +429,17 @@ measured at **121,032 chars / 390 cards** on one seat and **81,067 chars / 292 c
 another (2026-09-07). That overflows the context window of the very seat the tool exists
 for, and the old response gave no hint it was oversized or partial.
 
-- **The cap is 52 cards per list, and that figure is derived, not chosen.** The two measurements
-  above are 310.3 and 277.6 chars per card; the cap has to hold at the **larger** rate, or
-  the fatter of the two measured seats is still over budget. The budget is **16,384 chars
-  for one list** — this install's *existing* ceiling for a single opted-in card body
-  (`board_tools.description_max_bytes`), so a whole titles-only window costs no more than
-  one description already does. 16,384 / 310.3 = 52.8 ⇒ **52 cards per list**.
+- **The cap is 52 cards per list: a cap on the number of cards, not on characters.** It was
+  derived on 2026-09-07 from the larger of the two measurements above, 310.3 chars per card,
+  against a target of 16,384 chars for one list: 16,384 / 310.3 = 52.8. ⚠ That rate is for the
+  card shape of that date. Cards have gained fields since (`assigned_user_id`, `source`,
+  `pr_url`, `swimlane_id`, `position`, `stage_id`), so a full titles-only list is now
+  estimated at about 25,500 chars, over that target: (310.3 + about 180 for those fields)
+  × 52. That is an estimate from the field sizes, not a measurement of a live board. The cap stays at 52.
 - **It bounds ONE list.** An install with a shared lane *and* a coord leg has three lists
-  and can return three capped ones, and a call passing `tag` adds a fourth. That is a bound,
-  not a promise of the budget. ⚠ **Your own list can exceed it** (card#11268 / DL-464): its
-  High-priority cards outside finished columns are never cut, so its size is the larger of `limit`
-  and how many such cards you hold, and its size in characters can pass the budget above.
+  and can return three capped ones, and a call passing `tag` adds a fourth. ⚠ **Your own list
+  can exceed it** (card#11268 / DL-464): its High-priority cards outside finished columns are
+  never cut, so its size is the larger of `limit` and how many such cards you hold.
 - **`cards_window` is how a capped read says it is capped.** `total` is the population
   **before** the cut — that is what makes `truncated` worth reading. ⛔ **Never treat a
   `truncated: true` list as the whole board**, exactly as you must never treat a truncated
@@ -1641,7 +1641,7 @@ on another board or gone. This tool answers **every id you name, with a status**
 
 | Arg | Required | Notes |
 | --- | --- | --- |
-| `ids` | yes | A non-empty **list of positive integers** — the ids `board_my_cards` (or anything else) reports. At most `BoardGetCardsTool::MAX_IDS` per call (the schema's `maxItems` states the number and a test holds the two equal) — `board_my_cards`' own per-list **card-count** cap, but **not the same response budget**: this tool's `{id,status,card}` wrapper plus `swimlane_id`/`position` cost about 66 bytes/card more than `board_my_cards`' card (measured; stable across card-name length — see the `MAX_IDS` docblock), so a full default answer here runs roughly a fifth over the 16,384-char budget that cap was sized to (§ *The default is capped* above owns that budget's own derivation). Soft either way — nothing here truncates for it. A decorated string (`"42"`), a float, zero, a repeated id or an over-long list is **refused** (422) before any request. |
+| `ids` | yes | A non-empty **list of positive integers** — the ids `board_my_cards` (or anything else) reports. At most `BoardGetCardsTool::MAX_IDS` per call (the schema's `maxItems` states the number and a test holds the two equal) — `board_my_cards`' own per-list **card-count** cap, and not a bound on response size: a default card here has the same fields as one in `board_my_cards`' own list, and the `{id,status,card}` wrapper adds a little to each (§ *The default is capped* above says what a full list costs). Nothing here truncates for size. A decorated string (`"42"`), a float, zero, a repeated id or an over-long list is **refused** (422) before any request. |
 | `fields` | no | Which card fields to return, from `BoardCardProjection::FIELDS` (the schema's `enum` restates it and a test holds the two equal). **Omitted, or `null` ⇒ every field except `description`.** Naming `description` returns each card's body **and** `description_truncated`, cut to the same per-card `description_max_bytes` `board_my_cards` uses. `[]` returns statuses only — `card` is **omitted** on a `found`/`archived` entry rather than sent empty, so it is never present as an empty value of either JSON type. An unknown name is **refused**. |
 
 That is the whole accepted set; any other key is refused (and `include_description` is told to name
@@ -1727,8 +1727,9 @@ search and the by-id read) at the cap, plus 1 shared membership-control request 
 read never adds to that ceiling — it is paid only when some id resolves as `found` or `archived`,
 which costs fewer than 3 reads, so a call where every id misses never pays it — against the same
 per-minute budget the writeback's own card moves draw on. A 429 that lands on a writeback move
-while that budget is exhausted is currently handled as a PERMANENT failure rather than retried, not
-something this tool fixes — tracked separately as card#10849.
+while that budget is exhausted is recorded as an owed write and retried by the bridge with backoff
+(card#10849 / DL-440, [`writeback.md`](writeback.md) § *Failure behaviour (what retries vs not)*), so the move is late
+rather than lost.
 
 ## `board_get_card_comments`
 

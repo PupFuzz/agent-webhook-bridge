@@ -1513,9 +1513,8 @@ class PrTitleLintTest extends TestCase
     /**
      * ⛔ NO DL TOKEN SATISFIES THIS GATE ANY MORE (card#10031) — the first thing this
      * leg asserts, because it is the whole behaviour change and an agreement loop
-     * alone would not state it. A DL matched the DL SHAPE while the writeback resolves
-     * a DL's VALUE on the board, where it is bound to no one card; the gate greened and
-     * the merge moved whichever card owned it.
+     * alone would not state it. A DL matched the DL SHAPE, and a DL alone selects no
+     * card in the writeback (DL-511), so the gate greened a merge that moved nothing.
      *
      * The DL pattern SURVIVES as a diagnostic, so it is still a second implementation
      * of the DL token in bash and still needs its answer set tied to the authority —

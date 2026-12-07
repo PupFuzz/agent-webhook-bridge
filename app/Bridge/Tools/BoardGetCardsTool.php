@@ -54,17 +54,11 @@ final class BoardGetCardsTool implements Tool
 
     /**
      * The most ids one call may name. BORROWED, not chosen: {@see BoardMyCardsTool::DEFAULT_MAX_CARDS}
-     * is derived from measured titles-only card sizes against a 16 KiB list budget.
+     * is the per-list card cap, and its docblock says where the figure comes from.
      *
-     * ⚠ IT BOUNDS THE CARD COUNT, NOT THIS TOOL'S RESPONSE SIZE. This tool's `{id,status,card}`
-     * wrapper, plus the `swimlane_id` / `position` keys it adds beyond `board_my_cards`' card, cost
-     * about 66 bytes/card more (measured against a realistic fixture by diffing the two shapes'
-     * `json_encode` length; stable within a byte or two across a short and a 90-character card
-     * name, since the overhead is fixed keys and small values, not card content). Applied to the
-     * 310.3 chars/card `DEFAULT_MAX_CARDS` was sized against (the larger of its two live
-     * measurements — see that constant), a full default answer here runs roughly a fifth over the
-     * same 16 KiB budget. Soft, like that budget itself ("a bound, not a promise" — `board-tools.md`
-     * § The default is capped): nothing enforces it, and no reply is truncated for it.
+     * ⚠ IT BOUNDS THE CARD COUNT, NOT THIS TOOL'S RESPONSE SIZE. A default card here has
+     * the same fields as one in `board_my_cards`' own list, and the `{id,status,card}` wrapper adds
+     * a little to each. No reply is truncated for size.
      *
      * It also bounds the upstream fan-out: at most `3 × MAX_IDS + 1` requests — 3 per id (live,
      * archived, by-id), plus at most one shared visibility-control request per call — asked only
