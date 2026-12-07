@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\IdleNudge\FleetSnapshotReaderTest;
 use Tests\TestCase;
 
@@ -84,7 +85,10 @@ class IdleNudgeJobTest extends TestCase
             if (str_starts_with($request->url(), 'https://mezzanine.example/')) {
                 return Http::response(FleetSnapshotReaderTest::envelope([
                     'server_time' => self::SERVER_TIME,
-                    'installs' => [['install_id' => self::INSTALL, 'seats' => $this->seats]],
+                    'installs' => array_map(
+                        fn (string $room): array => ['install_id' => $room, 'seats' => array_values(array_filter($this->seats, fn (array $s): bool => $s['install_id'] === $room))],
+                        array_values(array_unique(array_column($this->seats, 'install_id'))),
+                    ),
                 ]), 200);
             }
             if (str_starts_with($request->url(), 'http://127.0.0.1:87')) {
@@ -101,9 +105,10 @@ class IdleNudgeJobTest extends TestCase
         parent::tearDown();
     }
 
-    private function agent(string $name, bool $routeIntents, int $port): void
+    private function agent(string $name, bool $routeIntents, int $port, ?string $seatId = null): void
     {
-        File::put($this->dir."/{$name}.yml", "identity:\n  kanban_user_id: 5\nsubscriptions: []\nchannel:\n  url: http://127.0.0.1:{$port}/\n  route_intents: ".($routeIntents ? 'true' : 'false')."\n");
+        File::put($this->dir."/{$name}.yml", "identity:\n  kanban_user_id: 5\nsubscriptions: []\nchannel:\n  url: http://127.0.0.1:{$port}/\n  route_intents: ".($routeIntents ? 'true' : 'false')."\n"
+            .($seatId === null ? '' : "idle_nudge:\n  seat_id: {$seatId}\n"));
     }
 
     /** @return array<string, mixed> */
@@ -263,6 +268,59 @@ class IdleNudgeJobTest extends TestCase
         $this->assertSame('malformed_seat_identity', IdleNudgePassRecord::read()['agents']['ops']);
     }
 
+    /** @return array<string, array{string}> */
+    public static function roomsOtherThanTheConfiguredOne(): array
+    {
+        return ['another room' => ['room-b'], 'in no room' => ['unassigned']];
+    }
+
+    /** The `.env` still names the room the seat used to be in, and no YAML was edited. */
+    #[DataProvider('roomsOtherThanTheConfiguredOne')]
+    public function test_a_seat_moved_out_of_the_configured_room_is_still_nudged(string $room): void
+    {
+        $this->seats = [$this->seat('someone-else', 'seat-x'), $this->seat('pm', 'seat-pm', ['install_id' => $room])];
+        $this->stage('pm', 'd1:pm:0', 600);
+
+        $this->pass();
+
+        $pushes = $this->pushes();
+        $this->assertCount(1, $pushes);
+        $this->assertSame($room, json_decode($pushes[0]->body(), true)['intent']['payload']['install_id']);
+        $this->assertSame(['pm'], IdleNudgePassRecord::read()['outside_room']);
+    }
+
+    public function test_a_seat_id_in_the_yaml_needs_no_configured_room_and_ignores_namesakes(): void
+    {
+        config(['bridge.idle_nudge.install' => null]);
+        File::delete($this->dir.'/impl.yml');
+        $this->agent('pm', true, 8788, seatId: 'seat-mine');
+        $this->seats = [
+            $this->seat('pm', 'seat-theirs', ['install_id' => 'room-b']),
+            $this->seat('pm', 'seat-mine', ['install_id' => 'unassigned']),
+        ];
+        $this->stage('pm', 'd1:pm:0', 600);
+
+        $this->pass();
+
+        $pushes = $this->pushes();
+        $this->assertCount(1, $pushes);
+        $this->assertSame('seat-mine', json_decode($pushes[0]->body(), true)['intent']['payload']['seat_id']);
+    }
+
+    public function test_a_declared_seat_the_snapshot_lacks_has_its_own_verdict_and_an_undeclared_seat_is_only_counted(): void
+    {
+        $this->agent('pm', true, 8788, seatId: 'seat-mine');
+        $this->seats = [$this->seat('someone-else', 'seat-x'), $this->seat('pm', 'seat-theirs', ['install_id' => 'room-b'])];
+        $this->stage('pm', 'd1:pm:0', 600);
+
+        $this->pass();
+
+        $this->assertSame([], $this->pushes());
+        $record = IdleNudgePassRecord::read();
+        $this->assertSame(['impl' => 'no_declaring_seat', 'pm' => 'seat_not_in_snapshot', 'quiet' => 'not_push_routed'], $record['agents']);
+        $this->assertSame(['matched' => 0, 'foreign' => 2, 'unmapped' => 0, 'malformed_name' => 0], $record['seats']);
+    }
+
     public function test_an_unset_install_is_a_misconfiguration_and_reads_nothing(): void
     {
         config(['bridge.idle_nudge.install' => '']);
@@ -309,7 +367,7 @@ class IdleNudgeJobTest extends TestCase
     public function test_a_pass_that_dies_on_an_unnamed_fault_replaces_the_previous_verdict(): void
     {
         $this->stage('pm', 'd1:pm:0', 600);
-        IdleNudgePassRecord::measured(new Evaluation(['declarer' => 1], [new AgentVerdict('pm', 'not_idle')]), 0, []);
+        IdleNudgePassRecord::measured(new Evaluation(['matched' => 1], [new AgentVerdict('pm', 'not_idle')]), 0, []);
         // A directory where the dedupe file goes: it reads as "no slots", and the write before
         // the push then fails — a RuntimeException, not a named unmeasured reason.
         File::ensureDirectoryExists(IdleNudgeState::path().'/occupied');

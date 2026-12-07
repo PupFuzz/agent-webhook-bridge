@@ -24,10 +24,11 @@ use App\Bridge\Support\AgentConfig;
  * path: a record carries one `agent`, so two agents reading one file under different names can
  * never both match it, and the path is resolved only at use ({@see SeatRecordPath}).
  *
- * ⚠ SEAT-RECORD AGENTS ONLY. A push-routed Mezzanine-sourced agent is not a claimant, so a
- * Mezzanine agent named for a seat beside a seat-record agent adopting it could wake that seat
- * on two channels — once Mezzanine publishes seat names (card#9375); until then it cannot occur.
- * Out of scope until card#9375 lands; the reopen condition is DL-424 Decision 9's.
+ * ⚠ SEAT-RECORD AGENTS ONLY. A push-routed Mezzanine-sourced agent is not a claimant, so one
+ * whose Mezzanine seat (by `idle_nudge.seat_id` or by name) is the seat another YAML adopts
+ * through its seat record could wake that seat on two channels: a seat record carries no
+ * Mezzanine id to compare. DL-424 Decision 9 owns the reopen condition. Two Mezzanine-sourced
+ * agents on one seat are {@see IdleNudgeEvaluator}'s `seat_claimed_twice`.
  */
 final class IdleNudgeSources
 {
@@ -43,11 +44,13 @@ final class IdleNudgeSources
      * @param  array<string, string>  $seatRecords  agent => its seat record path AS DECLARED ({@see SeatRecordPath::resolve()} at use)
      * @param  array<string, bool>  $mezzanine  agent => its `channel.route_intents`
      * @param  array<string, string>  $seatAgents  seat-record agent => its `idle_nudge.seat_agent`, where declared
+     * @param  array<string, string>  $seatIds  Mezzanine-sourced agent => its `idle_nudge.seat_id`, where declared
      */
     private function __construct(
         public readonly array $seatRecords,
         public readonly array $mezzanine,
         public readonly array $seatAgents,
+        public readonly array $seatIds,
     ) {
         $claimants = [];
         foreach (array_keys($seatRecords) as $agent) {
@@ -71,6 +74,7 @@ final class IdleNudgeSources
         $seatRecords = [];
         $mezzanine = [];
         $seatAgents = [];
+        $seatIds = [];
         foreach ($configs as $config) {
             if ($config->idleNudgeSeatRecord !== null) {
                 $seatRecords[$config->agentName] = $config->idleNudgeSeatRecord;
@@ -79,10 +83,13 @@ final class IdleNudgeSources
                 }
             } else {
                 $mezzanine[$config->agentName] = $config->channel->routeIntents;
+                if ($config->idleNudgeSeatId !== null) {
+                    $seatIds[$config->agentName] = $config->idleNudgeSeatId;
+                }
             }
         }
 
-        return new self($seatRecords, $mezzanine, $seatAgents);
+        return new self($seatRecords, $mezzanine, $seatAgents, $seatIds);
     }
 
     /**
@@ -97,6 +104,15 @@ final class IdleNudgeSources
     public function mezzanineNeeded(): bool
     {
         return in_array(true, $this->mezzanine, true);
+    }
+
+    /** @return list<string> the agents needing Mezzanine whose seat is found by agent name, sorted */
+    public function nameMatched(): array
+    {
+        $agents = array_map('strval', array_keys(array_diff_key(array_filter($this->mezzanine), $this->seatIds)));
+        sort($agents);
+
+        return $agents;
     }
 
     /** @return list<string> every declared agent */

@@ -16,7 +16,7 @@ use Exception;
 final class FleetSnapshot
 {
     /**
-     * @param  list<array<mixed>>  $seats  every seat of every install, in wire order
+     * @param  list<array<mixed>>  $seats  every seat of every room, in wire order
      */
     public function __construct(
         /** `server_time`, epoch milliseconds, on MEZZANINE's clock. */

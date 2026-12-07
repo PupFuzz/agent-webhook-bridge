@@ -395,6 +395,28 @@ class AgentConfigTest extends TestCase
             && str_contains($message, 'has no effect without idle_nudge.seat_record'));
     }
 
+    public function test_idle_nudge_seat_id_is_trimmed_and_defaults_null(): void
+    {
+        $this->assertNull(AgentConfig::fromArray('a', $this->raw())->idleNudgeSeatId);
+        $this->assertSame('seat-9', AgentConfig::fromArray('a', $this->raw(['idle_nudge' => ['seat_id' => ' seat-9 ']]))->idleNudgeSeatId);
+    }
+
+    #[DataProvider('badSeatAgents')]
+    public function test_idle_nudge_seat_id_malformed_throws(mixed $value): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('idle_nudge.seat_id');
+        AgentConfig::fromArray('a', $this->raw(['idle_nudge' => ['seat_id' => $value]]));
+    }
+
+    public function test_idle_nudge_seat_id_beside_a_seat_record_is_warned_not_fatal(): void
+    {
+        Log::spy();
+        AgentConfig::fromArray('a', $this->raw(['idle_nudge' => ['seat_record' => '/home/seat/offer.json', 'seat_id' => 'seat-9']]));
+
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, 'idle_nudge.seat_id has no effect beside idle_nudge.seat_record'));
+    }
+
     public function test_idle_nudge_section_must_be_a_mapping(): void
     {
         $this->expectException(ConfigException::class);
