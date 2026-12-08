@@ -76,11 +76,17 @@
 # convention (`.github/actions/<name>/action.yml`); it is scoped UNDER
 # .github/actions (which "/" never scans) so it can't re-match .github/workflows
 # and mint duplicate PRs (dependabot-core#10884).
-#   Tradeoff (accepted, no `groups` key): an action pinned in BOTH a workflow and
+#   Tradeoff (accepted, ungrouped): an action pinned in BOTH a workflow and
 #   the composite — e.g. shivammathur/setup-php in security.yml + setup-app —
 #   opens one PR per location (two per bump). Each PR bumps a genuinely distinct
 #   file and auto-merges on green; grouping the whole ecosystem to coalesce them
 #   is a broader delivery change than this fix warrants.
+#
+# The one group, `agent-board-toolkit`, puts every PupFuzz/agent-board-toolkit
+# action into one PR per toolkit release, so the pins move together. Dependabot
+# does not bump the toolkit `ref:` in .github/actions/agent-board-toolkit/action.yml
+# (a `with:` input, not a `uses:`): that PR must bump it by hand, and
+# DlCollisionGateTest reds until it matches the dl-collision-gate pin.
 #
 # Weekly cadence; target dev (not main) so PRs flow through the normal
 # review + auto-merge-on-green path. No auto-merge — per feedback-git-workflow
@@ -100,6 +106,10 @@ updates:
       timezone: "America/New_York"
     target-branch: dev
     open-pull-requests-limit: 5
+    groups:
+      agent-board-toolkit:
+        patterns:
+          - "PupFuzz/agent-board-toolkit*"
     labels:
       - dependencies
       - ci
