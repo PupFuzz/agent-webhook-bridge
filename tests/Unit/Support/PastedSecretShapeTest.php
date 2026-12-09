@@ -26,6 +26,7 @@ class PastedSecretShapeTest extends TestCase
         return [
             'a classic PAT' => ['ghp_abc', true],
             'a fine-grained PAT' => ['github_pat_abc', true],
+            'an installation token in the JWT format, which holds dots' => [self::installationToken(), true],
             'an upper-cased prefix' => ['GHP_abc', true],
             'a GitLab token' => ['glpat-abc', true],
             'a Slack bot token' => ['xoxb-abc', true],
@@ -68,7 +69,8 @@ class PastedSecretShapeTest extends TestCase
     public static function vendorTokenRows(): array
     {
         return [
-            'gh-token-family' => ['gh-token-family', ['ghp_abc', 'gho_abc', 'ghu_abc', 'ghs_abc', 'ghr_abc']],
+            'gh-token-family' => ['gh-token-family', ['ghp_abc', 'gho_abc', 'ghu_abc', 'ghr_abc']],
+            'gh-installation-token' => ['gh-installation-token', ['ghs_abc', self::installationToken(), self::legacyInstallationToken()]],
             'gh-fine-grained-pat' => ['gh-fine-grained-pat', ['github_pat_abc']],
             'gitlab-pat' => ['gitlab-pat', ['glpat-abc']],
             'slack-token' => ['slack-token', ['xoxb-abc', 'xoxp-abc']],
@@ -89,6 +91,18 @@ class PastedSecretShapeTest extends TestCase
     public function test_every_vendor_token_row_has_a_representative(): void
     {
         $this->assertSame(array_keys(PastedSecretShape::VENDOR_TOKENS), array_keys(self::vendorTokenRows()));
+    }
+
+    /** A made-up installation token in GitHub's `ghs_<app id>_<JWT>` format, assembled as {@see awsKeyId()} is. */
+    public static function installationToken(): string
+    {
+        return 'ghs'.'_12345_eyJfakeHeader.eyJfakePayload.fakeSig-_x';
+    }
+
+    /** A made-up installation token in the older 36-character alphanumeric format. */
+    public static function legacyInstallationToken(): string
+    {
+        return 'ghs'.'_FAKEfake0123456789'.'0123456789abcdefgh';
     }
 
     /** AWS's documented example key id, assembled so no committed line reads as a credential. */

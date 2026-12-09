@@ -37,7 +37,7 @@ final class PastedSecretShape
 {
     /**
      * The framework's credential vocabulary, row for row: `VENDOR_TOKENS` and `AWS_KEY_ID` in
-     * `plugins/coord/_vendor/credential-prefix.py.txt` at agent-board-framework `a38d5eb9`. Each row
+     * `plugins/coord/_vendor/credential-prefix.py.txt` at agent-board-framework `0328052e`. Each row
      * is a (prefix, body alphabet) pair of Python `re` source, used here verbatim as PCRE, even where
      * the start anchor makes part of a row moot (the `sk-` row's lookbehinds always hold at offset 0).
      * {@see SecretScrubber::text()} builds its token rule from the same rows, so a row added here is
@@ -46,7 +46,8 @@ final class PastedSecretShape
      * copy.
      */
     public const VENDOR_TOKENS = [
-        'gh-token-family' => ['gh[pousr]_', '[A-Za-z0-9]'],
+        'gh-token-family' => ['gh[pour]_', '[A-Za-z0-9]'],
+        'gh-installation-token' => ['ghs_', '[A-Za-z0-9._\-]'],
         'gh-fine-grained-pat' => ['github_pat_', '[A-Za-z0-9_]'],
         'gitlab-pat' => ['glpat-', '[A-Za-z0-9_\-]'],
         'slack-token' => ['xox[bp]-', '[A-Za-z0-9_\-]'],
