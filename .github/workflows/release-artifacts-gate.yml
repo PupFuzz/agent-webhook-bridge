@@ -79,7 +79,7 @@ jobs:
       # Pin maintained by dependabot's github-actions ecosystem (see .github/dependabot.yml)
       # — it has opened a bump PR for this action on the weekly cadence since adoption, so a
       # pin behind the toolkit's newest tag is a between-runs lag, not an unmaintained pin.
-      - uses: PupFuzz/agent-board-toolkit/release-artifacts@4ab5ff805158d37e2b7babc8a2f90dacf050583a  # v0.54.0
+      - uses: PupFuzz/agent-board-toolkit/release-artifacts@15704db50d7505ad4d02c7a7cbff265ee0acc76d  # v0.55.0
         with:
           base-sha: ${{ steps.pr-base.outputs.sha }}
           head-sha: ${{ github.event.pull_request.head.sha }}
