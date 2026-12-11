@@ -8,6 +8,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.113.2] - 2026-12-10
+
 ### Security
 
 - **card#14355** — 🔒 **composer/laravel/framework v13.45.0 → v13.46.0** (`composer.lock` only). Six repository advisories, all medium, range `< 13.46.0`, patched in 13.46.0: GHSA-584h-q53v-xhgf, GHSA-mgcq-m6gm-6rf9 and GHSA-ghf7-h74p-xxrm (an `X-Forwarded-Prefix` header from a trusted proxy went unvalidated into generated URLs, password-reset links and Vite asset tags, so it could point them at another host or inject HTML); GHSA-95r9-r7qm-3h5q (validation message placeholders in wildcard array keys could exhaust memory); GHSA-4829-mfp9-g3rr (the two-argument form of `whereRelation()`, `wherePivot()` and `whereNot()` read its second argument as an operator, not a value); GHSA-fm9p-5jp3-v552 (a backslash URL passed `RedirectResponse::enforceSameOrigin()`). None is reachable from the bridge's code, so this is preventive: `bootstrap/app.php` removes the framework's `TrustProxies` middleware and nothing else trusts a proxy, so an `X-Forwarded-Prefix` header is ignored; the bridge validates no request with Laravel's validator, calls none of those query helpers, and does not call `enforceSameOrigin()`. 13.46.0 also changes `where()`, `orWhere()`, `having()` and `whereColumn()` called with an explicit `null` operator and a value, which used to drop the value (in `where()`, turning the call into an `IS NULL` test) and now compare it with `=`, and `whereNot()` / `orWhereNot()` with two arguments; the bridge's code calls none of these in those forms. `composer.json` already admits 13.46.0; no other package moved. Run `composer install` on deploy as usual. No migration, no config key.
