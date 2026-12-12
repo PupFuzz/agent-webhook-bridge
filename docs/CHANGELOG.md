@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Security
+
+- 🔒 **npm/hono 4.13.23 → 4.13.26 in examples/channel-servers** (`package-lock.json` only; transitive via @modelcontextprotocol/sdk and @hono/node-server). Repository advisory GHSA-fchq-xxfc-3c5m on honojs/hono (low; range `< 4.13.26`, patched in 4.13.26): Hono's AWS Lambda and Lambda@Edge adapters put the `Host` header into the request URL without a check, a path confusion behind an Application Load Balancer. Tracked by the advisory notice #1144, which closes itself once no audited ref reports it. The channel server never loads hono: it imports only the SDK's stdio server, `Server` and types, none of which imports hono, and nothing in the channel server or its installed dependencies imports a Lambda adapter, so this is preventive. 4.13.26 is in range for @modelcontextprotocol/sdk@1.32.2's `^4.11.4` and @hono/node-server@2.1.11's `^4 || ^5.0.0-0`, so `npm update hono` sufficed and no other lockfile entry moved. Channel-server snapshot 0.9.88 → 0.9.89.
+
+### Upgrade warnings
+
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.89. Until you do, seats stay on the client they have, whose lockfile pins hono 4.13.23, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command.
+
 ## [0.113.2] - 2026-12-10
 
 ### Security
