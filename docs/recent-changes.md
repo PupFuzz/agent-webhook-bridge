@@ -17,7 +17,7 @@ Rows for v0.111.0 and earlier predate this shape and are left as written; they l
 
 | Version | Date | Highlights |
 | --- | --- | --- |
-| v0.113.4 | 2026-12-15 | **Patch** &mdash; a new client snapshot updates the channel servers' @hono/node-server web server package, fixing one low and seven medium-severity advisories. &#9888; **Has upgrade steps:** see [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.113.4]` &sect; Upgrade warnings. |
+| v0.113.4 | 2026-12-15 | **Patch** &mdash; Symfony components are updated to fix 27 advisories (seven high), and a new client snapshot updates the channel servers' @hono/node-server web server package, fixing one low and seven medium-severity advisories. &#9888; **Has upgrade steps:** see [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.113.4]` &sect; Upgrade warnings. |
 | v0.113.3 | 2026-12-15 | **Patch** &mdash; a new client snapshot updates the channel servers' Hono web framework, fixing one low and five medium-severity advisories. &#9888; **Has upgrade steps:** see [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.113.3]` &sect; Upgrade warnings. |
 | v0.113.2 | 2026-12-10 | **Patch** &mdash; a Laravel update fixes six medium-severity advisories, none reachable from the bridge's code. See [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.113.2]`. |
 | v0.113.1 | 2026-12-09 | **Patch** &mdash; a GitHub App installation token in its newer long format is now redacted whole from the bridge's logs, errors and `bridge:check` output, and a low-severity Guzzle advisory is fixed. See [`docs/CHANGELOG.md`](CHANGELOG.md) `## [0.113.1]`. |
