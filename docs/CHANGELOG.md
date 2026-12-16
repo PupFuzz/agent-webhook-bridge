@@ -8,9 +8,15 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.113.4] - 2026-12-15
+
 ### Security
 
 - **card#15145** — 🔒 **npm/@hono/node-server 2.1.11 → 2.1.13 in examples/channel-servers** (`package-lock.json` only; transitive via @modelcontextprotocol/sdk). Eight repository advisories on honojs/node-server, each patched in 2.1.13: GHSA-fc93-c74h-77mv (low; an error raised while writing a response was sent to the client in the 500 body; range `< 2.1.13`); and seven medium ones: GHSA-v2xw-v38h-4hcm (`serveStatic` without a root resolved request paths from the file system root; range `< 2.1.13`); GHSA-vpwj-rpc9-pr89 (`serveStatic` sent a file that grew while being served past its `Content-Length`, so a pooling proxy could deliver the extra bytes to other clients; range `< 2.1.13`); GHSA-2qhq-466j-6xf6 (percent-encoded dot segments in the request path were resolved, bypassing path-based access control at a reverse proxy; range `< 2.1.13`); GHSA-2vv2-chgx-hvvc (an invalid response header value crashed the process when the response was returned synchronously; range `< 2.1.13`); GHSA-9p9w-j23h-x3px (the `Host` header check was skipped when the lengths matched, so the header could rewrite the request path; range `>= 2.0.0, < 2.1.13`); GHSA-v58w-qm4h-mqpq (a rejected WebSocket upgrade left the response body open, exhausting file descriptors; range `>= 2.0.0, < 2.1.13`); GHSA-v7w6-2782-mvq5 (a rejected `Upgrade` request left the socket half-open, exhausting sockets; range `>= 2.0.0, < 2.1.13`). Tracked by the advisory notices #1155 to #1162, which close themselves once no audited ref reports them. The channel server never loads @hono/node-server: it imports only the SDK's stdio server, `Server` and types, none of which imports it, and it serves no HTTP through hono, so this is preventive. 2.1.13 is in range for @modelcontextprotocol/sdk@1.32.2's `^1.19.9 || ^2.0.5`, and its hono peer range `^4 || ^5.0.0-0` still holds hono 4.13.27, so `npm update @hono/node-server` sufficed and no other lockfile entry moved. Channel-server snapshot 0.9.90 → 0.9.91.
+
+### Changed
+
+- **Dependabot PR #1146** — runtime package upgraded: `symfony/yaml` v8.1.11 → v8.2.1 (`composer.lock` only). Its `symfony/console` conflict constraint moves from `<7.4` to `<8.2`, and the installed `symfony/console` is already v8.2.1 (v0.113.3), so the constraint holds. Nothing to do beyond the normal deploy's `composer install --no-dev --optimize-autoloader`. No migration, no config key.
 
 ### Upgrade warnings
 
