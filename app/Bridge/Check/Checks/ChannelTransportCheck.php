@@ -10,9 +10,12 @@ use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ChannelProbeEnvironment;
 use App\Bridge\Support\Finding;
+use App\Bridge\Support\HumanAge;
 use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\UntrustedPathContents;
 use App\Bridge\Support\UntrustedText;
+use App\Bridge\Tools\ClientHalfLedger;
+use Throwable;
 
 /**
  * Whether this agent's live-wake channel can actually be reached — the socket legs
@@ -24,7 +27,7 @@ use App\Bridge\Support\UntrustedText;
  * HTTP one asserting `socket === null` to stay off a socket install). Owning the
  * selection here keeps the derivation in one place.
  *
- * EACH LEG ANSWERS A DIFFERENT QUESTION, WHICH IS WHY THERE ARE THREE.
+ * EACH LEG ANSWERS A DIFFERENT QUESTION, WHICH IS WHY THERE ARE FOUR.
  * - The PARENT DIR is config-vs-host: the socket itself may legitimately be absent at
  *   preflight (the channel server has not started), but a missing or unwritable parent
  *   is a real misconfig — classically a uid mismatch after a host restore, because the
@@ -41,6 +44,9 @@ use App\Bridge\Support\UntrustedText;
  *   is what a 202 on this transport establishes and no more. That narrows what an
  *   operator can misread out of the ledger; it is not a substitute for this leg, which is
  *   the only one that goes and looks.
+ * - The ABSENT-SOCKET leg asks whether a session is live ELSEWHERE when the configured
+ *   socket does not exist — see `self::absentSocketLeg()`. Without it, "no session" and
+ *   "a session bound under another channel name" printed the same nothing.
  *
  * NEVER FAIL, THROUGHOUT: at preflight the channel server legitimately may not be
  * up yet, and the socket is its to create. Said "WARN, NEVER FAIL" until DL-251 — the
@@ -101,6 +107,14 @@ final class ChannelTransportCheck implements PerAgentCheck
      */
     private const MARKER_TAIL = ' — a Claude Code session came up DEAF: its connector could not bind the channel. Causes and remedies: docs/board-tools-enablement.md § Activating on a running seat. rm the marker once resolved.';
 
+    /**
+     * How recent a board-tools call must be to read as a session that is live NOW. A
+     * judgement, not a measurement: long enough that an active seat calling the board
+     * between wakes stays inside it, short enough that a session which simply ended does
+     * not keep warning for long. The message prints the age, so the operator weighs it.
+     */
+    public const LIVE_ACTIVITY_WINDOW_SECONDS = 30 * 60;
+
     public function __construct(private readonly ChannelProbeEnvironment $probe) {}
 
     public function id(): string
@@ -133,15 +147,17 @@ final class ChannelTransportCheck implements PerAgentCheck
     private function socketLegs(string $name, string $socket): iterable
     {
         $dir = dirname($socket);
+        $earlier = [];
         if (! is_dir($dir)) {
-            yield PathVisibility::unverifiedUnlessVisible($dir, "agent {$name}: channel.socket parent dir {$dir}")
+            $earlier[] = PathVisibility::unverifiedUnlessVisible($dir, "agent {$name}: channel.socket parent dir {$dir}")
                 ?? Finding::warn("agent {$name}: channel.socket parent dir {$dir} does not exist — live-wake will silently no-op. On systemd Linux this is /run/user/<uid>; a uid change (host restore) breaks it. Repoint channel.socket, or write it uid-agnostically as \${XDG_RUNTIME_DIR}/…");
         } elseif (! is_writable($dir)) {
             $uid = function_exists('posix_getuid') ? (string) posix_getuid() : '?';
-            yield Finding::warn("agent {$name}: channel.socket parent dir {$dir} is not writable by this user (uid {$uid}) — live-wake will fail. Likely a uid mismatch after a host restore.");
+            $earlier[] = Finding::warn("agent {$name}: channel.socket parent dir {$dir} is not writable by this user (uid {$uid}) — live-wake will fail. Likely a uid mismatch after a host restore.");
         }
 
-        yield from $this->markerLeg($name, $socket.'.FAILED');
+        array_push($earlier, ...$this->markerLeg($name, $socket.'.FAILED'));
+        yield from $earlier;
 
         // filetype() over a bare file_exists(): a path that is a regular file or a
         // symlink is a misconfig, not a channel, and connecting to it would report a
@@ -157,9 +173,51 @@ final class ChannelTransportCheck implements PerAgentCheck
             } else {
                 yield Finding::warn("agent {$name}: channel socket {$socket} exists but nothing is listening (stale socket / no live session) — live-wake no-ops until a session starts. If a session IS running, its connector may have come up deaf (look for a .FAILED marker).");
             }
+        } elseif ($earlier === [] && ! file_exists($socket)) {
+            // Only when nothing above already explained the missing socket: a missing or
+            // unwritable dir, or a bind-FAILURE marker, is the same deaf session's cause.
+            yield from $this->absentSocketLeg($name, $socket);
         }
 
-        yield Silence::because('the socket parent dir exists and is writable, no bind-FAILURE marker is present, and no socket file exists to probe — the ordinary between-sessions state, where there is nothing wrong to report and nothing live to certify');
+        yield Silence::because('the socket parent dir exists and is writable, no bind-FAILURE marker is present, and no socket file exists to probe, and no board-tools call is on record inside the live-activity window (or the record could not be read, which self::absentSocketLeg() explains) — the ordinary between-sessions state, where there is nothing wrong to report and nothing live to certify');
+    }
+
+    /**
+     * The configured socket is absent — but is a session running anyway, bound somewhere
+     * else? The one per-agent liveness evidence this install already records is the last
+     * successful board-tools call ({@see ClientHalfLedger}, which
+     * {@see BoardToolsClientHalfCheck} reports on); a recent one beside an absent socket is
+     * the shape of a launcher that named the channel differently from this agent's config,
+     * so the connector bound a different path and the seat is deaf.
+     *
+     * The record is evidence about the CALL, not the caller (that check's docblock owns
+     * why), and a session that ended inside the window leaves the same record; the message
+     * names both rather than asserting a live seat. A session idle for longer than the
+     * window is not detected — this leg stays silent there, as it always did.
+     *
+     * A read that throws (an unmigrated install, or a database the database leg already
+     * reports as unreachable) yields nothing: an unmigrated install cannot have recorded a
+     * call, and a down database is that leg's one message, not a second one per agent here.
+     *
+     * @return iterable<Finding>
+     */
+    private function absentSocketLeg(string $name, string $socket): iterable
+    {
+        try {
+            $record = ClientHalfLedger::lastSuccess($name);
+        } catch (Throwable) {
+            return;
+        }
+        if ($record === null) {
+            return;
+        }
+
+        $age = (int) max(0, $record->lastSuccessAt->diffInSeconds(now()));
+        if ($age > self::LIVE_ACTIVITY_WINDOW_SECONDS) {
+            return;
+        }
+
+        yield Finding::warn("agent {$name}: channel socket {$socket} does not exist, but a successful board-tools call was recorded for this agent ".HumanAge::floored($age)." ago (over {$record->transport}) — a session appears to be live and its connector is not bound at the configured path, so live-wake no-ops. The session's channel name may not match this agent config: the connector binds \$XDG_RUNTIME_DIR/agent-webhook-bridge-channel-<BRIDGE_CHANNEL_NAME>.sock, and channel.socket must equal that path. That call may also be the bridge's own (bridge:check --probe-tools, provision-board-tools.py --self-cert, a hand-run bridge:tools-call), or a session that has since ended.");
     }
 
     /**

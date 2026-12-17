@@ -9,9 +9,14 @@ use App\Bridge\Support\ChannelProbeEnvironment;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Bridge\Support\UntrustedPathContents;
+use App\Bridge\Tools\CallProvenance;
+use App\Bridge\Tools\ClientHalfLedger;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Tests\Support\AssertsNoLiveControlByte;
 use Tests\Support\MaterializesChecks;
+use Tests\Support\UsesUnmigratedDatabase;
 use Tests\TestCase;
 
 /**
@@ -23,7 +28,8 @@ use Tests\TestCase;
  * `BridgeCommandsTest::test_check_reports_channel_socket_live_when_a_process_accepts_the_connection` or
  * `::test_check_reports_channel_http_endpoint_live_when_listener_present`. The other two
  * legs were not in that mutation run, so this file claims no whole-suite scope for them —
- * it asserts all four directly.
+ * it asserts all four directly. The absent-socket live-activity leg is a fifth: no golden
+ * fixture records a board-tools call, so it too is asserted only here.
  *
  * THE PROBE IS FAKED; EVERY OTHER HOST FACT IS REAL. The filesystem legs run against a
  * real temp dir and a real unix socket, and `XDG_RUNTIME_DIR` is a real env read — those
@@ -40,6 +46,8 @@ class ChannelTransportCheckTest extends TestCase
 {
     use AssertsNoLiveControlByte;
     use MaterializesChecks;
+    use RefreshDatabase;
+    use UsesUnmigratedDatabase;
 
     private string $dir;
 
@@ -81,6 +89,7 @@ class ChannelTransportCheckTest extends TestCase
             @unlink($this->plantedTmpMarker);
         }
         File::deleteDirectory($this->dir);
+        Carbon::setTestNow();
         parent::tearDown();
     }
 
@@ -363,6 +372,76 @@ class ChannelTransportCheckTest extends TestCase
 
         $this->assertSame([], $this->socketFindings($link, $probe));
         $this->assertSame([], $probe->dsns);
+    }
+
+    /**
+     * The deaf-seat case (agent-roundtable#706): the seat's session is up and calling board
+     * tools, but its launcher named the channel differently, so its connector bound a socket
+     * at another path and the configured one does not exist. Silence here reads exactly like
+     * "no session running".
+     */
+    public function test_an_absent_socket_with_a_recent_board_tools_call_warns_that_the_session_is_on_another_socket(): void
+    {
+        $socket = $this->dir.'/agent.sock';
+        Carbon::setTestNow('2026-12-17T10:00:00Z');
+        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+        Carbon::setTestNow('2026-12-17T10:05:00Z');
+        $probe = $this->probe(connected: true);
+
+        $findings = $this->socketFindings($socket, $probe);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Warn, $findings[0]->severity);
+        $this->assertStringContainsString(
+            "agent prod-agent: channel socket {$socket} does not exist, but a successful board-tools call was recorded for this agent 5m ago (over ssh)",
+            $findings[0]->message,
+        );
+        $this->assertStringContainsString('channel name may not match this agent config', $findings[0]->message);
+        $this->assertSame([], $probe->dsns);
+    }
+
+    /** The between-sessions state: the last call is older than the window, so nothing is said. */
+    public function test_an_absent_socket_with_only_an_old_board_tools_call_stays_silent(): void
+    {
+        Carbon::setTestNow('2026-12-17T10:00:00Z');
+        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+        Carbon::setTestNow(Carbon::now()->addSeconds(ChannelTransportCheck::LIVE_ACTIVITY_WINDOW_SECONDS + 1));
+
+        $this->assertSame([], $this->socketFindings($this->dir.'/agent.sock', $this->probe(connected: true)));
+    }
+
+    public function test_an_absent_socket_with_no_board_tools_call_on_record_stays_silent(): void
+    {
+        $this->assertSame([], $this->socketFindings($this->dir.'/agent.sock', $this->probe(connected: true)));
+    }
+
+    /**
+     * An install that has not migrated the client-call table has no record to have written
+     * either, so the leg says nothing rather than aborting `bridge:check` on the driver's throw.
+     */
+    public function test_an_absent_socket_on_an_unmigrated_install_stays_silent(): void
+    {
+        $findings = $this->withUnmigratedDatabase(
+            fn () => $this->socketFindings($this->dir.'/agent.sock', $this->probe(connected: true)),
+        );
+
+        $this->assertSame([], $findings);
+    }
+
+    /**
+     * One cause, one line: a bind-FAILURE marker already says the session came up deaf, so a
+     * recent call does not add a second warning about the same session.
+     */
+    public function test_a_bind_failure_marker_suppresses_the_live_activity_warning(): void
+    {
+        $socket = $this->dir.'/agent.sock';
+        File::put($socket.'.FAILED', 'address in use');
+        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+
+        $findings = $this->socketFindings($socket, $this->probe(connected: true));
+
+        $this->assertCount(1, $findings);
+        $this->assertStringContainsString('channel bind-FAILURE marker at ', $findings[0]->message);
     }
 
     // ---- http transport ----
