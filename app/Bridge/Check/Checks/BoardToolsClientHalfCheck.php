@@ -232,11 +232,7 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
             return;
         }
 
-        // Carbon 3 returns a SIGNED float here, and both facts matter: the cast is what
-        // keeps `HumanAge::floored()` integral, and the floor at zero is for a stamp in the future —
-        // a clock stepping backwards on this host, which would otherwise render as a
-        // negative age on a green line.
-        $age = (int) max(0, $record->lastSuccessAt->diffInSeconds(now()));
+        $age = HumanAge::secondsSince($record->lastSuccessAt);
         if ($age > $ttl) {
             yield Finding::unvalidated("board_tools: agent {$name}: client half UNREPORTED — the seat's last successful board-tools call was ".HumanAge::floored($age).' ago (over '.$record->transport.'), older than the '.HumanAge::floored($ttl)." freshness window, so this run says nothing about whether it still works. THIS IS NOT EVIDENCE THE SEAT IS UNWIRED: {$blind} {$remedy}");
 
