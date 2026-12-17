@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
+use App\Bridge\ClientUpdate\SeatClientLedger;
 use App\Bridge\Exceptions\PathResolvesToNoFileException;
 use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\Support\AgentConfig;
@@ -14,7 +15,6 @@ use App\Bridge\Support\HumanAge;
 use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\UntrustedPathContents;
 use App\Bridge\Support\UntrustedText;
-use App\Bridge\Tools\ClientHalfLedger;
 use Throwable;
 
 /**
@@ -179,45 +179,47 @@ final class ChannelTransportCheck implements PerAgentCheck
             yield from $this->absentSocketLeg($name, $socket);
         }
 
-        yield Silence::because('the socket parent dir exists and is writable, no bind-FAILURE marker is present, and no socket file exists to probe, and no board-tools call is on record inside the live-activity window (or the record could not be read, which self::absentSocketLeg() explains) — the ordinary between-sessions state, where there is nothing wrong to report and nothing live to certify');
+        yield Silence::because('the socket parent dir exists and is writable and no bind-FAILURE marker is present, and EITHER something other than a socket sits at the socket path (a regular file or symlink is not a channel, so there is nothing to probe), OR nothing does and no board-tools call of the seat\'s own is on record inside the live-activity window (or that record could not be read — self::absentSocketLeg() says why that is silent) — the ordinary between-sessions state, where there is nothing wrong to report and nothing live to certify');
     }
 
     /**
      * The configured socket is absent — but is a session running anyway, bound somewhere
-     * else? The one per-agent liveness evidence this install already records is the last
-     * successful board-tools call ({@see ClientHalfLedger}, which
-     * {@see BoardToolsClientHalfCheck} reports on); a recent one beside an absent socket is
-     * the shape of a launcher that named the channel differently from this agent's config,
-     * so the connector bound a different path and the seat is deaf.
+     * else? The evidence is the seat's own last board-tools call
+     * ({@see SeatClientLedger::lastSeatCallAt()}): the bridge's own probe and self-cert calls
+     * declare an exempt caller and never stamp it, so the routine "self-cert, then
+     * bridge:check" sequence does not read as a session. A recent seat call beside an absent
+     * socket is the shape of a launcher that named the channel differently from this agent's
+     * config, so the connector bound a different path and the seat is deaf.
      *
-     * The record is evidence about the CALL, not the caller (that check's docblock owns
-     * why), and a session that ended inside the window leaves the same record; the message
-     * names both rather than asserting a live seat. A session idle for longer than the
-     * window is not detected — this leg stays silent there, as it always did.
+     * What still reaches the stamp without a session: an operator's hand-run call that
+     * declares no caller, and a session that ended inside the window. The message names both
+     * rather than asserting a live seat. A session idle for longer than the window is not
+     * detected — this leg stays silent there, as it always did.
      *
-     * A read that throws (an unmigrated install, or a database the database leg already
-     * reports as unreachable) yields nothing: an unmigrated install cannot have recorded a
-     * call, and a down database is that leg's one message, not a second one per agent here.
+     * A read that throws yields nothing. The reader's causes are an unmigrated table (no call
+     * can have been recorded there), an unreachable database (the database leg's one message,
+     * not a second one per agent here), and a stored stamp the `datetime` cast cannot parse
+     * (a row no writer here produces: `recordCall()` writes `now()`).
      *
      * @return iterable<Finding>
      */
     private function absentSocketLeg(string $name, string $socket): iterable
     {
         try {
-            $record = ClientHalfLedger::lastSuccess($name);
+            $lastCall = SeatClientLedger::lastSeatCallAt($name);
         } catch (Throwable) {
             return;
         }
-        if ($record === null) {
+        if ($lastCall === null) {
             return;
         }
 
-        $age = (int) max(0, $record->lastSuccessAt->diffInSeconds(now()));
+        $age = HumanAge::secondsSince($lastCall);
         if ($age > self::LIVE_ACTIVITY_WINDOW_SECONDS) {
             return;
         }
 
-        yield Finding::warn("agent {$name}: channel socket {$socket} does not exist, but a successful board-tools call was recorded for this agent ".HumanAge::floored($age)." ago (over {$record->transport}) — a session appears to be live and its connector is not bound at the configured path, so live-wake no-ops. The session's channel name may not match this agent config: the connector binds \$XDG_RUNTIME_DIR/agent-webhook-bridge-channel-<BRIDGE_CHANNEL_NAME>.sock, and channel.socket must equal that path. That call may also be the bridge's own (bridge:check --probe-tools, provision-board-tools.py --self-cert, a hand-run bridge:tools-call), or a session that has since ended.");
+        yield Finding::warn("agent {$name}: channel socket {$socket} does not exist, but this agent's seat made a board-tools call ".HumanAge::floored($age).' ago — a session appears to be live and its connector is not bound at the configured path, so live-wake no-ops. The session\'s channel name may not match this agent config: channel.socket must equal the path the seat\'s connector binds, which is BRIDGE_CHANNEL_SOCKET when set, else $XDG_RUNTIME_DIR/agent-webhook-bridge-channel-<BRIDGE_CHANNEL_NAME>.sock with BRIDGE_CHANNEL_NAME defaulting to agent-webhook-bridge (examples/channel-servers/README.md § Configuration reference). That call may also be an operator\'s hand-run board-tools call that declared no caller, or a session that has since ended.');
     }
 
     /**

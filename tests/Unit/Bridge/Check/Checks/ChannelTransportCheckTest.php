@@ -4,6 +4,9 @@ namespace Tests\Unit\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\ChannelTransportCheck;
+use App\Bridge\ClientUpdate\CallerReport;
+use App\Bridge\ClientUpdate\ExemptCaller;
+use App\Bridge\ClientUpdate\SeatClientLedger;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ChannelProbeEnvironment;
 use App\Bridge\Support\Finding;
@@ -28,8 +31,9 @@ use Tests\TestCase;
  * `BridgeCommandsTest::test_check_reports_channel_socket_live_when_a_process_accepts_the_connection` or
  * `::test_check_reports_channel_http_endpoint_live_when_listener_present`. The other two
  * legs were not in that mutation run, so this file claims no whole-suite scope for them —
- * it asserts all four directly. The absent-socket live-activity leg is a fifth: no golden
- * fixture records a board-tools call, so it too is asserted only here.
+ * it asserts all four directly. The absent-socket live-activity leg is a fifth: it reads the
+ * fleet ledger's `last_call_at`, which no golden fixture writes (the client-half fixtures write
+ * only `board_tools_client_calls`), so it too is asserted only here.
  *
  * THE PROBE IS FAKED; EVERY OTHER HOST FACT IS REAL. The filesystem legs run against a
  * real temp dir and a real unix socket, and `XDG_RUNTIME_DIR` is a real env read — those
@@ -380,11 +384,11 @@ class ChannelTransportCheckTest extends TestCase
      * at another path and the configured one does not exist. Silence here reads exactly like
      * "no session running".
      */
-    public function test_an_absent_socket_with_a_recent_board_tools_call_warns_that_the_session_is_on_another_socket(): void
+    public function test_an_absent_socket_with_a_recent_seat_call_warns_that_the_session_is_on_another_socket(): void
     {
         $socket = $this->dir.'/agent.sock';
         Carbon::setTestNow('2026-12-17T10:00:00Z');
-        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+        $this->recordBoardToolsCall(caller: null);
         Carbon::setTestNow('2026-12-17T10:05:00Z');
         $probe = $this->probe(connected: true);
 
@@ -393,18 +397,34 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString(
-            "agent prod-agent: channel socket {$socket} does not exist, but a successful board-tools call was recorded for this agent 5m ago (over ssh)",
+            "agent prod-agent: channel socket {$socket} does not exist, but this agent's seat made a board-tools call 5m ago",
             $findings[0]->message,
         );
         $this->assertStringContainsString('channel name may not match this agent config', $findings[0]->message);
+        $this->assertStringContainsString('BRIDGE_CHANNEL_SOCKET', $findings[0]->message);
         $this->assertSame([], $probe->dsns);
     }
 
+    /**
+     * The routine onboarding sequence: `provision-board-tools.py --self-cert` or `bridge:check
+     * --probe-tools`, then `bridge:check` inside the window. Those calls are the bridge's own,
+     * declare an exempt caller, and say nothing about a session, so they must not read as one —
+     * even though they stamp the client-half row exactly as a seat's call does.
+     */
+    public function test_an_absent_socket_with_only_a_recent_exempt_call_stays_silent(): void
+    {
+        foreach ([ExemptCaller::Probe, ExemptCaller::SelfCert] as $caller) {
+            $this->recordBoardToolsCall(caller: $caller);
+
+            $this->assertSame([], $this->socketFindings($this->dir.'/agent.sock', $this->probe(connected: true)), $caller->value);
+        }
+    }
+
     /** The between-sessions state: the last call is older than the window, so nothing is said. */
-    public function test_an_absent_socket_with_only_an_old_board_tools_call_stays_silent(): void
+    public function test_an_absent_socket_with_only_an_old_seat_call_stays_silent(): void
     {
         Carbon::setTestNow('2026-12-17T10:00:00Z');
-        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+        $this->recordBoardToolsCall(caller: null);
         Carbon::setTestNow(Carbon::now()->addSeconds(ChannelTransportCheck::LIVE_ACTIVITY_WINDOW_SECONDS + 1));
 
         $this->assertSame([], $this->socketFindings($this->dir.'/agent.sock', $this->probe(connected: true)));
@@ -416,7 +436,7 @@ class ChannelTransportCheckTest extends TestCase
     }
 
     /**
-     * An install that has not migrated the client-call table has no record to have written
+     * An install that has not migrated the fleet-ledger table has no call to have recorded
      * either, so the leg says nothing rather than aborting `bridge:check` on the driver's throw.
      */
     public function test_an_absent_socket_on_an_unmigrated_install_stays_silent(): void
@@ -436,12 +456,23 @@ class ChannelTransportCheckTest extends TestCase
     {
         $socket = $this->dir.'/agent.sock';
         File::put($socket.'.FAILED', 'address in use');
-        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::Sshd, null);
+        $this->recordBoardToolsCall(caller: null);
 
         $findings = $this->socketFindings($socket, $this->probe(connected: true));
 
         $this->assertCount(1, $findings);
         $this->assertStringContainsString('channel bind-FAILURE marker at ', $findings[0]->message);
+    }
+
+    /** The same rule for the parent-dir leg: a missing dir is the one cause, so one finding. */
+    public function test_a_missing_parent_dir_suppresses_the_live_activity_warning(): void
+    {
+        $this->recordBoardToolsCall(caller: null);
+
+        $findings = $this->socketFindings($this->dir.'/no-such-dir/agent.sock', $this->probe(connected: true));
+
+        $this->assertCount(1, $findings);
+        $this->assertStringContainsString('channel.socket parent dir', $findings[0]->message);
     }
 
     // ---- http transport ----
@@ -718,6 +749,17 @@ class ChannelTransportCheckTest extends TestCase
         ]);
 
         return $this->findingsOfFor((new ChannelTransportCheck($probe)), $config, new CheckContext);
+    }
+
+    /**
+     * Stamp the two rows a successful board-tools call stamps, as `BoardToolDispatcher` does: the
+     * fleet ledger at entry (an exempt caller stamps only its own column) and the client-half
+     * row at success (stamped whoever called). Written through the ledgers' own writers.
+     */
+    private function recordBoardToolsCall(?ExemptCaller $caller): void
+    {
+        SeatClientLedger::recordCall('prod-agent', null, CallerReport::fromCall($caller?->value, null));
+        ClientHalfLedger::record('prod-agent', 'ssh', CallProvenance::NotSshd, null);
     }
 
     /** A probe that records what it was asked, so a silent leg can be told from an unreached one. */
