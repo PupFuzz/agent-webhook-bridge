@@ -72,8 +72,8 @@ use App\Bridge\Writeback\WritebackMapping;
  *     Under `inbox_stage`, `impl_ci_delivery: aggregate` (the default, card#11667) attaches
  *     a `ci_head_aggregate` target to every completed run and stages no per-run `impl_ci`
  *     for one in AGGREGATED_CONCLUSIONS (or a `cancelled` run a newer run supersedes) — the head's one `ci_settled` carries it instead.
- *     A completed `pull_request` run on a head a newer push to its PR replaced is a non-wake
- *     ({@see replacedPrHead()}); a push, scheduled or dispatched run never is.
+ *     A completed `pull_request` run on a head every PR of which a newer push has moved off is a
+ *     non-wake ({@see replacedPrHead()}); a push, scheduled or dispatched run never is.
  *
  * WAKE-EMIT INVARIANT (DL-191): every family hand-emits its `channel_push` through
  * {@see wakePush()}, which suppresses the push on a `route_intents:true` channel —
@@ -276,8 +276,8 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
     /** The dropped reason for a push {@see pushRoutesToChannel()} withheld. */
     public const IMPL_PUSH_NOT_A_WAKE_BRANCH = 'impl push: branch is not in impl_push_wake_branches (route_intents channel)';
 
-    /** The dropped reason for a run on a pull-request head a newer push replaced ({@see replacedPrHead()}). */
-    public const IMPL_CI_HEAD_REPLACED = 'impl ci: the run is on a pull-request head a newer push to the PR replaced — not a wake';
+    /** The dropped reason for a run on a head every PR of which a newer push has moved off ({@see replacedPrHead()}). */
+    public const IMPL_CI_HEAD_REPLACED = 'impl ci: the run is on a head every pull request of which a newer push has moved off — not a wake';
 
     /** The dropped reason for a release landing the other delivery of the same merge already carried ({@see OnceLedger}). */
     public const IMPL_RELEASE_LANDED_ALREADY_CARRIED = 'impl release_landed: this landing was already carried to this agent by the other delivery of the same merge (push / pull_request.closed)';
@@ -871,9 +871,10 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         // that genuinely wants them gone stays on the default `drop`. Returning null here
         // instead would make the knob lossy by default and un-opt-out-able.
         $denied = $this->implWakeActorDenied($eventType, $payload, $cfg);
-        // Nobody acts on the CI of a head its PR has since replaced, so that run is a non-wake too.
-        // A seat that does want it registered a `ci_await`, which this family does not answer.
-        $replaced = $this->replacedPrHead($eventType, $payload, $ctx->scopeId);
+        // Nobody acts on the CI of a head every PR of which has moved on, so that run is a non-wake
+        // too. A seat that does want it registered a `ci_await`, which this family does not answer.
+        $replacedBy = $this->replacedPrHead($eventType, $payload, $ctx->scopeId);
+        $replaced = $replacedBy !== null;
 
         $signal = null;   // [kind, ref, tail, url, extra]
         if (! $denied && ! $replaced) {
@@ -890,7 +891,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         // for — which is what `inbox_stage` decides — whatever the run's conclusion or actor.
         $inboxStage = $cfg->string('impl_non_wake_disposition', 'drop') === 'inbox_stage';
         $aggregate = $inboxStage && $cfg->implCiDelivery === ClassifierConfig::IMPL_CI_AGGREGATE
-            ? $this->ciHeadAggregateTargets($eventType, $payload, $ctx)
+            ? $this->ciHeadAggregateTargets($eventType, $payload, $ctx, $replacedBy)
             : [];
 
         if ($signal !== null) {
@@ -937,32 +938,33 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
     }
 
     /**
-     * Whether a completed `workflow_run` a pull request started is on a head a newer push to that PR
-     * has replaced, decided from the tracked runs ({@see CiHeadRunTracker::replacedBy()}), with no
-     * GitHub read. Only a `pull_request` run qualifies, so a push, scheduled or dispatched run — how
-     * a base branch's CI runs — is never held back, whatever PR history its commit has.
+     * The pull requests that moved off a completed `workflow_run`'s head, when every one of them
+     * has ({@see CiHeadRunTracker::headReplacedBy()} owns the rule), else null. Only a completed
+     * run decides a wake, so any other delivery is not looked at.
      *
      * @param  array<mixed>  $payload
+     * @return ?list<array{pr: int, head_sha: string}>
      */
-    private function replacedPrHead(string $eventType, array $payload, string $scopeId): bool
+    private function replacedPrHead(string $eventType, array $payload, string $scopeId): ?array
     {
         $run = is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : [];
-        $headSha = $run['head_sha'] ?? null;
 
         return str_starts_with($eventType, 'workflow_run.') && ($run['status'] ?? null) === 'completed'
-            && ($run['event'] ?? null) === 'pull_request' && is_string($headSha)
-            && CiHeadRunTracker::replacedBy($scopeId, $headSha) !== null;
+            ? CiHeadRunTracker::headReplacedBy($scopeId, $run)
+            : null;
     }
 
     /**
      * The `ci_head_aggregate` target for a COMPLETED `workflow_run` on a full head SHA, or none
      * (card#11667). A run that is not complete cannot settle its head, and a head the tracker
-     * cannot key (no 40-hex `head_sha`) is never tracked.
+     * cannot key (no 40-hex `head_sha`) is never tracked. `$replacedBy` rides along, so the head's
+     * `ci_settled` says whether this delivery showed every PR of the head moved on.
      *
      * @param  array<mixed>  $payload
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
      * @return list<ReactionTarget>
      */
-    private function ciHeadAggregateTargets(string $eventType, array $payload, ClassifyContext $ctx): array
+    private function ciHeadAggregateTargets(string $eventType, array $payload, ClassifyContext $ctx, ?array $replacedBy): array
     {
         $run = is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : [];
         $headSha = $run['head_sha'] ?? null;
@@ -974,7 +976,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         return [ReactionTarget::make(
             handler: CiHeadAggregateHandler::NAME,
             targetId: "ci:{$ctx->scopeId}@{$headSha}",
-            payload: ['repo' => $ctx->scopeId, 'head_sha' => $headSha],
+            payload: ['repo' => $ctx->scopeId, 'head_sha' => $headSha, 'replaced_by' => $replacedBy],
         )];
     }
 

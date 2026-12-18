@@ -91,25 +91,46 @@ final class CiHeadRunTracker
     }
 
     /**
-     * The head that replaced `$headSha` on its pull request, or null while it is still the newest
-     * head of that PR the bridge has heard of. Replaced means a tracked run on ANOTHER head of the
-     * same PR was created after every tracked run of this one (run ids grow with creation), so a
-     * branch reset back to this commit, which starts new runs on it, makes it current again. A head
-     * whose runs named no PR is never replaced.
+     * The pull requests a newer push has moved off the delivered run's head, each
+     * `{pr, head_sha}` with the PR's current head — or null unless EVERY pull request the head
+     * belongs to has moved. Decided from the delivery itself: GitHub sends each entry of
+     * `workflow_run.pull_requests` with that PR's head as it is when the delivery is made, so a run
+     * on a replaced head names the replacing one. The pull requests the head belongs to are the ones
+     * the delivery names, plus any a tracked run of the head named ({@see prOf()}'s column): one
+     * the delivery does not name cannot be shown to have moved, so it keeps the head current, as does
+     * an entry with no number or head.
+     * Only a `pull_request` run qualifies; a push, scheduled or dispatched run — how a base
+     * branch's CI runs — never does, and neither does a run that names no pull request.
+     *
+     * @param  array<mixed>  $run  the delivered `workflow_run`
+     * @return ?list<array{pr: int, head_sha: string}>
      */
-    public static function replacedBy(string $repo, string $headSha): ?string
+    public static function headReplacedBy(string $repo, array $run): ?array
     {
-        $pr = self::prOf($repo, $headSha);
-        if ($pr === null) {
+        $headSha = $run['head_sha'] ?? null;
+        $named = is_array($run['pull_requests'] ?? null) ? $run['pull_requests'] : [];
+        if (($run['event'] ?? null) !== 'pull_request' || ! is_string($headSha) || $named === []) {
             return null;
         }
-        $key = CiAwaitService::key($repo);
-        $newestOwn = CiHeadRun::query()->where('repo', $key)->where('head_sha', $headSha)->max('run_id');
+        $moved = [];
+        foreach ($named as $pr) {
+            $number = is_array($pr) && is_int($pr['number'] ?? null) ? $pr['number'] : null;
+            $head = is_array($pr) && is_array($pr['head'] ?? null) ? $pr['head'] : [];
+            $current = is_string($head['sha'] ?? null) ? $head['sha'] : null;
+            if ($number === null || $current === null || $current === $headSha) {
+                return null;
+            }
+            $moved[$number] = $current;
+        }
+        $tracked = CiHeadRun::query()->where('repo', CiAwaitService::key($repo))->where('head_sha', $headSha)
+            ->whereNotNull('pr')->distinct()->pluck('pr');
+        foreach ($tracked as $pr) {
+            if (! isset($moved[(int) $pr])) {
+                return null;
+            }
+        }
 
-        $newer = CiHeadRun::query()->where('repo', $key)->where('pr', $pr)->where('head_sha', '!=', $headSha)
-            ->where('run_id', '>', $newestOwn)->orderByDesc('run_id')->value('head_sha');
-
-        return is_string($newer) ? $newer : null;
+        return array_map(static fn (int $pr, string $sha): array => ['pr' => $pr, 'head_sha' => $sha], array_keys($moved), array_values($moved));
     }
 
     /** The PR a tracked run of the head named, or null when none did. */

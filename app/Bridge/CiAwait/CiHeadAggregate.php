@@ -56,8 +56,9 @@ use Throwable;
  * staged, pushed or recorded for that agent until it registers a new `ci_await` on the head.
  *
  * Staged to the inbox always (as `impl_ci` was) and pushed live where `impl_ci` would have been —
- * `channel.route_intents: true` — unless a newer push replaced the head on its PR
- * ({@see CiHeadRunTracker::replacedBy()}): nobody acts on that head's CI, so it is only staged.
+ * `channel.route_intents: true` — unless the delivery that settled it showed every PR of the head
+ * moved on ({@see CiHeadRunTracker::headReplacedBy()}): nobody acts on that head's CI, so it is
+ * only staged.
  */
 final class CiHeadAggregate
 {
@@ -66,8 +67,13 @@ final class CiHeadAggregate
         private readonly IntentLog $intents,
     ) {}
 
-    /** @return bool whether a `ci_settled` was emitted to `$agent` */
-    public function settleFor(AgentConfig $agent, string $repoName, string $headSha): bool
+    /**
+     * `$replacedBy` is what the delivery that settled the head showed ({@see CiHeadRunTracker::headReplacedBy()}).
+     *
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
+     * @return bool whether a `ci_settled` was emitted to `$agent`
+     */
+    public function settleFor(AgentConfig $agent, string $repoName, string $headSha, ?array $replacedBy): bool
     {
         $head = HeadRuns::of(CiHeadRunTracker::runsOf($repoName, $headSha));
         if (! $head->settled()) {
@@ -76,7 +82,6 @@ final class CiHeadAggregate
         $key = CiAwaitService::key($repoName);
         $fingerprint = $head->fingerprint();
         $pr = CiHeadRunTracker::prOf($repoName, $headSha);
-        $replacedBy = CiHeadRunTracker::replacedBy($repoName, $headSha);
         $intent = new Intent(
             kind: CiAwaitService::SETTLED,
             subjectId: "ci:{$repoName}@{$headSha}",
