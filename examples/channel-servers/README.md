@@ -128,7 +128,7 @@ curl -i -X POST --unix-socket /run/user/1000/agent-webhook-bridge-channel-kanban
   http://localhost/
 ```
 
-Expected (the `-i` is what prints the first two): HTTP **202**, an `X-Channel-Delivery-Receipt: none` header, and a body reading `forwarded — accepted by transport (unconfirmed): …`. **The 202 means the notification was written to the stdio transport and nothing more** — this transport returns no receipt that the session received it, which is why the header says so on the wire and why the bridge reports a push as *accepted by transport*, never as *delivered*. The Claude Code session receives `<channel source="kanbanboard-agent" kind="smoke_test" target_id="manual_curl">{"intent": {"kind": "smoke_test", "subject_id": "manual_curl"}}</channel>` and Claude responds in the next turn.
+Expected (the `-i` is what prints the first two): HTTP **202**, an `X-Channel-Delivery-Receipt: none` header, and a body reading `forwarded — accepted by transport (unconfirmed): …`. **The 202 means the notification was written to the stdio transport and nothing more** — this transport returns no receipt that the session received it, which is why the header says so on the wire and why the bridge reports a push as *accepted by transport*, never as *delivered*. The Claude Code session receives `<channel source="kanbanboard-agent" kind="smoke_test" target_id="manual_curl">{"intent": {"kind": "smoke_test", "subject_id": "manual_curl"}}</channel>` and Claude responds in the next turn. Run it again within the burst window and the second answer is `X-Channel-Batch: held`, `held for batching …`: the event reaches the session in one batch when the window closes ([§ Bursts on one thread](#bursts-on-one-thread-are-batched-client-0992-and-later)).
 
 **Important:** this smoke test validates the **transport** (bridge → server → Claude Code), NOT the **event schema** (what your classifier emits, what Claude does with it). A green smoke test doesn't mean your classifier's `channel_push` ReactionTargets are correctly shaped.
 
@@ -260,6 +260,7 @@ See [`docs/multi-host.md`](../../docs/multi-host.md) for the full SSH-tunneled m
 | `BRIDGE_CHANNEL_PORT` | `8788` | HTTP port (only when `TRANSPORT=http`) |
 | `BRIDGE_CHANNEL_NAME` | `agent-webhook-bridge` | MCP server name; the `source="..."` attribute on the `<channel>` tag |
 | `BRIDGE_CHANNEL_TOKEN` | unset | Optional bearer token; required for `TRANSPORT=http` on multi-user hosts. Also the **fallback tools bearer** (see `BRIDGE_TOOLS_TOKEN`). |
+| `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS` | `15` | The per-thread burst window, from client 0.9.92 (DL-516; [§ Bursts on one thread](#bursts-on-one-thread-are-batched-client-0992-and-later)). A whole number of seconds up to `30`; `0` turns it off. An invalid value is said on stderr and the default is used. |
 | `BRIDGE_CHANNEL_TOOLS` | unset | Tri-state advertise of the two-way board tools (DL-217). `1` ⇒ force ON. `0` or `` (empty) ⇒ OFF. **Unset** ⇒ advertise **iff** `BRIDGE_TOOLS_ENDPOINT` is set AND a bearer resolves — so wiring the endpoint line turns the tools on for free, and a bare channel agent advertises nothing. |
 | `BRIDGE_TOOLS_ENDPOINT` | unset | The bridge's loopback URL for the tool-call ingress, e.g. `http://127.0.0.1:8787/agent-tools/call`. Required to advertise (force-on or default). |
 | `BRIDGE_TOOLS_TOKEN` | unset | The per-agent Bearer the server presents to the bridge. Precedence: this (non-empty), else `BRIDGE_TOOLS_TOKEN_FILE`, else the `BRIDGE_CHANNEL_TOKEN` fallback. An empty value does not "configure" the source. |
@@ -590,6 +591,18 @@ If channel_push fails with `connection refused`:
 4. **Did Claude Code close the session?** The server dies with the session. The bridge records a `done-with-note` (with `error_message`) on the `agent_dispatches` row whenever the channel server isn't up; that's an expected outcome, not a delivery failure. The `Intent` in `inbox.jsonl` ensures events surface in the next session via `php artisan bridge:inbox`.
 
 ---
+
+## Bursts on one thread are batched (client 0.9.92 and later)
+
+Several events on one thread within a few seconds — an issue opened and commented on, a card moved and edited — would each be a separate notification, and an idle session can spend a turn on each. So the server keeps a **burst window** per thread (DL-516):
+
+- **The first event on a thread is forwarded at once**, exactly as before: a single event waits for nothing.
+- **Later events on that thread within the window are held**, and when the window closes they reach the session as **ONE** notification. A burst of N costs at most two wakes, not N. The window is fixed from the first event — a held event does not extend it — so no event waits longer than the window. The next event after it closes is forwarded at once and opens a new window.
+- **The thread** is the intent's `subject_id` with its `provider` and `payload.repo`, so `coord_issue` and `coord_comment` on one issue share a window, and the same number on another repo does not. An event with no `subject_id` (or not JSON) is never held.
+- **Never held:** every `ci_*` kind (`ci_settled` and the other answers to a seat's own `ci_await` — it asked to be told promptly), and `seat_idle_nudge` and `pm_standup`, which the bridge pushes without staging to the inbox, so a held one lost on a hard exit would have no backstop.
+- **On the wire:** a held event is answered `202` at once with `X-Channel-Delivery-Receipt: none`, `X-Channel-Batch: held`, and a body starting `held for batching`. The batch notification carries `kind` (each kind once, comma-separated), `target_id`, and `batch_count`; its content is `{"batch": {"count": N, "window_seconds": W}, "events": [<each held body, whole, in arrival order>]}`. [`docs/consumer-guide.md`](../../docs/consumer-guide.md#batched-channel-events) owns the shape.
+- **On exit:** a `SIGTERM`, `SIGINT` or `SIGHUP` writes every held batch before the server exits (bounded at `FLUSH_DEADLINE_MS`). A quit that follows the transport closing (stdin EOF), a `SIGKILL` or a crash cannot; every event the window holds was staged to the bridge's inbox before it was pushed, so `bridge:inbox` still carries it.
+- **Its limit:** events on one thread spaced wider than the window are each forwarded alone, as before. `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS=0` turns the window off.
 
 ## Lifecycle notes
 
