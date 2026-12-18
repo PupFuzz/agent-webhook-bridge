@@ -59,6 +59,7 @@
     {"id":"card_move_classifier.branch_dl_wins_near_miss_same_card","kind":"token_ruling","surface":["log"],"site":"GitHubPrCardMoveClassifier::classifyPush","since":"0.88.0","retired_since":"0.113.0"},
     {"id":"card_move_classifier.branch_dl_wins_same_card","kind":"token_ruling","surface":["log"],"site":"GitHubPrCardMoveClassifier::classifyPush","since":"0.88.0"},
     {"id":"card_move_classifier.branch_dl_without_card","kind":"no_correlation","surface":["log"],"site":"GitHubPrCardMoveClassifier::classifyPush","since":"0.88.0"},
+    {"id":"card_move_classifier.closes_uncorrelated_card","kind":"token_ruling","surface":["log"],"site":"GitHubPrCardMoveClassifier::uncorrelatedClosures","since":"0.114.0"},
     {"id":"card_move_classifier.dl_token_unparseable_no_dl_stamp","kind":"token_ruling","surface":["log"],"site":"GitHubPrCardMoveClassifier::stampRefs","since":"0.88.0"},
     {"id":"card_move_classifier.mention_without_closure","kind":"declined","surface":["log"],"site":"GitHubPrCardMoveClassifier::warnMentionWithoutClosure","since":"0.88.0"},
     {"id":"card_move_classifier.pr_card_over_foreign_dl","kind":"token_ruling","surface":["log"],"site":"GitHubPrCardMoveClassifier::classifyInner","since":"0.88.0"},

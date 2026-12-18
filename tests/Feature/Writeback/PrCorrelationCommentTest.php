@@ -22,6 +22,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Support\GitHubIssueCommentsStub;
@@ -560,7 +561,7 @@ class PrCorrelationCommentTest extends TestCase
         $mapping = WritebackConfig::loadDefault()?->mappingFor(self::REPO);
         $this->assertNotNull($mapping);
         $payload = ['repo' => self::REPO, 'outcome' => 'closed_unmerged', 'card_id' => 5]
-            + PrCorrelationComment::evidence('closed_unmerged', 702, 'feat/thing', 'feat: a thing (closes card#5)');
+            + PrCorrelationComment::evidence('closed_unmerged', 702, 'feat/thing', 'feat: a thing (closes card#5)', []);
 
         (new PrCorrelationCommenter)->report($payload, $cause, $mapping, $refusalContext);
 
@@ -1360,7 +1361,7 @@ class PrCorrelationCommentTest extends TestCase
         $mapping = WritebackConfig::loadDefault()?->mappingFor(self::REPO);
         $this->assertNotNull($mapping);
         $payload = ['repo' => self::REPO, 'outcome' => 'merged']
-            + PrCorrelationComment::evidence('merged', 702, 'feat/thing', 'feat: a thing');
+            + PrCorrelationComment::evidence('merged', 702, 'feat/thing', 'feat: a thing', []);
 
         (new PrCorrelationCommenter)->report($payload, PrCorrelationComment::TOKEN_UNREADABLE, $mapping, ['dropped' => [['not a key']]]);
 
@@ -1568,6 +1569,206 @@ class PrCorrelationCommentTest extends TestCase
 
         $this->assertSame([], $this->github->requests);
     }
+
+    // --- a closing form naming a card the pull request does not correlate to ----------------------
+
+    /**
+     * The reported shape: the head branch selects one card and the title closes it AND a second.
+     * Without a DL the writeback moves only the selected card, so the second is named on the PR.
+     */
+    public function test_a_title_closing_a_second_card_beside_the_branch_card_moves_one_and_names_the_other(): void
+    {
+        $this->onBoard = [14409 => ['id' => 14409, 'board_id' => 8], 14486 => ['id' => 14486, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([14409 => $this->card(14409), 14486 => $this->card(14486)]);
+        $this->fakePeers();
+        Log::spy();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/card-14409-thing', title: 'fix: a thing (closes card#14409, closes card#14486)', merged: true));
+
+        $this->assertSame(52, $this->cards->patchesTo(14409)[0]['workflow_stage_id'] ?? null);
+        $this->assertSame([], $this->cards->patchesTo(14486));
+        $body = $this->onlyComment(702);
+        $this->assertStringStartsWith('<!-- agent-webhook-bridge:pr-correlation outcome=merged -->', $body);
+        $this->assertStringContainsString('<!-- cause=closes_uncorrelated_card card=none -->', $body);
+        $this->assertStringContainsString("**Not moved: card#14486, although this pull request's title closes it.**", $body);
+        $this->assertStringContainsString('**Board looked on:** none — card#14486 was not selected, so no board was read for it.', $body);
+        $this->assertSame(
+            '- **Cause:** `closes_uncorrelated_card`. '.self::NOT_CORRELATED_WHY.' card#14486 is not one of them, so it did not move. '
+                .self::SEVERAL_CARDS_HOWTO,
+            $this->causeLine($body),
+        );
+        $this->assertSame("# only if this pull request does finish card#14486:\nkbcard move --task 14486 --column <column>", $this->remedy($body));
+        $this->assertStringNotContainsString('Also not moved', $body);
+        Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []) => ($context['catalog_id'] ?? null) === 'card_move_classifier.closes_uncorrelated_card'
+            && str_contains($message, 'card(s) 14486'))->once();
+    }
+
+    public function test_a_title_only_pull_request_closing_two_cards_moves_the_first_and_names_the_second(): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8], 6 => ['id' => 6, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5), 6 => $this->card(6)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'fix: a thing (closes card#5, fixes card#6, resolves card#7)', merged: true));
+
+        $this->assertSame(52, $this->cards->patchesTo(5)[0]['workflow_stage_id'] ?? null);
+        $this->assertSame([], $this->cards->patchesTo(6));
+        $body = $this->onlyComment(702);
+        $this->assertStringContainsString("**Not moved: card#6 and card#7, although this pull request's title closes them.**", $body);
+        $this->assertStringContainsString('card#6 and card#7 are not one of them, so they did not move.', $this->causeLine($body));
+        $this->assertSame(
+            "# only if this pull request does finish card#6:\nkbcard move --task 6 --column <column>\n"
+                ."# only if this pull request does finish card#7:\nkbcard move --task 7 --column <column>",
+            $this->remedy($body),
+        );
+    }
+
+    /** A closing form naming a card no correlation could select, behind a bare mention that did select one. */
+    public function test_a_closing_form_behind_a_bare_mention_is_named_when_the_mentioned_card_is_withheld(): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'fix: follows card#5 (closes card#6)', merged: true));
+
+        $this->assertSame([], $this->cards->patchesTo(5));
+        $this->assertStringContainsString("**Not moved: card#6, although this pull request's title closes it.**", $this->onlyComment(702));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function titlesThatNameNoUncorrelatedClosure(): array
+    {
+        return [
+            'a bare mention of another card' => ['card-5-thing', 'fix: a thing (closes card#5), follows card#6'],
+            'one verb, two tokens: the second is a mention' => ['card-5-thing', 'fix: a thing (closes card#5 and card#6)'],
+            'the same card closed twice' => ['card-5-thing', 'fix: a thing (closes card#5, fixes card#5)'],
+        ];
+    }
+
+    #[DataProvider('titlesThatNameNoUncorrelatedClosure')]
+    public function test_a_merge_that_closes_only_its_own_card_moves_it_and_posts_nothing(string $head, string $title): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: $head, title: $title, merged: true));
+
+        $this->assertSame(52, $this->cards->patchesTo(5)[0]['workflow_stage_id'] ?? null);
+        $this->assertSame([], $this->github->requests);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function titlesWhoseClosingFormsCloseNothing(): array
+    {
+        return [
+            'GitHub\'s revert of a two-card PR' => ['revert-611-card-5-thing', 'Revert "fix: a thing (closes card#5, closes card#6)"'],
+            'a [no-close] title' => ['card-5-thing', 'fix: a thing [no-close] (closes card#5, closes card#6)'],
+        ];
+    }
+
+    #[DataProvider('titlesWhoseClosingFormsCloseNothing')]
+    public function test_a_revert_or_a_no_close_title_names_no_second_card(string $head, string $title): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+        Log::spy();
+
+        $this->dispatch('d1', $this->closedPr(702, head: $head, title: $title, merged: true));
+
+        $this->assertSame([], $this->cards->patchesTo(5));
+        $this->assertSame([], $this->github->requests);
+        Log::shouldNotHaveReceived('warning', [Mockery::any(), Mockery::on(fn (mixed $context): bool => is_array($context) && ($context['catalog_id'] ?? null) === 'card_move_classifier.closes_uncorrelated_card')]);
+    }
+
+    /**
+     * One comment per pull request and outcome: when the move handler refuses the correlated card
+     * and comments first, that comment carries the uncorrelated closure, and nothing else posts.
+     */
+    public function test_a_refusal_comment_for_the_correlated_card_also_names_the_uncorrelated_closure(): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5, pr: 900)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'fix/thing-abc', title: 'fix: a thing (closes card#5, closes card#6)', merged: true));
+
+        $body = $this->onlyComment(702);
+        $this->assertStringContainsString('cause=card_token_uncorroborated', $body);
+        $this->assertStringContainsString("\n- **Also not moved:** card#6. The title closes it, but this pull request does not correlate to it, so it did not move. "
+            .self::NOT_CORRELATED_WHY.' '.self::SEVERAL_CARDS_HOWTO."\n", $body);
+    }
+
+    public function test_a_no_closing_form_comment_for_the_branch_card_also_names_the_card_the_title_closes(): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'card-5-thing', title: 'feat: a thing (closes card#6)', merged: true));
+
+        $body = $this->onlyComment(702);
+        $this->assertStringContainsString('<!-- cause=no_closing_form card=5 -->', $body);
+        $this->assertStringContainsString('- **Also not moved:** card#6. The title closes it', $body);
+    }
+
+    public function test_a_closing_form_naming_a_card_the_dl_did_not_resolve_is_named(): void
+    {
+        $this->dlCards = ['42' => [5]];
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'card-5-thing', title: 'fix: DL-42 (closes card#5, closes card#9)', merged: true));
+
+        $this->assertSame(52, $this->cards->patchesTo(5)[0]['workflow_stage_id'] ?? null);
+        $this->assertStringContainsString("**Not moved: card#9, although this pull request's title closes it.**", $this->onlyComment(702));
+    }
+
+    /** CONTROL for the test above: a DL resolving to both cards moves both, and there is nothing to name. */
+    public function test_a_dl_resolving_to_every_closed_card_moves_them_all_and_posts_nothing(): void
+    {
+        $this->dlCards = ['42' => [5, 9]];
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8], 9 => ['id' => 9, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5), 9 => $this->card(9)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->closedPr(702, head: 'card-5-thing', title: 'fix: DL-42 (closes card#5, closes card#9)', merged: true));
+
+        $this->assertSame(52, $this->cards->patchesTo(5)[0]['workflow_stage_id'] ?? null);
+        $this->assertSame(52, $this->cards->patchesTo(9)[0]['workflow_stage_id'] ?? null);
+        $this->assertSame([], $this->github->requests);
+    }
+
+    public function test_an_opened_pull_request_closing_two_cards_posts_nothing(): void
+    {
+        $this->onBoard = [5 => ['id' => 5, 'board_id' => 8]];
+        $this->cards = new KanbanCardStub([5 => $this->card(5)]);
+        $this->fakePeers();
+
+        $this->dispatch('d1', $this->openedPr(702, head: 'card-5-thing', title: 'fix: a thing (closes card#5, closes card#6)'));
+
+        $this->assertSame([], $this->github->requests);
+    }
+
+    /** The evidence of a merge closing only its own card is the shape it always was: no new key. */
+    public function test_the_evidence_of_a_single_closure_is_unchanged(): void
+    {
+        $this->assertSame(
+            [PrCorrelationComment::EVIDENCE_KEY => ['pr_number' => 702, 'tokens' => [
+                ['kind' => 'card', 'id' => 5, 'parsed' => true, 'source' => 'head branch'],
+                ['kind' => 'card', 'id' => 5, 'parsed' => true, 'source' => 'title'],
+            ]]],
+            PrCorrelationComment::evidence('merged', 702, 'card-5-thing', 'fix: a thing (closes card#5)', []),
+        );
+    }
+
+    private const NOT_CORRELATED_WHY = 'Without a DL, a merge moves at most one card: the card the head branch names, or, when the branch names none, the first card the title names. '
+        .'When a DL in the title or head branch resolves to that card too, it moves each of the DL\'s cards the title closes, or all of them when the title closes the DL.';
+
+    private const SEVERAL_CARDS_HOWTO = 'To finish several cards, open one pull request per card, or name a DL that resolves to all of them and close the DL or each card.';
 
     // --- the posting identity ----------------------------------------------------------------------
 
