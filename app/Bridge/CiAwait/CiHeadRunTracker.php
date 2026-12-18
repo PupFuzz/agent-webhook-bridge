@@ -112,25 +112,63 @@ final class CiHeadRunTracker
         if (($run['event'] ?? null) !== 'pull_request' || ! is_string($headSha) || $named === []) {
             return null;
         }
+        $moved = self::movedPullRequests($named, $headSha);
+        if ($moved === null || ! self::trackedPullRequestsAmong($repo, $headSha, $moved)) {
+            return null;
+        }
+
+        return array_map(static fn (int $pr, string $sha): array => ['pr' => $pr, 'head_sha' => $sha], array_keys($moved), array_values($moved));
+    }
+
+    /**
+     * Each named PR's current head, keyed by PR number — or null when any entry is still on
+     * `$headSha` or carries no number or head.
+     *
+     * @param  array<mixed>  $named  a delivery's `workflow_run.pull_requests`
+     * @return ?array<int, string>
+     */
+    private static function movedPullRequests(array $named, string $headSha): ?array
+    {
         $moved = [];
         foreach ($named as $pr) {
-            $number = is_array($pr) && is_int($pr['number'] ?? null) ? $pr['number'] : null;
-            $head = is_array($pr) && is_array($pr['head'] ?? null) ? $pr['head'] : [];
-            $current = is_string($head['sha'] ?? null) ? $head['sha'] : null;
+            [$number, $current] = self::numberAndHead($pr);
             if ($number === null || $current === null || $current === $headSha) {
                 return null;
             }
             $moved[$number] = $current;
         }
+
+        return $moved;
+    }
+
+    /** @return array{0: ?int, 1: ?string} a `pull_requests` entry's number and current head SHA */
+    private static function numberAndHead(mixed $pr): array
+    {
+        if (! is_array($pr)) {
+            return [null, null];
+        }
+        $head = is_array($pr['head'] ?? null) ? $pr['head'] : [];
+
+        return [is_int($pr['number'] ?? null) ? $pr['number'] : null, is_string($head['sha'] ?? null) ? $head['sha'] : null];
+    }
+
+    /**
+     * Whether every PR a tracked run of the head recorded is among `$moved` — the backstop for a
+     * PR the delivery did not name, which cannot be shown to have moved.
+     *
+     * @param  array<int, string>  $moved
+     */
+    private static function trackedPullRequestsAmong(string $repo, string $headSha, array $moved): bool
+    {
         $tracked = CiHeadRun::query()->where('repo', CiAwaitService::key($repo))->where('head_sha', $headSha)
             ->whereNotNull('pr')->distinct()->pluck('pr');
         foreach ($tracked as $pr) {
             if (! isset($moved[(int) $pr])) {
-                return null;
+                return false;
             }
         }
 
-        return array_map(static fn (int $pr, string $sha): array => ['pr' => $pr, 'head_sha' => $sha], array_keys($moved), array_values($moved));
+        return true;
     }
 
     /** The PR a tracked run of the head named, or null when none did. */
