@@ -65,7 +65,9 @@ final class PrCorrelationCommenter implements GitHubTokenFileConsumer
      * Per request to GitHub. One attempt makes at most `GitHubReadClient::COMMENT_PAGE_LIMIT` GETs and
      * one POST, each bounded by this, so it can add (COMMENT_PAGE_LIMIT + 1) × TIMEOUT_SECONDS to the
      * delivery it runs in. {@see $attempted} holds that to one attempt per pull request and outcome
-     * per instance, and one event reaches only one of the two reporting handlers for its pull request.
+     * per instance. One event can reach both reporting handlers for its pull request — a move target
+     * and the classifier's comment target ride the same event — so an event makes at most two
+     * attempts, and the second finds the first's comment when it landed.
      */
     public const TIMEOUT_SECONDS = 4;
 

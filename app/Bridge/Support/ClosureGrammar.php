@@ -35,10 +35,15 @@ namespace App\Bridge\Support;
  * would read almost every real PR title as a closure and close nothing at all.
  *
  * ⛔ ONE VERB CLOSES ONE TOKEN. `Closes card#1 and card#2` closes only card 1 — the
- * second is a bare mention under this grammar, exactly as it is under GitHub's. Write
- * `Closes card#1, closes card#2`. The cost of the strict reading is an UNDER-promoted
- * card, which is recoverable by hand; the cost of the loose one is the terminal move
- * this class exists to stop.
+ * second is a bare mention under this grammar, exactly as it is under GitHub's. The cost
+ * of the strict reading is an UNDER-promoted card, which is recoverable by hand; the cost
+ * of the loose one is the terminal move this class exists to stop.
+ *
+ * ⚠ A CLOSING FORM IS NECESSARY, NOT SUFFICIENT: it moves only a card correlation SELECTED.
+ * `Closes card#1, closes card#2` closes both in this grammar, but without a DL the classifier
+ * selects one card — the head branch's token, else the title's first — so card 2 does not move.
+ * Both move only when a DL beside the card token resolves to both. The classifier names the
+ * card it left behind in its log and on the pull request, never moves it.
  *
  * THE VERB SET is GitHub's documented linking-keyword set (close/closes/closed,
  * fix/fixes/fixed, resolve/resolves/resolved), adopted rather than invented so an
