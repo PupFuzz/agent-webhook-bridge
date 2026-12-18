@@ -8,6 +8,12 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.113.5] - 2026-12-17
+
+### Security
+
+- **card#15202** — 🔒 **composer/guzzlehttp/guzzle 8.7.0 → 8.8.1** (`composer.lock` only; transitive via `laravel/framework`). Advisory GHSA-jxpx-53gf-mvvw / PKSA-m2sm-vwsc-j9wy (high; range `>=8.0.0, <8.8.1`, patched in 8.8.1): under the CLI SAPI, `GuzzleHttp\Client` read `HTTP_PROXY` from `$_SERVER` before the process environment, so on an application server that runs PHP workers on the CLI and copies request headers into `$_SERVER` (RoadRunner, Octane), a client's `Proxy` request header chose the proxy for the `http` requests of any client built while that request was handled. 8.8.1 reads `HTTP_PROXY` from `$_ENV` and the process environment only. Preventive here: the receiver, the HTTP board-tools door and the after-response job gate run under PHP-FPM, which the advisory lists as not affected; the bridge has no queue worker (`QUEUE_CONNECTION=sync`, no queued job class), ships no Octane, RoadRunner, Swoole or ReactPHP server, and writes no request header into `$_SERVER`; the CLI processes it does run (`bridge:tick` from cron, the SSH board-tools door `bridge:tools-call`, which reads its request as JSON on STDIN, and the operator `bridge:*` commands) handle no HTTP request, so their `$_SERVER` holds only the process environment. GitHub calls go to `https://api.github.com`; the kanban, fleet-snapshot and board-tools probe URLs are the operator's configured ones and may be `http`, and the channel push sends `http://localhost/` over a unix socket, but none of them is built while a CLI worker handles an HTTP request. Not checked: an install that serves the receiver with something other than PHP-FPM, `mod_php`, CGI or the built-in server, and an install's own classifiers or handlers. guzzlehttp/guzzle 8.8.1 requires guzzlehttp/psr7 `^3.6.2`, so `composer update guzzlehttp/guzzle --with-dependencies` also moved guzzlehttp/psr7 3.6.1 → 3.7.0 (redacts URL user-info in `Utils::tryFopen()` and `UploadedFile::moveTo()` exception messages, hides URI arguments in stack traces); no other package moved. Run `composer install` on deploy as usual. No migration, no config key.
+
 ## [0.113.4] - 2026-12-15
 
 ### Security
