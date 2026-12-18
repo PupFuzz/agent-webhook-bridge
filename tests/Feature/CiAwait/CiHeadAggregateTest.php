@@ -40,6 +40,10 @@ class CiHeadAggregateTest extends TestCase
 
     private const NEW_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
 
+    private const REPO_ID = 7001;
+
+    private const FORK_REPO_ID = 7999;
+
     private const HOOK_SECRET = 'ci-head-hook-secret'; // gitleaks:allow — test fixture
 
     private const PORT = 8711;
@@ -51,6 +55,12 @@ class CiHeadAggregateTest extends TestCase
 
     /** @var array<int, string> each PR's current head, as a delivery's `pull_requests[].head.sha` names it; a PR not listed is at the run's own head */
     private array $prHeads = [];
+
+    /** @var array<int, string> each PR's head branch (`head.ref`); a PR not listed is on `pr-<number>` */
+    private array $prBranches = [];
+
+    /** `ref` sends no branch on the run or its PRs, `repo` no head repository, `sha` no PR head SHA, `number` no PR number, `head_sha` no run head SHA; null sends them all */
+    private ?string $omit = null;
 
     protected function setUp(): void
     {
@@ -569,11 +579,11 @@ class CiHeadAggregateTest extends TestCase
     {
         // PR #17 and PR #18 both sit on SHA; #17's run is the newer. #17 then moves on; #18 has not.
         $this->writeSeat(disposition: null, routeIntents: false);
-        $this->deliver('requested', 1, 'CI', null, prs: [18]);
+        $this->deliver('requested', 1, 'CI', null, prs: [18], branch: 'pr-18');
         $this->deliver('requested', 2, 'CI', null, prs: [17]);
         $this->replaceHead();
 
-        $this->complete(1, 'CI', 'failure', prs: [18]);
+        $this->complete(1, 'CI', 'failure', prs: [18], branch: 'pr-18');
 
         $this->assertSame(['impl_ci_failed'], $this->kinds(), 'SHA is still PR #18\'s head');
         $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
@@ -592,17 +602,83 @@ class CiHeadAggregateTest extends TestCase
 
     public function test_a_run_naming_two_prs_that_both_moved_does_not_wake(): void
     {
+        // Two PRs from one branch, to two bases: a push to the branch moves both. No run on the new
+        // head has been delivered yet: the completing delivery's own `pull_requests` says so.
         $this->writeSeat(disposition: null, routeIntents: false);
+        $this->prBranches = [17 => 'pr-17', 18 => 'pr-17'];
         $this->requestAll([1 => 'CI'], prs: [17, 18]);
-        // Both PRs move on; no run on either new head has been delivered yet: the completing
-        // delivery's own `pull_requests` is what says so.
-        $this->prHeads = [17 => self::NEW_SHA, 18 => 'aaaabbbbccccddddeeeeffff0000111122223333'];
+        $this->prHeads = [17 => self::NEW_SHA, 18 => self::NEW_SHA];
 
         $this->complete(1, 'CI', 'failure', prs: [17, 18]);
 
         $this->assertSame([], $this->kinds());
         $this->assertSame([], $this->pushedKinds());
         $this->assertSame(CoordinationClassifier::IMPL_CI_HEAD_REPLACED, AgentDispatch::query()->latest('id')->value('reason'));
+    }
+
+    public function test_a_fork_run_listing_a_same_named_branchs_moved_pr_wakes(): void
+    {
+        // A fork's PR from `patch-1` fails while this repository's own `patch-1` PR (#17) has moved
+        // on. GitHub can list #17 on the fork's run by branch name alone, and its tracked runs
+        // recorded #17 too: nothing but the head repository tells them apart.
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->prBranches = [17 => 'patch-1'];
+        $this->deliver('requested', 1, 'CI', null, branch: 'patch-1', headRepoId: self::FORK_REPO_ID);
+        $this->prHeads = [17 => self::NEW_SHA];
+
+        $this->deliver('completed', 1, 'CI', 'failure', branch: 'patch-1', headRepoId: self::FORK_REPO_ID);
+
+        $this->assertSame(['impl_ci_failed'], $this->kinds());
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
+    }
+
+    public function test_a_listed_pr_from_another_branch_of_this_repository_wakes(): void
+    {
+        // A PR listed by head SHA alone whose head has since moved elsewhere is not one this run's
+        // branch belongs to, so it says nothing about this run's commit.
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->prBranches = [17 => 'other-branch'];
+        $this->requestAll([1 => 'CI']);
+        $this->prHeads = [17 => self::NEW_SHA];
+
+        $this->complete(1, 'CI', 'failure');
+
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
+    }
+
+    /**
+     * A delivery the match cannot read cannot show the PR moved off this run's commit: no branch, no
+     * head repository (`head.repo` is null for a deleted fork), no PR head SHA or number, no run head
+     * SHA. The earlier delivery names no PR, so no tracked PR stands in for the check under test.
+     */
+    #[DataProvider('unmatchableFields')]
+    public function test_a_run_whose_listed_pr_cannot_be_matched_wakes(string $field): void
+    {
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->deliver('requested', 1, 'CI', null, prs: []);
+        $this->prHeads = [17 => self::NEW_SHA];
+        $this->omit = $field;
+
+        $this->complete(1, 'CI', 'failure');
+
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function unmatchableFields(): array
+    {
+        return ['branch' => ['ref'], 'repository' => ['repo'], 'pr head SHA' => ['sha'], 'pr number' => ['number'], 'run head SHA' => ['head_sha']];
+    }
+
+    public function test_a_pull_request_run_listing_no_pr_wakes(): void
+    {
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->deliver('requested', 1, 'CI', null, prs: []);
+
+        $this->deliver('completed', 1, 'CI', 'failure', prs: []);
+
+        $this->assertSame(['impl_ci_failed'], $this->kinds());
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
     }
 
     public function test_a_pr_a_tracked_run_of_the_head_named_and_the_delivery_does_not_keeps_the_wake(): void
@@ -721,35 +797,43 @@ class CiHeadAggregateTest extends TestCase
 
     /** @param  array<int, string>  $runs  run id => workflow name */
     /** @param  list<int>  $prs */
-    private function requestAll(array $runs, array $prs = [17]): void
+    private function requestAll(array $runs, array $prs = [17], string $branch = 'pr-17'): void
     {
         foreach ($runs as $id => $name) {
-            $this->deliver('requested', $id, $name, null, prs: $prs);
+            $this->deliver('requested', $id, $name, null, prs: $prs, branch: $branch);
         }
     }
 
     /** @param  list<int>  $prs */
-    private function complete(int $runId, string $name, string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, array $prs = [17]): void
+    private function complete(int $runId, string $name, string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, array $prs = [17], string $branch = 'pr-17'): void
     {
-        $this->deliver('completed', $runId, $name, $conclusion, $runNumber, $workflowId, $attempt, prs: $prs);
+        $this->deliver('completed', $runId, $name, $conclusion, $runNumber, $workflowId, $attempt, prs: $prs, branch: $branch);
     }
 
     /**
      * A run's workflow id defaults to one per name, so two names are two workflows. A run defaults to
-     * PR #17 on {@see SHA}. Each PR in `$prs` is sent with its current head from {@see $prHeads},
-     * as GitHub sends it; `$prs` empty sends an empty `pull_requests`, as a base-branch run has.
+     * PR #17 on {@see SHA}, from branch `pr-17` in this repository. Each PR in `$prs` is sent as
+     * GitHub sends it: its current head SHA from {@see $prHeads}, its branch from
+     * {@see $prBranches} and this repository as its head repository; `$prs` empty sends an empty
+     * `pull_requests`.
      *
      * @param  list<int>  $prs
      */
-    private function deliver(string $action, int $runId, string $name, ?string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, string $headSha = self::SHA, array $prs = [17], string $event = 'pull_request'): TestResponse
+    private function deliver(string $action, int $runId, string $name, ?string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, string $headSha = self::SHA, array $prs = [17], string $event = 'pull_request', string $branch = 'pr-17', int $headRepoId = self::REPO_ID): TestResponse
     {
         $body = (string) json_encode([
             'action' => $action,
             'workflow_run' => [
                 'id' => $runId, 'name' => $name, 'workflow_id' => $workflowId ?? crc32($name), 'run_number' => $runNumber ?? $runId,
-                'head_sha' => $headSha, 'status' => $action, 'conclusion' => $conclusion, 'run_attempt' => $attempt, 'event' => $event,
+                'head_sha' => $this->omit === 'head_sha' ? null : $headSha, 'status' => $action, 'conclusion' => $conclusion, 'run_attempt' => $attempt, 'event' => $event,
                 'html_url' => "https://github.com/octo/widgets/actions/runs/{$runId}",
-                'pull_requests' => array_map(fn (int $pr): array => ['number' => $pr, 'head' => ['sha' => $this->prHeads[$pr] ?? $headSha]], $prs),
+                'head_branch' => $this->omit === 'ref' ? null : $branch,
+                'head_repository' => $this->omit === 'repo' ? null : ['id' => $headRepoId],
+                'pull_requests' => array_map(fn (int $pr): array => ['number' => $this->omit === 'number' ? null : $pr, 'head' => [
+                    'sha' => $this->omit === 'sha' ? null : ($this->prHeads[$pr] ?? $headSha),
+                    'ref' => $this->omit === 'ref' ? null : ($this->prBranches[$pr] ?? "pr-{$pr}"),
+                    'repo' => $this->omit === 'repo' ? null : ['id' => self::REPO_ID],
+                ]], $prs),
             ],
             'repository' => ['full_name' => self::REPO],
             'sender' => ['id' => 4242],

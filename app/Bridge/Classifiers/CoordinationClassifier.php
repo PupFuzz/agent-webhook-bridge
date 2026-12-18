@@ -73,7 +73,7 @@ use App\Bridge\Writeback\WritebackMapping;
  *     a `ci_head_aggregate` target to every completed run and stages no per-run `impl_ci`
  *     for one in AGGREGATED_CONCLUSIONS (or a `cancelled` run a newer run supersedes) — the head's one `ci_settled` carries it instead.
  *     A completed `pull_request` run on a head every PR of which a newer push has moved off is a
- *     non-wake ({@see replacedPrHead()}); a push, scheduled or dispatched run never is.
+ *     non-wake ({@see CiHeadRunTracker::headReplacedBy()}); a push, scheduled or dispatched run never is.
  *
  * WAKE-EMIT INVARIANT (DL-191): every family hand-emits its `channel_push` through
  * {@see wakePush()}, which suppresses the push on a `route_intents:true` channel —
@@ -276,7 +276,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
     /** The dropped reason for a push {@see pushRoutesToChannel()} withheld. */
     public const IMPL_PUSH_NOT_A_WAKE_BRANCH = 'impl push: branch is not in impl_push_wake_branches (route_intents channel)';
 
-    /** The dropped reason for a run on a head every PR of which a newer push has moved off ({@see replacedPrHead()}). */
+    /** The dropped reason for a run on a head every PR of which a newer push has moved off ({@see CiHeadRunTracker::headReplacedBy()}). */
     public const IMPL_CI_HEAD_REPLACED = 'impl ci: the run is on a head every pull request of which a newer push has moved off — not a wake';
 
     /** The dropped reason for a release landing the other delivery of the same merge already carried ({@see OnceLedger}). */
@@ -873,7 +873,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         $denied = $this->implWakeActorDenied($eventType, $payload, $cfg);
         // Nobody acts on the CI of a head every PR of which has moved on, so that run is a non-wake
         // too. A seat that does want it registered a `ci_await`, which this family does not answer.
-        $replacedBy = $this->replacedPrHead($eventType, $payload, $ctx->scopeId);
+        $replacedBy = CiHeadRunTracker::headReplacedBy($ctx->scopeId, is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : []);
         $replaced = $replacedBy !== null;
 
         $signal = null;   // [kind, ref, tail, url, extra]
@@ -935,23 +935,6 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         }
 
         return new ClassifyResult(intents: [$this->makeImplIntent($staged, $ctx, $cfg)], targets: $aggregate);
-    }
-
-    /**
-     * The pull requests that moved off a completed `workflow_run`'s head, when every one of them
-     * has ({@see CiHeadRunTracker::headReplacedBy()} owns the rule), else null. Only a completed
-     * run decides a wake, so any other delivery is not looked at.
-     *
-     * @param  array<mixed>  $payload
-     * @return ?list<array{pr: int, head_sha: string}>
-     */
-    private function replacedPrHead(string $eventType, array $payload, string $scopeId): ?array
-    {
-        $run = is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : [];
-
-        return str_starts_with($eventType, 'workflow_run.') && ($run['status'] ?? null) === 'completed'
-            ? CiHeadRunTracker::headReplacedBy($scopeId, $run)
-            : null;
     }
 
     /**
