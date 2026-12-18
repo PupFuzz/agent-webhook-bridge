@@ -874,18 +874,6 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         // Nobody acts on the CI of a head every PR of which has moved on, so that run is a non-wake
         // too. A seat that does want it registered a `ci_await`, which this family does not answer.
         $replacedBy = CiHeadRunTracker::headReplacedBy($ctx->scopeId, is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : []);
-        $replaced = $replacedBy !== null;
-
-        $signal = null;   // [kind, ref, tail, url, extra]
-        if (! $denied && ! $replaced) {
-            if ($eventType === 'push') {
-                $signal = $this->pushSignal($payload, $cfg);
-            } elseif ($eventType === self::RELEASE_PR_EVENT) {
-                $signal = $this->mergedPrSignal($payload, $cfg);
-            } elseif (str_starts_with($eventType, 'workflow_run.')) {
-                $signal = $this->workflowRunSignal($payload, $cfg);
-            }
-        }
 
         // card#11667: the per-head aggregate rides every completed run this agent is staged CI
         // for — which is what `inbox_stage` decides — whatever the run's conclusion or actor.
@@ -893,6 +881,12 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         $aggregate = $inboxStage && $cfg->implCiDelivery === ClassifierConfig::IMPL_CI_AGGREGATE
             ? $this->ciHeadAggregateTargets($eventType, $payload, $ctx, $replacedBy)
             : [];
+        $held = $this->replacedHeadResult($replacedBy, $inboxStage, $aggregate, $ctx);
+        if ($held !== null) {
+            return $held;
+        }
+
+        $signal = $denied || $replacedBy !== null ? null : $this->wakeSignal($eventType, $payload, $cfg);
 
         if ($signal !== null) {
             // Wake-worthy event → surgical channel_push (suppressed on a route_intents
@@ -908,12 +902,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         // broad-wake install routes it via the channel's route_intents; a surgical
         // install stays on `drop` and never reaches here).
         if (! $inboxStage) {
-            return $replaced ? new ClassifyResult(dropReason: self::IMPL_CI_HEAD_REPLACED) : null;
-        }
-        // Staging is routing on a `route_intents:true` channel (DL-006), so a replaced head's run
-        // stages nothing of its own there; the head's `ci_settled` is still staged, unpushed.
-        if ($replaced && $ctx->agent->channel->routeIntents) {
-            return new ClassifyResult(targets: $aggregate, dropReason: self::IMPL_CI_HEAD_REPLACED);
+            return null;
         }
         $staged = null;
         if ($eventType === 'push') {
@@ -935,6 +924,45 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         }
 
         return new ClassifyResult(intents: [$this->makeImplIntent($staged, $ctx, $cfg)], targets: $aggregate);
+    }
+
+    /**
+     * The result for a run on a head every PR of which has moved on ({@see CiHeadRunTracker::headReplacedBy()}),
+     * where it differs from any other non-wake run's, else null. Under `drop` it is dropped with
+     * {@see IMPL_CI_HEAD_REPLACED}. On a `route_intents:true` channel staging is routing (DL-006),
+     * so it stages nothing of its own there and keeps only the aggregate target, whose `ci_settled`
+     * is staged unpushed. Under `inbox_stage` on any other channel it is staged like any non-wake
+     * run, so null.
+     *
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
+     * @param  list<ReactionTarget>  $aggregate
+     */
+    private function replacedHeadResult(?array $replacedBy, bool $inboxStage, array $aggregate, ClassifyContext $ctx): ?ClassifyResult
+    {
+        if ($replacedBy === null) {
+            return null;
+        }
+        if (! $inboxStage) {
+            return new ClassifyResult(dropReason: self::IMPL_CI_HEAD_REPLACED);
+        }
+
+        return $ctx->agent->channel->routeIntents ? new ClassifyResult(targets: $aggregate, dropReason: self::IMPL_CI_HEAD_REPLACED) : null;
+    }
+
+    /**
+     * The wake signal of an event the family wakes on, or null.
+     *
+     * @param  array<mixed>  $payload
+     * @return array{kind:string,ref:string,tail:string,url:string,extra:array<string,mixed>}|null
+     */
+    private function wakeSignal(string $eventType, array $payload, ClassifierConfig $cfg): ?array
+    {
+        return match (true) {
+            $eventType === 'push' => $this->pushSignal($payload, $cfg),
+            $eventType === self::RELEASE_PR_EVENT => $this->mergedPrSignal($payload, $cfg),
+            str_starts_with($eventType, 'workflow_run.') => $this->workflowRunSignal($payload, $cfg),
+            default => null,
+        };
     }
 
     /**
