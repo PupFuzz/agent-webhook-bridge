@@ -72,6 +72,8 @@ use App\Bridge\Writeback\WritebackMapping;
  *     Under `inbox_stage`, `impl_ci_delivery: aggregate` (the default, card#11667) attaches
  *     a `ci_head_aggregate` target to every completed run and stages no per-run `impl_ci`
  *     for one in AGGREGATED_CONCLUSIONS (or a `cancelled` run a newer run supersedes) — the head's one `ci_settled` carries it instead.
+ *     A completed `pull_request` run on a head every PR of which a newer push has moved off is a
+ *     non-wake ({@see CiHeadRunTracker::headReplacedBy()}); a push, scheduled or dispatched run never is.
  *
  * WAKE-EMIT INVARIANT (DL-191): every family hand-emits its `channel_push` through
  * {@see wakePush()}, which suppresses the push on a `route_intents:true` channel —
@@ -273,6 +275,9 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
 
     /** The dropped reason for a push {@see pushRoutesToChannel()} withheld. */
     public const IMPL_PUSH_NOT_A_WAKE_BRANCH = 'impl push: branch is not in impl_push_wake_branches (route_intents channel)';
+
+    /** The dropped reason for a run on a head every PR of which a newer push has moved off ({@see CiHeadRunTracker::headReplacedBy()}). */
+    public const IMPL_CI_HEAD_REPLACED = 'impl ci: the run is on a head every pull request of which a newer push has moved off — not a wake';
 
     /** The dropped reason for a release landing the other delivery of the same merge already carried ({@see OnceLedger}). */
     public const IMPL_RELEASE_LANDED_ALREADY_CARRIED = 'impl release_landed: this landing was already carried to this agent by the other delivery of the same merge (push / pull_request.closed)';
@@ -866,24 +871,22 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         // that genuinely wants them gone stays on the default `drop`. Returning null here
         // instead would make the knob lossy by default and un-opt-out-able.
         $denied = $this->implWakeActorDenied($eventType, $payload, $cfg);
-
-        $signal = null;   // [kind, ref, tail, url, extra]
-        if (! $denied) {
-            if ($eventType === 'push') {
-                $signal = $this->pushSignal($payload, $cfg);
-            } elseif ($eventType === self::RELEASE_PR_EVENT) {
-                $signal = $this->mergedPrSignal($payload, $cfg);
-            } elseif (str_starts_with($eventType, 'workflow_run.')) {
-                $signal = $this->workflowRunSignal($payload, $cfg);
-            }
-        }
+        // Nobody acts on the CI of a head every PR of which has moved on, so that run is a non-wake
+        // too. A seat that does want it registered a `ci_await`, which this family does not answer.
+        $replacedBy = CiHeadRunTracker::headReplacedBy($ctx->scopeId, is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : []);
 
         // card#11667: the per-head aggregate rides every completed run this agent is staged CI
         // for — which is what `inbox_stage` decides — whatever the run's conclusion or actor.
         $inboxStage = $cfg->string('impl_non_wake_disposition', 'drop') === 'inbox_stage';
         $aggregate = $inboxStage && $cfg->implCiDelivery === ClassifierConfig::IMPL_CI_AGGREGATE
-            ? $this->ciHeadAggregateTargets($eventType, $payload, $ctx)
+            ? $this->ciHeadAggregateTargets($eventType, $payload, $ctx, $replacedBy)
             : [];
+        $held = $this->replacedHeadResult($replacedBy, $inboxStage, $aggregate, $ctx);
+        if ($held !== null) {
+            return $held;
+        }
+
+        $signal = $denied || $replacedBy !== null ? null : $this->wakeSignal($eventType, $payload, $cfg);
 
         if ($signal !== null) {
             // Wake-worthy event → surgical channel_push (suppressed on a route_intents
@@ -924,14 +927,55 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
     }
 
     /**
-     * The `ci_head_aggregate` target for a COMPLETED `workflow_run` on a full head SHA, or none
-     * (card#11667). A run that is not complete cannot settle its head, and a head the tracker
-     * cannot key (no 40-hex `head_sha`) is never tracked.
+     * The result for a run on a head every PR of which has moved on ({@see CiHeadRunTracker::headReplacedBy()}),
+     * where it differs from any other non-wake run's, else null. Under `drop` it is dropped with
+     * {@see IMPL_CI_HEAD_REPLACED}. On a `route_intents:true` channel staging is routing (DL-006),
+     * so it stages nothing of its own there and keeps only the aggregate target, whose `ci_settled`
+     * is staged unpushed. Under `inbox_stage` on any other channel it is staged like any non-wake
+     * run, so null.
+     *
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
+     * @param  list<ReactionTarget>  $aggregate
+     */
+    private function replacedHeadResult(?array $replacedBy, bool $inboxStage, array $aggregate, ClassifyContext $ctx): ?ClassifyResult
+    {
+        if ($replacedBy === null) {
+            return null;
+        }
+        if (! $inboxStage) {
+            return new ClassifyResult(dropReason: self::IMPL_CI_HEAD_REPLACED);
+        }
+
+        return $ctx->agent->channel->routeIntents ? new ClassifyResult(targets: $aggregate, dropReason: self::IMPL_CI_HEAD_REPLACED) : null;
+    }
+
+    /**
+     * The wake signal of an event the family wakes on, or null.
      *
      * @param  array<mixed>  $payload
+     * @return array{kind:string,ref:string,tail:string,url:string,extra:array<string,mixed>}|null
+     */
+    private function wakeSignal(string $eventType, array $payload, ClassifierConfig $cfg): ?array
+    {
+        return match (true) {
+            $eventType === 'push' => $this->pushSignal($payload, $cfg),
+            $eventType === self::RELEASE_PR_EVENT => $this->mergedPrSignal($payload, $cfg),
+            str_starts_with($eventType, 'workflow_run.') => $this->workflowRunSignal($payload, $cfg),
+            default => null,
+        };
+    }
+
+    /**
+     * The `ci_head_aggregate` target for a COMPLETED `workflow_run` on a full head SHA, or none
+     * (card#11667). A run that is not complete cannot settle its head, and a head the tracker
+     * cannot key (no 40-hex `head_sha`) is never tracked. `$replacedBy` rides along, so the head's
+     * `ci_settled` says whether this delivery showed every PR of the head moved on.
+     *
+     * @param  array<mixed>  $payload
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
      * @return list<ReactionTarget>
      */
-    private function ciHeadAggregateTargets(string $eventType, array $payload, ClassifyContext $ctx): array
+    private function ciHeadAggregateTargets(string $eventType, array $payload, ClassifyContext $ctx, ?array $replacedBy): array
     {
         $run = is_array($payload['workflow_run'] ?? null) ? $payload['workflow_run'] : [];
         $headSha = $run['head_sha'] ?? null;
@@ -943,7 +987,7 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         return [ReactionTarget::make(
             handler: CiHeadAggregateHandler::NAME,
             targetId: "ci:{$ctx->scopeId}@{$headSha}",
-            payload: ['repo' => $ctx->scopeId, 'head_sha' => $headSha],
+            payload: ['repo' => $ctx->scopeId, 'head_sha' => $headSha, 'replaced_by' => $replacedBy],
         )];
     }
 

@@ -2332,6 +2332,30 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->assertSame([], $this->targetsNamed($main, PrCorrelationComment::HANDLER));
     }
 
+    public function test_a_second_closed_card_rides_the_move_target_and_its_comment_target_follows_the_move(): void
+    {
+        // The move target must come first: a refusal the move handler reports then posts the
+        // event's one comment, carrying the same cards, before this target finds it there.
+        Http::fake();
+
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: thing (closes card#4811, closes card#4812)', 'card-4811-widget'));
+
+        $this->assertSame(['kanban_move_card', PrCorrelationComment::HANDLER], array_map(fn ($t) => $t->handler, $r->targets));
+        $this->assertSame([4812], $r->targets[0]->payload[PrCorrelationComment::EVIDENCE_KEY]['closed_uncorrelated']);
+        $this->assertSame(PrCorrelationComment::CLOSES_UNCORRELATED_CARD, $r->targets[1]->payload['cause']);
+        $this->assertSame([4812], $r->targets[1]->payload[PrCorrelationComment::EVIDENCE_KEY]['closed_uncorrelated']);
+    }
+
+    public function test_a_second_closed_card_is_not_commented_on_where_no_board_maps_the_merge(): void
+    {
+        Http::fake();
+        $this->writeMapping(['stages' => ['opened' => 50]]);
+
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: thing (closes card#4811, closes card#4812)', 'card-4811-widget'));
+
+        $this->assertSame([], $this->targetsNamed($r, PrCorrelationComment::HANDLER));
+    }
+
     public function test_the_withheld_merge_tag_is_byte_identical_on_every_arm(): void
     {
         // coord's `hooks/bin/board-mover-check.py` declares this exact literal as its

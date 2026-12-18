@@ -10,7 +10,8 @@ use LogicException;
  * The comment the bridge posts on a pull request whose merge could not be correlated to a card
  * (DL-390, card#9569; a close too, until DL-436 stopped a close moving anything) — or, since
  * card#10850 / DL-436, whose merge from a card's own branch closed nothing
- * ({@see NO_CLOSING_FORM}): what was read, from where, on which board, why no card
+ * ({@see NO_CLOSING_FORM}), or whose title closes a card correlation did not select
+ * ({@see CLOSES_UNCORRELATED_CARD}): what was read, from where, on which board, why no card
  * moved, and what to run. Until this existed the only record was a bridge log line (and, for the
  * handler's refusals, a `writeback_move_failed` alert), so the board could disagree with what
  * shipped while nothing on GitHub said so.
@@ -37,7 +38,9 @@ use LogicException;
  * the comment's FIRST LINE, so a redelivery, a `bridge:replay`, a re-close or a reopen-then-close of
  * the same pull request re-derives the same marker and finds it already there
  * ({@see PrCorrelationCommenter}). A later failure for the same outcome with a different cause, or on
- * another card of a bundled DL, posts nothing more: it is in the bridge log.
+ * another card of a bundled DL, posts nothing more: it is in the bridge log. The one exception is the
+ * cards the title closes without correlating to them: they ride the evidence, so whichever cause
+ * posts names them ({@see alsoNotMoved()}).
  */
 final class PrCorrelationComment
 {
@@ -77,6 +80,14 @@ final class PrCorrelationComment
     public const NO_CLOSING_FORM = 'no_closing_form';
 
     /**
+     * The title carries a closing form naming a card this pull request does not correlate to, so
+     * that card did not move. Without a DL a merge moves at most one card, and a second closing
+     * form in the title is read by nothing else. Posted only where no other cause comments; any
+     * other cause's comment names the same cards in its own body ({@see alsoNotMoved()}).
+     */
+    public const CLOSES_UNCORRELATED_CARD = 'closes_uncorrelated_card';
+
+    /**
      * Every cause that comments. The handler-side ones ARE the `writeback_move_failed` reason
      * codes those refusals already emit, so the comment and the alert name one cause with one string.
      * The refusals about the INSTALL rather than the pull request (`mapped_board_unreadable_to_this_token`,
@@ -92,6 +103,7 @@ final class PrCorrelationComment
         self::DL_WITHOUT_CARD_TOKEN,
         self::TOKEN_UNREADABLE,
         self::NO_CLOSING_FORM,
+        self::CLOSES_UNCORRELATED_CARD,
         'card_token_near_miss',
         MappedBoardGuard::REASON_ID_OUTSIDE_MAPPED_BOARD,
         // The multi-board sibling of the line above (card#9850 / DL-404). It is a member for
@@ -111,9 +123,16 @@ final class PrCorrelationComment
 
     private const REF_KEYS = ['dl_number', 'pr_number', 'pr_url'];
 
+    /** Which cards a merge moves, as {@see CLOSES_UNCORRELATED_CARD} and every other cause's extra line say it. */
+    private const WHICH_CARDS_MOVE = 'Without a DL, a merge moves at most one card: the card the head branch names, or, when the branch names none, the first card the title names. '
+        .'When a DL in the title or head branch resolves to that card too, it moves each of the DL\'s cards the title closes, or all of them when the title closes the DL.';
+
+    private const SEVERAL_CARDS = 'To finish several cards, open one pull request per card, or name a DL that resolves to all of them and close the DL or each card.';
+
     /**
      * @param  list<array{kind: string, id: ?int, parsed: bool, source: string}>  $tokens
      * @param  list<string>  $droppedRefs
+     * @param  list<int>  $closedUncorrelated
      */
     private function __construct(
         public readonly string $repo,
@@ -142,6 +161,8 @@ final class PrCorrelationComment
          * card's refs, and required by the two that are ({@see cardRefs})
          */
         private readonly ?StoredPrRef $stored,
+        /** the cards the title closes that this pull request does not correlate to, none moved */
+        private readonly array $closedUncorrelated,
     ) {}
 
     public static function isCause(string $reason): bool
@@ -155,9 +176,14 @@ final class PrCorrelationComment
      * an event with no PR number, so every other target's payload is byte-identical to before.
      * Which spellings parse is {@see CardTokenGrammar}'s and {@see DlTokenGrammar}'s to say.
      *
-     * @return array<string, array{pr_number: int, tokens: list<array{kind: string, id: ?int, parsed: bool, source: string}>}>
+     * `$closedUncorrelated` — the cards the title closes that correlation did not select — rides
+     * the evidence only when non-empty, so it reaches whichever comment this event posts, the move
+     * handler's included, and a payload without it keeps its shape.
+     *
+     * @param  list<int>  $closedUncorrelated
+     * @return array<string, array{pr_number: int, tokens: list<array{kind: string, id: ?int, parsed: bool, source: string}>, closed_uncorrelated?: list<int>}>
      */
-    public static function evidence(string $outcome, ?int $prNumber, string $headRef, string $title): array
+    public static function evidence(string $outcome, ?int $prNumber, string $headRef, string $title, array $closedUncorrelated): array
     {
         if ($prNumber === null || ! in_array($outcome, self::OUTCOMES, true)) {
             return [];
@@ -179,7 +205,8 @@ final class PrCorrelationComment
             }
         }
 
-        return [self::EVIDENCE_KEY => ['pr_number' => $prNumber, 'tokens' => $tokens]];
+        return [self::EVIDENCE_KEY => ['pr_number' => $prNumber, 'tokens' => $tokens]
+            + ($closedUncorrelated !== [] ? ['closed_uncorrelated' => $closedUncorrelated] : [])];
     }
 
     /**
@@ -208,11 +235,9 @@ final class PrCorrelationComment
         $cardId = $payload['card_id'] ?? null;
         $dropped = $refusalContext['dropped'] ?? null;
         $dl = self::dl($payload['dl'] ?? null);
-        if (in_array($cause, [self::DL_UNRESOLVED, self::DL_WITHOUT_CARD_TOKEN], true) && $dl === null) {
-            return null;
-        }
         $cardId = is_int($cardId) || (is_string($cardId) && ctype_digit($cardId)) ? (int) $cardId : null;
-        if ($cause === self::NO_CLOSING_FORM && $cardId === null) {
+        $closedUncorrelated = self::cardIds($evidence['closed_uncorrelated'] ?? null);
+        if (self::lacksWhatItsCauseNames($cause, $dl, $cardId, $closedUncorrelated)) {
             return null;
         }
 
@@ -232,7 +257,24 @@ final class PrCorrelationComment
             ($payload['title_closes_dl'] ?? null) === true,
             self::dl($payload['stamp_dl'] ?? null),
             ($refusalContext['stored'] ?? null) instanceof StoredPrRef ? $refusalContext['stored'] : null,
+            $closedUncorrelated,
         );
+    }
+
+    /**
+     * Whether the payload lacks the fact the cause's sentence is rendered from — a body that would
+     * name no DL, no card or no cards is not rendered at all.
+     *
+     * @param  list<int>  $closedUncorrelated
+     */
+    private static function lacksWhatItsCauseNames(string $cause, ?string $dl, ?int $cardId, array $closedUncorrelated): bool
+    {
+        return match ($cause) {
+            self::DL_UNRESOLVED, self::DL_WITHOUT_CARD_TOKEN => $dl === null,
+            self::NO_CLOSING_FORM => $cardId === null,
+            self::CLOSES_UNCORRELATED_CARD => $closedUncorrelated === [],
+            default => false,
+        };
     }
 
     /** The comment's first line and its dedupe key: one per pull request and outcome. */
@@ -279,7 +321,7 @@ final class PrCorrelationComment
             - {$lookedOn}
             - **Tokens read** (a card token in the head branch outranks one in the title; the title and branch name are not quoted here):
             {$tokens}
-            - **Cause:** `{$this->cause}`. {$why}
+            - **Cause:** `{$this->cause}`. {$why}{$this->alsoNotMoved()}
 
             **Remedy**, with `kbcard` pointed at {$pointedAt} (`kbcard stages` maps a workflow stage id to the column name `--column` takes):
 
@@ -312,6 +354,14 @@ final class PrCorrelationComment
         // Decided at classify time from the title and head branch alone: no board was read, and on an install
         // declaring several boards the card may not be on the mapped one, so naming a board here
         // would claim a lookup that never happened.
+        if ($this->cause === self::CLOSES_UNCORRELATED_CARD) {
+            $w = $this->uncorrelatedWords();
+
+            return [
+                "**Board looked on:** none — {$w['cards']} {$w['was']} not selected, so no board was read for {$w['it']}.",
+                $w['one'] ? "the board that holds {$w['cards']}" : 'the board that holds each card',
+            ];
+        }
         if ($this->cause === self::NO_CLOSING_FORM) {
             return [
                 '**Board looked on:** none — the card was selected from the head branch and not moved, so no board was read.',
@@ -373,6 +423,7 @@ final class PrCorrelationComment
                 "# only if this pull request does finish {$card}:\nkbcard move --task {$task} --column <column>\n"
                     .'# and title the pull request that finishes a card: <type>(<scope>): <subject> (closes card#<id>)',
             ],
+            self::CLOSES_UNCORRELATED_CARD => $this->closesUncorrelated(),
             self::TOKEN_UNREADABLE => [
                 $notMoved,
                 'A card- or DL-shaped token is present but does not parse, so no card was selected. Card tokens: '
@@ -408,6 +459,58 @@ final class PrCorrelationComment
             'card_token_uncorroborated' => $this->uncorroborated($card, $task, $notMoved, $this->cardRefs()),
             default => $this->unstampedRef($card, $task, $this->cardRefs()),
         };
+    }
+
+    /** @return array{0: string, 1: string, 2: string} */
+    private function closesUncorrelated(): array
+    {
+        $w = $this->uncorrelatedWords();
+
+        return [
+            "Not moved: {$w['cards']}, although this pull request's title closes {$w['it']}.",
+            self::WHICH_CARDS_MOVE." {$w['cards']} {$w['is']} not one of them, so {$w['they']} did not move. ".self::SEVERAL_CARDS,
+            implode("\n", array_map(
+                static fn (int $id): string => "# only if this pull request does finish card#{$id}:\nkbcard move --task {$id} --column <column>",
+                $this->closedUncorrelated,
+            )),
+        ];
+    }
+
+    /**
+     * The line every OTHER cause's body carries when the title also closes cards this pull request
+     * does not correlate to: one comment per pull request and outcome means whichever cause posts
+     * first is the only place an author reads that those cards did not move.
+     */
+    private function alsoNotMoved(): string
+    {
+        if ($this->closedUncorrelated === [] || $this->cause === self::CLOSES_UNCORRELATED_CARD) {
+            return '';
+        }
+        $w = $this->uncorrelatedWords();
+
+        return "\n- **Also not moved:** {$w['cards']}. The title closes {$w['it']}, but this pull request does not correlate to {$w['it']}, so {$w['they']} did not move. "
+            .self::WHICH_CARDS_MOVE.' '.self::SEVERAL_CARDS;
+    }
+
+    /**
+     * The uncorrelated cards spelled out, and the words that agree with their number.
+     *
+     * @return array{one: bool, cards: string, was: string, is: string, it: string, they: string}
+     */
+    private function uncorrelatedWords(): array
+    {
+        $spelled = array_map(static fn (int $id): string => "card#{$id}", $this->closedUncorrelated);
+        $last = array_pop($spelled);
+        $one = $spelled === [];
+
+        return [
+            'one' => $one,
+            'cards' => $one ? (string) $last : implode(', ', $spelled)." and {$last}",
+            'was' => $one ? 'was' : 'were',
+            'is' => $one ? 'is' : 'are',
+            'it' => $one ? 'it' : 'them',
+            'they' => $one ? 'it' : 'they',
+        ];
     }
 
     /**
@@ -525,6 +628,17 @@ final class PrCorrelationComment
             $why,
             "kbcard show --task {$task}\n# only if what this pull request carries should replace what {$card} carries:\nkbcard patch --task {$task} ".implode(' ', $flags),
         ];
+    }
+
+    /**
+     * Positive integer card ids from the payload, in order; anything else is dropped, so nothing
+     * but an integer this class re-spells reaches the body.
+     *
+     * @return list<int>
+     */
+    private static function cardIds(mixed $value): array
+    {
+        return is_array($value) ? array_values(array_filter($value, static fn (mixed $id): bool => is_int($id) && $id > 0)) : [];
     }
 
     /** A `DL-<digits>` value from the payload, re-spelled from its digits; null for anything else. */

@@ -90,6 +90,118 @@ final class CiHeadRunTracker
         return HeadRuns::of(self::runsOf($repo, $headSha))->supersedes($runId);
     }
 
+    /**
+     * The pull requests a newer push has moved off the delivered run's head, each
+     * `{pr, head_sha}` with the PR's current head — or null unless EVERY pull request the head
+     * belongs to has moved. Decided from the delivery itself: GitHub sends each entry of
+     * `workflow_run.pull_requests` with that PR's head as it is when the delivery is made.
+     *
+     * ⛔ GitHub lists a PR whose head SHA OR head BRANCH matches the run, and does not say the
+     * match is limited to the run's own repository, so an entry with another head SHA is not by
+     * itself a PR that moved off this run's commit: a same-repo PR on the branch name a fork's run
+     * came from looks exactly like it. An entry counts as moved only when its head is the run's own
+     * branch in the run's own head repository and its head SHA is another commit — the one way a
+     * PR this run belongs to can be listed after it moved. Any other entry, or one missing a field
+     * that match reads, keeps the head current. So does a PR a tracked run of the head recorded and
+     * the delivery does not name ({@see trackedPullRequestsAmong()}).
+     *
+     * Only a `pull_request` run qualifies; a push, scheduled or dispatched run — how a base
+     * branch's CI runs — never does, and neither does a run that names no pull request.
+     *
+     * @param  array<mixed>  $run  the delivered `workflow_run`
+     * @return ?list<array{pr: int, head_sha: string}>
+     */
+    public static function headReplacedBy(string $repo, array $run): ?array
+    {
+        $headSha = $run['head_sha'] ?? null;
+        $named = is_array($run['pull_requests'] ?? null) ? $run['pull_requests'] : [];
+        if (($run['event'] ?? null) !== 'pull_request' || ! is_string($headSha) || $named === []) {
+            return null;
+        }
+        $moved = self::movedPullRequests($named, $run);
+        if ($moved === null || ! self::trackedPullRequestsAmong($repo, $headSha, $moved)) {
+            return null;
+        }
+
+        return array_map(static fn (int $pr, string $sha): array => ['pr' => $pr, 'head_sha' => $sha], array_keys($moved), array_values($moved));
+    }
+
+    /**
+     * Each named PR's current head, keyed by PR number — or null when any entry is not one that
+     * moved off the run's commit ({@see movedHead()}).
+     *
+     * @param  array<mixed>  $named  a delivery's `workflow_run.pull_requests`
+     * @param  array<mixed>  $run  the delivered `workflow_run`
+     * @return ?array<int, string>
+     */
+    private static function movedPullRequests(array $named, array $run): ?array
+    {
+        $moved = [];
+        foreach ($named as $pr) {
+            $entry = self::movedHead($pr, $run);
+            if ($entry === null) {
+                return null;
+            }
+            $moved[$entry[0]] = $entry[1];
+        }
+
+        return $moved;
+    }
+
+    /**
+     * A `pull_requests` entry's number and current head SHA when it is a PR that moved off the
+     * run's commit: same head branch, same head repository, another head SHA. Else null.
+     *
+     * @param  array<mixed>  $run
+     * @return ?array{0: int, 1: string}
+     */
+    private static function movedHead(mixed $pr, array $run): ?array
+    {
+        $head = is_array($pr) && is_array($pr['head'] ?? null) ? $pr['head'] : [];
+        $sha = $head['sha'] ?? null;
+        $number = is_array($pr) ? ($pr['number'] ?? null) : null;
+        if (! is_int($number) || ! is_string($sha) || $sha === $run['head_sha']) {
+            return null;
+        }
+
+        return self::onRunsBranch($head, $run) ? [$number, $sha] : null;
+    }
+
+    /**
+     * Whether a PR head is the run's own branch in the run's own head repository.
+     *
+     * @param  array<mixed>  $head  a `pull_requests` entry's `head`
+     * @param  array<mixed>  $run
+     */
+    private static function onRunsBranch(array $head, array $run): bool
+    {
+        $ref = $head['ref'] ?? null;
+        $repoId = is_array($head['repo'] ?? null) ? ($head['repo']['id'] ?? null) : null;
+        $runRepoId = is_array($run['head_repository'] ?? null) ? ($run['head_repository']['id'] ?? null) : null;
+
+        return is_string($ref) && $ref === ($run['head_branch'] ?? null)
+            && is_int($repoId) && $repoId === $runRepoId;
+    }
+
+    /**
+     * Whether every PR a tracked run of the head recorded is among `$moved` — the backstop for a
+     * PR the delivery did not name, which cannot be shown to have moved.
+     *
+     * @param  array<int, string>  $moved
+     */
+    private static function trackedPullRequestsAmong(string $repo, string $headSha, array $moved): bool
+    {
+        $tracked = CiHeadRun::query()->where('repo', CiAwaitService::key($repo))->where('head_sha', $headSha)
+            ->whereNotNull('pr')->distinct()->pluck('pr');
+        foreach ($tracked as $pr) {
+            if (! isset($moved[(int) $pr])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /** The PR a tracked run of the head named, or null when none did. */
     public static function prOf(string $repo, string $headSha): ?int
     {

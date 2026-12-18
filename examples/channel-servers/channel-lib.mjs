@@ -7,8 +7,8 @@
 // `readClientVersion`, which reads this directory's own package.json — the manifest every
 // copy of this file travels with:
 //   - PURE helpers (scrubSnippet, relayBridgeResponse, deriveMeta, launchIdentity,
-//     clientUpdateInstruction, resolveToolsToken's precedence) — no I/O beyond what an
-//     argument names;
+//     clientUpdateInstruction, resolveToolsToken's precedence, the burst-window helpers) — no
+//     I/O beyond what an argument names; BurstWindow's timers are injectable for the same reason;
 //   - the bridge TRANSPORT primitives (sshRoundTrip, httpRoundTrip, and boardToolsTransport, which
 //     chooses between them) — they do I/O (a child
 //     process, a fetch), but only to the target their caller passes, and they return what
@@ -87,21 +87,27 @@ export function relayBridgeResponse(rawBody, legSuccess, sourceLabel, legDiagnos
 // read — no producer sends one.
 export function deriveMeta(body) {
   const meta = {};
+  const intent = parseIntent(body);
+  if (intent !== null) {
+    if (typeof intent.kind === 'string') {
+      meta.kind = intent.kind;
+    }
+    if (typeof intent.subject_id === 'string') {
+      meta.target_id = intent.subject_id;
+    }
+  }
+  return meta;
+}
+
+// The body's object `intent`, or null for a non-JSON body or one without an object `intent`.
+function parseIntent(body) {
   try {
     const parsed = JSON.parse(body);
     const intent = parsed && typeof parsed === 'object' ? parsed.intent : null;
-    if (intent && typeof intent === 'object') {
-      if (typeof intent.kind === 'string') {
-        meta.kind = intent.kind;
-      }
-      if (typeof intent.subject_id === 'string') {
-        meta.target_id = intent.subject_id;
-      }
-    }
+    return intent && typeof intent === 'object' ? intent : null;
   } catch {
-    // body is not JSON; meta stays empty
+    return null;
   }
-  return meta;
 }
 
 // Bearer precedence (pinned): explicit BRIDGE_TOOLS_TOKEN (non-empty), else the
@@ -492,4 +498,148 @@ export function resolveServedTools({ launchId, cache }) {
     return { served: cache.served, source: `the last good served-tools cache (launch ${cache.launchId}); the bridge is not asked at start-up` };
   }
   return { served: null, source: 'the env rule, since no served-tools cache exists yet (a background check writes one)' };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The per-thread burst window (DL-516)
+//
+// Several bridge events on one thread inside a few seconds would otherwise each be a separate
+// channel notification, and an idle session can spend a turn on each. The FIRST event on a thread
+// is forwarded at once; later ones on that thread inside the window are held and go out as ONE
+// notification when the window closes. The window is fixed from the first event — a held event
+// does not extend it — so no event waits longer than the window.
+
+export const BURST_WINDOW_DEFAULT_SECONDS = 15;
+export const BURST_WINDOW_MAX_SECONDS = 30;
+
+// Never held, whatever thread they are on:
+//   - `ci_*` kinds are the answers to a seat's own ci_await (ci_settled, ci_await_expired,
+//     ci_await_overdue, ci_await_unreadable): the seat asked to be told promptly, and is often
+//     blocked on the answer;
+//   - seat_idle_nudge and pm_standup are pushed live and never staged to the inbox, so a held one
+//     lost on a hard exit would have no backstop.
+// tests/Feature/Handlers/ChannelBurstExclusionTest.php holds these against the bridge's kinds.
+export const NEVER_BATCHED_KIND_PREFIX = 'ci_';
+export const NEVER_BATCHED_KINDS = ['seat_idle_nudge', 'pm_standup'];
+
+// BRIDGE_CHANNEL_BURST_WINDOW_SECONDS as `{ms, error}`: unset or empty is the default; `0` turns
+// the window off; a whole number of seconds up to the maximum is used as given. Anything else is
+// named in `error` and the default is used — a typo must not take the batching away silently, nor
+// stop the server.
+export function burstWindowMs(env) {
+  const raw = env.BRIDGE_CHANNEL_BURST_WINDOW_SECONDS;
+  const fallback = BURST_WINDOW_DEFAULT_SECONDS * 1000;
+  if (raw === undefined || raw === '') {
+    return { ms: fallback, error: null };
+  }
+  const seconds = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!(seconds >= 0 && seconds <= BURST_WINDOW_MAX_SECONDS)) {
+    return {
+      ms: fallback,
+      error: `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS is ${JSON.stringify(raw)}, not a whole number of seconds from 0 (off) to ${BURST_WINDOW_MAX_SECONDS}; using ${BURST_WINDOW_DEFAULT_SECONDS}`,
+    };
+  }
+  return { ms: seconds * 1000, error: null };
+}
+
+// The thread an event belongs to, or null when it is never held. Kinds on one thread share a key
+// (coord_issue and coord_comment on issue 717). `provider` and `payload.repo` are part of it so the
+// same number on two repos, or a kanban card and a GitHub issue, are separate threads.
+export function burstKey(body) {
+  const intent = parseIntent(body);
+  if (intent === null || typeof intent.subject_id !== 'string' || intent.subject_id === '') {
+    return null;
+  }
+  const kind = typeof intent.kind === 'string' ? intent.kind : '';
+  if (kind.startsWith(NEVER_BATCHED_KIND_PREFIX) || NEVER_BATCHED_KINDS.includes(kind)) {
+    return null;
+  }
+  const provider = typeof intent.provider === 'string' ? intent.provider : null;
+  const repo = intent.payload && typeof intent.payload.repo === 'string' ? intent.payload.repo : null;
+  return JSON.stringify([provider, repo, intent.subject_id]);
+}
+
+// The one notification a closed window sends for the bodies it held, in arrival order. Every held
+// body is carried whole (each is an object with an `intent`) — re-serialized, so only whitespace
+// can differ from what it would have been pushed as alone. `kind` names each distinct kind once; `target_id` is the thread's.
+export function batchNotification(bodies, windowMs) {
+  const events = bodies.map((b) => JSON.parse(b));
+  const kinds = [...new Set(events.map((e) => e.intent.kind).filter((k) => typeof k === 'string'))];
+  const meta = { ...(kinds.length > 0 ? { kind: kinds.join(',') } : {}), target_id: events[0].intent.subject_id, batch_count: String(events.length) };
+  return {
+    content: JSON.stringify({ batch: { count: events.length, window_seconds: windowMs / 1000 }, events }),
+    meta,
+  };
+}
+
+// The window state: one entry and one timer per open thread, both dropped when the window closes,
+// so what it holds is bounded by what arrives within one window. Timers are unref'd: an open
+// window never keeps the process alive. `emit(notification)` writes a batch and returns a promise;
+// a rejected write is reported once through `onError(err, notification)`.
+export class BurstWindow {
+  #windowMs;
+  #emit;
+  #onError;
+  #setTimer;
+  #clearTimer;
+  #now;
+  #open = new Map();   // key → {timer, closesAt, held: [body]}
+
+  constructor({ windowMs, emit, onError, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
+    this.#windowMs = windowMs;
+    this.#emit = emit;
+    this.#onError = onError;
+    this.#setTimer = setTimer;
+    this.#clearTimer = clearTimer;
+    this.#now = now;
+  }
+
+  get openKeys() {
+    return this.#open.size;
+  }
+
+  // `{held: false}` — the caller forwards the body now, as it always has; or `{held: true,
+  // closesInMs}` — the body goes out in this thread's batch when its window closes.
+  offer(body) {
+    if (this.#windowMs <= 0) {
+      return { held: false };
+    }
+    const key = burstKey(body);
+    if (key === null) {
+      return { held: false };
+    }
+    const open = this.#open.get(key);
+    if (open) {
+      open.held.push(body);
+      return { held: true, closesInMs: open.closesAt - this.#now() };
+    }
+    const timer = this.#setTimer(() => this.#close(key), this.#windowMs);
+    timer.unref?.();
+    this.#open.set(key, { timer, closesAt: this.#now() + this.#windowMs, held: [] });
+    return { held: false };
+  }
+
+  // Close every open window now: emit each held batch and clear every timer. Returns the writes,
+  // so a caller about to exit can wait for them.
+  flushAll() {
+    return [...this.#open.keys()].map((key) => this.#close(key)).filter((write) => write !== null);
+  }
+
+  #close(key) {
+    const open = this.#open.get(key);
+    this.#open.delete(key);
+    this.#clearTimer(open.timer);
+    if (open.held.length === 0) {
+      return null;
+    }
+    const notification = batchNotification(open.held, this.#windowMs);
+    // Called synchronously, so a caller flushing just before exit has the write started.
+    let write;
+    try {
+      write = Promise.resolve(this.#emit(notification));
+    } catch (err) {
+      write = Promise.reject(err);
+    }
+    return write.catch((err) => this.#onError(err, notification));
+  }
 }

@@ -212,6 +212,20 @@ final class SeatClientLedger
     }
 
     /**
+     * When `$agent`'s seat last made a board-tools call of its own — `last_call_at`, which
+     * {@see recordCall()} stamps only for a call declaring no exempt caller, so the bridge's own
+     * probe and self-cert calls never move it. Null when no such call is on record.
+     *
+     * Throws whatever the read throws (an unmigrated table, an unreachable database, a stored
+     * stamp the `datetime` cast cannot parse): the attribute is read HERE, so a cast failure
+     * arrives at this call rather than wherever the value is first used.
+     */
+    public static function lastSeatCallAt(string $agent): ?Carbon
+    {
+        return SeatClientState::query()->where('agent', $agent)->first()?->last_call_at;
+    }
+
+    /**
      * Approve the currently published pack's CONTENT for one agent (operator ruling, card#10567
      * comment 6774: approval is keyed on the pack's `files_json_sha256`, so a later release whose
      * client bytes are unchanged owes none). Appends one `approve` event; an approval that already

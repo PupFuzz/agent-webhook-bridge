@@ -26,7 +26,9 @@ final class CiHeadAggregateHandler implements Handler
         if (! is_string($repo) || ! is_string($headSha)) {
             throw new HandlerException('ci_head_aggregate target carries no repo / head_sha');
         }
+        /** @var ?list<array{pr: int, head_sha: string}> $replacedBy */
+        $replacedBy = $target->payload['replaced_by'] ?? null;
 
-        app(CiHeadAggregate::class)->settleFor($agent, $repo, $headSha);
+        app(CiHeadAggregate::class)->settleFor($agent, $repo, $headSha, $replacedBy);
     }
 }

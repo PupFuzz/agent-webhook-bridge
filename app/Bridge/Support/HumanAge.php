@@ -2,6 +2,8 @@
 
 namespace App\Bridge\Support;
 
+use Carbon\CarbonInterface;
+
 /**
  * A duration an operator reads at a glance — `45s`, `12m`, `3h`, `9d`.
  *
@@ -14,6 +16,18 @@ namespace App\Bridge\Support;
  */
 final class HumanAge
 {
+    /**
+     * Whole seconds from `$then` to now, never negative.
+     *
+     * Carbon 3's `diffInSeconds()` returns a SIGNED float, and both facts matter: the cast keeps
+     * {@see self::floored()} integral, and the floor at zero is for a stamp in the future — a
+     * clock stepping backwards on this host — which would otherwise render as a negative age.
+     */
+    public static function secondsSince(CarbonInterface $then): int
+    {
+        return (int) max(0, $then->diffInSeconds(now()));
+    }
+
     public static function floored(int $seconds): string
     {
         return match (true) {

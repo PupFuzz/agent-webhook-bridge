@@ -136,8 +136,8 @@ is *superseded*: it holds nothing open and decides nothing. Two senders:
   says only that every run DELIVERED so far is complete**, not that the head is: a workflow GitHub has
   queued that no delivery has reported yet is not counted, so `all_terminal` is `null` and the summary
   says so. Not sent to you while you hold a `ci_await` on the head — your await answers it from
-  GitHub's list — except for an await registered while a delivery is settling the head, whose seat can still get this event. Not sent to you either, for that head, once you cancel your `ci_await` on it with `cancelled: true`, until you register on it again (card#12430). Pushed live where `impl_ci` was (`channel.route_intents: true`); staged to the inbox
-  either way. A failed run still sends its own `impl_ci_failed` at once, and a `cancelled` run with no newer run
+  GitHub's list — except for an await registered while a delivery is settling the head, whose seat can still get this event. Not sent to you either, for that head, once you cancel your `ci_await` on it with `cancelled: true`, until you register on it again (card#12430). Pushed live where `impl_ci` was (`channel.route_intents: true`), except for a head every PR of which has moved on, which is staged only; staged to the inbox
+  either way. A failed run still sends its own `impl_ci_failed` at once (not on a replaced pull-request head: [`config-schema.md`](config-schema.md) § `impl_non_wake_disposition`), and a `cancelled` run with no newer run
   of its workflow still sends its own `impl_ci` (the head's `ci_settled` follows when it settles — red, unless a newer run of that workflow supersedes it — and is itself best-effort).
   ⚠ **The aggregate is per-head and best-effort.** It is edge-triggered from `workflow_run` deliveries
   and nothing retries it: a green, skipped or neutral head whose last completion was lost, gated for you
@@ -162,6 +162,7 @@ the base branch's required contexts — run `ci-read` once on the head before ac
 | key | meaning |
 |---|---|
 | `repo`, `head_sha`, `pr` | the head; `pr` as registered for an await (null when none was given), and for the aggregate the PR the runs' deliveries named, else null |
+| `replaced_by` | when every pull request this head belongs to has moved off it — on the run's own branch and head repository ([`config-schema.md`](config-schema.md) § `impl_non_wake_disposition` owns the rule) — each of them with its current head, `[{pr, head_sha}]` (card#15169); else null. A head that is still any open PR's head is null. It is what the `workflow_run` delivery that led to this event showed, so it is also null when no delivery led to it — an await settled by the sweep or at registration — and it is not a verdict that nothing replaced the head. When set, the `summary` says so too, and this CI no longer decides any of those PRs. Lines written before card#15169 do not carry the key |
 | `source` | which sender sent it (card#12430): `wait` (your `ci_await`) or `aggregate` (the per-head aggregate) |
 | `basis` | which run list was judged: `github_read` (your `ci_await` read GitHub's list for the head) or `delivered_runs` (the per-head aggregate judged the runs `workflow_run` deliveries reported — a run not yet delivered is not in it) |
 | `runs` | every run seen on the head — on `basis: github_read`, every run a commit started (`push`, `pull_request`) — each `{workflow, conclusion, html_url, superseded}` — `workflow` is the run's workflow name, `conclusion` GitHub's string for it, `superseded` true for a run a newer run of its workflow decides instead |
@@ -249,6 +250,20 @@ idle period, and only for an agent with `channel.route_intents: true`. `payload`
 denominator); on the Mezzanine source it names only work that reached the bridge inbox, and on the
 seat-record source it is the seat's census at its last turn end, not re-taken when the event fires.
 Re-derive open work from the source of truth, as the model above says.
+
+### Batched channel events
+
+The reference channel server (client 0.9.92 and later) holds a **burst window** per thread (DL-516): the first event on a thread is pushed to the session at once, and further events on that thread within the window (default 15 s, `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS`, at most 30, `0` off) arrive together as ONE channel event when it closes. A thread is `subject_id` with `provider` and `payload.repo`; `ci_*` kinds, `seat_idle_nudge` and `pm_standup` are never held ([`examples/channel-servers/README.md` § Bursts on one thread](../examples/channel-servers/README.md#bursts-on-one-thread-are-batched-client-0992-and-later) owns the rules and their reasons).
+
+A batch is still a `notifications/claude/channel` event. Its attributes are `kind` (each held kind once, comma-separated, in arrival order), `target_id` (the thread's `subject_id`) and `batch_count`, the one attribute only a batch carries. Its body is:
+
+```json
+{"batch": {"count": 2, "window_seconds": 15},
+ "events": [{"intent": {"kind": "coord_comment", "subject_id": "717", "...": "..."}},
+            {"intent": {"kind": "coord_comment", "subject_id": "717", "...": "..."}}]}
+```
+
+Each element of `events` is one held event's whole body — the JSON value it would have been pushed as alone, re-serialized (so whitespace can differ) — in arrival order. A consumer that reads only `intent` sees no `intent` on a batch: read `events` when `batch_count` is set. Batching changes only the live push — every event is still staged to the inbox on its own line, so `bridge:inbox` is unaffected, and an event held when the server is killed or loses its transport is still there.
 
 ## Consumption patterns
 

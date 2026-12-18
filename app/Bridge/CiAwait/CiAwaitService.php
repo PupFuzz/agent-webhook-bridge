@@ -417,15 +417,17 @@ final class CiAwaitService
 
     /**
      * A `workflow_run.completed` arrived for `$repo` at `$headSha`, delivering `$deliveredRun`
-     * (null when the payload named no readable run id). Never throws: it runs after the response,
-     * where nothing would report a throw.
+     * (null when the payload named no readable run id). `$workflowRun` is the delivered
+     * `workflow_run` whole, from which a `ci_settled` learns whether every PR of the head moved on.
+     * Never throws: it runs after the response, where nothing would report a throw.
      *
      * @param  ?array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $deliveredRun
+     * @param  array<mixed>  $workflowRun
      */
-    public function onWorkflowRunCompleted(string $repo, string $headSha, ?array $deliveredRun = null): void
+    public function onWorkflowRunCompleted(string $repo, string $headSha, ?array $deliveredRun = null, array $workflowRun = []): void
     {
         try {
-            $this->evaluate(self::key($repo), $headSha, $deliveredRun);
+            $this->evaluate(self::key($repo), $headSha, $deliveredRun, replacedBy: CiHeadRunTracker::headReplacedBy($repo, $workflowRun));
         } catch (Throwable $e) {
             Log::warning('bridge ci_await: evaluating a completed workflow run failed — any await on this head is kept, and the ci_await sweep reads it again', [
                 'repo' => $repo, 'head_sha' => $headSha,
@@ -651,9 +653,10 @@ final class CiAwaitService
      * by the `repo_unreadable` refusal instead.
      *
      * @param  ?array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $deliveredRun
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy  what the delivery that led here showed; null from a sweep or a registration, which have no delivery
      * @return array{runs: ?list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>, error: ?string, all_terminal: bool, retry_not_before: ?Carbon, read: bool, emit_failed: list<int>, unreadable: ?CiRunsReadException, unconfirmed: bool}
      */
-    private function evaluate(string $key, string $headSha, ?array $deliveredRun, ?int $silentAwaitId = null): array
+    private function evaluate(string $key, string $headSha, ?array $deliveredRun, ?int $silentAwaitId = null, ?array $replacedBy = null): array
     {
         $awaits = CiAwait::query()->where('repo', $key)->where('head_sha', $headSha)->orderBy('id')->get();
         if ($awaits->isEmpty()) {
@@ -719,8 +722,8 @@ final class CiAwaitService
         $emitFailed = [];
         if ($allTerminal) {
             foreach ($awaits as $await) {
-                $settled = $head->settledPayload($await->repo_name, $await->head_sha, $await->pr, $measuredAt, HeadRuns::BASIS_GITHUB_READ, HeadRuns::SOURCE_WAIT);
-                if ($this->claimAndEmit($await, self::SETTLED, $settled, $head->settledSummary($await->repo_name, $await->head_sha, $await->pr, HeadRuns::BASIS_GITHUB_READ), $head->fingerprint()) === EmitResult::Failed) {
+                $settled = $head->settledPayload($await->repo_name, $await->head_sha, $await->pr, $measuredAt, HeadRuns::BASIS_GITHUB_READ, HeadRuns::SOURCE_WAIT, $replacedBy);
+                if ($this->claimAndEmit($await, self::SETTLED, $settled, $head->settledSummary($await->repo_name, $await->head_sha, $await->pr, HeadRuns::BASIS_GITHUB_READ, $replacedBy), $head->fingerprint()) === EmitResult::Failed) {
                     $emitFailed[] = $await->id;
                 }
             }
