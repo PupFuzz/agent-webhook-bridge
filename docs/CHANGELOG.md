@@ -8,6 +8,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.114.0] - 2026-12-18
+
 ### Changed
 
 - **card#15168 / DL-516** — **A burst of events on one thread within the window now reaches a seat as at most two channel events, not one per event** (channel-server client 0.9.92). The reference channel server forwards the first event on a thread at once, as before, and holds further events on that thread for a fixed window from the first (`BRIDGE_CHANNEL_BURST_WINDOW_SECONDS`, default 15, at most 30, `0` off), then sends them as ONE channel event carrying each whole: attributes `kind`, `target_id` and the new `batch_count`, body `{"batch": {...}, "events": [...]}` (`docs/consumer-guide.md` § Batched channel events). `ci_*` answers, `seat_idle_nudge` and `pm_standup` are never held. A held push is answered `202` with `X-Channel-Delivery-Receipt: none` and `X-Channel-Batch: held`; a `SIGTERM`/`SIGINT`/`SIGHUP` writes held batches before exit, and every held event is in the inbox regardless. Events on a thread spaced wider than the window are each forwarded alone.
@@ -18,6 +20,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#15294 / DL-517** — **A merge whose title closes a second card now says that card did not move.** Without a DL the writeback moves at most one card on a merge — the one the head branch names, or the title's first when the branch names none — so in `fix: thing (closes card#14409, closes card#14486)` card 14486 stayed where it was, with nothing in the log or on the pull request. Which cards move is unchanged. Now the classifier logs `card_move_classifier.closes_uncorrelated_card` naming each card a title closing form names and correlation did not select, and the DL-390 correlation comment names them: as the new cause `closes_uncorrelated_card` when nothing else comments on the merge, or as an `Also not moved:` line in whichever comment does. A bare mention, a `[no-close]` title and a revert are not reported, and a DL resolving to every closed card moves them all as before. The docs no longer tell authors to write `Closes card#1, closes card#2` to close two cards: that works only beside a DL resolving to both; otherwise open one pull request per card. `docs/writeback.md` § *Mention vs closure* owns the rule. No migration and no config change.
 
 - **card#15138** — `bridge:check` no longer reports a deaf seat as the ordinary between-sessions state. When an agent's configured `channel.socket` does not exist but that agent's seat made a board-tools call of its own within `ChannelTransportCheck::LIVE_ACTIVITY_WINDOW_SECONDS`, the `channel.transport` leg now WARNS that a session appears live but its connector is not bound at the configured path, names that path, and says the session's channel name may not match the agent config (reported on agent-roundtable#706: a launcher named the channel differently from the agent YAML). The evidence is the fleet ledger's record of the seat's own call (`last_call_at`), which the bridge's own probe and self-cert calls never stamp because they declare an exempt `caller`; the line says the call may also be an operator's hand-run call that declared no caller, or a session that has since ended. An absent socket with no recent call stays silent, as before, and a session idle for longer than the window is not detected. WARN only — the exit code is unchanged.
+
+### Upgrade warnings
+
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.92 (0.9.91 → 0.9.92). Until you do, seats stay on the client they have, without the burst window, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command.
+- Once a seat runs 0.9.92, the burst window is on by default (15 seconds). If a seat's own tooling reads channel event bodies, have it read `events` when the event carries `batch_count`, or set `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS=0` in that seat's channel-server environment to turn the window off.
 
 ## [0.113.5] - 2026-12-17
 
