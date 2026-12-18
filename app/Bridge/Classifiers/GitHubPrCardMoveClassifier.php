@@ -466,8 +466,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
 
                     return new ClassifyResult(targets: array_merge(
                         $this->moveTargets($closing, $repo, $moveOutcome, $stampRefs, evidence: $this->correlationEvidence($payload, $moveOutcome, $uncorrelated)),
-                        $this->noClosingFormTargets($payload, $repo, $mapping, $moveOutcome, array_values(array_diff($cardIds, $closing)), $uncorrelated)
-                            ?: $this->uncorrelatedClosureTargets($payload, $repo, $mapping, $moveOutcome, $uncorrelated),
+                        $this->mergeCommentTargets($payload, $repo, $mapping, $moveOutcome, array_values(array_diff($cardIds, $closing)), $uncorrelated),
                         $overlayTargets,
                     ));
                 }
@@ -561,11 +560,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         // move. Only `Closes card#<this id>` does.
         $uncorrelated = $this->uncorrelatedClosures($payload, $moveOutcome, [$cardToken]);
         if ($this->closingCards($payload, $moveOutcome, [$cardToken], null) === []) {
-            return new ClassifyResult(targets: array_merge(
-                $this->noClosingFormTargets($payload, $repo, $mapping, $moveOutcome, [$cardToken], $uncorrelated)
-                    ?: $this->uncorrelatedClosureTargets($payload, $repo, $mapping, $moveOutcome, $uncorrelated),
-                $overlayTargets,
-            ));
+            return new ClassifyResult(targets: array_merge($this->mergeCommentTargets($payload, $repo, $mapping, $moveOutcome, [$cardToken], $uncorrelated), $overlayTargets));
         }
 
         return new ClassifyResult(targets: array_merge([
@@ -698,6 +693,22 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         }
 
         return $this->correlationCommentTargets($payload, $repo, $outcome, PrCorrelationComment::NO_CLOSING_FORM, null, false, $branchCard, $uncorrelated);
+    }
+
+    /**
+     * The one comment target a merge on a card-selecting path emits: {@see noClosingFormTargets()}
+     * when it applies, which also names `$uncorrelated`, else {@see uncorrelatedClosureTargets()}.
+     * Never both, since they would share the `pr-<number>` key.
+     *
+     * @param  array<mixed>  $payload
+     * @param  list<int>  $withheld
+     * @param  list<int>  $uncorrelated
+     * @return list<ReactionTarget>
+     */
+    private function mergeCommentTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $withheld, array $uncorrelated): array
+    {
+        return $this->noClosingFormTargets($payload, $repo, $mapping, $outcome, $withheld, $uncorrelated)
+            ?: $this->uncorrelatedClosureTargets($payload, $repo, $mapping, $outcome, $uncorrelated);
     }
 
     /**
