@@ -718,9 +718,10 @@ final class CiAwaitService
         $allTerminal = $head->settled() && $openJobs === [];
         $emitFailed = [];
         if ($allTerminal) {
+            $replacedBy = CiHeadRunTracker::replacedBy($repoName, $headSha);
             foreach ($awaits as $await) {
-                $settled = $head->settledPayload($await->repo_name, $await->head_sha, $await->pr, $measuredAt, HeadRuns::BASIS_GITHUB_READ, HeadRuns::SOURCE_WAIT);
-                if ($this->claimAndEmit($await, self::SETTLED, $settled, $head->settledSummary($await->repo_name, $await->head_sha, $await->pr, HeadRuns::BASIS_GITHUB_READ), $head->fingerprint()) === EmitResult::Failed) {
+                $settled = $head->settledPayload($await->repo_name, $await->head_sha, $await->pr, $measuredAt, HeadRuns::BASIS_GITHUB_READ, HeadRuns::SOURCE_WAIT, $replacedBy);
+                if ($this->claimAndEmit($await, self::SETTLED, $settled, $head->settledSummary($await->repo_name, $await->head_sha, $await->pr, HeadRuns::BASIS_GITHUB_READ, $replacedBy), $head->fingerprint()) === EmitResult::Failed) {
                     $emitFailed[] = $await->id;
                 }
             }

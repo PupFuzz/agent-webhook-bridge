@@ -216,15 +216,17 @@ final class HeadRuns
      * ({@see BASIS_GITHUB_READ} or {@see BASIS_DELIVERED_RUNS}) and naming its sender in `$source`
      * ({@see SOURCE_WAIT} or {@see SOURCE_AGGREGATE}). `all_terminal` is `true` only on a
      * GitHub read; on delivered runs it is null — not known, because no list of every run was read.
+     * `$replacedBy` is {@see CiHeadRunTracker::replacedBy()} for the head.
      *
      * @return array<string, mixed>
      */
-    public function settledPayload(string $repoName, string $headSha, ?int $pr, DateTimeInterface $measuredAt, string $basis, string $source): array
+    public function settledPayload(string $repoName, string $headSha, ?int $pr, DateTimeInterface $measuredAt, string $basis, string $source, ?string $replacedBy): array
     {
         return [
             'repo' => $repoName,
             'head_sha' => $headSha,
             'pr' => $pr,
+            'replaced_by' => $replacedBy,
             'source' => $source,
             'basis' => $basis,
             'runs' => $this->payloadRuns(),
@@ -235,7 +237,7 @@ final class HeadRuns
         ];
     }
 
-    public function settledSummary(string $repoName, string $headSha, ?int $pr, string $basis): string
+    public function settledSummary(string $repoName, string $headSha, ?int $pr, string $basis, ?string $replacedBy): string
     {
         $deciding = $this->decidingRuns();
         $superseded = count($this->runs) - count($deciding);
@@ -251,7 +253,14 @@ final class HeadRuns
         return "{$head}: {$detail}".($superseded > 0 ? " ({$superseded} superseded run(s) not counted)" : '')
             .($this->notCommitStarted > 0 ? " ({$this->notCommitStarted} run(s) no commit started (not ".implode(' or ', self::COMMIT_EVENTS).') not counted — ci-read still reports them)' : '')
             .($delivered ? '. Decided from the workflow_run deliveries this bridge received, not GitHub\'s run list: a run no delivery has reported yet (one still queued) is not counted, and ci_await reads the full list' : '')
+            .self::replacedClause($replacedBy)
             .'. Run-level only: ci-read stays the authoritative verdict (it reads jobs and the branch\'s required checks).';
+    }
+
+    /** The summary clause of an event about a head its PR has replaced, or '' when nothing replaced it. */
+    public static function replacedClause(?string $replacedBy): string
+    {
+        return $replacedBy === null ? '' : '. A newer push replaced this head on its PR, with '.substr($replacedBy, 0, 12).': this CI no longer decides the PR';
     }
 
     /**

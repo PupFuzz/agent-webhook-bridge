@@ -2336,6 +2336,12 @@ also reads jobs and the base branch's required contexts, which no run list carri
 merge on it, run `ci-read` **once** on the head. A red `ci_settled` lists each deciding run that did
 not end `success` or `skipped` in `non_success_runs`, with its url.
 
+**A wait on a head its PR has since replaced is still answered (card#15169).** The `impl-ci-wake`
+family does not wake a seat for CI on such a head, but a `ci_await` is an explicit ask: its
+`ci_settled`, `ci_await_overdue` and `ci_await_expired` are sent as usual. Its `ci_settled` carries
+`replaced_by`, the replacing head's SHA (null when nothing replaced it), and its summary says the head
+was replaced. `ci_await_expired` and `ci_await_overdue` do not carry the key.
+
 **While you hold an await, the per-head aggregate sends you nothing for that head (card#11938)** —
 except an await registered while a delivery is settling the head, which can still be sent the
 aggregate's event, saying `basis: "delivered_runs"` (the aggregate checks for your await before it

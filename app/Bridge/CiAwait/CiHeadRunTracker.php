@@ -90,6 +90,28 @@ final class CiHeadRunTracker
         return HeadRuns::of(self::runsOf($repo, $headSha))->supersedes($runId);
     }
 
+    /**
+     * The head that replaced `$headSha` on its pull request, or null while it is still the newest
+     * head of that PR the bridge has heard of. Replaced means a tracked run on ANOTHER head of the
+     * same PR was created after every tracked run of this one (run ids grow with creation), so a
+     * branch reset back to this commit, which starts new runs on it, makes it current again. A head
+     * whose runs named no PR is never replaced.
+     */
+    public static function replacedBy(string $repo, string $headSha): ?string
+    {
+        $pr = self::prOf($repo, $headSha);
+        if ($pr === null) {
+            return null;
+        }
+        $key = CiAwaitService::key($repo);
+        $newestOwn = CiHeadRun::query()->where('repo', $key)->where('head_sha', $headSha)->max('run_id');
+
+        $newer = CiHeadRun::query()->where('repo', $key)->where('pr', $pr)->where('head_sha', '!=', $headSha)
+            ->where('run_id', '>', $newestOwn)->orderByDesc('run_id')->value('head_sha');
+
+        return is_string($newer) ? $newer : null;
+    }
+
     /** The PR a tracked run of the head named, or null when none did. */
     public static function prOf(string $repo, string $headSha): ?int
     {

@@ -10,6 +10,7 @@ use App\Bridge\Tools\BoardToolDispatcher;
 use App\Bridge\Tools\BoardToolsRegistry;
 use App\Bridge\Tools\CallProvenance;
 use App\Bridge\Tools\DispatchOutcome;
+use App\Models\AgentDispatch;
 use App\Models\CiAwait;
 use App\Models\CiHeadRun;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CallingSeatSeal;
 use Tests\TestCase;
 
@@ -35,6 +37,8 @@ class CiHeadAggregateTest extends TestCase
     private const REPO = 'octo/widgets';
 
     private const SHA = '0123456789abcdef0123456789abcdef01234567';
+
+    private const NEW_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
 
     private const HOOK_SECRET = 'ci-head-hook-secret'; // gitleaks:allow — test fixture
 
@@ -464,7 +468,142 @@ class CiHeadAggregateTest extends TestCase
         $this->assertSame(['ci_settled', 'ci_settled'], $this->pushedKinds());
     }
 
+    public function test_a_failure_on_a_pr_head_a_newer_push_replaced_does_not_wake_a_surgical_seat(): void
+    {
+        // The seat shape that wakes on every CI failure: default `drop`, channel not routed, so the
+        // family hand-emits the push.
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->requestAll([1 => 'Security', 2 => 'CI']);
+        $this->replaceHead();
+
+        $this->complete(1, 'Security', 'failure');
+
+        $this->assertSame([], $this->kinds(), 'nobody acts on the CI of a head its PR has replaced');
+        $this->assertSame([], $this->pushedKinds());
+        $this->assertSame(CoordinationClassifier::IMPL_CI_HEAD_REPLACED, AgentDispatch::query()->latest('id')->value('reason'));
+    }
+
+    public function test_on_a_routed_seat_a_replaced_head_stages_no_per_run_event_and_its_ci_settled_is_not_pushed(): void
+    {
+        // The 2026-12-16 shape: the push cancels the old head's runs, and one of them failed first.
+        $this->requestAll([1 => 'CI', 2 => 'Lint', 3 => 'Docs']);
+        $this->replaceHead();
+
+        $this->complete(1, 'CI', 'cancelled');
+        $this->complete(2, 'Lint', 'failure');
+        $this->complete(3, 'Docs', 'success');
+
+        $this->assertSame(['ci_settled'], $this->kinds(), 'no impl_ci_failed and no impl_ci for an unsuperseded cancel: staging is routing on this channel');
+        $this->assertSame([], $this->pushedKinds(), 'the head\'s ci_settled is the inbox record, not a wake');
+        $settled = $this->lastSettled();
+        $this->assertSame('aggregate', $settled['payload']['source']);
+        $this->assertSame(self::NEW_SHA, $settled['payload']['replaced_by']);
+        $this->assertStringContainsString('A newer push replaced this head on its PR, with '.substr(self::NEW_SHA, 0, 12), $settled['summary']);
+    }
+
+    public function test_on_an_unrouted_inbox_stage_seat_a_replaced_heads_failure_is_staged_as_a_quiet_impl_ci(): void
+    {
+        $this->writeSeat(routeIntents: false);
+        $this->requestAll([1 => 'CI']);
+        $this->replaceHead();
+
+        $this->complete(1, 'CI', 'failure');
+
+        $this->assertSame(['impl_ci', 'ci_settled'], $this->kinds(), 'kept in the inbox digest like any other non-wake run');
+        $this->assertSame([], $this->pushedKinds());
+    }
+
+    public function test_the_replacing_heads_own_failure_still_wakes(): void
+    {
+        foreach (['surgical' => [null, false], 'routed' => ['inbox_stage', true]] as $seat => [$disposition, $routed]) {
+            $this->writeSeat(disposition: $disposition, routeIntents: $routed, name: "seat-{$seat}");
+        }
+        File::delete($this->dir.'/seat-a.yml');
+        $this->requestAll([1 => 'CI']);
+        $this->replaceHead();
+
+        $this->deliver('completed', 101, 'CI', 'failure', headSha: self::NEW_SHA);
+
+        $this->assertSame(['impl_ci_failed'], $this->kinds('seat-surgical'));
+        $this->assertSame(['impl_ci_failed', 'ci_settled'], $this->kinds('seat-routed'), 'the new head\'s only run is complete, so it settles too');
+        $this->assertEqualsCanonicalizing(['impl_ci_failed', 'impl_ci_failed', 'ci_settled'], $this->pushedKinds());
+    }
+
+    public function test_a_head_pushed_again_after_it_was_replaced_is_current_again(): void
+    {
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->requestAll([1 => 'CI']);
+        $this->replaceHead();
+        // The branch is reset back to the old commit: its new runs are newer than the other head's.
+        $this->deliver('requested', 102, 'CI', null);
+
+        $this->complete(102, 'CI', 'failure');
+
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
+    }
+
+    public function test_an_explicit_ci_await_on_a_replaced_head_is_still_answered_and_says_it_was_replaced(): void
+    {
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->awaitHead();
+        $this->githubLists([[1, 'CI', 'completed', 'cancelled']]);
+        $this->requestAll([1 => 'CI']);
+        $this->replaceHead();
+
+        $this->complete(1, 'CI', 'cancelled');
+
+        $this->assertSame(['ci_settled'], $this->kinds());
+        $this->assertSame(['ci_settled'], $this->pushedKinds(), 'the seat asked: its answer is pushed whatever became of the head');
+        $settled = $this->lastSettled();
+        $this->assertSame('wait', $settled['payload']['source']);
+        $this->assertSame('red', $settled['payload']['runs_verdict']);
+        $this->assertSame(self::NEW_SHA, $settled['payload']['replaced_by']);
+        $this->assertSame(0, CiAwait::query()->count());
+    }
+
+    public function test_a_ci_settled_for_a_head_nobody_replaced_says_so(): void
+    {
+        $this->requestAll([1 => 'CI']);
+
+        $this->complete(1, 'CI', 'success');
+
+        $this->assertArrayHasKey('replaced_by', $this->lastSettled()['payload']);
+        $this->assertNull($this->lastSettled()['payload']['replaced_by']);
+        $this->assertSame(['ci_settled'], $this->pushedKinds());
+    }
+
+    /**
+     * A base-branch run is never a PR head, even on a commit whose tracked history says a PR
+     * replaced it: the run here was created before the replacing push (a lower id), which is the
+     * one arrangement where the PR's history alone would read it as replaced.
+     */
+    #[DataProvider('baseBranchEvents')]
+    public function test_a_base_branch_failure_always_wakes(string $event): void
+    {
+        $this->writeSeat(disposition: null, routeIntents: false);
+        $this->requestAll([1 => 'CI']);
+        $this->deliver('requested', 50, 'Dependency advisory ref matrix', null, pr: null, event: $event);
+        $this->replaceHead();
+
+        $this->deliver('completed', 50, 'Dependency advisory ref matrix', 'failure', pr: null, event: $event);
+
+        $this->assertSame(['impl_ci_failed'], $this->kinds());
+        $this->assertSame(['impl_ci_failed'], $this->pushedKinds());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function baseBranchEvents(): array
+    {
+        return ['scheduled' => ['schedule'], 'push' => ['push'], 'dispatched' => ['workflow_dispatch']];
+    }
+
     // ---- helpers -------------------------------------------------------------------------
+
+    /** A newer push to PR #17: {@see NEW_SHA}'s first run, created after every run the tests start on {@see SHA} before it. */
+    private function replaceHead(): void
+    {
+        $this->deliver('requested', 101, 'CI', null, headSha: self::NEW_SHA);
+    }
 
     private function awaitHead(): void
     {
@@ -535,16 +674,19 @@ class CiHeadAggregateTest extends TestCase
         $this->deliver('completed', $runId, $name, $conclusion, $runNumber, $workflowId, $attempt);
     }
 
-    /** A run's workflow id defaults to one per name, so two names are two workflows. */
-    private function deliver(string $action, int $runId, string $name, ?string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1): TestResponse
+    /**
+     * A run's workflow id defaults to one per name, so two names are two workflows. A run defaults to
+     * PR #17's head {@see SHA}; `$pr` null sends an empty `pull_requests`, as a base-branch run has.
+     */
+    private function deliver(string $action, int $runId, string $name, ?string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, string $headSha = self::SHA, ?int $pr = 17, string $event = 'pull_request'): TestResponse
     {
         $body = (string) json_encode([
             'action' => $action,
             'workflow_run' => [
                 'id' => $runId, 'name' => $name, 'workflow_id' => $workflowId ?? crc32($name), 'run_number' => $runNumber ?? $runId,
-                'head_sha' => self::SHA, 'status' => $action, 'conclusion' => $conclusion, 'run_attempt' => $attempt, 'event' => 'pull_request',
+                'head_sha' => $headSha, 'status' => $action, 'conclusion' => $conclusion, 'run_attempt' => $attempt, 'event' => $event,
                 'html_url' => "https://github.com/octo/widgets/actions/runs/{$runId}",
-                'pull_requests' => [['number' => 17]],
+                'pull_requests' => $pr === null ? [] : [['number' => $pr]],
             ],
             'repository' => ['full_name' => self::REPO],
             'sender' => ['id' => 4242],
