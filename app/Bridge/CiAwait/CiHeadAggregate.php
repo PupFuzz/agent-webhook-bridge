@@ -56,7 +56,9 @@ use Throwable;
  * staged, pushed or recorded for that agent until it registers a new `ci_await` on the head.
  *
  * Staged to the inbox always (as `impl_ci` was) and pushed live where `impl_ci` would have been —
- * `channel.route_intents: true`.
+ * `channel.route_intents: true` — unless the delivery that settled it showed every PR of the head
+ * moved on ({@see CiHeadRunTracker::headReplacedBy()}): nobody acts on that head's CI, so it is
+ * only staged.
  */
 final class CiHeadAggregate
 {
@@ -65,8 +67,13 @@ final class CiHeadAggregate
         private readonly IntentLog $intents,
     ) {}
 
-    /** @return bool whether a `ci_settled` was emitted to `$agent` */
-    public function settleFor(AgentConfig $agent, string $repoName, string $headSha): bool
+    /**
+     * `$replacedBy` is what the delivery that settled the head showed ({@see CiHeadRunTracker::headReplacedBy()}).
+     *
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
+     * @return bool whether a `ci_settled` was emitted to `$agent`
+     */
+    public function settleFor(AgentConfig $agent, string $repoName, string $headSha, ?array $replacedBy): bool
     {
         $head = HeadRuns::of(CiHeadRunTracker::runsOf($repoName, $headSha));
         if (! $head->settled()) {
@@ -80,8 +87,8 @@ final class CiHeadAggregate
             subjectId: "ci:{$repoName}@{$headSha}",
             provider: 'bridge',
             actor: new Actor(id: null),
-            summary: $head->settledSummary($repoName, $headSha, $pr, HeadRuns::BASIS_DELIVERED_RUNS),
-            payload: $head->settledPayload($repoName, $headSha, $pr, Carbon::now(), HeadRuns::BASIS_DELIVERED_RUNS, HeadRuns::SOURCE_AGGREGATE),
+            summary: $head->settledSummary($repoName, $headSha, $pr, HeadRuns::BASIS_DELIVERED_RUNS, $replacedBy),
+            payload: $head->settledPayload($repoName, $headSha, $pr, Carbon::now(), HeadRuns::BASIS_DELIVERED_RUNS, HeadRuns::SOURCE_AGGREGATE, $replacedBy),
         );
 
         $awaited = false;
@@ -106,8 +113,8 @@ final class CiHeadAggregate
             return false;
         }
 
-        Log::info('bridge ci_head: ci_settled emitted', ['agent' => $agent->agentName, 'repo' => $repoName, 'head_sha' => $headSha]);
-        if ($agent->channel->routeIntents) {
+        Log::info('bridge ci_head: ci_settled emitted', ['agent' => $agent->agentName, 'repo' => $repoName, 'head_sha' => $headSha, 'replaced_by' => $replacedBy]);
+        if ($agent->channel->routeIntents && $replacedBy === null) {
             try {
                 (new AuthoredIntentPush($this->handlers))->sendTo($intent, $agent);
             } catch (Throwable $e) {

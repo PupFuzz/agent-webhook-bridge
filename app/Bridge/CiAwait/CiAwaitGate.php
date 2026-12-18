@@ -58,6 +58,6 @@ final class CiAwaitGate
             'run_attempt' => is_int($run['run_attempt'] ?? null) ? $run['run_attempt'] : null,
         ] : null;
 
-        $this->app->terminating(fn () => $this->awaits->onWorkflowRunCompleted($scopeId, $headSha, $delivered));
+        $this->app->terminating(fn () => $this->awaits->onWorkflowRunCompleted($scopeId, $headSha, $delivered, $run));
     }
 }
