@@ -58,12 +58,16 @@ import {
   readClientVersion,
   readServedToolsCache,
   resolveServedTools,
+  burstWindowMs,
+  BurstWindow,
 } from './channel-lib.mjs';
 import { channelSocketPath, failureMarkerPath } from './entry.mjs';
 
 const SERVER_NAME = process.env.BRIDGE_CHANNEL_NAME || 'agent-webhook-bridge';
 const TRANSPORT = (process.env.BRIDGE_CHANNEL_TRANSPORT || 'unix').toLowerCase();
 const SHARED_TOKEN = process.env.BRIDGE_CHANNEL_TOKEN || '';
+// The per-thread burst window (DL-516); channel-lib.mjs owns the rules.
+const BURST_WINDOW = burstWindowMs(process.env);
 
 // Two-way board tools (DL-217), advertised on a TRI-STATE. When on, this server
 // ALSO advertises the `tools` MCP capability and PROXIES tools/call to the bridge's
@@ -1095,6 +1099,13 @@ const INSTRUCTIONS = [
   'The body is JSON: {"intent": {kind, subject_id, summary, payload, ...}}; the kind and target_id attributes are copied from it (target_id is intent.subject_id) and are absent when a body carries no intent.',
   'These channel EVENTS are one-way notifications: read them and act — no reply is sent back through the event.',
   'kind identifies what happened upstream (e.g. new_card, column_move, content_edit); target_id names the resource the event is about; summary describes the event in prose; payload carries kind-specific data.',
+  ...(BURST_WINDOW.ms > 0
+    ? [
+        `When more events on one thread (same target_id) arrive within ${BURST_WINDOW.ms / 1000} seconds of its first, the first arrives alone and the rest arrive together as ONE event when those seconds are up:`,
+        'its batch_count attribute is set, its kind attribute lists each kind once (comma-separated), and its body is',
+        '{"batch": {count, window_seconds}, "events": [{"intent": {...}}, ...]} — each element is one event\'s whole body; read every one.',
+      ]
+    : []),
   ...(CI_TOOLS_ONLY
     ? [
         `This server ALSO exposes request/response CI tools for YOUR channel identity: ${BRIDGE_TOOLS.map((tool) => tool.name).join(', ')} —`,
@@ -1333,6 +1344,15 @@ if (TOOLS_ENABLED) {
   console.error(`[${SERVER_NAME}] no bridge tool advertised: ${ADVERTISED.source}`);
 }
 
+if (BURST_WINDOW.error !== null) {
+  console.error(`[${SERVER_NAME}] ${BURST_WINDOW.error}`);
+}
+console.error(
+  BURST_WINDOW.ms > 0
+    ? `[${SERVER_NAME}] burst window ${BURST_WINDOW.ms / 1000} s: later events on a thread within it are batched`
+    : `[${SERVER_NAME}] burst window off: every event is forwarded alone`,
+);
+
 if (CLEAR_CONTEXT_ENABLED) {
   console.error(
     `[${SERVER_NAME}] clear_context ENABLED (local-exec; $STY set + ${CLEAR_AGENT_HELPER} on PATH)`,
@@ -1375,6 +1395,25 @@ const NO_DELIVERY_RECEIPT = 'none';
 const ACCEPTED_UNCONFIRMED =
   'forwarded — accepted by transport (unconfirmed): written to the stdio transport, ' +
   'which returns no receipt that the session received it';
+// A held event is answered at once too, with the same receipt declaration: it is written later,
+// in its thread's batch, and that write carries no receipt either.
+const BATCH_HEADER = 'X-Channel-Batch';
+
+function notify(params) {
+  return mcp.notification({ method: 'notifications/claude/channel', params });
+}
+
+// A batch write that fails means the stdio transport is gone; the held intents stay in the
+// bridge's inbox (every one the window holds was staged there before it was pushed).
+const burst = new BurstWindow({
+  windowMs: BURST_WINDOW.ms,
+  emit: notify,
+  onError: (err, notification) =>
+    console.error(
+      `[${SERVER_NAME}] a batch of ${notification.meta.batch_count} held event(s) on target_id ${notification.meta.target_id} ` +
+        `could not be written to the channel: ${err && err.message ? err.message : err}; the bridge's inbox still holds them`,
+    ),
+});
 
 const server = http.createServer((req, res) => {
   if (req.method !== 'POST' && req.method !== 'PUT' && req.method !== 'PATCH') {
@@ -1396,12 +1435,21 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => chunks.push(c));
   req.on('end', async () => {
     const body = Buffer.concat(chunks).toString('utf8');
-    const meta = deriveMeta(body);
-    try {
-      await mcp.notification({
-        method: 'notifications/claude/channel',
-        params: { content: body, meta },
+    const offered = burst.offer(body);
+    if (offered.held) {
+      res.writeHead(202, {
+        'Content-Type': 'text/plain',
+        [DELIVERY_RECEIPT_HEADER]: NO_DELIVERY_RECEIPT,
+        [BATCH_HEADER]: 'held',
       });
+      res.end(
+        `held for batching — not yet written: it goes to the stdio transport in this thread's one batched ` +
+          `notification within ${Math.ceil(offered.closesInMs / 1000)} s, unconfirmed like every other`,
+      );
+      return;
+    }
+    try {
+      await notify({ content: body, meta: deriveMeta(body) });
       res.writeHead(202, {
         'Content-Type': 'text/plain',
         [DELIVERY_RECEIPT_HEADER]: NO_DELIVERY_RECEIPT,
@@ -1433,11 +1481,16 @@ const server = http.createServer((req, res) => {
 let cleanedUp = false;
 let bound = false; // true once WE own the socket (set in the unix listen callback)
 let updateChecks = null; // startUpdateChecks' handle, once the updater has loaded
-function shutdown(code) {
+// `flush` is for a quit that leaves the stdio transport up (a signal): held batches are written
+// first, bounded by FLUSH_DEADLINE_MS. A quit that follows the transport closing cannot write them;
+// the bridge's inbox holds those intents.
+const FLUSH_DEADLINE_MS = 2000;
+function shutdown(code, { flush = false } = {}) {
   if (cleanedUp) {
     return;
   }
   cleanedUp = true;
+  const writes = flush ? burst.flushAll() : [];
   updateChecks?.stop();
   try {
     server.close();
@@ -1457,7 +1510,12 @@ function shutdown(code) {
       // best-effort: already gone
     }
   }
-  process.exit(code);
+  if (writes.length === 0) {
+    process.exit(code);
+  }
+  Promise.race([Promise.allSettled(writes), new Promise((resolve) => setTimeout(resolve, FLUSH_DEADLINE_MS))]).then(() =>
+    process.exit(code),
+  );
 }
 
 // The background update check (card#11760, DL-476): once this server is listening, ask the bridge
@@ -1574,7 +1632,7 @@ if (TRANSPORT === 'unix') {
 }
 
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-  process.on(sig, () => shutdown(0));
+  process.on(sig, () => shutdown(0, { flush: true }));
 }
 
 // Parent-death without a signal: when Claude Code closes the stdio pipe on

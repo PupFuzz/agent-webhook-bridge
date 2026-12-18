@@ -251,6 +251,20 @@ denominator); on the Mezzanine source it names only work that reached the bridge
 seat-record source it is the seat's census at its last turn end, not re-taken when the event fires.
 Re-derive open work from the source of truth, as the model above says.
 
+### Batched channel events
+
+The reference channel server (client 0.9.92 and later) holds a **burst window** per thread (DL-516): the first event on a thread is pushed to the session at once, and further events on that thread within the window (default 15 s, `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS`, at most 30, `0` off) arrive together as ONE channel event when it closes. A thread is `subject_id` with `provider` and `payload.repo`; `ci_*` kinds, `seat_idle_nudge` and `pm_standup` are never held ([`examples/channel-servers/README.md` § Bursts on one thread](../examples/channel-servers/README.md#bursts-on-one-thread-are-batched-client-0992-and-later) owns the rules and their reasons).
+
+A batch is still a `notifications/claude/channel` event. Its attributes are `kind` (each held kind once, comma-separated, in arrival order), `target_id` (the thread's `subject_id`) and `batch_count`, the one attribute only a batch carries. Its body is:
+
+```json
+{"batch": {"count": 2, "window_seconds": 15},
+ "events": [{"intent": {"kind": "coord_comment", "subject_id": "717", "...": "..."}},
+            {"intent": {"kind": "coord_comment", "subject_id": "717", "...": "..."}}]}
+```
+
+Each element of `events` is one held event's whole body — the JSON value it would have been pushed as alone, re-serialized (so whitespace can differ) — in arrival order. A consumer that reads only `intent` sees no `intent` on a batch: read `events` when `batch_count` is set. Batching changes only the live push — every event is still staged to the inbox on its own line, so `bridge:inbox` is unaffected, and an event held when the server is killed or loses its transport is still there.
+
 ## Consumption patterns
 
 > ### Recommended model for live agents (e.g. PM agents): **MCP channel + upstream reconcile**
