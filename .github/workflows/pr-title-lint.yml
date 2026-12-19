@@ -340,8 +340,9 @@ jobs:
           # and OUTRANKS the title), otherwise the TITLE's LEFTMOST token
           # (`CardTokenGrammar::parse()` is a single leftmost `preg_match`). So a title
           # citing another card BEFORE its own satisfied presence and selected the
-          # other card: the gate greened, the merge moved card N, and this branch's
-          # card never moved.
+          # other card: the gate greened, the PR moved card N, and this branch's
+          # card moved only if the title also closed it (on merge every closed card
+          # moves, DL-518; an opened PR still moves only the selected card).
           #
           # ONE RULE, DERIVED AT BOTH ENDS — `token` below is the SAME expression the
           # closure step uses, and PrTitleLintTest holds every `good=`/`token=`
