@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15312 / DL-518** — **A merge now moves every card its title closes, not only the one it correlates to** (agent-roundtable#719). `fix: thing (closes card#14409, closes card#14486)` moves both cards on merge. Each card meets the move handler's usual checks on its own: the mapped board, the stage order, the pin, and, for a card the head branch does not name, the title-only corroboration gate, which refuses a card already tracking another pull request. A bare mention still moves nothing, and a `[no-close]` title or a revert still closes nothing. Opened pull requests are unchanged. The `closes_uncorrelated_card` pull-request comment and its log row (DL-517, 0.114.0) are retired, since no closed card is left unmoved for them to report.
+
 ## [0.114.0] - 2026-12-18
 
 ### Changed

@@ -340,8 +340,9 @@ jobs:
           # and OUTRANKS the title), otherwise the TITLE's LEFTMOST token
           # (`CardTokenGrammar::parse()` is a single leftmost `preg_match`). So a title
           # citing another card BEFORE its own satisfied presence and selected the
-          # other card: the gate greened, the merge moved card N, and this branch's
-          # card never moved.
+          # other card: the gate greened, the PR moved card N, and this branch's
+          # card moved only if the title also closed it (on merge every closed card
+          # moves, DL-518; an opened PR still moves only the selected card).
           #
           # ONE RULE, DERIVED AT BOTH ENDS — `token` below is the SAME expression the
           # closure step uses, and PrTitleLintTest holds every `good=`/`token=`
@@ -480,7 +481,7 @@ jobs:
             echo "Fix: write it as 'card#$card_id', then re-save (the 'edited' event re-runs this check)."
           else
             echo "::error::PR title carries card#$card_id, but that is NOT the card the writeback would move."
-            echo "It selects card $selected from $selected_from — so merging this PR moves card $selected, and card $card_id never moves."
+            echo "It selects card $selected from $selected_from — so opening this PR moves card $selected, and on merge card $card_id moves only if the title closes it ('closes card#$card_id') or closes a DL that resolves to it."
             echo "Presence is not selection: this gate used to check only that 'card#$card_id' appeared SOMEWHERE in the title, while the writeback takes the head ref's token first and otherwise the title's LEFTMOST one (card#10031)."
             if [ "$selected_surface" = head ]; then
               echo "Fix: rename the branch so the card token IN IT names card $card_id — the head ref outranks the title, so no retitling can clear this."

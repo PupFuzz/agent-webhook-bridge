@@ -81,14 +81,12 @@ namespace App\Bridge\Support;
  * what a CI gate accepts and is its own decision, exactly as the branch-predicate
  * divergence was.
  *
- * ⚠ THE HATCH'S REACH IS BOUNDED BY CORRELATION, disclosed here rather than discovered by
- * the first author who tries it. Closure only ever FILTERS the cards correlation already
- * selected, and on a GitHub-minted revert the head ref is authoritative and names the
- * REVERTED card — so on `revert-<n>-card-123-slug` the hatch can re-close card 123
- * deliberately, and it cannot redirect the move to card 456: nothing in a title outranks
- * the branch (card#5287 / DL-270). Closing a DIFFERENT card from a revert therefore needs
- * a branch that names it, which is the same rule every other PR in this shop already
- * follows and is not special-cased here.
+ * ⚠ THE HATCH CAN ALSO CLOSE A DIFFERENT CARD. On a merge every card a closing form
+ * outside the quotes names is a move target (DL-518), so on `revert-<n>-card-123-slug`
+ * the hatch can re-close card 123 deliberately, and `… (closes card#456)` moves card 456
+ * as well. A card the branch digits do not back carries `card_token_uncorroborated`, so
+ * the move handler refuses it while it tracks another PR, and the board, stage and pin
+ * guards still apply. Nothing about reverts is special-cased here.
  */
 final class RevertGrammar
 {

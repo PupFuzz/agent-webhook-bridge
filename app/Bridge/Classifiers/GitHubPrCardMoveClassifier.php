@@ -24,6 +24,7 @@ use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
 use App\Bridge\Writeback\WriteOp;
+use Closure;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -113,10 +114,9 @@ use Illuminate\Support\Facades\Log;
  * did not. A merge that merely CITES a card in its title stays silent — a title citing another
  * card is routine, and that shape never moved a card on either side of DL-436.
  *
- * A MERGE WHOSE TITLE CLOSES A CARD CORRELATION DID NOT SELECT IS REPORTED TOO
- * ({@see uncorrelatedClosures()}): without a DL one card is selected, so a second `closes card#N`
- * moves nothing, and its author wrote a closing form expecting otherwise. Reporting only: which
- * cards move is unchanged.
+ * A MERGE MOVES EVERY CARD ITS TITLE CLOSES (DL-518), not only the card correlation selected:
+ * a further `closes card#N` is a target of its own, under the same handler checks as any title
+ * token ({@see closingMoveTargets()}).
  *
  * A PR CLOSED WITHOUT MERGING MOVES NOTHING (card#10850 / DL-436, {@see PrOutcome::movesCard()}):
  * no move, no stamp and no correlation comment, since there is nothing to correlate a board write
@@ -344,19 +344,9 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             ));
         }
 
-        // The title-vs-branch card-token CONFLICT (card#5287): the head branch is this
-        // install's own artifact and wins; a disagreeing title token is a foreign or
-        // descriptive citation and is REFUSED — loudly, never silently picked. Logged
-        // HERE rather than inside the resolver because the draft-overlay path resolves
-        // the same two tokens on the same event and would double-log it (the same split
-        // DL-218 made for its own conflict diagnostics).
-        $foreignTitleToken = $cardResolution['foreignTitleToken'];
-        if ($foreignTitleToken !== null) {
-            // Deliberately does NOT claim which card ends up moving: a resolving DL can
-            // still win below (DL-148 makes that one-to-many), and only the token
-            // ruling is decided at this point. What is always true here is the ruling.
-            Log::warning("kanban_move_card: PR title names card#{$foreignTitleToken} but the head branch names card#{$cardToken} — the branch ref is this install's own artifact and is AUTHORITATIVE; the title token is treated as a foreign/descriptive citation and refused (title-vs-branch conflict, card#5287). The card token in force is card#{$cardToken}", ['catalog_id' => 'card_move_classifier.title_vs_branch_conflict', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
-        }
+        // Logged HERE rather than inside the resolver: the draft-overlay path resolves the same
+        // two tokens on the same event and would double-log it.
+        $this->warnTitleVsBranchConflict($payload, $moveOutcome, $cardResolution);
 
         // A DL that resolved to a DIFFERENT card than a co-present card# (the DL-218
         // conflict) is FOREIGN to the card# card — it must not be stamped onto it, or
@@ -461,12 +451,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                     // resolution one-to-many, and the claim is made about the DL); a
                     // `Closes card#N` closes only the card it names, so a bundled DL whose
                     // title closes one of its cards moves that one alone.
-                    $closing = $this->closingCards($payload, $moveOutcome, $cardIds, $dl);
-                    $uncorrelated = $this->uncorrelatedClosures($payload, $moveOutcome, $cardIds);
-
                     return new ClassifyResult(targets: array_merge(
-                        $this->moveTargets($closing, $repo, $moveOutcome, $stampRefs, evidence: $this->correlationEvidence($payload, $moveOutcome, $uncorrelated)),
-                        $this->mergeCommentTargets($payload, $repo, $mapping, $moveOutcome, array_values(array_diff($cardIds, $closing)), $uncorrelated),
+                        $this->closingMoveTargets($payload, $repo, $mapping, $moveOutcome, $cardIds, $dl, fn (): array => $stampRefs),
                         $overlayTargets,
                     ));
                 }
@@ -549,7 +535,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         // another card, so a DL sitting in it is foreign to the branch's card too —
         // the DL-218 `$conflictDl` exclusion applied to the SURFACE rather than to one
         // already-resolved token.
-        $stampText = $foreignTitleToken !== null ? $this->prHead($payload) : $this->titleAndHead($payload);
+        $stampText = $cardResolution['foreignTitleToken'] !== null ? $this->prHead($payload) : $this->titleAndHead($payload);
 
         // card#7348 / DL-305 — the closure gate on the `card#` path. `$dl` is passed as
         // NULL on purpose, and that is the DL-218 guard staying intact rather than being
@@ -558,40 +544,26 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         // authoritative. In both cases the DL did not resolve to THIS card, so a closing
         // form naming it is a claim about someone else's work and must not authorize this
         // move. Only `Closes card#<this id>` does.
-        $uncorrelated = $this->uncorrelatedClosures($payload, $moveOutcome, [$cardToken]);
-        if ($this->closingCards($payload, $moveOutcome, [$cardToken], null) === []) {
-            return new ClassifyResult(targets: array_merge($this->mergeCommentTargets($payload, $repo, $mapping, $moveOutcome, [$cardToken], $uncorrelated), $overlayTargets));
-        }
-
-        return new ClassifyResult(targets: array_merge([
-            ReactionTarget::make('kanban_move_card', (string) $cardToken, payload: array_merge(
-                [
-                    'card_id' => $cardToken,
-                    'repo' => $repo,
-                    'outcome' => $moveOutcome,
-                ],
-                $cardResolution['uncorroborated'] ? ['card_token_uncorroborated' => true] : [],
-                $this->stampRefs($stampText, $this->prNumber($payload), $this->prUrl($payload), $conflictDl),
-                $this->correlationEvidence($payload, $moveOutcome, $uncorrelated),
-            )),
-        ], $this->uncorrelatedClosureTargets($payload, $repo, $mapping, $moveOutcome, $uncorrelated), $overlayTargets));
+        return new ClassifyResult(targets: array_merge(
+            $this->closingMoveTargets(
+                $payload, $repo, $mapping, $moveOutcome, [$cardToken], null,
+                fn (): array => $this->stampRefs($stampText, $this->prNumber($payload), $this->prUrl($payload), $conflictDl),
+                $cardResolution['uncorroborated'] ? [$cardToken] : [],
+            ),
+            $overlayTargets,
+        ));
     }
 
     /**
      * The DL-390 evidence a merge or close carries to whichever handler reports its correlation
      * failure — `[]` on every other outcome, so those payloads are byte-identical to before.
      *
-     * `$uncorrelated` is {@see uncorrelatedClosures()}'s answer. Only the two card-selecting paths pass
-     * one: a title closing a card always parses a card token, so every path that selected no card
-     * has none to pass.
-     *
      * @param  array<mixed>  $payload
-     * @param  list<int>  $uncorrelated
-     * @return array<string, array{pr_number: int, tokens: list<array{kind: string, id: ?int, parsed: bool, source: string}>, closed_uncorrelated?: list<int>}>
+     * @return array<string, array{pr_number: int, tokens: list<array{kind: string, id: ?int, parsed: bool, source: string}>}>
      */
-    private function correlationEvidence(array $payload, string $outcome, array $uncorrelated = []): array
+    private function correlationEvidence(array $payload, string $outcome): array
     {
-        return PrCorrelationComment::evidence($outcome, $this->prNumber($payload), $this->prHead($payload), $this->prTitle($payload), $uncorrelated);
+        return PrCorrelationComment::evidence($outcome, $this->prNumber($payload), $this->prHead($payload), $this->prTitle($payload));
     }
 
     /**
@@ -601,12 +573,11 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * facts the comment renders, so it never re-reads a DL from the token list.
      *
      * @param  array<mixed>  $payload
-     * @param  list<int>  $uncorrelated
      * @return list<ReactionTarget>
      */
-    private function correlationCommentTargets(array $payload, string $repo, string $outcome, string $cause, ?string $dl, bool $titleClosesDl, ?int $cardId = null, array $uncorrelated = []): array
+    private function correlationCommentTargets(array $payload, string $repo, string $outcome, string $cause, ?string $dl, bool $titleClosesDl, ?int $cardId = null): array
     {
-        $evidence = $this->correlationEvidence($payload, $outcome, $uncorrelated);
+        $evidence = $this->correlationEvidence($payload, $outcome);
         if ($evidence === []) {
             return [];
         }
@@ -673,15 +644,11 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * be a false cause, published on the PR. Asked through the same primitive the move
      * handler asks, so the comment and the move agree on when a stage exists.
      *
-     * `$uncorrelated` rides the comment so it also names the cards {@see uncorrelatedClosures()} found:
-     * this is the event's one comment target when it is emitted.
-     *
      * @param  array<mixed>  $payload
      * @param  list<int>  $withheld
-     * @param  list<int>  $uncorrelated
      * @return list<ReactionTarget>
      */
-    private function noClosingFormTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $withheld, array $uncorrelated): array
+    private function noClosingFormTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $withheld): array
     {
         $title = $this->prTitle($payload);
         $head = $this->prHead($payload);
@@ -692,77 +659,95 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             return [];
         }
 
-        return $this->correlationCommentTargets($payload, $repo, $outcome, PrCorrelationComment::NO_CLOSING_FORM, null, false, $branchCard, $uncorrelated);
+        return $this->correlationCommentTargets($payload, $repo, $outcome, PrCorrelationComment::NO_CLOSING_FORM, null, false, $branchCard);
     }
 
     /**
-     * The one comment target a merge on a card-selecting path emits: {@see noClosingFormTargets()}
-     * when it applies, which also names `$uncorrelated`, else {@see uncorrelatedClosureTargets()}.
-     * Never both, since they would share the `pr-<number>` key.
+     * The targets of a merge or other move outcome on a card-selecting path: a move for each
+     * `$selected` card the closure gate passes, a move for each further card the title closes,
+     * and the {@see PrCorrelationComment::NO_CLOSING_FORM} comment for a withheld branch card.
+     *
+     * EVERY CARD THE TITLE CLOSES MOVES, NOT ONLY THE ONE CORRELATION SELECTED. Correlation picks
+     * one card token (the head branch's, else the title's first) and, beside it, the cards a
+     * resolving DL names; a further `closes card#N` is the author's own claim that this merge
+     * finishes card N, which is the evidence the closure gate asks of every card it moves. Each
+     * such card goes to the move handler under the checks a title token always meets there — the
+     * mapped-board and stage guards, and the corroboration gate when the head ref does not name it.
+     * A bare mention closes nothing, and a `[no-close]` title or a revert closes nothing at all
+     * ({@see ClosureGrammar}), so none of them reaches this list. Opened and other ungated outcomes
+     * add nothing: there a title's closing forms are not read.
+     *
+     * A further card carries this pull request's refs and never `stamp_dl`: it was selected by its
+     * closing form, not by a DL, so stamping the subject's DL on it would bind that DL to several
+     * cards by the bridge's own hand. `$stampRefs` is called only when a move is emitted, because
+     * its lost-DL-stamp warning says a card moves.
      *
      * @param  array<mixed>  $payload
-     * @param  list<int>  $withheld
-     * @param  list<int>  $uncorrelated
+     * @param  list<int>  $selected
+     * @param  Closure(): array{stamp_dl?: string, stamp_pr?: int, stamp_pr_url?: string}  $stampRefs
+     * @param  list<int>  $uncorroborated  the selected cards the corroboration gate applies to
      * @return list<ReactionTarget>
      */
-    private function mergeCommentTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $withheld, array $uncorrelated): array
+    private function closingMoveTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $selected, ?string $dl, Closure $stampRefs, array $uncorroborated = []): array
     {
-        return $this->noClosingFormTargets($payload, $repo, $mapping, $outcome, $withheld, $uncorrelated)
-            ?: $this->uncorrelatedClosureTargets($payload, $repo, $mapping, $outcome, $uncorrelated);
-    }
-
-    /**
-     * The PR comment for a merge whose title closes cards correlation did not select
-     * ({@see PrCorrelationComment::CLOSES_UNCORRELATED_CARD}) — asked only where the event emits no
-     * other comment target, since both would share the `pr-<number>` key and the later would replace
-     * the earlier. It is emitted AFTER the move target, so a refusal the move handler reports posts
-     * first, carrying the same cards, and this one then finds the comment already there.
-     *
-     * NOT where no declared board maps the outcome to a stage: a correlated closing form would move
-     * nothing there either, for the reason {@see noClosingFormTargets()} gives.
-     *
-     * @param  array<mixed>  $payload
-     * @param  list<int>  $uncorrelated
-     * @return list<ReactionTarget>
-     */
-    private function uncorrelatedClosureTargets(array $payload, string $repo, WritebackMapping $mapping, string $outcome, array $uncorrelated): array
-    {
-        if ($uncorrelated === [] || ! $mapping->anyDeclaredBoardMaps($outcome)) {
-            return [];
+        $closing = $this->closingCards($payload, $outcome, $selected, $dl);
+        $alsoClosed = array_values(array_diff($this->titleClosedCards($payload, $outcome), $selected));
+        $withheld = $this->noClosingFormTargets($payload, $repo, $mapping, $outcome, array_values(array_diff($selected, $closing)));
+        if ($closing === [] && $alsoClosed === []) {
+            return $withheld;
         }
 
-        return $this->correlationCommentTargets($payload, $repo, $outcome, PrCorrelationComment::CLOSES_UNCORRELATED_CARD, null, false, null, $uncorrelated);
+        $refs = $stampRefs();
+        $prRefs = $refs;
+        unset($prRefs['stamp_dl']);
+        $evidence = $this->correlationEvidence($payload, $outcome);
+        $head = $this->prHead($payload);
+
+        return array_merge(
+            $this->moveTargets($closing, $repo, $outcome, $refs, evidence: $evidence, uncorroborated: $uncorroborated),
+            $this->moveTargets(
+                $alsoClosed, $repo, $outcome, $prRefs, evidence: $evidence,
+                uncorroborated: array_values(array_filter($alsoClosed, fn (int $id): bool => ! $this->refCorroborates($head, $id))),
+            ),
+            $withheld,
+        );
     }
 
     /**
-     * The cards a merge's title CLOSES that correlation did not select, warned about — reporting only:
-     * which cards move is decided elsewhere and is unchanged by this.
-     *
-     * Correlation picks one card token (the head branch's, else the title's first) and, beside it, the
-     * cards a resolving DL names. {@see ClosureGrammar::closedCardIds()} enumerates every closing form
-     * in the title, so a second `closes card#N` — which the selection never reads — is found here
-     * rather than silently left behind. A `[no-close]` title and a revert close nothing in that
-     * grammar, so neither is reported.
+     * The cards this event's title closes, once each, on an outcome the closure gate applies to;
+     * `[]` on every other outcome, whose moves never read a closing form.
      *
      * @param  array<mixed>  $payload
-     * @param  list<int>  $selected  the cards correlation selected, moved or withheld
      * @return list<int>
      */
-    private function uncorrelatedClosures(array $payload, string $outcome, array $selected): array
+    private function titleClosedCards(array $payload, string $outcome): array
     {
-        if (! PrOutcome::requiresClosure($outcome)) {
-            return [];
-        }
-        $uncorrelated = array_values(array_unique(array_diff(ClosureGrammar::closedCardIds($this->prTitle($payload)), $selected)));
-        if ($uncorrelated !== []) {
-            $pr = $this->prNumber($payload);
-            Log::warning('kanban_move_card: '.($pr !== null ? "PR #{$pr}" : 'PR')." merged (outcome '{$outcome}') and its title closes card(s) ".implode(',', $uncorrelated)
-                .', which this PR does not correlate to (it correlates card(s) '.implode(',', $selected).') — NO stage move for them. '
-                .'Without a DL resolving to them, a merge moves only the card the head branch names, or the title\'s first card token when the branch names none; '
-                .'open one PR per card, or use a DL that resolves to all of them', ['catalog_id' => 'card_move_classifier.closes_uncorrelated_card', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
+        return PrOutcome::requiresClosure($outcome)
+            ? array_values(array_unique(ClosureGrammar::closedCardIds($this->prTitle($payload))))
+            : [];
+    }
+
+    /**
+     * The title-vs-branch card-token CONFLICT (card#5287): the head branch is this install's own
+     * artifact and wins; a disagreeing title token is a foreign or descriptive citation and is
+     * REFUSED — loudly, never silently picked.
+     *
+     * Not logged when the title CLOSES that token on a gated outcome: {@see closingMoveTargets()}
+     * moves the card on its own closing form, so the line's "refused" would be false.
+     *
+     * @param  array<mixed>  $payload
+     * @param  array{token: ?int, foreignTitleToken: ?int}  $cardResolution
+     */
+    private function warnTitleVsBranchConflict(array $payload, string $outcome, array $cardResolution): void
+    {
+        $foreign = $cardResolution['foreignTitleToken'];
+        if ($foreign === null || in_array($foreign, $this->titleClosedCards($payload, $outcome), true)) {
+            return;
         }
 
-        return $uncorrelated;
+        // Deliberately does NOT claim which card ends up moving: a resolving DL can still win
+        // (DL-148 makes that one-to-many), and only the token ruling is decided here.
+        Log::warning("kanban_move_card: PR title names card#{$foreign} but the head branch names card#{$cardResolution['token']} — the branch ref is this install's own artifact and is AUTHORITATIVE; the title token is treated as a foreign/descriptive citation and refused (title-vs-branch conflict, card#5287). The card token in force is card#{$cardResolution['token']}", ['catalog_id' => 'card_move_classifier.title_vs_branch_conflict', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move']);
     }
 
     /**
@@ -844,12 +829,16 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      *
      * `$evidence` is {@see correlationEvidence()}'s, passed by the pull_request paths only.
      *
+     * `$uncorroborated` names the cards reached by a title token the head ref does not back; each
+     * carries `card_token_uncorroborated` for the handler's corroboration gate ({@see cardTokenResolution()}).
+     *
      * @param  list<int>  $cardIds
      * @param  array{stamp_dl?: string, stamp_pr?: int, stamp_pr_url?: string}  $stampRefs
      * @param  array<string, mixed>  $evidence
+     * @param  list<int>  $uncorroborated
      * @return list<ReactionTarget>
      */
-    private function moveTargets(array $cardIds, string $repo, string $outcome, array $stampRefs = [], bool $cardTokenNearMiss = false, array $evidence = []): array
+    private function moveTargets(array $cardIds, string $repo, string $outcome, array $stampRefs = [], bool $cardTokenNearMiss = false, array $evidence = [], array $uncorroborated = []): array
     {
         $targets = [];
         foreach ($cardIds as $cardId) {
@@ -857,7 +846,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 'card_id' => $cardId,
                 'repo' => $repo,
                 'outcome' => $outcome,
-            ], $stampRefs, $cardTokenNearMiss ? ['card_token_near_miss' => true] : [], $evidence));
+            ], in_array($cardId, $uncorroborated, true) ? ['card_token_uncorroborated' => true] : [],
+                $stampRefs, $cardTokenNearMiss ? ['card_token_near_miss' => true] : [], $evidence));
         }
 
         return $targets;
@@ -1432,7 +1422,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
      * DL-vs-`card#`, whose conflict predicate does not reach across the title/branch
      * boundary. So the DL-218 SHAPE is applied here (canon #5): the branch is
      * authoritative, and a DISAGREEING title token is foreign — refused and warned,
-     * never silently picked.
+     * never silently picked. That refusal is of SELECTION only: on a merge, a card the
+     * title CLOSES moves on its own closing form ({@see closingMoveTargets()}).
      *
      * `uncorroborated` marks the residual the branch cannot vouch for: a title token
      * that the head ref does not back — neither as a full token nor as the card's bare
