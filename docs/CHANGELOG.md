@@ -16,7 +16,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Upgrade warnings
 
-- A merged pull request whose title carries several closing forms, such as `fix: thing (closes card#14409, closes card#14486)`, now moves every card it closes, not only the one the head branch names or, when the branch names none, the first in the title. If you have relied on a second `closes card#N` in a title staying put, write it as a bare mention (`card#N`) instead, or mark the title `[no-close]`. No migration, no config key and no client snapshot change; run `composer install` on deploy as usual.
+- A merged pull request whose title carries several closing forms, such as `fix: thing (closes card#14409, closes card#14486)`, now moves every card it closes, not only the one the head branch names or, when the branch names none, the first in the title. If you have relied on a second `closes card#N` in a title staying put, write it as a bare mention (`card#N`) instead; a `[no-close]` title would stop the first card moving as well. No migration, no config key and no client snapshot change; run `composer install` on deploy as usual.
 - The `closes_uncorrelated_card` pull-request comment and the `card_move_classifier.closes_uncorrelated_card` log row added in 0.114.0 are no longer written. If you alert or filter on either, remove that rule.
 
 ## [0.114.0] - 2026-12-18
