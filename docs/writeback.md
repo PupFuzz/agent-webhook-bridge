@@ -40,7 +40,7 @@ The bridge can keep a kanban card in sync with its PR's lifecycle **deterministi
 | branch `card-4811-widget`, title `feat: widget rework (card#4811)`, base `dev` | **nothing moves** — warned in the log, and the PR gets a `no_closing_form` comment (DL-390, below) |
 | branch `fix/streaming-timeout`, title `feat: rework, follows card#4811` | **nothing moves** — a mention, warned in the log |
 | branch `card-4811-widget`, title `feat: widget rework (closes card#4811, closes card#4812)` | cards 4811 **and** 4812 → `stages.merged` — every card the title closes moves (DL-518); 4812 is a title-only token, so it meets the corroboration gate |
-| branch `card-4811-widget`, title `feat: widget rework (closes card#4812)` | card 4812 → `stages.merged`; card 4811 does not move (its title closes nothing naming it), and the PR gets a `no_closing_form` comment |
+| branch `card-4811-widget`, title `feat: widget rework (closes card#4812)` | card 4812 → `stages.merged` unless it already tracks another PR (a title-only token meets the corroboration gate); card 4811 does not move (its title closes nothing naming it), and the PR gets a `no_closing_form` comment |
 | branch `card-9999-other`, title `feat: rework, follows card#4811` | **nothing moves** — the branch selects 9999, nothing closes it |
 | branch `release/v1.2`, title `chore: release v1.2 — includes DL-239` | **nothing moves** |
 | branch `revert-611-card-4811-widget`, title `Revert "feat: widget rework (closes card#4811)"` | **nothing moves** — a revert closes nothing (card#8306) |

@@ -481,7 +481,7 @@ jobs:
             echo "Fix: write it as 'card#$card_id', then re-save (the 'edited' event re-runs this check)."
           else
             echo "::error::PR title carries card#$card_id, but that is NOT the card the writeback would move."
-            echo "It selects card $selected from $selected_from — so merging this PR moves card $selected, and card $card_id never moves."
+            echo "It selects card $selected from $selected_from — so opening this PR moves card $selected, and on merge card $card_id moves only if the title closes it ('closes card#$card_id')."
             echo "Presence is not selection: this gate used to check only that 'card#$card_id' appeared SOMEWHERE in the title, while the writeback takes the head ref's token first and otherwise the title's LEFTMOST one (card#10031)."
             if [ "$selected_surface" = head ]; then
               echo "Fix: rename the branch so the card token IN IT names card $card_id — the head ref outranks the title, so no retitling can clear this."
