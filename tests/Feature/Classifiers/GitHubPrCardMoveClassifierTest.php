@@ -17,6 +17,7 @@ use App\Bridge\Writeback\PrCorrelationComment;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -2332,27 +2333,87 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $this->assertSame([], $this->targetsNamed($main, PrCorrelationComment::HANDLER));
     }
 
-    public function test_a_second_closed_card_rides_the_move_target_and_its_comment_target_follows_the_move(): void
+    public function test_every_card_a_merge_title_closes_is_a_move_target(): void
     {
-        // The move target must come first: a refusal the move handler reports then posts the
-        // event's one comment, carrying the same cards, before this target finds it there.
         Http::fake();
 
         $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: thing (closes card#4811, closes card#4812)', 'card-4811-widget'));
 
-        $this->assertSame(['kanban_move_card', PrCorrelationComment::HANDLER], array_map(fn ($t) => $t->handler, $r->targets));
-        $this->assertSame([4812], $r->targets[0]->payload[PrCorrelationComment::EVIDENCE_KEY]['closed_uncorrelated']);
-        $this->assertSame(PrCorrelationComment::CLOSES_UNCORRELATED_CARD, $r->targets[1]->payload['cause']);
-        $this->assertSame([4812], $r->targets[1]->payload[PrCorrelationComment::EVIDENCE_KEY]['closed_uncorrelated']);
+        $this->assertSame([4811, 4812], array_map(fn ($t) => $t->payload['card_id'], $r->targets));
+        $this->assertSame(['kanban_move_card', 'kanban_move_card'], array_map(fn ($t) => $t->handler, $r->targets));
+        // The branch names 4811 and not 4812, so 4812 meets the handler's title-only corroboration gate.
+        $this->assertArrayNotHasKey('card_token_uncorroborated', $r->targets[0]->payload);
+        $this->assertTrue($r->targets[1]->payload['card_token_uncorroborated']);
+        $this->assertSame(7348, $r->targets[1]->payload['stamp_pr']);
+        $this->assertSame('https://github.com/owner/repo/pull/7348', $r->targets[1]->payload['stamp_pr_url']);
+        $this->assertSame(['pr_number', 'tokens'], array_keys($r->targets[1]->payload[PrCorrelationComment::EVIDENCE_KEY]));
     }
 
-    public function test_a_second_closed_card_is_not_commented_on_where_no_board_maps_the_merge(): void
+    public function test_a_card_closed_twice_in_the_title_is_one_move_target(): void
     {
         Http::fake();
-        $this->writeMapping(['stages' => ['opened' => 50]]);
 
-        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: thing (closes card#4811, closes card#4812)', 'card-4811-widget'));
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: thing (closes card#5, fixes card#5, resolves card#6)'));
 
+        $this->assertSame([5, 6], array_map(fn ($t) => $t->payload['card_id'], $this->targetsNamed($r, 'kanban_move_card')));
+    }
+
+    public function test_a_title_closed_card_beside_the_selected_one_is_not_stamped_with_a_sole_unresolved_dl(): void
+    {
+        // DL-77 resolves to nothing (the board has only DL-9), so card 5 is moved by its token and
+        // stamped with the sole DL, as before. Card 6 is moved by its closing form alone: stamping
+        // DL-77 on it as well would bind one DL to several cards by the bridge's own hand.
+        Http::fake(['*/tasks/search.json*' => Http::response(['data' => [['id' => 7, 'payload' => ['dl_number' => 'DL-9']]]])]);
+
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: DL-77 work (closes card#5, closes card#6)', 'card-5-work'));
+
+        $moves = $this->targetsNamed($r, 'kanban_move_card');
+        $this->assertSame([5, 6], array_map(fn ($t) => $t->payload['card_id'], $moves));
+        $this->assertSame('DL-77', $moves[0]->payload['stamp_dl']);
+        $this->assertArrayNotHasKey('stamp_dl', $moves[1]->payload);
+        $this->assertSame(7348, $moves[1]->payload['stamp_pr']);
+    }
+
+    public function test_a_merge_moves_the_card_its_title_closes_when_the_branch_names_another(): void
+    {
+        // The title's token disagrees with the branch's. A bare citation there is still refused
+        // (test_a_foreign_title_card_token_loses_to_the_head_branchs_own_token); a closing form is
+        // the author's claim that this merge finishes that card, so it moves under its own checks,
+        // and the branch card it does not close is reported as before.
+        Http::fake();
+        Log::spy();
+
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('feat: a thing (closes card#6)', 'card-5-thing'));
+
+        $this->assertSame(['kanban_move_card', PrCorrelationComment::HANDLER], array_map(fn ($t) => $t->handler, $r->targets));
+        $this->assertSame(6, $r->targets[0]->payload['card_id']);
+        $this->assertTrue($r->targets[0]->payload['card_token_uncorroborated']);
+        $this->assertSame(PrCorrelationComment::NO_CLOSING_FORM, $r->targets[1]->payload['cause']);
+        $this->assertSame(5, $r->targets[1]->payload['card_id']);
+        Log::shouldNotHaveReceived('warning', [Mockery::any(), Mockery::on(fn (mixed $context): bool => is_array($context) && ($context['catalog_id'] ?? null) === 'card_move_classifier.title_vs_branch_conflict')]);
+    }
+
+    public function test_an_opened_pull_request_still_targets_only_the_branch_card_and_logs_the_conflict(): void
+    {
+        Http::fake();
+        Log::spy();
+
+        $r = $this->classify('pull_request.opened', ['number' => 7348, 'title' => 'feat: a thing (closes card#6, closes card#7)', 'head' => ['ref' => 'card-5-thing']]);
+
+        $this->assertSame([5], array_map(fn ($t) => $t->payload['card_id'], $r->targets));
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $context = []) => ($context['catalog_id'] ?? null) === 'card_move_classifier.title_vs_branch_conflict')->once();
+    }
+
+    public function test_a_dl_wins_merge_also_moves_a_title_closed_card_the_dl_did_not_resolve(): void
+    {
+        $this->fakeBoardCards();   // DL-42 resolves to card 5
+
+        $r = $this->classify('pull_request.closed', $this->mergedPrTitled('fix: DL-42 (closes card#5, closes card#9)', 'card-5-thing'));
+
+        $moves = $this->targetsNamed($r, 'kanban_move_card');
+        $this->assertSame([5, 9], array_map(fn ($t) => $t->payload['card_id'], $moves));
+        $this->assertArrayNotHasKey('card_token_uncorroborated', $moves[0]->payload);
+        $this->assertTrue($moves[1]->payload['card_token_uncorroborated']);
         $this->assertSame([], $this->targetsNamed($r, PrCorrelationComment::HANDLER));
     }
 
@@ -2531,12 +2592,11 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         // than causing one. This hatch is still positional, and a marker in the quoted
         // original does not veto it (`NoCloseGrammarTest`).
         //
-        // ⚠ IT RE-CLOSES THE CORRELATED CARD; IT DOES NOT REDIRECT THE MOVE. Closure only
-        // FILTERS what correlation already selected, and on a GitHub revert the head ref is
-        // authoritative (card#5287) and names the REVERTED card — so a `Closes card#9999`
-        // added to this title selects nothing and moves nothing, which the second row pins.
-        // Closing a different card from a revert needs a branch that names it, exactly as
-        // every other PR here does.
+        // ⚠ A CLOSING FORM OUTSIDE THE QUOTES IS THE REVERT AUTHOR'S OWN, so since DL-518 it
+        // moves the card it names like any title's: `Closes card#9999` moves 9999 beside the
+        // branch's card, carrying the corroboration flag the handler gates a title-only token
+        // on. The quoted original's `Closes card#4811` still closes nothing, so the branch's
+        // card does not move on this row.
         $hatch = $this->classify('pull_request.closed', $this->mergedPrTitled(
             'Revert "feat: widget rework (Closes card#4811)" — deliberate, this completes it (Closes card#4811)',
             'revert-611-card-4811-widget'));
@@ -2545,7 +2605,9 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         $redirect = $this->classify('pull_request.closed', $this->mergedPrTitled(
             'Revert "feat: widget rework (Closes card#4811)" — back it out (Closes card#9999)',
             'revert-611-card-4811-widget'));
-        $this->assertSame([], $this->targetsNamed($redirect, 'kanban_move_card'), 'a title cannot redirect the move off the branch\'s card');
+        $redirected = $this->targetsNamed($redirect, 'kanban_move_card');
+        $this->assertSame([9999], array_map(fn ($t) => $t->payload['card_id'], $redirected));
+        $this->assertTrue($redirected[0]->payload['card_token_uncorroborated']);
     }
 
     public function test_a_bundled_dl_on_a_branch_naming_one_of_its_cards_moves_neither(): void
