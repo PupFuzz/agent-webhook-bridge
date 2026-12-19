@@ -8,9 +8,17 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-19
+
 ### Changed
 
-- **card#15312 / DL-518** — **A merge now moves every card its title closes, not only the one it correlates to** (agent-roundtable#719). `fix: thing (closes card#14409, closes card#14486)` moves both cards on merge. Each card meets the move handler's usual checks on its own: the mapped board, the stage order, the pin, and, for a card the head branch does not name, the title-only corroboration gate, which refuses a card already tracking another pull request. A bare mention still moves nothing, and a `[no-close]` title or a revert still closes nothing. Opened pull requests are unchanged. The `closes_uncorrelated_card` pull-request comment and its log row (DL-517, 0.114.0) are retired, since no closed card is left unmoved for them to report.
+- **card#15312 / DL-518** — **A merge now moves every card its title closes, not only the one it correlates to** (agent-roundtable#719). `fix: thing (closes card#14409, closes card#14486)` moves both cards on merge. Each card meets the move handler's usual checks on its own: the mapped board, the stage order, the pin, and, for a card the head branch does not name, the title-only corroboration gate, which refuses a card already tracking another pull request. A bare mention still moves nothing, a `[no-close]` title still closes nothing, and a revert's quoted original title still closes nothing; a closing form written outside the quotes of a revert title now moves the card it names, like any title. Opened pull requests are unchanged. The `closes_uncorrelated_card` pull-request comment and its log row (DL-517, 0.114.0) are retired, since no closed card is left unmoved for them to report.
+
+### Upgrade warnings
+
+- A merged pull request whose title carries several closing forms, such as `fix: thing (closes card#14409, closes card#14486)`, now moves every card it closes, not only the one the head branch names or, when the branch names none, the first in the title. If you have relied on a second `closes card#N` in a title staying put, write it as a bare mention (`card#N`) instead; a `[no-close]` title would stop the first card moving as well. No migration, no config key and no client snapshot change; run `composer install` on deploy as usual.
+- The `closes_uncorrelated_card` pull-request comment and the `card_move_classifier.closes_uncorrelated_card` log row added in 0.114.0 are no longer written. If you alert or filter on either, remove that rule. A `closes_uncorrelated_card` comment that 0.114.0 left owed (queued for retry) is dropped without a log line when it drains after the upgrade; let owed writes drain before deploying if you need those comments.
+- `card_move_classifier.title_vs_branch_conflict` is no longer logged on a merge whose title closes the card the branch does not name, because that card now moves. It is still logged for an opened pull request and for a bare citation. If you count or alert on that row, expect fewer of them.
 
 ## [0.114.0] - 2026-12-18
 
