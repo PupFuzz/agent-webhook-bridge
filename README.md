@@ -33,7 +33,7 @@ At-least-once is borrowed, not built: any internal failure returns 5xx → kanba
 
 ## What this is NOT
 
-- **Not a kanban-board client library.** The bridge receives events FROM kanban; it does not make general-purpose outbound calls TO kanban (except the one-time webhook subscription).
+- **Not a kanban-board client library.** The bridge receives events FROM kanban; it does not make general-purpose outbound calls TO kanban — each call it makes serves one bridge feature, such as the webhook subscription, the writebacks ([`docs/writeback.md`](docs/writeback.md)) or the board tools ([`docs/board-tools.md`](docs/board-tools.md)).
 - **Not a replacement for `gh` / GitHub Actions.** The bridge surfaces GitHub webhook events into agent context; it doesn't dispatch GitHub actions.
 - **Not a daemon.** Running it is just running a normal PHP-FPM web app.
 
@@ -103,7 +103,7 @@ php artisan migrate             # run DB migrations
 
 - [`CLAUDE_ARCHITECTURE.md`](CLAUDE_ARCHITECTURE.md) — Synchronous request lifecycle, package map, at-least-once model
 - [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) — Install + update + cutover, runtime ops (status contract, log/state locations, CLI reference, replay), diagnose
-- [`docs/customization.md`](docs/customization.md) — Write your own classifier, surface formatter, handlers (PHP)
+- [`docs/customization.md`](docs/customization.md) — Write your own classifier, handlers (PHP)
 - [`docs/provider-adapters.md`](docs/provider-adapters.md) — Add support for a new webhook-emitting upstream
 - [`docs/multi-agent.md`](docs/multi-agent.md) — Run parallel agents on the same bridge
 - [`docs/periodic-jobs.md`](docs/periodic-jobs.md) — The periodic-job registry: why event-driven comes first, and the one opt-in crontab line if it cannot

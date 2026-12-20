@@ -8,6 +8,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Fixed
+
+- **card#15353** — **Fourteen documentation files now match the code.** Stale `file:line` citations in `CLAUDE_GOTCHAS.md` and `docs/writeback.md` now name the method instead; wrong class and method names are corrected (`dedupCreate` lives on `DispatchService`, the secret lookup is `WebhookSecretResolver::resolve()`); the channel-server README's `bridge:inbox --config` is `--agent`; the GitHub secret file names in `docs/multi-agent.md` show the `%2F` encoding `SecretPath::for()` writes; `docs/config-schema.md` lists the two `BRIDGE_*` variables it was missing (`BRIDGE_WRITEBACK_CORRELATION`, `BRIDGE_GLOBAL_ECHO_IDS`); and `examples/README.md` lists only files that exist. The channel-server client version moves to 0.9.93 because its README ships in the client pack; no channel-server code changed.
+  - **Upgrade:** none. Documentation only; the client 0.9.93 bump carries no behaviour change.
+
 ## [0.115.0] - 2026-12-19
 
 ### Changed

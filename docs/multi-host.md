@@ -293,7 +293,7 @@ Expected (the `-i` is what prints the first two): HTTP **202**, an `X-Channel-De
 | `curl: connection refused` from host A | SSH tunnel down (autossh restarting, network partition, host B asleep) | Check `systemctl --user status agent-webhook-bridge-tunnel` on B; verify autossh process; restart unit if needed |
 | `curl` returns `401 unauthorized` | `BRIDGE_CHANNEL_TOKEN` mismatch between `.mcp.json` (server) and classifier (client) | Compare the two **digests** (`sha256sum`), never the values — see [`docs/config-schema.md § Handling a secret VALUE`](config-schema.md#handling-a-secret-value-not-just-its-file); regenerate + redeploy if either rotated |
 | `curl` returns 200 but Claude Code shows nothing | Channel server isn't bound (Claude Code session closed) OR `--dangerously-load-development-channels` flag missing | Run `/mcp` in the Claude Code session; check `~/.claude/debug/<session-id>.txt` for spawn errors |
-| Bridge logs `process_error` constantly | Tunnel is up but channel server crashed | Restart the Claude Code session on B (the server dies and respawns with the session) |
+| Bridge logs `bridge dispatch: handler failed` with `handler: channel_push` constantly | Tunnel is up but channel server crashed | Restart the Claude Code session on B (the server dies and respawns with the session) |
 | `connection refused` only sometimes | Tunnel flapping during autossh reconnect | Standard. The Intent emission still feeds `php artisan bridge:inbox` for next-session catch-up — and the silent-drop guard warns if the classifier ever emits the push WITHOUT that paired Intent |
 
 ## Board tools (two-way) forward leg
