@@ -78,9 +78,9 @@ Scope `foo` → `...-foo`; scope `foo/bar` → `...-foo%2Fbar`. Independent file
 
 **Cause:** The HMAC is computed by the upstream (kanban-board / GitHub) over the **raw bytes** of the HTTP body. In Laravel, `$request->getContent()` returns those raw bytes. `$request->json()` decodes then re-encodes: key ordering, whitespace, and Unicode escaping can all differ from the original. `$request->all()` merges query string and parsed body — definitely not the raw body. Any re-encoding breaks the HMAC.
 
-**Fix:** `VerifyHmacSignature.php` captures the body as `$body = $request->getContent()` (line 51) and passes it both to `verifySignature()` and stashes it as `bridge.body` on the request for downstream use. The controller and adapters receive the raw body from `$request->attributes->get('bridge.body')`, not by re-reading the request. Never call `$request->getContent()` a second time downstream (it should still work because Laravel buffers it, but `bridge.body` is the canonical post-verification source).
+**Fix:** `VerifyHmacSignature.php` captures the body as `$body = $request->getContent()` and passes it both to `verifySignature()` and stashes it as `bridge.body` on the request for downstream use. The controller and adapters receive the raw body from `$request->attributes->get('bridge.body')`, not by re-reading the request. Never call `$request->getContent()` a second time downstream (it should still work because Laravel buffers it, but `bridge.body` is the canonical post-verification source).
 
-**Related:** `app/Http/Middleware/VerifyHmacSignature.php` (`$body = $request->getContent()` at line 51; stashed as `bridge.body` at line 60), `app/Bridge/Adapters/AbstractWebhookAdapter.php` `verifySignature()`.
+**Related:** `app/Http/Middleware/VerifyHmacSignature.php` (`$body = $request->getContent()` in `handle()`; stashed there as `bridge.body`), `app/Bridge/Adapters/AbstractWebhookAdapter.php` `verifySignature()`.
 
 ---
 
@@ -90,7 +90,7 @@ Scope `foo` → `...-foo`; scope `foo/bar` → `...-foo%2Fbar`. Independent file
 
 **Cause:** Laravel's `firstOrCreate()` is not atomic. It issues a SELECT then an INSERT. Between the two, a concurrent request can INSERT the same unique row — causing the second INSERT to raise `UniqueConstraintViolationException`. This is the standard INSERT-then-catch pattern for at-least-once dedup gates.
 
-**Fix:** `DispatchService::dedupCreate()` (line 186–198) does:
+**Fix:** `DispatchService::dedupCreate()` does:
 ```php
 try {
     return $class::create($create);
@@ -164,7 +164,7 @@ If the guard fires unexpectedly in a test: verify `phpunit.xml` still has **both
 
 **Discovery:** 2026-05-31 architecture review item B-2 (DL-010) — extends DL-008's channel-token perms posture to the two higher-value secrets.
 
-**Related:** `app/Bridge/Support/SecretFile.php` (`isInsecure`/`read`), `app/Http/Middleware/VerifyHmacSignature.php` (`loadSecret`), `app/Bridge/Support/ChannelToken.php`, `app/Console/Commands/Bridge/{Provision,Check}Command.php`, `CLAUDE_DECISIONS.md` DL-010 / DL-008.
+**Related:** `app/Bridge/Support/SecretFile.php` (`isInsecure`/`read`), `app/Bridge/Support/WebhookSecretResolver.php` (`resolve`), `app/Http/Middleware/VerifyHmacSignature.php` (`failSecret`), `app/Bridge/Support/ChannelToken.php`, `app/Console/Commands/Bridge/{Provision,Check}Command.php`, `CLAUDE_DECISIONS.md` DL-010 / DL-008.
 
 ---
 
@@ -190,13 +190,13 @@ Runtime `config()` overrides the env-derived value, and tests that exercise a no
 
 **Symptom:** A hand-crafted / smoke-test signed delivery returns `401 scope_mismatch`. The HMAC verified fine; the body is rejected afterwards on the payload-scope vs URL-scope double-check.
 
-**Cause:** The receiver re-derives the scope **from the body** via the provider adapter and requires it to equal `?b=<scope>` (`WebhookController.php:16,50` — the payload-scope vs URL-scope check returns 401). The body-scope source is **per-adapter**: GitHub = `repository.full_name` (`GitHubAdapter.php:48` — `nestedScalar(..., 'repository', 'full_name') ?? ''`), kanban = `board_id`. A test payload that omits that source yields scope `''` → mismatch → 401. This is intentional — it stops a delivery signed for scope A from being processed as scope B.
+**Cause:** The receiver re-derives the scope **from the body** via the provider adapter and requires it to equal `?b=<scope>` (`WebhookController::receive()` — the payload-scope vs URL-scope check returns 401). The body-scope source is **per-adapter**: GitHub = `repository.full_name` (`GitHubAdapter::parse()` — `nestedScalar(..., 'repository', 'full_name') ?? ''`), kanban = `board_id`. A test payload that omits that source yields scope `''` → mismatch → 401. This is intentional — it stops a delivery signed for scope A from being processed as scope B.
 
 **Fix:** make the body's scope source equal `?b=`. For a GitHub smoke test, include `"repository":{"full_name":"<org/repo>"}` and POST to `?b=<org/repo>`. Full signed recipe in [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) § Smoke-test the receiver with a signed delivery.
 
 **Discovery:** operator doc feedback (v0.21→v0.24 update) — a reverse-engineered smoke test that omitted `repository` hit `scope_mismatch` with no troubleshooting entry mapping the code to a cause.
 
-**Related:** `app/Http/Controllers/Webhook/WebhookController.php:50`, `app/Bridge/Adapters/GitHubAdapter.php:48`, `app/Http/Middleware/VerifyHmacSignature.php:49` (`?b=`), G-004 (scope_id *format* — distinct from this scope *match*).
+**Related:** `app/Http/Controllers/Webhook/WebhookController.php` (`receive()`), `app/Bridge/Adapters/GitHubAdapter.php` (`parse()`), `app/Http/Middleware/VerifyHmacSignature.php` (`handle()`, `?b=`), G-004 (scope_id *format* — distinct from this scope *match*).
 
 ---
 

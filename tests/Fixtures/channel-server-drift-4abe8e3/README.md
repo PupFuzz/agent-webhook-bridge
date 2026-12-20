@@ -12,8 +12,8 @@ Regenerate (byte-identical) with:
 
 **The `.fixture` suffix is load-bearing, not cosmetic.** Dependabot *security* updates
 detect manifests by filename anywhere in the repo, independently of `.github/dependabot.yml`
-(which configures only the github-actions and composer ecosystems here — the npm PRs against
-`examples/channel-servers/` arrive through that separate path). A file named
+(whose npm entry names only `/` and `/examples/channel-servers` here — a manifest anywhere
+else is reached only through that separate path). A file named
 `package-lock.json` under `tests/` would therefore be eligible for an automated bump, and
 bumping this one would quietly repair the very drift it exists to reproduce, leaving the
 control green over a guard that had stopped being tested. The test writes these bytes into a

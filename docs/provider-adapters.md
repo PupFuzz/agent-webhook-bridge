@@ -248,7 +248,7 @@ Secret-ordering invariant (enforced in `WebhookProvisioner::createWithSecret`): 
 
 ## Tests for a new adapter
 
-- **Unit test** — `tests/Feature/Adapters/<Provider>AdapterTest.php`. Construct the adapter directly, pass crafted `Request::create(...)` objects, and assert on `parse` output + `verifySignature` return values. See `WebhookReceiveTest` for how to construct signed requests.
+- **Unit test** — `tests/Unit/Adapters/<Provider>AdapterTest.php`. Construct the adapter directly, pass crafted `Request::create(...)` objects, and assert on `parse` output + `verifySignature` return values. See `WebhookReceiveTest` for how to construct signed requests.
 - **Feature test** — extend or parallel `WebhookReceiveTest` to cover the full HTTP path through middleware + adapter, asserting on the status contract (kanban-board retries 5xx/429 and does not retry other 4xx).
 
 ---

@@ -55,7 +55,7 @@ python3 bin/decision-log.py next                    # allocate the next DL-NNN b
 | [`VERSIONING.md`](VERSIONING.md) | Version bump rules, release tagging, `docs/CHANGELOG.md` update flow | Before tagging a release |
 | [`docs/recent-changes.md`](docs/recent-changes.md) | The last 10 releases' highlights (a declared release artifact; the full history is `docs/CHANGELOG.md`) | Cutting a release, or looking up a recent release's shape |
 | [`docs/config-schema.md`](docs/config-schema.md) | Current-state config reference: every per-agent YAML key + `BRIDGE_*` env, type, default, and what `bridge:check` reports for a bad value (`fail` / `warn` / `unvalidated`) | Writing/validating a config; onboarding a new operator |
-| [`docs/customization.md`](docs/customization.md) | Writing custom classifiers + handlers + surface formatters (PHP) | Adding agent-specific behavior |
+| [`docs/customization.md`](docs/customization.md) | Writing custom classifiers + handlers (PHP) | Adding agent-specific behavior |
 | [`docs/provider-adapters.md`](docs/provider-adapters.md) | Adding a third upstream provider (HMAC header, envelope shape, `WebhookAdapter`) | Integrating GitLab / Jira / etc. |
 | [`docs/multi-agent.md`](docs/multi-agent.md) | Running parallel agents on the bridge | Onboarding a second agent |
 | [`docs/periodic-jobs.md`](docs/periodic-jobs.md) | **The periodic-job registry (DL-325): why a periodic job is the LAST resort here and what to try first**, the two ingresses (the after-response event gate + the opt-in one-line `bridge:tick`), the handler contract, the runtime insert/remove API, and the tick's freshness states | Before adding ANY periodic work to the bridge, or when adopting/auditing the tick |
