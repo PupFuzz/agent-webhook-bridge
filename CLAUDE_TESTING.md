@@ -32,7 +32,7 @@ vendor/bin/pint                                      # fix in place
 | `tests/Feature/Webhook/` | End-to-end HTTP status contract through the real middleware + adapter stack | Feature; `RefreshDatabase`; uses `$this->call()` |
 | `tests/Feature/Dispatch/` | `DispatchService` + `AgentRegistry` + echo/signal logic | Feature; `RefreshDatabase`; tmp config dir |
 | `tests/Feature/Config/` | `SubscriptionRegistry`, `AgentConfig`, `InstallGuard`, `ClassifierResolver` | Feature; tmp filesystem or env override |
-| `tests/Feature/Models/` | `WebhookEvent::dedupCreate`, `AgentDispatch` ledger | Feature; `RefreshDatabase` |
+| `tests/Feature/Models/` | `WebhookEvent` (incl. the `UNIQUE(delivery_id)` that `DispatchService::dedupCreate()` relies on), `AgentDispatch` ledger | Feature; `RefreshDatabase` |
 | `tests/Feature/Provision/` | `bridge:provision` Artisan command end-to-end | Feature; `Http::fake`; tmp config + secret dir |
 | `tests/Feature/Handlers/` | `ChannelPushHandler`, `SpawnDetachedHandler`, `LogIntentHandler`, `RegistryAppendHandler` | Feature; `Http::fake` for HTTP-backed handlers |
 | `tests/Feature/Console/` | `bridge:check`, `bridge:inbox`, `bridge:inspect`, `bridge:replay`, `bridge:stats` | Feature; `RefreshDatabase` + tmp dirs |

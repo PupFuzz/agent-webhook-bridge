@@ -26,7 +26,7 @@ agent-webhook-bridge/
 │   └── bridge.php                  # Bridge runtime config (config_dir, secret_dir, state_dir, install_suffix)
 ├── database/migrations/            # Timestamped migration files (YYYY_MM_DD_NNNNNN_<name>.php)
 ├── docs/                           # Operator-audience documentation
-├── examples/                       # Reference classifiers, handlers, sample config, channel servers
+├── examples/                       # Sample config, Claude Code hooks, channel servers
 ├── routes/
 │   └── webhooks.php                # /webhooks/{provider} route + middleware stack
 └── CLAUDE*.md                      # Indexed for AI-session retrieval. Root CLAUDE.md is the navigation map.
@@ -108,7 +108,7 @@ Filename: `YYYY_MM_DD_NNNNNN_<snake_case_description>.php`. Schema changes that 
 
 ### Validators
 
-`App\Bridge\Validation\*` classes are `final` with a single `public static function matches(string $value): bool` (or `isValid`). No instantiation — pure static predicates. Used by config loaders and provisioning to reject malformed inputs at the system boundary.
+`App\Bridge\Validation\*` classes are `final` with a single `public static function matches(string $value): bool` (or `isValid`, or an `assertValid(...)` that throws instead of returning `bool`). No instantiation — pure static checks. Used by config loaders and provisioning to reject malformed inputs at the system boundary.
 
 ## Code style and static analysis
 

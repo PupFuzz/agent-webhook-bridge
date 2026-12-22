@@ -1,6 +1,6 @@
 # Multi-agent support
 
-Run two or more agents (e.g. `prod-agent` + `dev-agent`) on the same bridge host. Each gets its own config file, classifier, and surface formatter.
+Run two or more agents (e.g. `prod-agent` + `dev-agent`) on the same bridge host. Each gets its own config file and classifier.
 
 ## How fan-out works
 
@@ -152,10 +152,10 @@ HMAC secrets are keyed by `(provider, scope)` — one per upstream scope, not pe
 │   ├── webhook-secret-scope-3
 │   └── webhook-secret-scope-4
 └── github/
-    ├── webhook-secret-scope-myorg-acme-coordination
-    ├── webhook-secret-scope-myorg-acme-device
-    ├── webhook-secret-scope-myorg-acme-backend
-    └── webhook-secret-scope-myorg-acme-inventory
+    ├── webhook-secret-scope-myorg%2Facme-coordination
+    ├── webhook-secret-scope-myorg%2Facme-device
+    ├── webhook-secret-scope-myorg%2Facme-backend
+    └── webhook-secret-scope-myorg%2Facme-inventory
 ```
 
 `inbox.jsonl` lives in the state dir (`BRIDGE_STATE_DIR`, defaulting to `config_dir/state`). By default one shared file; set `BRIDGE_INBOX_LAYOUT=per-agent` for one `inbox-<agent>.jsonl` per serving agent so each session gets a clean, independently-cursored view — see [§ Per-agent surfacing](#per-agent-surfacing-one-install-n-agents) below.
@@ -208,7 +208,7 @@ Designate one agent's `bridge:provision` run as authoritative per scope. The umb
 |---|---|---|
 | Echo suppression | Per-agent only — agents don't see each other's writes | Per-agent + cross-agent registry — agents must know each other to avoid recursive triggers |
 | Webhook subscriptions | One per scope; fewer agents process each delivery | One per scope; ALL subscribed agents process each delivery synchronously |
-| `bridge:stats` queue_depth | Single value | Per-agent (each agent has its own backlog in `agent_dispatches`) |
+| `bridge:stats` dispatch counts | Single value | Per-agent via `--agent=<name>` (each agent has its own rows in `agent_dispatches`) |
 | Operational complexity | Lower | Higher — N-1 extra agents to monitor; cross-registration discipline |
 
 If you can decompose work into disjoint scopes, do that. The overlapping model is for cases where decomposition isn't natural.
