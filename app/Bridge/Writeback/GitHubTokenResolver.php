@@ -21,7 +21,8 @@ use Throwable;
  *
  * Precedence (per repo, most specific first — DL-456, card#11208):
  *   1. the repo's own `write_token_path` in `writeback.json` — for a repo whose store key is
- *      deliberately read-only. A PATH, never a copy. Authoritative: missing/blank fails loud.
+ *      deliberately read-only. A PATH, never a copy. Authoritative: missing/blank fails loud, and
+ *      so does a value `WritebackConfig` refused (not absolute) — for that repo only.
  *   2. the coord credential store, read in-process ({@see CoordCredentialStore}):
  *      `[git-credential-map]` routes the repo to a key, `[github] <key>_file` names the file.
  *      A MAPPED repo whose file is missing, blank, unreadable or misdeclared fails loud — it never
@@ -106,7 +107,11 @@ final class GitHubTokenResolver
         $configured = $this->writeback?->configuredRepoFor($repo) ?? $repo;
 
         // 1: the repo's own override.
-        $override = $this->writeback?->mappingFor($repo)?->writeTokenPath;
+        $mapping = $this->writeback?->mappingFor($repo);
+        if ($mapping?->writeTokenPathRefusal !== null) {
+            return TokenResolution::problem("{$mapping->writeTokenPathRefusal}. {$configured} resolves no GitHub token until it is fixed: no other source stands in for a repo that declares its own", TokenFileFault::Misconfigured, TokenSource::WriteTokenPath);
+        }
+        $override = $mapping?->writeTokenPath;
         if ($override !== null) {
             $configDir = rtrim((string) config('bridge.config_dir'), '/');
             if (($refusal = $this->ownerRefusal($override, "write_token_path for {$configured}", $configured, $configDir === '' ? null : app(ProcessIdentity::class)->ownerOf($configDir), "the config dir {$configDir}", "the config dir's owner", TokenSource::WriteTokenPath)) !== null) {

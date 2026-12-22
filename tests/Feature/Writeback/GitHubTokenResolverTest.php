@@ -665,6 +665,33 @@ class GitHubTokenResolverTest extends TestCase
         $this->assertSame('ghp_single', $this->resolver()->resolveFor('o/r')->token);
     }
 
+    public function test_a_refused_write_token_path_blocks_only_its_own_repo_and_nothing_stands_in(): void
+    {
+        // Every lower source is present and would serve o/bad: the single file, the store's key
+        // for the repo, and GH_TOKEN for a CLI caller. A resolver that let any of them stand in
+        // would hand o/bad a broader token than the operator configured.
+        $this->writeFileToken('ghp_single');
+        $this->storeMapping('github.com/o/bad', 'readonly', 'ghp_readonly');
+        putenv('GH_TOKEN=ghp_ambient');
+        File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
+            'o/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/write-token'],
+            'o/good' => ['board_id' => 8, 'stages' => ['merged' => 52]],
+        ]]));
+        $resolver = new GitHubTokenResolver;
+
+        foreach ([$resolver->resolveFor('o/bad'), $resolver->resolveForCli('O/Bad')] as $bad) {
+            $this->assertFalse($bad->ok());
+            $this->assertNull($bad->token);
+            $this->assertSame(TokenFileFault::Misconfigured, $bad->fileFault);
+            $this->assertSame(TokenSource::WriteTokenPath, $bad->sourceKind);
+            $this->assertNull($bad->path);
+            $this->assertStringContainsString('writeback.json: mapping for o/bad write_token_path must be an absolute path to a token file', (string) $bad->problem);
+            $this->assertStringContainsString('o/bad resolves no GitHub token until it is fixed', (string) $bad->problem);
+        }
+        $this->assertSame('ghp_single', $resolver->resolveFor('o/good')->token);
+        $this->assertSame(TokenSource::TokenFile, $resolver->resolveFor('o/good')->sourceKind);
+    }
+
     public function test_an_unloadable_writeback_json_resolves_nothing_because_an_override_may_apply(): void
     {
         $this->writeFileToken('ghp_single');
@@ -676,6 +703,22 @@ class GitHubTokenResolverTest extends TestCase
         $this->assertSame(TokenFileFault::Undetermined, $r->fileFault);
         $this->assertStringContainsString('writeback.json did not load', (string) $r->problem);
         $this->assertSame(TokenFileFault::Undetermined, GitHubTokenResolver::forUnreadWriteback('x')->resolveFor('o/r')->fileFault);
+    }
+
+    public function test_another_load_error_beside_a_refused_write_token_path_still_blocks_every_repo(): void
+    {
+        $this->writeFileToken('ghp_single');
+        File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
+            'o/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => 'relative/token'],
+            'o/good' => ['board_id' => 8, 'stages' => ['merged' => 'fifty-two']],
+        ]]));
+        $resolver = new GitHubTokenResolver;
+
+        foreach (['o/bad', 'o/good', 'o/unmapped'] as $repo) {
+            $r = $resolver->resolveFor($repo);
+            $this->assertSame(TokenFileFault::Undetermined, $r->fileFault, $repo);
+            $this->assertStringContainsString('writeback.json did not load', (string) $r->problem);
+        }
     }
 
     public function test_the_plain_constructor_reads_the_override_from_the_installs_writeback_json(): void

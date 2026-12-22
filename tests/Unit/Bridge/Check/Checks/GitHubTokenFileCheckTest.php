@@ -283,6 +283,28 @@ class GitHubTokenFileCheckTest extends TestCase
         $this->assertStringContainsString('remove the repo\'s write_token_path from writeback.json', $finding->message);
     }
 
+    public function test_a_refused_write_token_path_fails_for_its_repo_alone_and_says_how_to_fix_it(): void
+    {
+        $this->runAs($this->realEuid());
+        $this->tokenFile('ghp_single');
+        Http::fake(['https://api.github.com/rate_limit' => Http::response([], 200, ['X-OAuth-Scopes' => 'repo'])]);
+
+        $findings = $this->runCheckOn([
+            'owner/good' => $this->mapping(),
+            'owner/bad' => new WritebackMapping(8, ['merged' => 52], writeTokenPathRefusal: 'writeback.json: mapping for owner/bad write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself'),
+        ]);
+
+        $this->assertCount(2, $findings);
+        $this->assertSame(Severity::Ok, $findings[0]->severity, 'the witness: the single file serves the other repo');
+        $this->assertStringContainsString('on owner/good', $findings[0]->message);
+        $this->assertStringNotContainsString('owner/bad', $findings[0]->message);
+        $this->assertSame(Severity::Fail, $findings[1]->severity);
+        $this->assertStringContainsString('mapping for owner/bad write_token_path must be an absolute path', $findings[1]->message);
+        $this->assertStringContainsString('PR correlation comments (DL-390) on owner/bad', $findings[1]->message);
+        $this->assertStringContainsString("Set the repo's write_token_path in writeback.json to the absolute path of a token file", $findings[1]->message);
+        Http::assertSentCount(1);
+    }
+
     public function test_a_token_path_override_whose_file_is_missing_fails_even_with_a_gh_token(): void
     {
         // The override is authoritative: a missing file resolves nothing, and GH_TOKEN is not consulted.
