@@ -98,6 +98,32 @@ final class GitHubTokenResolver
         return $this->memo['cli:'.$repo] ??= $this->resolve($repo, true);
     }
 
+    /**
+     * The fix for a repo whose own `write_token_path` gave it no usable token, as a clause a
+     * message continues ("…, or remove it"): no other source stands in for such a repo, so pointing
+     * the operator at the store or `GH_TOKEN` would not help. `$tokenScope` continues "a token
+     * file" with what the token must be able to do. Never prints the configured value.
+     */
+    public static function writeTokenPathRemedy(string $repo, string $tokenScope = ''): string
+    {
+        return "set {$repo}'s write_token_path in writeback.json to the absolute path of a token file{$tokenScope} (chmod 600, owned by the config dir's owner), or remove it";
+    }
+
+    /**
+     * {@see writeTokenPathRemedy()} when `$repo` declares a `write_token_path`, valid or refused, so
+     * that is the only source it reads; null when it declares none or `writeback.json` did not load.
+     */
+    public function writeTokenPathRemedyFor(string $repo, string $tokenScope = ''): ?string
+    {
+        $this->loadWriteback();
+        $mapping = $this->writeback?->mappingFor($repo);
+        if ($mapping === null || ($mapping->writeTokenPath === null && $mapping->writeTokenPathRefusal === null)) {
+            return null;
+        }
+
+        return self::writeTokenPathRemedy($repo, $tokenScope);
+    }
+
     private function resolve(string $repo, bool $ambient): TokenResolution
     {
         $this->loadWriteback();

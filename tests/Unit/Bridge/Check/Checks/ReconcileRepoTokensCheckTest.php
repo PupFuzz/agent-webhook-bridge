@@ -18,8 +18,9 @@ use Tests\TestCase;
  * The `Http` and `Network` arms of this check's probe switch, plus the one arm that is
  * deliberately SILENT — none of which the golden suite can reach.
  *
- * The `Unresolvable` arm IS golden-measured (two writeback fixtures land on it), so it is
- * absent here on purpose; duplicating it would not strengthen that measurement. The
+ * The `Unresolvable` arm IS golden-measured (two writeback fixtures land on it), so only its
+ * one remedy no fixture reaches — a repo that declares its own `write_token_path` — is tested
+ * here; duplicating the rest would not strengthen that measurement. The
  * remaining three arms all need a live-looking token AND a controlled HTTP outcome, which
  * a fixture captured against a real host cannot have.
  *
@@ -144,6 +145,22 @@ class ReconcileRepoTokensCheckTest extends TestCase
         $this->assertSame(1, $attempts, 'the probe must have run and reported the blip, not been skipped');
     }
 
+    public function test_a_refused_write_token_path_points_only_at_that_entry(): void
+    {
+        // GH_TOKEN is exported (setUp) and would serve any other repo: the remedy must not
+        // offer it, or the store, to a repo whose own entry is the only source it reads.
+        Http::fake();
+
+        $findings = $this->findings(mapping: new WritebackMapping(boardId: 8, stages: [], writeTokenPathRefusal: 'writeback.json: mapping for '.self::REPO.' write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself'));
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Warn, $findings[0]['severity']);
+        $this->assertStringContainsString("until you set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a read-only token (chmod 600, owned by the config dir's owner), or remove it;", $findings[0]['message']);
+        $this->assertStringNotContainsString('[git-credential-map]', $findings[0]['message']);
+        $this->assertStringNotContainsString('export GH_TOKEN', $findings[0]['message']);
+        Http::assertNothingSent();
+    }
+
     /**
      * The guard, not an arm: with no validated secret dir the token-path legs cannot form
      * a path at all, so the check must short-circuit BEFORE probing — a probe here would
@@ -159,12 +176,12 @@ class ReconcileRepoTokensCheckTest extends TestCase
     }
 
     /** @return list<array{severity: Severity, message: string}> */
-    private function findings(?string $secretDir = 'set'): array
+    private function findings(?string $secretDir = 'set', ?WritebackMapping $mapping = null): array
     {
         $ctx = new CheckContext;
         $ctx->secretDir = $secretDir === null ? null : $this->dir;
         $ctx->writeback = new WritebackConfig(7, [
-            self::REPO => new WritebackMapping(boardId: 8, stages: []),
+            self::REPO => $mapping ?? new WritebackMapping(boardId: 8, stages: []),
         ]);
 
         return array_map(

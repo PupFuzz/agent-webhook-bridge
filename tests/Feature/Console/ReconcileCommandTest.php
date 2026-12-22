@@ -492,6 +492,26 @@ class ReconcileCommandTest extends TestCase
             ->assertExitCode(1);
     }
 
+    public function test_a_refused_write_token_path_points_only_at_that_entry(): void
+    {
+        // The single file (setUp) and GH_TOKEN would each serve the repo; neither stands in for
+        // a repo that declares its own token, so the remedy must not offer them.
+        $this->writeWriteback(['owner/repo' => [
+            'board_id' => 8,
+            'stages' => ['opened' => 50, 'merged' => 52, 'merged_to_main' => 53, 'closed_unmerged' => 49],
+            'write_token_path' => 'relative/write-token',
+        ]]);
+        putenv('GH_TOKEN=ghp_env');
+        $this->fake([], []);
+
+        $this->artisan('bridge:reconcile')
+            ->expectsOutputToContain('mapping for owner/repo write_token_path must be an absolute path')
+            ->expectsOutputToContain("its cards will be SKIPPED. Set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a read-only token (chmod 600, owned by the config dir's owner), or remove it.")
+            ->doesntExpectOutputToContain('[git-credential-map]')
+            ->doesntExpectOutputToContain('relative/write-token')
+            ->assertExitCode(1);
+    }
+
     public function test_gh_token_env_is_used_when_file_absent(): void
     {
         // DL-184: no file token, but GH_TOKEN exported → reconcile proceeds past

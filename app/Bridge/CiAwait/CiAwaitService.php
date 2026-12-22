@@ -1183,11 +1183,16 @@ final class CiAwaitService
 
     /**
      * What an operator does about a repo this install's token cannot read: one sentence, carried by
-     * the `repo_unreadable` refusal, the `ci_await_unreadable` event and `bridge:check` alike.
+     * the `repo_unreadable` refusal, the `ci_await_unreadable` event and `bridge:check` alike. A repo
+     * that declares its own `write_token_path` is pointed at that entry alone: no other source
+     * stands in for it.
      */
     public static function unreadableRemedy(string $repoName): string
     {
-        return "map {$repoName} in the coord credential store's [git-credential-map] to a key whose token can read its workflow runs, or set {$repoName}'s write_token_path in writeback.json to a file holding such a token — or, if {$repoName} has no CI at all, list it in BRIDGE_CI_AWAIT_NO_CI_REPOS and run `php artisan config:cache`, since no token can read runs a repo does not have";
+        $tokenFix = (new GitHubTokenResolver)->writeTokenPathRemedyFor($repoName, ' holding a token that can read its workflow runs')
+            ?? "map {$repoName} in the coord credential store's [git-credential-map] to a key whose token can read its workflow runs, or set {$repoName}'s write_token_path in writeback.json to a file holding such a token";
+
+        return "{$tokenFix} — or, if {$repoName} has no CI at all, list it in BRIDGE_CI_AWAIT_NO_CI_REPOS and run `php artisan config:cache`, since no token can read runs a repo does not have";
     }
 
     /**
