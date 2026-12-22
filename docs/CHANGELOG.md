@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15439** — Dependabot PRs #1208 · #1209 · #1210 · #1211 · #1213 · #1215, combined. Runtime: `laravel/framework` v13.46.0 → v13.48.0 (#1209, with `monolog/monolog` 3.13.0 → 3.14.0, `nesbot/carbon` 3.15.2 → 3.16.1 and `symfony/console`, `finder`, `process`, `string`, `translation` v8.2.1 → v8.2.2) and `symfony/yaml` v8.2.1 → v8.2.2 (#1210). Dev: `phpunit/phpunit` 13.5.2 → 13.5.4 (#1208, with `phpunit/php-code-coverage` 14.6.1 → 14.6.4, `sebastian/comparator` 8.4.0 → 8.4.1, `sebastian/complexity` 6.0.0 → 6.0.1, `sebastian/diff` 9.0.1 → 9.0.2 and `staabm/side-effects-detector` 1.0.5 → 1.0.6; `myclabs/deep-copy` removed, as PHPUnit 13.5.3 no longer needs it) and `laravel/pint` v1.32.3 → v1.33.0 (#1211). No other package moved; Composer 2.11 added `published-time` metadata to unchanged packages. Two upstream changes are visible on an install. Monolog 3.14.0's `RotatingFileHandler` no longer keeps one file more than its limit after a rollover, so each `daily` log channel now keeps exactly its `days` files; `storage/logs/github-requests-*.log` holds 7, as `CLAUDE_DEPLOYMENT.md` § *GitHub request log* already states; and `laravel/framework` 13.48.0 makes a crafted GET to `/webhooks/{provider}` with a dot-segment provider get 404 instead of 405 when routes are cached, rejected either way and never reaching the controller. CI: `shivammathur/setup-php` 2.40.0 → 2.41.0 in `security.yml` (#1213) and `.github/actions/setup-app` (#1215). Run `composer install` on deploy as usual. No migration, no config key.
+
 ## [0.115.1] - 2026-12-22
 
 ### Security
