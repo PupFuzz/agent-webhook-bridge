@@ -161,7 +161,8 @@ class ReconcileCommand extends BridgeCommand
 
             return self::FAILURE;
         }
-        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($writeback));
+        $resolver = GitHubTokenResolver::forWriteback($writeback);
+        $probe = new GitHubRepoProbe($resolver);
 
         $this->info($fix ? 'bridge:reconcile --fix (applying forward moves)' : 'bridge:reconcile (report-only; pass --fix to apply)');
 
@@ -191,7 +192,8 @@ class ReconcileCommand extends BridgeCommand
                     }
                     break;
                 case GitHubRepoProbeKind::Unresolvable:
-                    $this->error("github token for {$repo}: {$result->problem} — bridge:reconcile reads PR state from GitHub (the repo is private, so a read-only token is required); its cards will be SKIPPED. Place a token file (chmod 600), map the repo in the coordination store's [git-credential-map], or export GH_TOKEN.");
+                    $remedy = $resolver->writeTokenPathRemedyFor((string) $repo, ' holding a read-only token') ?? "place a token file (chmod 600), map the repo in the coordination store's [git-credential-map], or export GH_TOKEN";
+                    $this->error("github token for {$repo}: {$result->problem} — bridge:reconcile reads PR state from GitHub (the repo is private, so a read-only token is required); its cards will be SKIPPED. ".ucfirst($remedy).'.');
                     $this->repoUsable[$canon] = false;
                     $this->hadError = true;
                     break;
