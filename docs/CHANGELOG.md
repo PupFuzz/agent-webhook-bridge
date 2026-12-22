@@ -8,10 +8,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.115.1] - 2026-12-22
+
 ### Security
 
 - **GHSA-mw99-gmf7-9h45, GHSA-fp85-3h2p-83r3, GHSA-c3fr-c59r-vjqg** — 🔒 **npm/hono 4.13.27 → 4.13.28** (`examples/channel-servers/package-lock.json` only; transitive via `@modelcontextprotocol/sdk`, which requires `^4.11.4`). Advisories published on `honojs/hono`, all patched in 4.13.28: GHSA-mw99-gmf7-9h45 (high) — a HEAD request's response body is not cancelled, so handlers keep running; GHSA-fp85-3h2p-83r3 (medium) — `validator()` takes quadratic time on a `Content-Type` with many unclosed quotes; GHSA-c3fr-c59r-vjqg (medium) — `renderToReadableStream()` in `hono/jsx/dom/server` renders a string from a Promise root unescaped. Preventive here: the channel server speaks MCP over stdio only (`StdioServerTransport`), never imports hono, and serves no HTTP, so none of the three paths is reachable. No other package moved. Reference channel-server snapshot 0.9.94 → 0.9.95. No migration, no config key.
-  - **Upgrade:** run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.95. Until you do, seats stay on the client they have, whose lockfile pins hono 4.13.27, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command.
 
 - **GHSA-3jp3-hwvj-8g9p** — 🔒 **composer/league/commonmark 2.10.12 → 2.11.1** (`composer.lock` only; transitive via `laravel/framework`). Advisory GHSA-3jp3-hwvj-8g9p / PKSA-pfdn-kcbw-n4m7 (medium; range `>=2.6.0, <2.11.1`, patched in 2.11.1): `table/max_autocompleted_cells` applied per table rather than per document, and `table_of_contents/max_placeholder_entries` ignored entry length, so about 32 KB of Markdown could exhaust a 128M `memory_limit`. Preventive here: the bridge renders no Markdown. Its code calls none of the framework's CommonMark entry points (`Str::markdown()`, `Str::inlineMarkdown()`, their `Stringable` forms, or `Illuminate\Mail\Markdown`), sends no mail or notification, and its one Blade view renders no Markdown; `bridge:inbox` builds its Markdown output as a plain string and never parses it. Not checked: an install's own classifiers or handlers. 2.11.0 and 2.10.13 – 2.10.16 also change how GFM autolinks, footnotes, tables and SmartPunct render; none of that is reachable for the same reason. `composer update league/commonmark --with-dependencies` moved no other package; Composer 2.11 added `published-time` metadata to commonmark's unchanged dependencies. Run `composer install` on deploy as usual. No migration, no config key.
 
@@ -22,9 +23,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Fixed
 
 - **card#15353** — **Fourteen documentation files now match the code.** Stale `file:line` citations in `CLAUDE_GOTCHAS.md` and `docs/writeback.md` now name the method instead; wrong class and method names are corrected (`dedupCreate` lives on `DispatchService`, the secret lookup is `WebhookSecretResolver::resolve()`); the channel-server README's `bridge:inbox --config` is `--agent`; the GitHub secret file names in `docs/multi-agent.md` show the `%2F` encoding `SecretPath::for()` writes; `docs/config-schema.md` lists the two `BRIDGE_*` variables it was missing (`BRIDGE_WRITEBACK_CORRELATION`, `BRIDGE_GLOBAL_ECHO_IDS`); and `examples/README.md` lists only files that exist. The channel-server client version moves to 0.9.93 because its README ships in the client pack; no channel-server code changed.
-  - **Upgrade:** none. Documentation only; the client 0.9.93 bump carries no behaviour change.
 - **Dependabot PR #1214** — **npm/@modelcontextprotocol/sdk 1.32.2 → 1.32.3 in examples/channel-servers**, an upstream bugfix patch with no advisory. Its changes are to the SDK's HTTP server side (Express body parsing, `EventStore` stream IDs) and to the wording of protocol validation errors; the channel server uses only the stdio client and server transports, so none of the HTTP changes reach it. Bumped because it is in-range and freely available. Reference channel-server snapshot 0.9.93 → 0.9.94.
-  - **Upgrade:** run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.94. Until you do, seats stay on the client they have, whose lockfile pins @modelcontextprotocol/sdk 1.32.2, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command.
+
+### Upgrade warnings
+
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.95 (0.115.0 shipped 0.9.92; this one install covers 0.9.93 and 0.9.94 too). Until you do, seats stay on the client they have, whose lockfile pins hono 4.13.27 and @modelcontextprotocol/sdk 1.32.2, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No migration, no config key; run `composer install` on deploy as usual.
 
 ## [0.115.0] - 2026-12-19
 
