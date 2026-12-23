@@ -37,6 +37,7 @@ use App\Bridge\Check\Checks\EventFollowsConsumerCheck;
 use App\Bridge\Check\Checks\GitHubDeliveryHistoryCheck;
 use App\Bridge\Check\Checks\GitHubRepoAccessCheck;
 use App\Bridge\Check\Checks\GitHubTokenFileCheck;
+use App\Bridge\Check\Checks\GitHubTokenSourcesCheck;
 use App\Bridge\Check\Checks\GitHubWebhookSubscriptionCheck;
 use App\Bridge\Check\Checks\IdleNudgePostureCheck;
 use App\Bridge\Check\Checks\InboxSurfacingConfigCheck;
@@ -978,7 +979,7 @@ class CheckCommand extends BridgeCommand
                 new WritebackBoardStateCheck,
                 new WritebackSourceCoverageCheck,
             )
-            ->register(CheckSlot::GithubTokenFile, new GitHubTokenFileCheck, new GitHubRepoAccessCheck)
+            ->register(CheckSlot::GithubTokenFile, new GitHubTokenFileCheck, new GitHubRepoAccessCheck, new GitHubTokenSourcesCheck)
             ->register(CheckSlot::EventConsumer, new EventFollowsConsumerCheck)
             ->register(CheckSlot::GithubWebhook, new GitHubWebhookSubscriptionCheck, new GitHubDeliveryHistoryCheck)
             ->register(CheckSlot::BoardToolsSuppression, new BoardToolsSuppressedCheck)

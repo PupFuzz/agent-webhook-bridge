@@ -196,6 +196,21 @@ final class GitHubReadClient
     }
 
     /**
+     * The login of the account this token authenticates as (`GET /user`). Throws RequestException on
+     * any non-2xx, and UnexpectedValueException when a 2xx answer carries no string `login`. The
+     * login is GitHub's text: a caller prints it through `UntrustedText`.
+     */
+    public function authenticatedLogin(): string
+    {
+        $login = $this->http()->get(self::API_BASE.'/user')->throw()->json('login');
+        if (! is_string($login) || $login === '') {
+            throw new UnexpectedValueException('GitHub answered GET /user with no login');
+        }
+
+        return $login;
+    }
+
+    /**
      * The `X-OAuth-Scopes` an authenticated answer carries: null without the header (not a classic
      * token), an empty list for a classic token with no scope.
      *

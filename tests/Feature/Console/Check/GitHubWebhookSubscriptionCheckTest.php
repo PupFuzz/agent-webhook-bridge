@@ -823,7 +823,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
                 .($ciServed ? "board_tools:\n  enabled: true\n  transport: ssh\n" : ''));
             $i->secret('github/token', 'gh-token');
             // An agent served ci_await makes `ci_await.awaits` read the repo's workflow runs once (card#11600).
-            Http::fake(['*/repos/owner/repo/hooks*' => Http::response($hooks, 200), '*/repos/owner/repo/actions/runs*' => Http::response(['total_count' => 0, 'workflow_runs' => []], 200)]);
+            Http::fake(['*/repos/owner/repo/hooks*' => Http::response($hooks, 200), '*/repos/owner/repo/actions/runs*' => Http::response(['total_count' => 0, 'workflow_runs' => []], 200), 'https://api.github.com/user' => Http::response(['login' => 'gh-bot'])]);
         });
     }
 
@@ -1091,6 +1091,8 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
             }
             if ($withToken) {
                 $i->secret('github/token', 'gh-token');
+                // github.token_sources asks who the placed token is.
+                Http::fake(['https://api.github.com/user' => Http::response(['login' => 'gh-bot'])]);
             }
             if ($hooksResponse !== null) {
                 Http::fake(['*/repos/owner/repo/hooks*' => $hooksResponse]);

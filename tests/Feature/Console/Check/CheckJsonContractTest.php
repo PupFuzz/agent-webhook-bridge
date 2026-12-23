@@ -511,6 +511,7 @@ class CheckJsonContractTest extends TestCase
                         ->secret('github/token', 'ghp_usable');
                     Http::fake([
                         'https://api.github.com/rate_limit' => Http::response([], 200, ['X-OAuth-Scopes' => 'repo']),
+                        'https://api.github.com/user' => Http::response(['login' => 'gh-bot']),
                         'https://api.github.com/repos/owner/repo' => Http::response(['full_name' => 'owner/repo']),
                         // github.repo_access (card#12968): a token that reads and writes, so that
                         // leg passes and stays out of the two this fixture is about.
