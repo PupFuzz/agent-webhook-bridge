@@ -23,8 +23,8 @@ The tools that ship today — the table is held against the bridge's own registr
 | --- | --- | --- |
 | `board_my_cards` | read | Return YOUR own cards — every card ASSIGNED to you in any lane or in none, plus the UNASSIGNED cards in your product swimlane (card#11267 / DL-459), grouped by stage and ordered across lanes by stage rank (In Progress, pull columns, the rest, finished), then board position, then id, with a `triage` block giving the ONE order to work them in (High-priority cards first; card#11268 / DL-464) — and the shared cross-system swimlane when configured, and coordination cards addressed to you when the coord leg is configured. Read-proxied — the kanban token never leaves the bridge. |
 | `board_next_card` | read | **The ONE card to work next, and why** (card#14024 / DL-509) — picked from exactly the cards `board_my_cards` lists as yours, in the framework's pick order: In Progress, then Prioritized, then Backlog (by each column's `external_id`, whatever order the board draws them in), then board position, then id. The board's priority field is never read. In Review and Blocked/Gated cards are never returned, only counted. Or no card, with a `reason`. Writes nothing: claim it with `board_take_card`. |
-| `board_create_card` | write | Create a card in YOUR OWN swimlane. The swimlane is forced from your bridge identity; you cannot target another lane. The card is born **untriaged** and surfaces to the triage pass, and it is **assigned to you** (card#11267 / DL-459) — or left unassigned, with the response naming why. Its title and description are held to the **plain-language card rules** `kbcard` applies (card#11987), so a description is **required**. |
-| `board_correct_card` | write | **Correct a card that is YOURS** — its `name`, `description` or `tags`. Scoped to cards on your own board that carry your own bridge-written mint stamp (the `created_by` payload key, or the legacy `created-by:<you>` tag) **or** are assigned to your own kanban user (DL-376); the response says which of the two authorized it; anything else is **refused, loudly**. A `name` correction is refused on a **pinned** card (DL-342). A new `name` or `description` is held to the plain-language card rules (card#11987). |
+| `board_create_card` | write | Create a card in YOUR OWN swimlane. The swimlane is forced from your bridge identity; you cannot target another lane. The card is born **untriaged** and surfaces to the triage pass, and it is **assigned to you** (card#11267 / DL-459) — or left unassigned, with the response naming why. Its title and description are held to the **plain-language card rules** `kbcard` applies (card#11987), so a description is **required**. A description saying the operator asked for the card gives it the `operator-directed` tag (card#15472). |
+| `board_correct_card` | write | **Correct a card that is YOURS** — its `name`, `description` or `tags`. Scoped to cards on your own board that carry your own bridge-written mint stamp (the `created_by` payload key, or the legacy `created-by:<you>` tag) **or** are assigned to your own kanban user (DL-376); the response says which of the two authorized it; anything else is **refused, loudly**. A `name` correction is refused on a **pinned** card (DL-342). A new `name` or `description` is held to the plain-language card rules (card#11987), and a new description saying the operator asked for the card adds the `operator-directed` tag (card#15472). |
 | `board_take_card` | write | **Claim a card for YOURSELF** — write your own kanban user into the board's `assigned_user_id`, so a card you are working is visibly taken even when its column never moved. Scoped to a lane you work, or a card already assigned to you in any lane (card#11267). ⭐ **`start: true` STARTS the card (card#11150 / DL-449):** ONE write moves it into the board's In Progress column AND assigns it to you, both read back — only from a `started_from_stages` column (a card already In Progress is assigned without a move); anything else is refused by name, with a `reason` code, and nothing is written. ⛔ **No argument names a user** (`card_id` and `start` are the whole accepted set): the assignee is resolved server-side — your seat's kanban user id in the coord roster (DL-450) — never from the payload, so a seat can claim a card for itself and for **nobody else**. A card a **different** user holds is **taken over with a warning** and a card comment naming them (card#10869) — except that replacing the **assignee** of a card in a **finished** column is **refused by name** and nothing is written. |
 | `board_comment_card` | write | **Append a comment to a live card on YOUR board.** Nothing on the card is read or replaced, so it is the safe way to add a note, including to a card outside your `board_my_cards` window. Any live card on your own board qualifies: no mint, assignment or lane requirement. The bridge writes `FROM: <your seat>` as the first line, from your bridge identity. **Append-only**: no edit, no delete. |
 | `board_get_cards` | read | **Read cards you already know the ids of**, in one call, whatever lane, column or archive state they are in. **Every id comes back exactly once**, in request order, with an explicit `status` — `found`, `archived`, `other_board` or `not_found` — never a silent omission. A `fields` projection selects what each card carries; `description` is opt-in per call. |
@@ -807,7 +807,7 @@ that does not resolve) is **refused** (422, `board_read_failed`) — never answe
 | Arg | Required | Notes |
 | --- | --- | --- |
 | `title` | yes | Non-empty string, **stored trimmed**, **≤ 255 characters** (kanban's `name => string\|max:255`; an over-long title is **refused** (422) before any request is sent — card#8486, the same bound `board_correct_card` puts on `name`, through the same primitive). A title that is blank once trimmed — including one made only of invisible characters — is **refused**. ⚠ The cap reads the value **as sent**, padding included (see the normalisation rule at the top). The trimmed title must then pass the **title rules T1-T6** — [§ The plain-language card rules](#the-plain-language-card-rules-card11987); T1's limit is far below kanban's cap. |
-| `description` | **yes** (card#11987) | String, **trimmed**, and it must pass the **filing bar and D1**: a plain-language summary, then the line `Technical notes (for agents)`, then below it the `IMPACT:` line — [§ The plain-language card rules](#the-plain-language-card-rules-card11987). An absent description, or one blank once trimmed, states no `IMPACT:` line and is **refused** with `reason: card_text_description`, as `kbcard create-card` refuses it. |
+| `description` | **yes** (card#11987) | String, **trimmed**, and it must pass the **filing bar and D1**: a plain-language summary, then the line `Technical notes (for agents)`, then below it the `IMPACT:` line — [§ The plain-language card rules](#the-plain-language-card-rules-card11987). An absent description, or one blank once trimmed, states no `IMPACT:` line and is **refused** with `reason: card_text_description`, as `kbcard create-card` refuses it. A description that earns a tag adds it to the card — [§ Tags a description earns](#tags-a-description-earns-card15472). |
 | `tags` | no | List of strings, each **trimmed** and **≤ 64 characters** (kanban's `tags.* => string\|max:64`; an over-long tag is **refused** (422) before any request is sent). An entry that is blank once trimmed is **refused**. Reserved prefixes (`created-by:`, `idem:`, `id:`, `type:`) and the bare tag `triaged` are **refused** (422), matched **case-insensitively** — `IDEM:`/`Triaged` are rejected too: whether the kanban tag search folds case is a per-driver collation fact, so the guard refuses every case variant rather than betting on the deployed collation. Every tag must also be **printable ASCII with no tag-search metacharacter** (`"`, `*`, `_`, `%`); non-ASCII or metachar tags are refused. Provenance/correlation/adoption tags are bridge-stamped, and `triaged` would defeat born-untriaged. ⛔ **The retired seat owner tag `owner:` is refused too** (card#10869, operator ruling B; case-insensitive), with a reason naming `board_take_card`: card ownership is the kanban assignee, and a caller-written tag would name a holder nobody is. (A non-reserved colon such as `priority:high` is fine.) |
 | `idempotency_key` | no (recommended) | `[A-Za-z0-9.-]{1,64}`, **and at most `64 − length("idem:<you>:")` characters**: the key is stored in the tag `idem:<you>:<key>` and kanban caps every tag at 64 (`tags.* => string\|max:64`), so the prefix your agent name makes comes out of the key's length (card#9588, DL-394). A longer key is **refused** (422) before any request is sent, naming your cap and the key's length; an agent name so long that `idem:<you>:` alone fills the cap is refused as an install fault. Other characters are refused (they are kanban tag-search metacharacters that could correlate the wrong card). The key is **lowercased** before use, so it correlates case-insensitively (`Report` and `report` are the same key). |
 
@@ -885,7 +885,9 @@ Any other key — a `swimlane_id`, an `assignee` — is **refused** (422) before
   "board_id": 10, "swimlane_id": 4, "placement_observed": true,
   "configured_board_id": 10, "configured_swimlane_id": 4,
   // card#11267 / DL-459, on a create and on an idempotent hit:
-  "assigned_user_id": 42, "assignee_unset_reason": null }
+  "assigned_user_id": 42, "assignee_unset_reason": null,
+  // card#15472, on a create whose description earns a tag; absent otherwise:
+  "derived_tags": [{ "tag": "operator-directed", "note": "board_create_card: the card gets the tag 'operator-directed', because …" }] }
 ```
 
 **⚠ `board_id` / `swimlane_id` are WHERE THE CARD IS, read back from the card
@@ -972,6 +974,34 @@ this door, and never rewrites kbcard's own (`App\Bridge\Support\BoardCardTextRef
   holds the port to it, and `bin/card-text-parity.sh` holds a toolkit checkout's `kbcard` to it
   (`CLAUDE_TESTING.md` § Tool runs outside the suite). Its `known_divergences` lists any case where
   the two ends are known to answer differently.
+- The rule file's `twin` block (kbcard's likely-duplicate title check) is **not** applied here.
+
+### Tags a description earns (card#15472)
+
+The rule file's `description.derived_tags` names tags a description earns; today one, `operator-directed`:
+the description's `IMPACT:` kind is `REQUESTED` and its first non-empty `REQUESTED BY:` line starts with
+the word `operator` or `the operator`, in any case. The toolkit README § *The rule file's schema* owns the
+matching (which characters may follow the word, so `operators-team`, `operator-bot`, `operator's PM` and
+`operator/sola-pm` do not count, and neither does `sola-pm: "the operator may want this"`); the bridge reads
+it through `CardTextCheck::derivedTags`, and the parity corpus's `derivedTags` vectors hold it to kbcard's
+own `_kbc_derived_tags`.
+
+- **`board_create_card`** adds the tag to your `tags`, unless your list already holds it (compared after the
+  trim, so `" operator-directed"` is the same tag). An idempotent hit writes nothing and adds nothing.
+- **`board_correct_card`**, when the `description` it writes earns the tag: to your `tags` list when you send
+  one, otherwise to every tag the card already carries — so a description correction can write `tags`, and
+  `fields` then lists it. Without a `tags` list, no tags are written when the card already holds the tag.
+  ⛔ Because that write replaces the card's whole tag list, a card whose tag list the bridge cannot read in
+  full **refuses** such a correction and writes nothing (the same guard a `tags` correction has).
+- **Only ever added.** A description that earns nothing, and a clear, touch no tag. Neither tool has a tag
+  removal argument, so kbcard's `patch --remove-tags operator-directed` winning over the description has no
+  counterpart here; a later `board_correct_card` `tags` list without the tag (and without such a description)
+  drops it, as `kbcard patch --tags` does. Cards that already exist are not re-tagged.
+- **The result says so**: `derived_tags`, one `{tag, note}` per tag the description earns, the note being
+  kbcard's stderr line for it prefixed with the tool name. It names the rule's own fields and quotes no
+  description text. Absent when nothing is earned.
+- The tag records what the card text says, not that the operator said it: anyone who can edit a card can
+  still set or write that text.
 
 ### Where the stamps live (card#11987)
 
@@ -1015,14 +1045,16 @@ that keys on one card per subject.
 | --- | --- | --- |
 | `card_id` | yes | A positive **integer** — the `id` `board_my_cards` reports. A decorated string (`"42"`) or a float is refused, never coerced: a coerced id names a different card, and this id selects the row the write lands on. |
 | `name` | no | Non-empty string, **stored trimmed**, **≤ 255 characters** (kanban's own `name => string\|max:255`; ⚠ the cap reads the value **as sent**, padding included). There is **no clear form** — a card cannot be left without a name, so a `name` that is blank once trimmed, including one made only of invisible characters, is refused (omit it to leave it alone). It must pass the title rules T1-T6 — [§ The plain-language card rules](#the-plain-language-card-rules-card11987). |
-| `description` | no | String, **trimmed**. **Present-and-empty CLEARS it**, and so does whitespace-only or invisible-characters-only (see the present/absent rule below). A description that writes text must pass the filing bar and D1; a clear is not held to them. |
+| `description` | no | String, **trimmed**. **Present-and-empty CLEARS it**, and so does whitespace-only or invisible-characters-only (see the present/absent rule below). A description that writes text must pass the filing bar and D1; a clear is not held to them. One that earns a tag adds it — [§ Tags a description earns](#tags-a-description-earns-card15472). |
 | `tags` | no | List of strings — **your** tags, each **trimmed** and **≤ 64 characters** (kanban's `tags.* => string\|max:64`); an entry that is blank once trimmed is refused. The same reserved prefixes (`created-by:`, `idem:`, `id:`, `type:`), the retired `owner:` tag and bare `triaged` `board_create_card` refuses are refused here too, case-insensitively, with the same printable-ASCII / no-metacharacter (`"`, `*`, `_`, `%`) charset rule. |
 
 > ⚠ **The two length caps are a MIRROR of rules that live in the kanban repo** (`App\Support\TaskWriteRules`), held in one place here (`KanbanFieldLimits`) and stated as a mirror: they are a **diagnostic**, not the safety. The safety is kanban's own 422 — which the tool maps to a named refusal rather than the retryable 502 — so a cap that goes stale degrades the *message*, never the outcome. `board_create_card` shares both caps (one policy, both tools: `name`/`title` at 255 through `BoardCallRefusal::overLongName()`, every tag at 64 through `CallerTagPolicy`).
 
 **One rule for every argument: a key that is PRESENT is a correction; a key that is
 ABSENT leaves its field alone.** So `tags: []` means *drop my tags* (it is not the
-same as omitting `tags`), and `description: ""` clears the body.
+same as omitting `tags`), and `description: ""` clears the body. The one exception: a
+`description` that earns a tag adds it even when `tags` is absent
+([§ Tags a description earns](#tags-a-description-earns-card15472)).
 
 > ⛔ **`null` and `""` are ONE VALUE here, and that is a measured property of the door
 > rather than a style choice.** Laravel's global `ConvertEmptyStringsToNull` (with
@@ -1141,7 +1173,8 @@ allowed to send.** Two halves, and the second is the one that is easy to get wro
 falling back to "no holds declared": the bridge cannot say which tags this install
 treats as a hold, and a wholesale replace under an unknown hold vocabulary is exactly
 the silent deletion the preservation exists to stop. A `name`/`description` correction
-is unaffected — it writes no tag list. An install with **no** `writeback.json` is a
+is unaffected — it writes no tag list, or (for a description that earns a tag) re-sends every tag
+the card carries, so it needs no hold vocabulary. An install with **no** `writeback.json` is a
 different (and fine) answer: it declares no hold tags, and `no-automove` still holds.
 
 ⛔ **A `tags` correction on a card whose tag list the bridge cannot read IN FULL is REFUSED** —
@@ -1152,7 +1185,7 @@ is authorized without reading its tags, which is where this matters most, but a 
 is not a plain list, or holds any non-string entry, is refused the same way — including a keyed
 object of strings, which was not destructive but is not the shape the preserve logic reads. `tags: null` (an untagged card)
 is a real, empty list and is written normally; a `name`/`description` correction on the refused
-card still lands.
+card still lands, unless the description earns a tag, which this refusal then covers too.
 
 `tags_written` in the response is what the PATCH **sent**, which is the only channel you
 have to what was preserved.
@@ -1163,13 +1196,16 @@ have to what was preserved.
 { "corrected": true, "card_id": 42, "board_id": 10,
   "fields": ["name", "tags"],
   "authorized_by": "minted",        // or "assigned" — which relation made the card yours
-  "tags_written": ["your-tag", "created-by:you", "triaged"] }
+  "tags_written": ["your-tag", "created-by:you", "triaged"],
+  // card#15472, when the description written earns a tag; absent otherwise:
+  "derived_tags": [{ "tag": "operator-directed", "note": "board_correct_card: the card gets the tag 'operator-directed', because …" }] }
 ```
 
 `board_id` is read off the row that authorized the write, so it is observed by
 construction (a call that got this far proved the card is on that board) — there is
 no `*_observed` flag here, because there is no state in which this tool answers with
-a board it did not read. `tags_written` is present only when the call corrected tags.
+a board it did not read. `tags_written` is present only when the call wrote tags — a `tags`
+correction, or a tag the description earns.
 
 **What it REFUSES, and why each is somebody else's:**
 

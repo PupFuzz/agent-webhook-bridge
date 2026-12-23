@@ -43,7 +43,10 @@ use Illuminate\Support\Facades\Log;
  * ⭐ THE TITLE AND DESCRIPTION ARE HELD TO THE PLAIN-LANGUAGE CARD RULES ({@see CardTextCheck}, the
  * toolkit's shared rule file): T1-T6 on the title, the filing bar and D1 on the description — which
  * is therefore REQUIRED, as on `kbcard create-card`. A refusal is kbcard's own text plus the lines
- * {@see BoardCardTextRefusal} adds for a bridge seat, before any request.
+ * {@see BoardCardTextRefusal} adds for a bridge seat, before any request. A description the rule
+ * file says earns a tag (`description.derived_tags`, e.g. `operator-directed`) gives the new card that
+ * tag beside the caller's, once ({@see DerivedCardTags}), and the result's `derived_tags` says which
+ * and why. An idempotent hit writes nothing, so it adds and reports none.
  *
  * The idempotency probe reads BOTH sides of kanban's archive axis (DL-297),
  * because that axis is a SWITCH and not a widening: a live tag search cannot see
@@ -143,7 +146,8 @@ final class BoardCreateCardTool implements Tool
 
         $boardId = (int) $cfg->boardId;
         $stamps = $this->stamps($client, $boardId, $agentName, $idemKey);
-        $tags = array_merge($callerTags, $stamps['tags']);
+        $derived = CardTextCheck::derivedTags($description, $this->name());
+        $tags = array_merge($callerTags, DerivedCardTags::missingFrom($derived, $callerTags), $stamps['tags']);
         $idemTag = null;
         if ($idemKey !== null) {
             $idemTag = self::idemTag($agentName, $idemKey);
@@ -250,7 +254,8 @@ final class BoardCreateCardTool implements Tool
 
         return ['created' => true, 'idempotent_hit' => false, 'card_id' => $newId]
             + $this->placement($this->readBack($client, $newId, $agentName, 'created'), $cfg, $newId, $agentName, 'created')
-            + $this->assignAtBirth($client, $scope, $newId, $agentName);
+            + $this->assignAtBirth($client, $scope, $newId, $agentName)
+            + ($derived === [] ? [] : ['derived_tags' => $derived]);
     }
 
     /**
