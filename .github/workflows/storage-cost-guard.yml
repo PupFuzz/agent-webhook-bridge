@@ -7,7 +7,7 @@
 # repository default, 90 days unless changed. One repository on a Pro plan held about 9 GB that
 # way: screenshots uploaded on every PR run and test results kept for 90 days, billed daily, and
 # nobody saw it until the bill. The rule: store nothing in CI you will not read; every upload has a
-# retention under 3 days and a reason.
+# retention under 3 days and a reason, unless it is declared below as kept longer on purpose.
 #
 # WHAT IT REQUIRES, per step:
 #   * `actions/upload-artifact` (and `actions/upload-artifact/merge`): `retention-days` written as a
@@ -18,9 +18,31 @@
 #     step before its last line, or on the comment lines directly above it. It clears that one
 #     step only: a comment trailing a step belongs to the step below it, never to the one above.
 #         # upload-reason: the release job attaches this build to the GitHub release
+#   * EXCEPT an upload declared in `.github/storage-cost-exceptions.yml` (below): it may keep up
+#     to the days its entry declares, and the entry's reason is its upload reason.
 #   * `actions/cache` and `actions/cache/save`: a `key:` that can change. A key with no `${{ }}`
 #     expression, or one built only from `runner.os` / `runner.arch`, is the same on every run, so
 #     the cache is never refreshed and stays alive while it is hit.
+#
+# AN UPLOAD KEPT LONGER ON PURPOSE — evidence a regulator or an auditor may ask for, which nothing
+# else stores — is declared, one entry per upload step, in `.github/storage-cost-exceptions.yml`. This
+# repository owns that file; `/coord:update` never ships or replaces it. Absent, nothing is lifted.
+#     - workflow: .github/workflows/sbom-weekly-vuln-scan.yml   # the file holding the upload step
+#       artifact: sbom-vuln-scan-<as the step's `with: name:` writes it, expressions included>
+#       max-days: 5                            # the most it may keep; EXCEPTION_MAX_DAYS at most
+#       reason: the only stored record of the weekly scan of the released SBOM
+# An entry matches only the upload in that file whose `name:` is written exactly so; an upload it
+# does not match is held to the ceiling. An entry stands for one upload step: a second step in that
+# file matching it reds, and so does a matched `name:` that reads the `inputs` context (in a
+# composite action or a reusable workflow the caller sets it, so one entry would admit every name
+# passed in). One step can still store several uploads under its entry — in a matrix job, with an
+# `env.` value in the name, or in a composite called repeatedly — and that is not refused; the days
+# cap and the review of the entry bound it.
+# Every run prints each entry, and whether an upload matched it. The file reds when it does not
+# parse, or when an entry lacks one of those four keys or adds another, has an empty reason, has a
+# `max-days` that is not a whole number from 1 to `EXCEPTION_MAX_DAYS` (the operator's cap: the
+# account retention the framework sets, which `docs/CUSTOMIZING.md § GitHub storage and minutes`
+# owns), or repeats another entry's file and name.
 #
 # WHAT IT READS. Every `.yml` / `.yaml` directly in `.github/workflows/` (the files GitHub runs as
 # workflows), and every LOCAL composite action those workflows reach through a `uses: ./<dir>`
@@ -34,7 +56,8 @@
 #
 # HOW TO FIX A RED. Add `retention-days: 1` (or 2), and either `if: failure()` (the upload exists
 # for debugging a failure) or an `# upload-reason:` comment (the upload is read on success: a
-# release asset, a report a later job downloads). Delete an upload nobody reads. For a cache, add
+# release asset, a report a later job downloads). Delete an upload nobody reads. An upload kept
+# longer on purpose gets an entry in `.github/storage-cost-exceptions.yml`. For a cache, add
 # `hashFiles('<your lockfile>')` to the key.
 #
 # THE PREDICATE IS NOT WRITTEN HERE. The two regions below are GENERATED from
@@ -43,13 +66,18 @@
 # of this file refreshed by `/coord:update` replaces them.
 #
 # ⚠ RUNNER PREREQUISITE. This workflow requires an Actions runner that supports node24 (its action
-# references are SHA pins at majors that declare `runs.using: node24`) and network access to PyPI
-# for the one pinned dependency, PyYAML. Do NOT unpin an action to get node20 back: a tag can be
-# repointed and a SHA cannot. If your runner is too old for node24, pin instead to a SHA you have
-# READ as node20 — read the object id itself, never infer the runtime from the major:
+# references are SHA pins at majors that declare `runs.using: node24`). On a SELF-HOSTED runner it
+# uses the runner's own `python3`, which must import PyYAML (`python3 -I -c 'import yaml'`; Debian
+# and Ubuntu package it as `python3-yaml`); without it the guard step refuses, red. It downloads no
+# interpreter there, because `actions/setup-python`'s builds need a newer CPU than some self-hosted
+# hosts have. On a GitHub-hosted runner it installs Python with `actions/setup-python` and PyYAML
+# from PyPI, so it needs network access to PyPI there. Do NOT unpin an action to get node20 back: a
+# tag can be repointed and a SHA cannot. If your runner is too old for node24, pin instead to a SHA
+# you have READ as node20 — read the object id itself, never infer the runtime from the major:
 #     curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
-# Run it on your self-hosted runner where you have one (set `runs-on:` to its labels): GitHub-hosted
-# minutes are billed too.
+# Run it on your self-hosted runner where you have one (set the `LINUX_RUNNER` Actions variable,
+# `plugins/coord/docs/CUSTOMIZING.md § GitHub storage and minutes`): GitHub-hosted minutes are billed
+# too.
 
 name: storage cost guard
 
@@ -174,13 +202,17 @@ jobs:
           # VENDOR-END(workflow-discovery)
 
           # VENDOR-BEGIN(storage-cost)
-          # GENERATED — do not edit; source: plugins/coord/_vendor/storage-cost.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 4913f9c9f1535ff3
+          # GENERATED — do not edit; source: plugins/coord/_vendor/storage-cost.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 89df0e917bdc80b9
           # jscpd:ignore-start
           # THE STORAGE-COST RULE (card#12391). Every `actions/upload-artifact` step declares a
           # `retention-days` at or below the ceiling, and an upload condition: an `if:` that limits
           # it to a failure, or a named reason in an `# upload-reason: <why>` comment inside the step
           # (or directly above it). Every `actions/cache` (and `actions/cache/save`) step has a key
           # that can change. The operator ruled the ceiling "<3" days, default 2, lowerable only.
+          # An upload a repository keeps longer ON PURPOSE (evidence a regulator may ask for) is declared
+          # in EXCEPTIONS_FILE, keyed by its file and its artifact `name:` as written, with the most days
+          # it may keep and why; that declaration is also the upload's reason. Nothing undeclared is
+          # lifted above the ceiling.
           RETENTION_CEILING_MAX = 2
           UPLOAD_ACTION = "actions/upload-artifact"
           CACHE_ACTIONS = ("actions/cache", "actions/cache/save")
@@ -193,7 +225,12 @@ jobs:
           # This fragment is spliced into a workflow `run:` block, where Actions evaluates every
           # literal expression opener, comments included; spell it only as this escaped regex
           # (the framework repo's workflow-expression-syntax scan reds on a bare one).
-          _EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+          # Actions ends an expression at the first closing braces OUTSIDE a string literal.
+          _EXPR_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}")
+          # The `inputs` context itself, not a property or a longer name that contains the word.
+          # Applied to an expression with its string literals and whitespace removed; Actions ignores
+          # letter case.
+          _INPUTS_RE = re.compile(r"(?<![\w.-])inputs(?![\w-])", re.I)
 
 
           def retention_ceiling(raw):
@@ -210,6 +247,73 @@ jobs:
                   return None, (f"the retention ceiling is {days}; it may be lowered to 1 but never "
                                 f"set above {RETENTION_CEILING_MAX} (uploads are kept under 3 days)")
               return days, ""
+
+
+          # A file of its own, not an `env:` line: Actions evaluates expressions in `env:` values, so an
+          # artifact named with one (`name: scan-` + the run id expression) could not be written there
+          # as the step writes it.
+          EXCEPTIONS_FILE = ".github/storage-cost-exceptions.yml"
+          EXCEPTION_KEYS = ("workflow", "artifact", "max-days", "reason")
+          # The operator ruled max-days capped at the account retention the framework sets
+          # (card#13800; the figure is owned by the coord plugin's `docs/CUSTOMIZING.md § GitHub
+          # storage and minutes`): a longer max-days would promise days that account does not keep.
+          EXCEPTION_MAX_DAYS = 7
+
+
+          def retention_exceptions(doc):
+              """({(workflow, artifact): (max_days, reason)}, [error]) from the parsed EXCEPTIONS_FILE.
+
+              An empty file declares nothing. Every entry is a mapping of exactly EXCEPTION_KEYS:
+              `workflow` the repo-relative path of the workflow or composite action holding the upload,
+              `artifact` its `with: name:` exactly as written, `max-days` a whole number of days from
+              1 to EXCEPTION_MAX_DAYS, `reason` a non-empty why. An entry that breaks that is an
+              error, never skipped: an exception with no reason is the one thing this file must not
+              admit."""
+              if doc is None:
+                  return {}, []
+              if not isinstance(doc, list):
+                  return {}, [f"{EXCEPTIONS_FILE} must be a list of entries, not "
+                              f"{type(doc).__name__}"]
+              found, errors = {}, []
+              for idx, entry in enumerate(doc):
+                  where = f"{EXCEPTIONS_FILE} entry {idx}"
+                  if not isinstance(entry, dict) or set(entry) != set(EXCEPTION_KEYS):
+                      errors.append(f"{where} must be a mapping of exactly "
+                                    f"{', '.join(EXCEPTION_KEYS)}; got {entry!r}")
+                      continue
+                  text = [entry[k] for k in ("workflow", "artifact", "reason")]
+                  if not all(isinstance(v, str) and v.strip() for v in text):
+                      errors.append(f"{where}: workflow, artifact and reason must each be "
+                                    f"non-empty text; an exception with no reason is refused")
+                      continue
+                  days = entry["max-days"]
+                  if (isinstance(days, bool) or not isinstance(days, int)
+                          or not 1 <= days <= EXCEPTION_MAX_DAYS):
+                      errors.append(f"{where}: max-days {days!r} is not a whole number of days from "
+                                    f"1 to {EXCEPTION_MAX_DAYS} (the operator's cap: the account "
+                                    f"retention the framework sets)")
+                      continue
+                  key = (entry["workflow"], entry["artifact"])
+                  if key in found:
+                      errors.append(f"{where} declares {key[1]!r} in {key[0]!r} a second time")
+                      continue
+                  # One line: a block-scalar reason must not print a line of its own in the run log.
+                  found[key] = (days, " ".join(entry["reason"].split()))
+              return found, errors
+
+
+          def load_exceptions(root):
+              """({(workflow, artifact): (max_days, reason)}, [error]) for EXCEPTIONS_FILE under
+              the directory `root`, read with the host's `load` / `is_parse_fail`. An absent file
+              declares nothing; a file that does not parse is one error and declares nothing;
+              anything else is judged by retention_exceptions."""
+              path = root / EXCEPTIONS_FILE
+              if not path.is_file():
+                  return {}, []
+              doc = load(path)
+              if is_parse_fail(doc):
+                  return {}, [f"it does not parse ({doc[1]})"]
+              return retention_exceptions(doc)
 
 
           def action_name(uses):
@@ -318,12 +422,79 @@ jobs:
               return out
 
 
-          def storage_findings(doc, text, ceiling):
-              """(findings, judged): `findings` is [(where, message)] for every upload or cache step
-              in a parsed workflow or composite action that breaks the rule; `judged` counts the
-              upload and cache steps read, so a caller can tell "clean" from "none seen"."""
-              findings, judged = [], 0
-              windows = None
+          def upload_findings(step, inputs, limit, declared, reason_given):
+              """[message] for one `actions/upload-artifact` step: its `retention-days` against
+              `limit`, and, unless the upload is `declared` in EXCEPTIONS_FILE, its upload condition.
+              `reason_given()` answers whether the step's own comments name an upload reason; it is
+              called only when the `if:` does not already limit the upload to a failure."""
+              out = []
+              days = inputs.get("retention-days")
+              if days is None:
+                  out.append(f"`{step['uses']}` declares no `retention-days`, so GitHub keeps it for "
+                             f"the repository default (90 days unless changed); set "
+                             f"`retention-days: {limit}` or less")
+              elif isinstance(days, bool) or not re.fullmatch(r"[0-9]+", str(days).strip()):
+                  out.append(f"`retention-days: {days}` is not a literal whole number, so it cannot "
+                             f"be checked; write 1 to {limit}")
+              elif not 1 <= int(str(days).strip()) <= limit:
+                  out.append(f"`retention-days: {days}` is outside 1 to {limit} (0 means the "
+                             f"repository default)"
+                             + (f", the most its entry in {EXCEPTIONS_FILE} allows" if declared else
+                                f"; an upload kept longer on purpose is declared in {EXCEPTIONS_FILE}"))
+              if not declared and not limited_to_failure(step.get("if")) and not reason_given():
+                  out.append("the upload runs on every run: limit it with `if: failure()` (alone, or "
+                             "joined with `&&`), or name why it is kept in an "
+                             "`# upload-reason: <why>` comment on the step")
+              return out
+
+
+          def reads_inputs(artifact):
+              """True when an expression in the artifact name reads the `inputs` context, which each
+              caller of a composite action or reusable workflow sets."""
+              return any(_INPUTS_RE.search(re.sub(r"'[^']*'|\s+", "", expr))
+                         for expr in _EXPR_RE.findall(artifact))
+
+
+          def match_exception(rel, artifact, exceptions, honoured):
+              """(entry or None, [message]) for an upload named `artifact` in the file at `rel`.
+              A matched entry is added to `honoured`. An entry stands for one upload STEP: a second
+              step matching it is refused, and so is a matched name that reads the `inputs` context.
+              One step can still store several uploads under one entry (a matrix job, an `env.` value
+              in the name, a composite called repeatedly); EXCEPTION_MAX_DAYS and the review of the
+              entry bound those."""
+              declared = exceptions.get((rel, artifact)) if isinstance(artifact, str) else None
+              if not declared:
+                  return None, []
+              out = []
+              if (rel, artifact) in honoured:
+                  out.append(f"a second upload step named {artifact!r} matches the same "
+                             f"{EXCEPTIONS_FILE} entry; give each step its own name and its own "
+                             f"entry")
+              if reads_inputs(artifact):
+                  out.append(f"its {EXCEPTIONS_FILE} entry names an artifact whose `name:` reads "
+                             f"the `inputs` context, so every name a caller passes would share it; "
+                             f"declare the upload under a name that does not read `inputs`")
+              honoured.add((rel, artifact))
+              return declared, out
+
+
+          def storage_findings(doc, text, ceiling, rel="", exceptions=None):
+              """(findings, judged, honoured): `findings` is [(where, message)] for every upload or
+              cache step in the parsed workflow or composite action at `rel` that breaks the rule;
+              `judged` counts the upload and cache steps read, so a caller can tell "clean" from
+              "none seen"; `honoured` is the set of `exceptions` keys (see retention_exceptions) an
+              upload here matched. A matched upload may keep up to its declared max-days, and its
+              declared reason stands for the upload's reason (match_exception owns what an entry
+              may match)."""
+              findings, judged, honoured = [], 0, set()
+              exceptions = exceptions or {}
+              windows = {}
+
+              def reason_given(key):
+                  if not windows:
+                      windows.update(step_windows(text))
+                  return any(REASON_RE.search(line) for line in windows.get(key, []))
+
               for container, steps in step_lists(doc):
                   for idx, step in enumerate(steps):
                       if not isinstance(step, dict):
@@ -333,29 +504,13 @@ jobs:
                       inputs = step.get("with") if isinstance(step.get("with"), dict) else {}
                       if name == UPLOAD_ACTION or name.startswith(UPLOAD_ACTION + "/"):
                           judged += 1
-                          days = inputs.get("retention-days")
-                          if days is None:
-                              findings.append((where, f"`{step['uses']}` declares no "
-                                               f"`retention-days`, so GitHub keeps it for the "
-                                               f"repository default (90 days unless changed); set "
-                                               f"`retention-days: {ceiling}` or less"))
-                          elif (isinstance(days, bool)
-                                or not re.fullmatch(r"[0-9]+", str(days).strip())):
-                              findings.append((where, f"`retention-days: {days}` is not a literal "
-                                               f"whole number, so it cannot be checked; write "
-                                               f"1 to {ceiling}"))
-                          elif not 1 <= int(str(days).strip()) <= ceiling:
-                              findings.append((where, f"`retention-days: {days}` is outside 1 to "
-                                               f"{ceiling} (0 means the repository default)"))
-                          if not limited_to_failure(step.get("if")):
-                              if windows is None:
-                                  windows = step_windows(text)
-                              window = windows.get((container, idx), [])
-                              if not any(REASON_RE.search(line) for line in window):
-                                  findings.append((where, "the upload runs on every run: limit it "
-                                                   "with `if: failure()` (alone, or joined with "
-                                                   "`&&`), or name why it is kept in an "
-                                                   "`# upload-reason: <why>` comment on the step"))
+                          declared, refusals = match_exception(rel, inputs.get("name"),
+                                                               exceptions, honoured)
+                          findings += [(where, message) for message in refusals]
+                          key = (container, idx)
+                          findings += [(where, message) for message in upload_findings(
+                              step, inputs, declared[0] if declared else ceiling, bool(declared),
+                              lambda: reason_given(key))]
                       elif name in CACHE_ACTIONS:
                           judged += 1
                           key = inputs.get("key")
@@ -364,7 +519,7 @@ jobs:
                                                f"so the cache is never refreshed and never expires "
                                                f"while it is hit; build the key from what the cache "
                                                f"holds, e.g. `hashFiles('<lockfile>')`"))
-              return findings, judged
+              return findings, judged, honoured
           # jscpd:ignore-end
           # VENDOR-END(storage-cost)
 
@@ -382,32 +537,12 @@ jobs:
                       if isinstance(step, dict) for d in [local_action_dir(step.get("uses"))] if d]
 
 
-          def main():
-              ceiling, why = retention_ceiling(os.environ.get("RETENTION_CEILING_DAYS"))
-              if ceiling is None:
-                  print(f"::error::storage-cost-guard: RETENTION_CEILING_DAYS is misconfigured — "
-                        f"{why}. Refusing.")
-                  return 1
-              failed, judged, workflows, actions = False, 0, [], []
-              queue = []
-              wf_dir = ROOT / WORKFLOW_DIR
-              files = []
-              if wf_dir.is_dir():
-                  files = sorted(p for p in wf_dir.iterdir()
-                                 if p.is_file() and p.name.lower().endswith((".yml", ".yaml")))
-              for path in files:
-                  rel = path.relative_to(ROOT).as_posix()
-                  doc = load(path)
-                  if is_parse_fail(doc):
-                      print(f"::error file={rel}::{rel} is under {WORKFLOW_DIR}, which GitHub runs, "
-                            f"and it does not parse ({doc[1]}) — this check cannot read it, so it "
-                            f"cannot pass it.")
-                      failed = True
-                      continue
-                  if not is_workflow(doc):
-                      continue
-                  workflows.append((rel, doc, path.read_text(encoding="utf-8")))
-                  queue += local_edges(doc)
+          def local_composites(queue):
+              """(actions, failed): every LOCAL composite action reachable from the `./<dir>`
+              entries in `queue`, followed through composites that name others, as (rel, doc,
+              text). `failed` is True when one of them does not parse; a directory outside the
+              checkout or without action metadata is named and not read."""
+              actions, failed = [], False
               seen = set()
               while queue:
                   rel_dir = queue.pop(0)
@@ -439,13 +574,58 @@ jobs:
                   if isinstance(runs, dict) and str(runs.get("using", "")).lower() == "composite":
                       actions.append((rel, doc, path.read_text(encoding="utf-8")))
                       queue += local_edges(doc)
+              return actions, failed
+
+
+          def print_exceptions(exceptions, honoured):
+              """One line per declared exception: honoured (an upload matched it, so its key is in
+              `honoured`) or admitting nothing."""
+              for key, (days, reason) in sorted(exceptions.items()):
+                  state = "honoured" if key in honoured else "matches no upload step, admits nothing"
+                  print(f"storage-cost-guard: exception {state} — {key[0]!r} artifact {key[1]!r} "
+                        f"may keep {days} day(s): {reason}")
+
+
+          def main():
+              ceiling, why = retention_ceiling(os.environ.get("RETENTION_CEILING_DAYS"))
+              if ceiling is None:
+                  print(f"::error::storage-cost-guard: RETENTION_CEILING_DAYS is misconfigured — "
+                        f"{why}. Refusing.")
+                  return 1
+              exceptions, errors = load_exceptions(ROOT)
+              for error in errors:
+                  print(f"::error file={EXCEPTIONS_FILE}::{error}")
+              failed, judged, workflows, honoured, queue = bool(errors), 0, [], set(), []
+              wf_dir = ROOT / WORKFLOW_DIR
+              files = []
+              if wf_dir.is_dir():
+                  files = sorted(p for p in wf_dir.iterdir()
+                                 if p.is_file() and p.name.lower().endswith((".yml", ".yaml")))
+              for path in files:
+                  rel = path.relative_to(ROOT).as_posix()
+                  doc = load(path)
+                  if is_parse_fail(doc):
+                      print(f"::error file={rel}::{rel} is under {WORKFLOW_DIR}, which GitHub runs, "
+                            f"and it does not parse ({doc[1]}) — this check cannot read it, so it "
+                            f"cannot pass it.")
+                      failed = True
+                      continue
+                  if not is_workflow(doc):
+                      continue
+                  workflows.append((rel, doc, path.read_text(encoding="utf-8")))
+                  queue += local_edges(doc)
+              actions, unparsed = local_composites(queue)
+              failed |= unparsed
 
               for rel, doc, text in workflows + actions:
-                  findings, count = storage_findings(doc, text, ceiling)
+                  findings, count, used = storage_findings(doc, text, ceiling, rel, exceptions)
                   judged += count
+                  honoured |= used
                   for where, message in findings:
                       print(f"::error file={rel}::{where}: {message}")
                       failed = True
+
+              print_exceptions(exceptions, honoured)
 
               # NON-VACUITY. Zero findings is the passing value AND what a discovery that found
               # nothing prints, so the population must hold this workflow's own file.
@@ -460,8 +640,9 @@ jobs:
                         f"at the very least this one should be. Refusing.")
                   failed = True
               if failed:
-                  print("storage-cost-guard: RED — fix each line above. Store nothing in CI you "
-                        "will not read; every upload has a retention under 3 days and a reason.")
+                  print(f"storage-cost-guard: RED — fix each line above. Store nothing in CI you "
+                        f"will not read; every upload has a retention under 3 days and a reason, "
+                        f"unless declared in `{EXCEPTIONS_FILE}`.")
                   return 1
               print(f"storage-cost-guard: clean — {len(workflows)} workflow(s) and {len(actions)} "
                     f"local composite action(s) read; {judged} upload / cache step(s) judged "
@@ -473,3 +654,4 @@ jobs:
 
           sys.exit(main())
           STORAGE_GUARD_PY
+      # --- end storage-guard-step

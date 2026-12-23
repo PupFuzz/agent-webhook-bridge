@@ -137,8 +137,9 @@ jobs:
           AUDIT_REF: ${{ inputs.ref }}
           # CUSTOMIZE if any production dependency lives in a PRIVATE repo: the default
           # GITHUB_TOKEN reads public repository advisories, and returns 404 for a private one
-          # it has no access to — SOURCE2-FETCH-FAILED, not "clean". Swap in a PAT with read
-          # access to those repos if that applies.
+          # it has no access to — SOURCE2-FETCH-FAILED, not "clean". If that applies, swap in an
+          # Actions secret holding a token of its own with read access to those repos, declared
+          # as an Actions-secret row of `tokens.rows` and created from `coord-token request`.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Where `export_findings` writes the findings file the upload step below sends on.
           FINDINGS_FILE: ${{ runner.temp }}/dependency-audit-findings.json
@@ -458,15 +459,34 @@ jobs:
             # AN = AFTER A VERSION (card#11642 r3). An `=` written after a version can close the
             # operator before that version (`< 1.5 =` is `<= 1.5`), so where another operator follows
             # the `=` (`< 1.5 =< 1.4`, `< 1.5 => 1.0`) it has two live readings, `<= 1.5 < 1.4` and
-            # `< 1.5 <= 1.4`, and no rewrite may pick one. Such text is not read (ranges_of) and not
-            # cleared by its fix (fix_above): it fails closed. The test is on the text as written,
+            # `< 1.5 <= 1.4`, and no rewrite may pick one. Such text is not read as one range
+            # (ranges_of) and not cleared by its fix (fix_above); agreed decides it only where every
+            # reading of it (readings) agrees at the version. The test is on the text as written,
             # before any rewrite: an `=` whose nearest non-space character before it is anything but
             # an operator or a connective (a version, or a word, which is refused anyway), and whose
             # nearest non-space character after it is `<`, `>` or `=`. An `=<` or `=>` that no
             # version precedes (`=< 1.5`, `>= 1.0, =< 1.5`) has one reading and is still given its
-            # one spelling. This is the one test of it; both readers call it.
+            # one spelling. This is the one test of it; every reader of range text calls it.
             def eq_after_version:  # true when an = follows a version and another operator follows the =
               test("[^\\s<>=,;|&]\\s*=\\s*[<>=]");
+            # The two readings of the first such `=`: joined to the operator after it (`< 1.5 >= 1.0`),
+            # or closing the operator before the version (`<= 1.5 > 1.0`; after `>=`, `<=` or `=` it
+            # adds nothing and is dropped). Where no operator precedes the version, neither reading is
+            # read: a version with no operator is not a range term. Neither reading is split again,
+            # so a range text with N such `=` costs two readings, not 2^N. Every other such `=` keeps
+            # what is nearest before it and after it, so a reading of text with more than one still
+            # has one, and ranges_of refuses it: agreed decides only text with one. Text with more,
+            # and an `=` after a version that another `=` follows (`< 2.0 ==1.2`, whose first
+            # reading is the text itself), is decided by the reviewed record, as any text ranges_of
+            # refuses. The §V row with an `=` after every version pins the bound under the per-row
+            # timeout of the selftest; the §M mutant that splits each reading again times it out.
+            def readings:  # range text -> [text]: the text itself, or the two readings of its first such `=`
+              if eq_after_version | not then [.]
+              else capture("^(?<p>.*?)(?<o>>=|<=|<|>|=)?(?<s>\\s*)(?<v>[^\\s<>=,;|&]+)\\s*=\\s*(?<n>[<>=])(?<r>.*)$") as $m
+                | ($m.o // "") as $o
+                | [ "\($m.p)\($o)\($m.s)\($m.v) \($m.n)=\($m.r)" ]
+                  + [ "\($m.p)\($o | sub("^(?<x>[<>])$"; "\(.x)="))\($m.s)\($m.v) \($m.n)\($m.r)" ]
+              end;
             def ranges_of($range; $keep):  # range text -> [interval] ORed, or null when it is not read
               if ($range | eq_after_version) then null
               else
@@ -589,9 +609,34 @@ jobs:
                       end
                   end
                 end;
+            # THE PACKAGE FIELD. Like the range, `package.name` is typed by the maintainer, and live
+            # advisories write more than one name: a trailing "/" (axios GHSA-4hjh-wcwx-xvwj,
+            # "axios/") or several packages in one field (laravel GHSA-4mg9-vhxq-vm7j,
+            # "laravel/framework, illuminate/database"). A field equal to the package (any case)
+            # names it. Otherwise it is split on ",", each piece trimmed and one trailing "/"
+            # dropped, and it names the package when a piece equals it. A field whose pieces are
+            # not all package names of the audited ecosystem (name_re), or that is empty, is NOT
+            # READ: its entry is NAME-UNPARSEABLE, never skipped, since it may name the package. A
+            # field equal to the package names it even where the name has other characters. Rows:
+            # §N of dependency-audit.selftest.sh, and each guard has a §M mutant.
+            def is_eco:  # one vulnerabilities[] entry -> itself when it is of the audited ecosystem, else nothing
+              select((.package.ecosystem // "" | ascii_downcase) == ($ecosystem | ascii_downcase));
+            def same_name:  # one vulnerabilities[] entry -> true when its package field is the audited package, in any case
+              (.package.name // "" | ascii_downcase) == ($package | ascii_downcase);
+            # A package name of the audited ecosystem: npm `name` or `@scope/name`, Composer
+            # `vendor/name`, in the characters both use. An ecosystem with no pattern here makes
+            # test(null) fail the whole match, so the caller reports MATCH-FAILED.
+            def name_re:
+              {npm: "^(@[a-z0-9._~-]+/)?[a-z0-9._~-]+$", composer: "^[a-z0-9._~-]+/[a-z0-9._~-]+$"}[$ecosystem | ascii_downcase];
+            def names_pkg:  # an entry of the audited ecosystem -> true | false, or null when its package field is not read
+              ($package | ascii_downcase) as $p
+              | if same_name then true
+                else [ .package.name // "" | ascii_downcase | split(",")[] | gsub("^\\s+|\\s+$"; "") | sub("/$"; "") ] as $n
+                  | if ($n | length) > 0 and all($n[]; test(name_re))
+                    then any($n[]; . == $p) else null end
+                end;
             def is_pkg:  # one vulnerabilities[] entry -> itself when it names the audited package, else nothing
-              select((.package.ecosystem // "" | ascii_downcase) == ($ecosystem | ascii_downcase))
-              | select((.package.name // "" | ascii_downcase) == ($package | ascii_downcase));
+              is_eco | select(names_pkg == true);
             # WHAT EVERY READING OF AN UNREAD RANGE AGREES ON (card#11604, operator ruling). A range
             # this grammar does not read is decided here first, only where no reading of its text
             # could disagree; anything else goes to the reviewed global record below. In order:
@@ -629,6 +674,16 @@ jobs:
             #     both bounds, or below both, in either order. A version on their core is not decided.
             #     It also applies to such a pair that is one alternative of an `||` composite when every
             #     other alternative excludes the version (">=1.0.0-a.1 <1.0.0-b.2 || >=3.0.0" at 2.0.0).
+            #   (4) text where an `=` follows a version and another operator follows that `=`
+            #     (eq_after_version), once -> AFFECTED when both readings of it (readings) hold the
+            #     version, clean when neither does. ("< 1.5.0 => 1.0.0" holds 1.2.0 read as
+            #     "< 1.5.0 >= 1.0.0" and as "<= 1.5.0 > 1.0.0"; at 1.0.0 the readings disagree.)
+            #     Text with more than one such `=`, or with an `=` that another `=` follows
+            #     ("< 2.0.0 ==1.2.0"), is not decided here: the reviewed record decides it.
+            #     (3) and (4) are one test, the last branch of agreed: every reading, read with $keep,
+            #     holds the version (AFFECTED) or none does (clean). So (3) also reads AFFECTED where
+            #     another alternative of the composite holds the version
+            #     (">=1.0.0-a.1 <1.0.0-b.2 || >=3.0.0" at 3.1.0).
             #   Rows: the card#11604 and card#13874 rows of §V, §P and §G in
             #   dependency-audit.selftest.sh; each guard has a §M mutant.
             def bare($ver; $range):  # (1): true when $range is one bare version equal to $ver
@@ -666,8 +721,10 @@ jobs:
             def agreed($ver; $range; $text):  # "AFFECTED" | "clean" | null = no agreement, the reviewed record decides
               if bare($ver; $range) then "AFFECTED"
               elif fix_above($ver; $range; $text) then "clean"
-              elif (ranges_of($range; true) | . != null and (map(holds($ver)) | all(. == false))) then "clean"
-              else null end;
+              else [ $range | readings[] | ranges_of(.; true)
+                     | if . == null then null else map(holds($ver)) | any3 end ] | unique
+                | if . == [true] then "AFFECTED" elif . == [false] then "clean" else null end
+              end;
             # THE REVIEWED GLOBAL RECORD (card#11106, pm ruling 2026-10-06). A range of a repository
             # advisory that this grammar does not read, and that agreed leaves undecided, is not
             # guessed at: the REVIEWED global record
@@ -680,9 +737,13 @@ jobs:
             #   none holds it. RANGE-UNPARSEABLE (fail closed, as for any unread range) when an entry
             #   is not read or cannot be compared and none holds, when the lookup was not made or
             #   failed, when the record is not reviewed or names another advisory, and when it lists
-            #   no entry for this package. WITHDRAWN (card#11434) when the record is withdrawn: its
-            #   ranges are not used, and the entry is a printed NOTICE naming the advisory, neither a
-            #   finding nor an error. The patched text is not read on this path.
+            #   no entry for this package. An entry is for this package only when its package field
+            #   equals the package (same_name). The list reading of names_pkg is not used here, so an
+            #   entry whose field only lists the package decides nothing, and the record leaves no
+            #   version clean that the exact match left unread (card#13225). WITHDRAWN (card#11434)
+            #   when the record is withdrawn: its ranges are not used, and the entry is a printed
+            #   NOTICE naming the advisory, neither a finding nor an error. The patched text is not
+            #   read on this path.
             #   Each case has a §G row in dependency-audit.selftest.sh, and each guard that decides a
             #   verdict has a §M mutant. The not-looked-up and lookup-failed branches only name their
             #   reason (the identity guard refuses those entries too), so their reasons are asserted.
@@ -692,7 +753,7 @@ jobs:
               elif $rec.ghsa_id != $id then {hit: null, why: "the global record returned is \($rec.ghsa_id // "unnamed"), not \($id)"}
               elif $rec.type != "reviewed" then {hit: null, why: "its global record is not reviewed (type \($rec.type // "none"))"}
               elif $rec.withdrawn_at != null then {hit: null, withdrawn: true, why: "its reviewed global record is withdrawn"}
-              else [ ($rec.vulnerabilities // [])[] | is_pkg | in_range($ver; .vulnerable_version_range // "") ] as $h
+              else [ ($rec.vulnerabilities // [])[] | is_eco | select(same_name) | in_range($ver; .vulnerable_version_range // "") ] as $h
                 | if ($h | length) == 0 then {hit: null, why: "its reviewed global record lists no range for this package"}
                   else ($h | map(if . == "RANGE-UNPARSEABLE" then null else . end) | any3) as $x
                     | {hit: $x, why: (if $x == null then "a range of its reviewed global record is not read either"
@@ -701,7 +762,14 @@ jobs:
               end;
             (($ARGS.named.reviewed // [])[0] // {}) as $reviewed
             | ($version | vparse) as $ver
-            | if $ver == null then [{verdict: "VERSION-UNPARSEABLE", ghsa: "", range: ""}]
+            | if $ver == null then
+                # A version that cannot be compared matters only where an entry names the package,
+                # or may name it (a package field that is not read). The row names each such entry.
+                [ .[] | . as $adv | (.vulnerabilities // [])[] | is_eco
+                  | names_pkg as $np | select($np != false)
+                  | "\($adv.ghsa_id) (package field \(.package.name // "" | tojson)\(if $np == null then ", not read" else "" end))" ] as $named
+                | if ($named | length) > 0
+                  then [{verdict: "VERSION-UNPARSEABLE", ghsa: "", range: "", patched: ($named | unique | join("; "))}] else [] end
               else
                 [ .[]
                   | select(.withdrawn_at == null)
@@ -717,7 +785,7 @@ jobs:
                       | select($ag != "clean")
                       | if $ag == "AFFECTED" then
                           {verdict: "AFFECTED", ghsa: $id, aliases: ($adv.aliases // []), severity: ($adv.severity // ""), range: $vr.r,
-                           patched: "the version is the bare version the range names, which every reading of it holds",
+                           patched: "every reading of the range holds the version",
                            lookup: false}
                         else
                           reviewed_hit($ver; $id; $reviewed[$id]) as $rv
@@ -749,6 +817,15 @@ jobs:
                                    else "patched \"\($vr.p)\" not \(if $ps == "unread" then "read" else "comparable" end), so not cleared" end)}
                     end
                 ]
+                + [ .[]
+                    | select(.withdrawn_at == null)
+                    | . as $adv
+                    | (.vulnerabilities // [])[]
+                    | is_eco
+                    | select(names_pkg == null)
+                    | {verdict: "NAME-UNPARSEABLE", ghsa: ($adv.ghsa_id // ""), aliases: ($adv.aliases // []), severity: ($adv.severity // ""),
+                       range: (.vulnerable_version_range // ""),
+                       patched: "its package field \(.package.name // "" | tojson) is not read as package names, so whether it names this package is not known"} ]
               end'
           # SOURCE 3, PACKAGIST'S ADVISORY API (dep-audit-source3). Fixed here, below the zone, so a
           # refreshed block never meets them unset: the client name carries no contact address, and
@@ -1154,13 +1231,15 @@ jobs:
           # the reviewed-record lookups, the acceptance input, the notices, the uncomparable-version
           # gate, the count and the export. Errors go through judge_err, which holds each code as a
           # literal (the doc's failure table and the callee are compared on them); the kinds it is
-          # handed are the four below, and each has an arm for sources 2 and 3.
+          # handed are the ones below, and each has an arm for sources 2 and 3, except NAME-UNPARSEABLE:
+          # source 3's rows carry the name the package was asked under, so they always name it.
           judge_err() {   # $1=source $2=kind $3=detail
             case "$1:$2" in
               2:MATCH-FAILED) err SOURCE2-MATCH-FAILED "$3" ;;
               2:UNCOUNTABLE) err SOURCE2-UNCOUNTABLE "$3" ;;
               2:VERSION-UNCOMPARABLE) err SOURCE2-VERSION-UNCOMPARABLE "$3" ;;
               2:RANGE-UNPARSEABLE) err SOURCE2-RANGE-UNPARSEABLE "$3" ;;
+              2:NAME-UNPARSEABLE) err SOURCE2-NAME-UNPARSEABLE "$3" ;;
               3:MATCH-FAILED) err SOURCE3-MATCH-FAILED "$3" ;;
               3:UNCOUNTABLE) err SOURCE3-UNCOUNTABLE "$3" ;;
               3:VERSION-UNCOMPARABLE) err SOURCE3-VERSION-UNCOMPARABLE "$3" ;;
@@ -1171,7 +1250,7 @@ jobs:
           # source 2, packagist.org for source 3. Source 2's rows export it as `repo`.
           judge_package() {   # $1=source $2=ecosystem $3=name $4=version $5=label $6=advisories file
             local src="$1" eco="$2" name="$3" version="$4" label="$5" adv="$6"
-            local hits ids notes kind id line verdicts n_adv n where repo=""
+            local hits ids notes kind id line verdicts n where repo=""
             if [ "$src" = 2 ]; then repo="$label"; where="repo-level on $label"; else where="listed on $label"; fi
             hits="$(jq -c --arg package "$name" --arg version "$version" \
                       --arg ecosystem "$eco" "$VMATCH_JQ" "$adv")" \
@@ -1215,19 +1294,15 @@ jobs:
               NOTICE_LINES="${NOTICE_LINES}$line"$'\n'
             done <<< "$notes"
             verdicts="$(printf '%s' "$hits" | jq -r '.[].verdict' | sort -u)"
+            # VMATCH_JQ answers VERSION-UNPARSEABLE only where an advisory names the package or may
+            # name it, so an uncomparable version of a package with no advisory is not red.
             case "$verdicts" in
               *VERSION-UNPARSEABLE*)
-                # Only RED where it matters: the package HAS advisories and we cannot say
-                # whether this version is inside them. Silence here would be a guess.
-                n_adv="$(jq --arg p "$name" --arg e "$eco" '[.[] | (.vulnerabilities // [])[] | select((.package.name // "" | ascii_downcase) == ($p | ascii_downcase)) | select((.package.ecosystem // "" | ascii_downcase) == ($e | ascii_downcase))] | length' "$adv" 2>/dev/null || true)"
-                if ! [[ $n_adv =~ ^[0-9]+$ ]]; then
-                  # `[ "" -gt 0 ]` exits 2, and `set -e` is exempt inside `if` — so an
-                  # uncountable payload here would silently take the "not affected" path on a
-                  # version this audit has already said it cannot compare.
-                  judge_err "$src" UNCOUNTABLE "could not count $name@$version ($label)'s advisories to decide whether an uncomparable version matters (got '$n_adv')"
-                elif [ "$n_adv" -gt 0 ]; then
-                  judge_err "$src" VERSION-UNCOMPARABLE "$name@$version ($label) has advisories, and '$version' cannot be compared against their ranges"
-                fi
+                judge_err "$src" VERSION-UNCOMPARABLE "$name@$version ($label): '$version' cannot be compared against the ranges of the advisories that name $name or may name it — $(printf '%s' "$hits" | jq -r "$ONELINE_JQ"'[.[] | select(.verdict == "VERSION-UNPARSEABLE") | .patched] | join("; ") | oneline')" ;;
+            esac
+            case "$verdicts" in
+              *NAME-UNPARSEABLE*)
+                judge_err "$src" NAME-UNPARSEABLE "$name@$version ($label): an advisory whose package field this audit does not read as package names, so whether it names $name is not known — $(printf '%s' "$hits" | jq -r "$ONELINE_JQ"'[.[] | select(.verdict == "NAME-UNPARSEABLE") | "\(.ghsa): \(.patched)"] | join("; ") | oneline')"
                 ;;
             esac
             case "$verdicts" in

@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#12616** — **The pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.88.0.** `quality-ratchet` now fails a new file whose comments are over 25 % of its lines (it was 40 %) and no longer counts a comment marker inside a string as a comment. `storage-cost-guard` accepts a longer retention for an upload declared in `.github/storage-cost-exceptions.yml`. The scheduled dependency audit and its selftests are refreshed too.
+
 ## [0.116.0] - 2026-12-23
 
 ### Added
