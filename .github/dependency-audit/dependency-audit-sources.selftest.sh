@@ -32,7 +32,7 @@ mutant_run() {  # $1=label $2=sed program $3=sites $4=repo $5=prelude -> 0 when 
   block_mutant "$1" "$2" "$3" || return 1
   MOUT="$(run_audit "$4" "$5" "" "$MUT")"; MRC=$?
 }
-WEBAUTHN_IDS="GHSA-rxc4-cg58-jrpw GHSA-8gvp-8vj9-p3q7 GHSA-p8cj-mmjr-5c2m GHSA-c9p6-r72h-rp3x GHSA-2jv3-c2vg-rhc4 GHSA-p653-gg6c-rrjw"
+FIDO_LIB_IDS="GHSA-rxc4-cg58-jrpw GHSA-8gvp-8vj9-p3q7 GHSA-p8cj-mmjr-5c2m GHSA-c9p6-r72h-rp3x GHSA-2jv3-c2vg-rhc4 GHSA-p653-gg6c-rrjw"
 MAILER_IDS="PKSA-vqxj-j8fm-1q3k PKSA-9r8k-3vgs-8f3v"
 
 AFFECTED="$(mkrepo packagist-affected composer.lock.packagist-affected:composer.lock)"
@@ -41,7 +41,7 @@ CLEAN="$(mkrepo packagist-clean composer.lock.packagist-clean:composer.lock)"
 # ══ §1 THE SPLIT PACKAGES — their own repositories list nothing, Packagist lists the advisories ══
 out="$(run_audit "$AFFECTED" "$(s3)")"; rc=$?
 missing=""
-for id in $WEBAUTHN_IDS; do has "$out" "SOURCE3 web-auth/webauthn-lib@5.3.8 $id " || missing="$missing $id"; done
+for id in $FIDO_LIB_IDS; do has "$out" "SOURCE3 web-auth/webauthn-lib@5.3.8 $id " || missing="$missing $id"; done
 for id in $MAILER_IDS; do has "$out" "SOURCE3 symfony/mailer@v7.4.20 $id " || missing="$missing $id"; done
 if [ "$rc" -ne 0 ] && [ -z "$missing" ] && [ "$(pop findings)" = "8" ] && [ "$(pop errors)" = "0" ] \
    && ! has "$out" 'SOURCE2 '; then
@@ -277,25 +277,40 @@ jq -e --arg id "$s2_id" 'any(.[]; .source == "2" and .ghsa == $id and .aliases =
          and any(.[]; .source == "3" and .aliases == ["PKSA-mstn-ywch-n48d"])' <<< "$(aff)" >/dev/null 2>&1 \
   && ok "a source-2 row exports aliases [] and a source-3 row its Packagist id" \
   || fail "source 2 should export aliases [] and source 3 its PKSA alias: $(aff)"
-if block_mutant "aliases dropped from the read-range verdict" 's/ghsa: (\$adv.ghsa_id \/\/ ""), aliases: (\$adv.aliases \/\/ \[\]), /ghsa: ($adv.ghsa_id \/\/ ""), /' 1; then
+if block_mutant "aliases dropped from the read-range verdict" 's/^\( *\)ghsa: (\$adv.ghsa_id \/\/ ""), aliases: (\$adv.aliases \/\/ \[\]), /\1ghsa: ($adv.ghsa_id \/\/ ""), /' 1; then
   run_audit "$AFFECTED" "$(s3)" "" "$MUT" > /dev/null
   jq -e 'all(.[]; .aliases | type == "array")' <<< "$(aff)" >/dev/null 2>&1 \
     && fail "control: with aliases dropped from VMATCH_JQ the export still carries them" \
     || ok "control: with aliases dropped from VMATCH_JQ the source-3 rows lose their alias"
 fi
 # Every kind judge_package hands judge_err has an arm for source 2 and for source 3, or that
-# error would be dropped without a word.
+# error would be dropped without a word. The one pair exempt cannot be raised: source 3's rows
+# carry the name the package was asked under, so VMATCH_JQ never answers NAME-UNPARSEABLE there.
 JUDGE="$(extract "$CALLEE" dep-audit-source2)"
+JUDGE_UNRAISABLE=" 3:NAME-UNPARSEABLE "
 judge_unarmed() {  # $1=block text -> each "source:kind" with no arm
   local kinds k s
   kinds="$(grep -o 'judge_err "$src" [A-Z-]*' <<< "$1" | awk '{print $3}' | sort -u)"
-  for k in $kinds; do for s in 2 3; do has "$1" "    $s:$k) err SOURCE$s-$k " || printf '%s ' "$s:$k"; done; done
+  for k in $kinds; do for s in 2 3; do
+    case "$JUDGE_UNRAISABLE" in *" $s:$k "*) continue ;; esac
+    has "$1" "    $s:$k) err SOURCE$s-$k " || printf '%s ' "$s:$k"
+  done; done
 }
 [ -n "$(grep -o 'judge_err "$src" [A-Z-]*' <<< "$JUDGE")" ] && [ -z "$(judge_unarmed "$JUDGE")" ] \
-  && ok "every kind judge_package raises has an err arm for sources 2 and 3" \
+  && ok "every kind judge_package raises has an err arm for sources 2 and 3, but for the one pair source 3 cannot raise" \
   || fail "judge_err has no arm for: $(judge_unarmed "$JUDGE")"
 [ -n "$(judge_unarmed "$(sed '/    3:UNCOUNTABLE) /d' <<< "$JUDGE")")" ] \
   && ok "control: a missing arm is reported" || fail "control: deleting the 3:UNCOUNTABLE arm was not reported"
+# The exemption holds only while adapt builds each source-3 row with the answer's key, the name
+# asked, as its package field.
+src3_named() { has "$1" 'vulnerabilities: [{package: {ecosystem: "composer", name: $pkg},' && has "$1" 'map(adapt($k))'; }
+LIB="$(extract "$CALLEE" dep-audit-lib)"
+src3_named "$LIB" \
+  && ok "adapt builds each source-3 row with the answer's key as its package field (the name the caller asked and looks up)" \
+  || fail "source 3's rows no longer carry the asked name: 3:NAME-UNPARSEABLE can be raised and needs its judge_err arm"
+src3_named "$(sed 's/name: \$pkg},/name: .title},/' <<< "$LIB")" \
+  && fail "control: a source-3 row built with another name still passes the check" \
+  || ok "control: a source-3 row built with another name is reported"
 
 [ -s "$TMP/swallowed" ] && fail "a leg printed AUDIT-ERROR without recording it: $(cat "$TMP/swallowed")"
 finish

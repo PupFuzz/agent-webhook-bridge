@@ -3,40 +3,26 @@
 # distinguishes the two. Both directions, because only the second one separates a working
 # check from a broken one: a check that refuses everything also "reds when it should".
 #
-# OWNED BY the coord plugin's `docs/DL-TRACEABILITY.md` (§ 8 Proving it can fail), which owns
-# the adoption decision and the failure semantics this suite asserts. The accept-set's own owner
-# is the coord plugin's `docs/BRIDGE-WRITEBACK.md`; the boundary asymmetry is § 6.1 of its
-# DL-TRACEABILITY.md.
+# OWNED BY the coord plugin's `docs/DL-TRACEABILITY.md` (§ 8 Proving it can fail); the
+# accept-set's owner is `docs/BRIDGE-WRITEBACK.md`, the boundary asymmetry § 6.1 of the former.
 #
-# ⛔ WHY THIS EXISTS AT ALL. The template it tests ships BLOCKING, and the whole argument for
-# shipping it that way is that an advisory gate is indistinguishable from a working one. A
-# blocking gate that has never been OBSERVED blocking is the same defect at a new layer: it
-# looks enforced from every surface anyone reads, and nothing has ever made it fire. So the
-# proof is executable, it runs in CI on every PR, and it asserts on the gate's own output.
+# ⛔ WHY THIS EXISTS. The template ships BLOCKING, and a blocking gate never OBSERVED blocking
+# looks enforced from every surface while nothing has made it fire. So the proof is executable,
+# runs in CI on every PR, and asserts on the gate's own output.
 #
-# WHAT IT RUNS. Every leg executes the SHIPPED YAML's own shell, extracted verbatim from
-# between the `# --- <name>` markers of workflows/dl-traceability.yml. Nothing here
-# re-implements the gate, so an assertion cannot keep passing against logic the template no
-# longer ships.
+# WHAT IT RUNS. Every leg executes the SHIPPED YAML's own shell, extracted verbatim from between
+# the `# --- <name>` markers of workflows/dl-traceability.yml; nothing here re-implements it.
 #
-# ZERO NETWORK, AND THE SEAMS ARE STILL REAL. Only `gh` is replaced, by a PATH stub that runs
-# the CALLER'S OWN `--jq` expression against a fixture payload in the GitHub API's shape. The
-# shipped seam bodies therefore DO execute here — a gate that stops reading
-# `.previous_filename`, or stops base64-encoding, reds in this suite rather than at an
-# adopter's first malicious rename. What is NOT covered: `gh`'s own pagination and auth
-# behaviour, and the live API's shape. The first live run is what exercises those.
+# ZERO NETWORK, AND THE SEAMS ARE STILL REAL. Only `gh` is replaced, by a PATH stub that runs the
+# CALLER'S OWN `--jq` expression against a fixture payload, so the shipped seam bodies execute.
+# NOT covered: `gh`'s pagination and auth, and the live API's shape; the first live run is.
 #
-# THE CONTROLS. §E refuses to run at all if extraction came back empty (a suite testing an
-# empty string passes every assertion). §M mutates the shipped block to delete one fail-closed
-# branch at a time and requires the matching leg to go GREEN — without that, a fail-closed leg
-# could be red because the fixture is odd rather than because the shipped logic is closed.
+# THE CONTROLS. §E refuses to run if extraction came back empty. §M mutates the shipped block to
+# delete one fail-closed branch at a time and requires the matching leg to go GREEN.
 #
-# ⛔ THE ONE THING THIS SUITE CANNOT ESTABLISH is whether the accept-set matches the board
-# writeback. That is a different question with a different owner and its own guard, which lives
-# in the framework repo and does not ship: `.githooks/dl-traceability-accept-set.selftest.py`
-# THERE drives the writeback's own constants and this template's arms over one corpus. This
-# suite asserts BEHAVIOUR; that one asserts PARITY. Neither substitutes for the other, and an
-# adopter who copied this template has the first and not the second.
+# ⛔ THIS SUITE CANNOT ESTABLISH whether the accept-set matches the board writeback: that PARITY
+# guard is `.githooks/dl-traceability-accept-set.selftest.py`, in the framework repo only. This
+# suite asserts BEHAVIOUR; an adopter who copied the template has it and not the parity guard.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,21 +41,12 @@ CHECKS=0
 fail() { echo "  FAIL: $1"; FAILURES=$((FAILURES + 1)); }
 ok()   { echo "  ok:   $1"; CHECKS=$((CHECKS + 1)); }
 # `has HAYSTACK NEEDLE` — a LITERAL substring test, pipe-free. Name and body are byte-identical
-# to `plugins/coord/hooks/bin/_selftest_match.sh`, which owns the argument and the measurement;
-# IN-FILE rather than sourced because this suite SHIPS (dropped at
-# `.github/dl-traceability.selftest.sh` in an adopting repo), where that path is not one it can
-# name. A FRAMEWORK-REPO guard keeps it honest — it does not ship, so nothing in your install
-# runs it and nothing here depends on it being present:
-# `.githooks/membership-primitive-drift.selftest.py` reds if this copy stops being
-# byte-identical to the authority.
-# ⛔ NOT `printf '%s' "$h" | grep -q "$n"`, which is what every site below used to be.
-# `grep -q` exits ZERO ON ITS FIRST MATCH, closing the pipe; the `printf` then takes SIGPIPE and
-# dies 141, and under `pipefail` the PIPELINE's status is 141, so the predicate answers "absent"
-# about something that is present — the direction nothing notices, and in an ASSERTION it turns
-# a passing gate into a spurious FAIL (or, negated, hides a real one). It is gated on payload
-# size, so it is right on every small fixture and wrong on the big one. `case` has no writer to
-# signal. The needle is DOUBLE-QUOTED so it stays literal instead of being read as a glob — that
-# is what reproduces `grep -F`. Ruled by coord card#8080, where the measurement lives.
+# to `plugins/coord/hooks/bin/_selftest_match.sh`, which owns the argument; IN-FILE because this
+# suite SHIPS into an adopting repo. `.githooks/membership-primitive-drift.selftest.py` (framework
+# repo only, not shipped) reds if this copy drifts.
+# ⛔ NOT `printf '%s' "$h" | grep -q "$n"`: `grep -q` exits on its first match, `printf` dies of
+# SIGPIPE, and under `pipefail` a present needle reads "absent" — only on a large payload. `case`
+# has no writer to signal; the DOUBLE-QUOTED needle stays literal, as `grep -F` would.
 has() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 finish() {
   echo
@@ -115,8 +92,7 @@ ok "extracted blocks parse"
 # ── §S the shipped CUSTOMIZE seams: their BODIES run here (only `gh` is stubbed) ─────────
 SEAMS="$(sed -n '/CUSTOMIZE-BEGIN traceability-seams/,/CUSTOMIZE-END traceability-seams/p' "$WF")"
 missing=""
-# `has`, not a pipe into `grep -q` — see `has()` above for why that shape answers "absent"
-# about something that is present.
+# `has`, not a pipe into `grep -q` — see `has()` above.
 for fn in 'pr_head_sha_now()' 'changed_paths_b64()'; do
   has "$SEAMS" "$fn" || missing="$missing $fn"
 done
@@ -139,7 +115,7 @@ fi
 # COMMENT LINES ARE STRIPPED FIRST — the header talks ABOUT the flag at length, and a naive
 # grep reds on the prose that explains why the flag is absent (it did, on the first run).
 if has "$(grep -vE '^[[:space:]]*#' "$WF")" 'continue-on-error'; then
-  fail "the shipped template carries \`continue-on-error\` — that is the advisory state this template exists to refuse. A project that needs a grace period expresses that by NOT ADOPTING YET."
+  fail "the shipped template carries \`continue-on-error\` — that is the advisory state this template exists to refuse. A project that needs a grace period opts out until it is ready (dl_traceability.declined_repos)."
 else
   ok "the shipped template carries no \`continue-on-error\` (it ships blocking)"
 fi
@@ -365,10 +341,8 @@ echo "── §M mutation controls: each deletes ONE fail-closed branch from the
 echo "   requires the matching leg to flip to GREEN. Without these, a fail-closed leg could be"
 echo "   red because the fixture is odd rather than because the shipped logic is closed."
 
-# Each mutant NEUTRALISES A CONDITION rather than deleting a branch body: deleting the body
-# leaves a dangling `fi`, and the leg then fails on a SYNTAX ERROR — which looks exactly like
-# "still fails, so the guard was not load-bearing" and would have quietly inverted the control's
-# meaning. Both M1 and M3 did precisely that on the first run.
+# Each mutant NEUTRALISES A CONDITION rather than deleting a branch body: a deleted body leaves a
+# dangling `fi`, and the resulting syntax error would read as "the guard was not load-bearing".
 mutate() { printf '%s' "$BLOCKS" | sed "$1"; }
 
 # M1 — delete the head-SHA mismatch guard. The 'PR moved' leg must then EXEMPT.

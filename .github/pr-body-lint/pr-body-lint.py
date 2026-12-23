@@ -127,7 +127,7 @@ red the author can see, never a silent pass.
 ⛔ THE RELEASE STANDARD JUDGES RELEASE PRs, AND ONLY THEM (card#10493). `ALLOWED_H2`'s members are
 RELEASE nouns — `Bundled` and `Release artifacts` mean nothing on a feature PR — so while every
 rule ran on every body, a feature PR failed this lint BY CONSTRUCTION. Measured: the
-`BWtek-Medical/sola-device` feature PRs card#10493 lists each spent a review finding on
+adopting repo's feature PRs card#10493 lists each spent a review finding on
 `heading-not-allowed` for `## Summary` / `## SaMD boundary check` / `## CI action-pin resync
 check`, headings that repo's own PR template and shape guard REQUIRE. A non-release PR's section
 shape is its repo's to define, so only the rules that model that SHAPE are scoped:
@@ -136,7 +136,7 @@ shape is its repo's to define, so only the rules that model that SHAPE are scope
     section shape.
   * RELEASE ONLY TOO — `merge-instruction` (card#13034), for a different reason: it is § PR body's
     merge-method note, which names the release case, and every instance measured was a release
-    body (AIMLA-org/platform#467, PupFuzz/kanban-board#592). A feature PR in this fleet is often
+    body (one adopting repo's release PR, and PupFuzz/kanban-board#592). A feature PR in this fleet is often
     ABOUT merge tooling, so its body names merge methods as its subject; the rule was scoped to the
     release PR on that ground.
   * EVERY PR — everything else. `banned-opener` and `live-state-reading` are § PR body's OUT table,
@@ -287,66 +287,12 @@ import sys
 import traceback
 
 # VENDOR-BEGIN(stdio-encoding)
-# GENERATED — do not edit; source: plugins/coord/_vendor/stdio-encoding.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 9107d70a8af83298
+# GENERATED — do not edit; source: plugins/coord/_vendor/stdio-encoding.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: f6cbed7ced49b9d6
 # jscpd:ignore-start
 def pin_std_streams():
-    """Pin this program's stdout and stderr so no character it writes can KILL the write.
-
-    THE DEFECT THIS ENDS. Python's text streams encode with the `strict` error handler, and
-    outside a UTF-8 locale their codec is the platform's — `cp1252` on the fleet's Windows
-    seat, for a redirected stream as well as for an old console. The first character that
-    codec cannot represent raises `UnicodeEncodeError` *inside* the write, so the process
-    dies with a traceback and the stream it was writing to is left EMPTY. Measured on the
-    tool whose whole subject is refusing empty answers: `git-object-id --help` under
-    `PYTHONIOENCODING=cp1252` exits 1 with ZERO BYTES on stdout, because the contract it
-    prints contains one `⛔`. A reader who asks a tool what it promises, and is handed
-    nothing, reads that as "the tool has nothing to say" — the wrong-population zero,
-    produced by the help path of the tool written to forbid it.
-
-    THREE PROPERTIES, AND EACH IS LOAD-BEARING ON ITS OWN.
-      * `encoding="utf-8"` — the tooling's text IS UTF-8 (arrows, em-dashes, box drawing,
-        accented names come out of coordination data, not out of decoration), so the stream
-        is pinned to the codec that can carry all of it rather than left on whatever the
-        machine's locale happens to be. This is also what makes a redirected stream a FILE
-        of known bytes instead of a file whose encoding depends on which seat produced it.
-      * `errors="backslashreplace"` — the residue after that pin. UTF-8 still cannot encode
-        a LONE SURROGATE, which is exactly what an undecodable byte in a filename becomes
-        once it has been through the filesystem's `surrogateescape` decode, so a program
-        that prints a path it did not choose can still meet a character its stream refuses.
-        The handler makes that one character print as `\\udcXX` and lets the rest of the
-        line through. THE DIRECTION IS THE POINT: an unprintable character must cost its own
-        glyph, never the whole message.
-      * `newline="\\n"` — Windows opens a text stream in TEXT MODE and translates every
-        `\\n` written into `\\r\\n`. Any consumer that captures this program's stdout and
-        compares, splits or evaluates a field then compares a value with a carriage return
-        welded onto it, and the mismatch names nothing. Pinning at the PRODUCER is what lets
-        a reader rely on it, rather than every reader stripping `\\r` for itself.
-
-    WHY THE ERROR HANDLER IS NOT LEFT STRICT once the encoding is pinned: `strict` is the
-    setting that turns an unrepresentable character into NO OUTPUT AT ALL. There is no
-    caller anywhere for whom that is the better answer — a diagnostic that cannot be printed
-    is not a diagnostic — and the two settings are independent, so pinning one and leaving
-    the other is how the crash survives a fix aimed at it. Note that `reconfigure(encoding=)`
-    RESETS the handler to `strict` when `errors=` is omitted (measured, CPython 3.14), which
-    is why the two travel together in one call and never in two — and why NOTHING LATER IN A
-    HOST MAY CALL `reconfigure(encoding=…)` AGAIN. A second such call, however well meant,
-    silently undoes this one on both streams and leaves the program back at the setting that
-    prints nothing; the framework repo's population guard reds on it two ways, statically and
-    by reading the handler the program leaves installed at runtime.
-
-    STDIN IS DELIBERATELY NOT TOUCHED. This is an ENCODE failure — a property of what the
-    program writes — and stdin's decode is a different question with a different right
-    answer per program: a reader that must not corrupt bytes reads `sys.stdin.buffer` and
-    decodes explicitly, and pinning the text layer underneath it would say something about a
-    stream that program never uses.
-
-    A STREAM THAT CANNOT BE RECONFIGURED IS LEFT ALONE, and that is the whole of the failure
-    handling. `reconfigure` exists on a real `TextIOWrapper`; a stream replaced by a test
-    harness, or absent entirely, has neither the method nor the defect. There is no second
-    attempt with fewer arguments, because no stream accepts one of these keywords and
-    refuses another — a fallback rung there would be code for a state that cannot arise, and
-    it would hide the one case worth knowing about by making it look handled.
-    """
+    """Outside a UTF-8 locale one unencodable character raises and leaves the stream empty, and
+    Windows text mode adds a carriage return to every line. Pass `encoding` and `errors` together,
+    and never call `reconfigure(encoding=...)` again: without `errors` it goes back to `strict`."""
     for _stream in (sys.stdout, sys.stderr):
         try:
             _stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
@@ -354,18 +300,7 @@ def pin_std_streams():
             pass
 
 
-# THE CALL IS SCOPED TO THE PROGRAM, and the scope is load-bearing. A host in this group can also
-# be a LIBRARY — `coord_credentials.py` is imported by the `coord-gh` / `xproj-gh` / `impl-ro-gh`
-# wrappers, by `git-credential-coord`, by `coord-credential-migrate.py`, by `hooks/bin/_ghcred.py`
-# and by `templates/hooks/coord-merge-guard.py` — and an unconditional call re-pins the IMPORTER's
-# streams as a side effect of the import. Measured: `coord-merge-guard.py` ended at
-# `backslashreplace` when `coord_credentials.py` happened to sit in `~/.local/bin` and at `strict`
-# when it did not, so a program's own stdout was a function of another file's install layout. A
-# module choosing an encoding for a program that never asked is this file's own defect one level
-# up — the caller's stream is the CALLER's to declare — and a pin that arrives only sometimes is
-# worse than none, because nothing downstream can rely on either state. Every host here is
-# executed directly, so this still fires for every PROGRAM run; what it no longer does is fire for
-# a reader that only wanted a function.
+# Only as a program: an importer's streams are the importer's to declare.
 if __name__ == "__main__":
     pin_std_streams()
 # jscpd:ignore-end
@@ -373,7 +308,7 @@ if __name__ == "__main__":
 
 
 # VENDOR-BEGIN(fence-mask)
-# GENERATED — do not edit; source: plugins/coord/_vendor/fence-mask.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 261bd08478c8a48f
+# GENERATED — do not edit; source: plugins/coord/_vendor/fence-mask.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 3b9b327f14a99379
 # jscpd:ignore-start
 _FENCE_RE = re.compile(r'^ {0,3}(?P<f>`{3,}|~{3,})(?P<info>.*)$')
 _HTML_COMMENT_OPEN_RE = re.compile(r'^ {0,3}<!--')
@@ -381,37 +316,22 @@ _HTML_COMMENT_OPEN_RE = re.compile(r'^ {0,3}<!--')
 
 def fenced_flags(text, html_comments=False):
     """Per-line booleans over ``text.split("\\n")``: True when that line lies inside a fenced
-    code block, the opening and closing fence lines INCLUDED (they are part of the example,
-    not content).
+    code block, the opening and closing fence lines INCLUDED.
 
-    MARKDOWN STRUCTURE ONLY COUNTS OUTSIDE A FENCED CODE BLOCK. Inside a fence, a line that
-    looks like a marker / a heading / a divider is an EXAMPLE OF one, quoted for a human — it
-    is the thing being written ABOUT, not an instance of it. Every structural scanner that
-    shipped without that distinction mis-parsed the same way, which is why this is ONE tracker
-    every one of them consults rather than N local patches.
+    MARKDOWN STRUCTURE ONLY COUNTS OUTSIDE A FENCED CODE BLOCK: a marker or heading inside a
+    fence is an EXAMPLE of one, so every structural scanner consults this one tracker.
 
-    THE GRAMMAR, stated here because this fragment is spliced whole into hosts that have no
-    other description of it: CommonMark's fenced-code rules, minus what nothing here emits. An
-    opening fence is >=3 backticks or tildes indented <=3 spaces (a backtick fence's info
-    string may not itself contain a backtick); it closes on the first line with >= as many of
-    the SAME character and nothing but whitespace after; an unclosed fence runs to end of
-    document. Indented (4-space) code blocks are NOT tracked, and the PRECONDITION that makes
-    that safe belongs to the caller, not to this: a scanner anchored at column 0 excludes an
-    indented example BY ITS OWN ANCHOR. This sentence used to assert that as a fact about "the
-    scanners that care", and a scanner that deliberately tolerates leading whitespace falsified
-    it (`dispatch-grant.MARKERISH_RE`, which must still see a HAND-MANGLED marker and therefore
-    cannot anchor at column 0). A caller that tolerates indentation reads an indented example as
-    real and owns that remainder itself — as that one does, in writing, beside the pattern.
+    THE GRAMMAR is CommonMark's fenced code: an opening fence is >=3 backticks or tildes
+    indented <=3 spaces (a backtick fence's info string holds no backtick); it closes on the
+    first line with >= as many of the SAME character and only whitespace after; unclosed, it
+    runs to end of document. Indented (4-space) code blocks are NOT tracked: a caller whose
+    pattern tolerates leading whitespace reads an indented example as real and owns that.
 
-    `html_comments=True` ALSO flags every line of an HTML comment BLOCK — a caller's opt-in, for
-    a caller that judges what a reader SEES (a comment's own text is not rendered). A block opens
-    on a line whose first text, indented <=3 spaces, is `<!--`, and closes on the first line
-    holding `-->`, the opening line included; unclosed, it runs to end of document. That is
-    CommonMark's HTML-block rule for a comment. It is tracked in THIS loop, not a second pass,
-    because the two blocks hide each other: a `<!--` inside a fence opens no comment, and a fence
-    line inside a comment opens no fence. The flag is per LINE, so text after `-->` on the
-    closing line is flagged with it although a reader DOES see that text — a known false pass
-    for a caller judging what is seen — and a `<!--` that does not open its line flags nothing."""
+    `html_comments=True` also flags every line of an HTML comment block (opt-in, for a caller
+    judging what a reader SEES): it opens on a line whose first text, indented <=3 spaces, is
+    `<!--`, and closes on the first line holding `-->`. It is tracked in this loop because the
+    two blocks hide each other. The flag is per LINE, so text after `-->` is flagged although a
+    reader sees it — a known false pass — and a `<!--` mid-line flags nothing."""
     flags, fence_char, fence_len = [], None, 0
     in_comment = False
     for ln in text.split("\n"):
@@ -438,22 +358,13 @@ def fenced_flags(text, html_comments=False):
 
 
 def mask_fenced(text):
-    """`text` with every fenced-code line blanked to SPACES. SAME LENGTH, same newline
-    positions, so an offset found in the mask indexes the ORIGINAL unchanged — which is what
-    lets a caller splice on it.
+    """`text` with every fenced-code line blanked to SPACES: same length and newline
+    positions, so an offset found in the mask indexes the original.
 
-    THE MASK DOCTRINE, BOTH CONJUNCTS — THIS DOCSTRING IS ITS SINGLE OWNER, and a caller
-    arguing a pattern safe argues it HERE, against both. Blanking to spaces withholds a match
-    ONLY for a pattern that (i) cannot span a line boundary AND (ii) cannot match a run of
-    spaces or an all-space line. A pattern failing (ii) can GAIN matches on masked text: an
-    all-space line is a line the mask MANUFACTURED, so ``^\\s*$`` and ``^ {3}$`` both match more
-    often after masking, not less. Every wiring must be argued safe under BOTH clauses.
-
-    THIS DOCSTRING USED TO STATE ONLY THE WITHHELD HALF — "the only thing the mask can do is
-    withhold a match that a fenced example would otherwise have won". That was measurably
-    false, not merely loose, and the gained direction was executed against this very function
-    before the sentence was replaced. The withheld half is still true and still the point; it
-    was never the whole statement."""
+    THE MASK DOCTRINE — this docstring is its single owner. Blanking withholds a match ONLY for
+    a pattern that (i) cannot span a line boundary AND (ii) cannot match a run of spaces or an
+    all-space line. A pattern failing (ii) can GAIN matches: ``^\\s*$`` matches the lines the
+    mask manufactured. Every wiring must be argued safe under BOTH clauses."""
     return "\n".join(" " * len(ln) if f else ln
                      for ln, f in zip(text.split("\n"), fenced_flags(text)))
 # jscpd:ignore-end
@@ -461,66 +372,25 @@ def mask_fenced(text):
 
 
 # VENDOR-BEGIN(bodylint-core)
-# GENERATED — do not edit; source: plugins/coord/_vendor/bodylint-core.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: a36db6b9fbcf91c6
+# GENERATED — do not edit; source: plugins/coord/_vendor/bodylint-core.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 3a9a568476011d29
 # ── The body-lint kernel ──────────────────────────────────────────────────────────────────────
-# WHAT THIS FRAGMENT IS, AND WHY IT IS A FRAGMENT RATHER THAN A SECOND COPY (card#9550 leg 1).
-#
-# A body lint is a program that reads ONE markdown body a human or an agent authored, decides
-# whether it is in the SHAPE a standard describes, and refuses it with a message that teaches the
-# standard. This repo now has two such programs, enforcing two UNRELATED standards:
-# `templates/bin/pr-body-lint.py` (the PR-body standard) and `templates/bin/coord-ask-operator`
-# (the operator-question shape). Their RULES share nothing — different closed heading sets, for
-# different reasons, owned by different documents — but the machinery under the rules is the same
-# five things, and NONE of those five is about either standard's content:
-#
-#   * `LINE_CLIP` / `Finding` — one rule, one line, that line's own text, clipped for an echo.
-#     Never a tally.
-#   * `scan` — a fence-aware per-line view of the body, with the zip-length assertion that keeps
-#     a truncated answer from reading like a clean one. It and `field_values` read the body through
-#     `fold_newlines`, the one newline fold, so a body parses the same whoever decoded it.
-#   * `field_values` / `field_value` — the machine-read-line grammar: `Name:` or `**Name:**` at
-#     the start of an unfenced line, with a non-blank value.
-#   * `read_body` — the `--body-file` / `--env` dual source, with `--env` existing for the
-#     shell-injection reason the workflow template states; `env_text` is its environment read,
-#     for a host's other environment values too.
-#
-# ⛔ THE ARGUMENT FOR HOISTING IT IS THE HOST'S OWN HISTORY, NOT A PREFERENCE. `field_value`'s
-# ancestor `_audit_field` was itself a consolidation: `Built:` and `Coordinated in:` had been
-# matched by TWO hand-written regexes strict in OPPOSITE directions, so each rejected the spelling
-# the other required and a compliant PR was reported ABSENT. `pr-body-lint.py`'s own docstring for
-# that function calls two regexes for one family "the measured defect this consolidation fixed."
-# Hand-copying the same five mechanisms into a second lint re-creates, one layer out, exactly the
-# shape that consolidation ended (canon #5: a second divergent implementation of one behavior is a
-# defect, not a style choice).
-#
-# ⛔ WHAT IT DOES NOT CARRY, AND THE LINE IS THE POINT. No rule, no heading set, no phrase table,
-# no exit-code dispatch, no CLI parser. A standard's CONTENT is its own program's, and a rule that
-# drifted in here would be this fragment inventing a standard for two hosts at once. Host-specific
-# reasoning — why THIS host needed the kernel, what its fields mean, what it measured — stays
-# OUTSIDE the markers, hand-authored, per host, the same rule the `fence-mask` group states.
-#
-# ⛔ IT ASSUMES `os`, `re` AND `sys` ARE IMPORTED IN THE HOST, and `mask_fenced` / `fenced_flags`
-# — the `fence-mask` group. Every host here is a copy of that group too; a host that were not
-# would fail on the first body it read rather than silently, because `field_value` calls
-# `mask_fenced` unconditionally.
+# The machinery under every body lint (a program that reads one authored markdown body and refuses
+# it with a message that teaches its standard), shared so no lint hand-copies it (canon #5):
+#   * `LINE_CLIP` / `Finding` — one rule, one line, that line's own text. Never a tally.
+#   * `scan` — a fence-aware per-line view; it and `field_values` read through `fold_newlines`.
+#   * `field_values` / `field_value` — the machine-read-line grammar.
+#   * `read_body` / `env_text` — the `--body-file` / `--env` dual source and its one decoder.
+# It carries no rule, heading set or CLI: a standard's CONTENT is its own program's. It assumes
+# `os`, `re` and `sys` are imported in the host, and the `fence-mask` group beside it.
 
-# The per-finding echo cap. An authored line is text of unbounded length and a finding becomes one
-# line of a CI log, a review digest or a terminal refusal; an unclipped echo of a 70 KB line is a
-# finding nobody can read. The number is this fragment's own and nothing is measured against it —
-# it is not a threshold.
+# The per-finding echo cap, so a finding stays one readable log line. Not a threshold.
 LINE_CLIP = 200
 
 
 class Finding:
-    """One rule, one line, the line's own text. NEVER a tally.
-
-    A COUNT IS A FIGURE THAT IS FALSE ON THE NEXT EDIT (canon #16), and a lint that reports "3
-    findings" has told the author nothing they can act on. Every finding names its rule, points at
-    a line, quotes that line, and states the fix in prose."""
+    """One rule, one line, the line's own text, and the fix in prose. NEVER a tally."""
 
     def __init__(self, rule, line, text, message):
-        # A quoted line carries no `\r`: every line a rule quotes comes from `scan`, which folds
-        # the body's newlines before it splits (`fold_newlines`).
         self.rule, self.line, self.text, self.message = rule, line, text, message
 
     def clipped(self):
@@ -535,25 +405,17 @@ class Finding:
 def fold_newlines(text):
     r"""`text` with every `\r\n` and every lone `\r` turned into `\n` — THE ONE NEWLINE FOLD.
 
-    ⛔ IT IS APPLIED WHERE THE KERNEL PARSES (`scan`, `field_values`), NOT ONLY WHERE A HOST READS
-    (card#10815 r1 review, m1). `review-prep.py` hands the lint an API body straight to
-    `findings()` / `audit_fields()`, never through `read_body`; when the fold lived in the read
-    alone, a lone-CR body was clean under `--env` and `built-missing` from the direct call — the
-    review digest and the CI red were two verdicts. `_body_text` calls this too, because what a
-    host STORES (a filed item's `raw_body`) is the decoded text, not the parse."""
+    Applied where the kernel PARSES (`scan`, `field_values`), not only where a host reads: a
+    caller may hand an API body straight to the parse, and the two paths must give one verdict."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def scan(body, html_comments=False):
     r"""`[(lineno, text, fenced)]`, one row per line of `fold_newlines(body)`, 1-based.
-    `html_comments` is `fenced_flags`'s own opt-in: True also marks an HTML comment block's lines
-    in the `fenced` column, so a rule that skips a fenced line skips a commented one.
+    `html_comments` is `fenced_flags`'s opt-in: it also marks an HTML comment block's lines.
 
-    ⛔ THE LINE LISTS ARE NEVER ZIPPED ACROSS TWO PROVENANCES WITHOUT THE LENGTH ASSERTED —
-    `zip` TRUNCATES SILENTLY to the shorter, and a per-line answer that ran out halfway would
-    report the tail of a body as unfenced and read exactly like a clean scan. `hooks/bin/_fence.py`
-    states the same rule over the same tracker; both are consumers of one fragment, not two
-    opinions about it.
+    The length is asserted before the zip: `zip` truncates silently, and a per-line answer that
+    ran out halfway would read like a clean scan.
     """
     body = fold_newlines(body)
     lines = body.split("\n")
@@ -568,24 +430,11 @@ def scan(body, html_comments=False):
 def field_values(body, name):
     r"""EVERY value of the machine-read line `name` in `body`, in document order — `[]` for none.
 
-    ⛔ ONE GRAMMAR FOR EVERY MACHINE-READ LINE IN EVERY HOST. Both accepted spellings are
-    `**Name:**` and plain `Name:`, line-anchored, at the start of the line, with a non-blank value.
-    Both are measured-live in this repo's own PR bodies (`pr-body-lint._audit_field`'s docstring
-    owns that measurement and the sample it came from); the colon-OUTSIDE spelling `**Name**:`
-    appears zero times in it and is deliberately NOT accepted, because tolerating an unmeasured
-    form widens the guard for nobody (canon #3).
-
-    ⛔ `[ \t]*`, NEVER `\s*`, BETWEEN THE FIELD NAME AND ITS VALUE. `\s` matches `\n`, so the
-    shipped pattern once matched ACROSS a newline (driven: `"Built:\ndispatched (…)"` matched,
-    taking the NEXT line as the value). Read over the fence mask that makes a quoted example
-    payload, that spanning arm would take the first non-blank line AFTER a fenced block as the
-    field's value — the fence rule manufacturing the machine line it exists to suppress.
-
-    ⛔ AND IT IS READ OUTSIDE THE BODY'S FENCES. A body that DOCUMENTS this grammar in a fenced
-    example — ordinary in a repo whose bodies are largely about the lines these tools read — would
-    otherwise have its EXAMPLE read as its FIELD. The fail-safe direction is deliberate: a body
-    whose only `Name:` line is inside a fence reads as ABSENT, which is a finding the author fixes
-    by unfencing their own line, rather than a PASS computed from somebody else's text.
+    ONE GRAMMAR FOR EVERY HOST: `**Name:**` or plain `Name:` at the start of a line, with a
+    non-blank value. `**Name**:` is deliberately NOT accepted: no body uses it (canon #3).
+    `[ \t]*`, NEVER `\s*`, before the value: `\s` matches `\n` and would take the next line —
+    after a fenced block, the first line past it — as the value. Read OUTSIDE the body's fences,
+    so a documented example is not the field; a field only inside a fence reads as ABSENT.
     """
     body = fold_newlines(body or "")
     pattern = r"^(?:\*\*%(n)s:\*\*|%(n)s:)[ \t]*(?P<v>\S.*)$" % {"n": re.escape(name)}
@@ -594,12 +443,8 @@ def field_values(body, name):
 
 
 def field_value(body, name):
-    """The FIRST value of the machine-read line `name`, or `None` when the body carries none.
-
-    One arity over `field_values`, never a second regex: a field a standard declares once and a
-    field it allows to repeat are read by the SAME grammar, and the only difference is which
-    program wants how many. Two patterns for one family is the defect this fragment's header
-    names."""
+    """The FIRST value of the machine-read line `name`, or `None`: one arity over
+    `field_values`, never a second regex."""
     values = field_values(body, name)
     return values[0] if values else None
 
@@ -607,24 +452,11 @@ def field_value(body, name):
 def read_body(args):
     """The body text, from the ONE source the caller named. Raises `ValueError` on a fault.
 
-    TWO SOURCES AND NO DEFAULT. `--body-file` is what a caller with the text already on disk uses;
-    `--env` exists because a body interpolated into a `run:` script or any other shell argument is
-    an injection by construction — double quotes do not stop backticks or `$(...)` — and the same
-    value passed through the environment is not. Every host offers both for that reason, and the
-    choice of which is the CALLER's; a default here would make one of them the silent path.
-
-    ⛔ EVERY SOURCE DECODES THE SAME BYTES TO THE SAME TEXT, because all three read BYTES and
-    hand them to ONE decoder, `_body_text`: UTF-8, an undecodable byte becoming U+FFFD, and `\\r\\n`
-    or a lone `\\r` becoming `\\n`. The environment hands POSIX Python an undecodable byte as a
-    lone surrogate (`\\xff` arrives as `\\udcff`, PEP 383), and `sys.stdin`'s text layer decodes
-    with the locale's codec and error handler; read that way, the same bytes that file cleanly
-    from a file reached a host's UTF-8 write as a surrogate and died there with a traceback
-    (card#10815 r3). The `surrogateescape` re-encode in `env_text` gives back the exact bytes on
-    POSIX; `env_text` owns the Windows case. NEWLINES ARE PART OF THAT PROMISE (card#10815 r4,
-    m2): before they were, only the text-mode file open translated them, and a CRLF body through
-    the environment or stdin kept a `\\r` on every line — which `coord-ask-operator` read as
-    `## Background\\r`, no section at all, and refused the item `section-missing` (exit 1,
-    nothing filed)."""
+    TWO SOURCES AND NO DEFAULT: `--env` exists because a body interpolated into a shell argument
+    is an injection by construction. Every source reads BYTES into ONE decoder, `_body_text`
+    (UTF-8, U+FFFD for an undecodable byte, newlines folded), so the same bytes give the same
+    text whichever way they came: read through the text layer, an undecodable byte arrived as
+    a surrogate and killed the host's UTF-8 write, and a CRLF body read `## Background\\r`."""
     if args.body_file:
         if args.body_file == "-":
             return _body_text(sys.stdin.buffer.read())
@@ -641,17 +473,11 @@ def read_body(args):
 
 
 def env_text(name):
-    """The environment variable `name` as `read_body` decodes a body, or `None` when unset.
+    """The environment variable `name` as `read_body` decodes a body, or `None` when unset: the
+    ONE environment read for any value a host writes as text.
 
-    The ONE environment read for any value a host writes as text — a body through
-    `--env`, and an identity such as `COORD_AGENT` stored in a record (card#10815 r4, m1: read
-    raw, a non-UTF-8 byte in it reached the record's UTF-8 write as a lone surrogate and died
-    there with a traceback).
-
-    ⛔ IT NEVER RAISES ON THE VALUE (card#10815 r1 review, m2). A Windows environment is text
-    already, and a lone surrogate in it outside `\\udc80`-`\\udcff` fails the `surrogateescape`
-    re-encode. `surrogatepass` encodes it instead, to bytes that are not UTF-8, which `_body_text`
-    then turns into U+FFFD like any other undecodable byte."""
+    It never raises on the value: a Windows lone surrogate outside `\\udc80`-`\\udcff` fails the
+    `surrogateescape` re-encode, so `surrogatepass` encodes it to bytes `_body_text` replaces."""
     if name not in os.environ:
         return None
     value = os.environ[name]
@@ -700,7 +526,7 @@ def _body_text(raw):
 ALLOWED_H2 = ("Highlights", "Upgrade warnings", "Bundled", "Release artifacts")
 
 # THE ONE WIDENING OF THAT SET, AND IT IS THE ADOPTING REPO'S, NOT THIS FILE'S (card#12387). A repo
-# can REQUIRE a section on every PR — `BWtek-Medical/sola-device`'s shape guard requires
+# can REQUIRE a section on every PR — one adopting repo's shape guard requires
 # `## SaMD boundary check` and `## CI action-pin resync check` at level 2 — and the closed set above
 # reds that section on a release PR, so no release body could satisfy both checks. The repo declares
 # its extra release H2s in this file, relative to the directory the lint runs in (the repo root in
@@ -859,7 +685,7 @@ _LIVE_STATE_RES = tuple((shape, re.compile(pattern, re.IGNORECASE))
 # to create a merge commit` and `will never squash a sync PR` are not judged, while `Merge with …`,
 # `, never squash`, `- Merge button: …` and `- User is the merger` are. The same one-outer-group,
 # no-top-level-`|` and `[^.\n|]` / literal-space conventions hold, for the same reasons; a gap may
-# also cross one backticked span, because the tag a release names carries dots (`aimla-v0.1.1`).
+# also cross one backticked span, because the tag a release names carries dots (`acme-v0.1.1`).
 MERGE_INSTRUCTIONS = (
     ("merge-method",
      r"(?:(?<!\w )\bmerge (?:with|using|via)\b"
