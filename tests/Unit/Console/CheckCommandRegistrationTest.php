@@ -95,6 +95,9 @@ class CheckCommandRegistrationTest extends TestCase
         // card#12968 — per repo, what that repo's legs ask of the token it resolves. After
         // github.token_file in the same slot: a source that leg reports unresolved is skipped here.
         'github.repo_access',
+        // Which token file each repo reads and which account it is. Last in the
+        // slot: it lists only sources that resolve, and the two legs above judge them.
+        'github.token_sources',
         // event-follows-consumer (stage 7a)
         'event.follows_consumer',
         // card#9150 — the only leg that asks GITHUB about a github subscription. Registered

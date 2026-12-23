@@ -3,6 +3,7 @@
 namespace Tests\Feature\Writeback;
 
 use App\Bridge\Check\Checks\GitHubTokenFileCheck;
+use App\Bridge\Check\Checks\GitHubTokenSourcesCheck;
 use App\Bridge\Writeback\GitHubTokenFileConsumer;
 use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProtocolInvalidLabeler;
@@ -72,8 +73,8 @@ class GitHubTokenFileConsumerRegistryTest extends TestCase
         'App\Bridge\CiAwait\CiAwaitService' => 'receiver delivery and HTTP-door registration (both inside the receiver), bridge:tick sweep and ssh-door registration (CLI); reported by ci_await.awaits',
     ];
 
-    /** The check reads the file to ask about the consumers; it is not one. */
-    private const THE_CHECK_ITSELF = GitHubTokenFileCheck::class;
+    /** The checks that resolve a token to ask about the consumers' repos; neither is one. */
+    private const THE_CHECKS = [GitHubTokenFileCheck::class, GitHubTokenSourcesCheck::class];
 
     public function test_every_runtime_caller_of_the_resolver_is_a_registered_consumer(): void
     {
@@ -84,12 +85,12 @@ class GitHubTokenFileConsumerRegistryTest extends TestCase
         $registered = GitHubTokenFileCheck::CONSUMERS;
         $unregistered = [];
         foreach ($callers['resolveFromFile'] as $class) {
-            if (! in_array($class, $registered, true) && $class !== self::THE_CHECK_ITSELF) {
+            if (! in_array($class, $registered, true) && ! in_array($class, self::THE_CHECKS, true)) {
                 $unregistered[] = "{$class} calls resolveFromFile()";
             }
         }
         foreach ($callers['resolveFor'] as $class) {
-            if (! in_array($class, $registered, true) && ! array_key_exists($class, self::CLI_ONLY) && ! array_key_exists($class, self::RECEIVER_AND_CLI) && $class !== self::THE_CHECK_ITSELF) {
+            if (! in_array($class, $registered, true) && ! array_key_exists($class, self::CLI_ONLY) && ! array_key_exists($class, self::RECEIVER_AND_CLI) && ! in_array($class, self::THE_CHECKS, true)) {
                 $unregistered[] = "{$class} calls resolveFor()";
             }
         }

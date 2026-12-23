@@ -430,6 +430,9 @@ class UnvalidatedCallSiteTest extends TestCase
         // nothing (a 401, a rate limit, a 5xx, any other status, no answer), or was not asked because
         // the read it depends on did not answer. A 403 or 404 is a refusal — a `warn`, not a site.
         'app/Bridge/Check/Checks/GitHubRepoAccessCheck.php' => 1,
+        // Two sites, limb (a) — GET /user answered a non-2xx, or no login at all, so
+        // the account a listed token authenticates as was not measured.
+        'app/Bridge/Check/Checks/GitHubTokenSourcesCheck.php' => 2,
         'app/Bridge/Check/Checks/ReceiverPostMaxSizeCheck.php' => 3,
     ];
 
