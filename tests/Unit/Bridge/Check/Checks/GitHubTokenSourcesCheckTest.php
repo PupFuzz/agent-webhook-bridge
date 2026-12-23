@@ -85,6 +85,40 @@ class GitHubTokenSourcesCheckTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_repos_sharing_one_write_token_path_file_share_one_line(): void
+    {
+        $override = $this->dir.'/shared-override';
+        File::put($override, 'ghp_shared');
+        chmod($override, 0o600);
+        $this->fakeLogins(['ghp_shared' => 'shared-bot']);
+
+        $finding = $this->onlyFinding($this->runOn([
+            'owner-a/one' => $this->mapping($override),
+            'owner-a/two' => $this->mapping($override),
+        ]));
+
+        $this->assertSame("github token source: source write_token_path; file {$override}; repos owner-a/one, owner-a/two; authenticates as shared-bot", $finding->message);
+        Http::assertSentCount(1);
+    }
+
+    public function test_two_map_patterns_routing_to_one_store_key_share_one_line(): void
+    {
+        $keyFile = $this->store->tokenFile('owner-b-token', 'ghp_owner_b');
+        $this->store->write(
+            ['github.com/owner-b' => 'owner_b', 'github.com/owner-b/special' => 'owner_b'],
+            ['owner_b_file' => $keyFile],
+        );
+        $this->fakeLogins(['ghp_owner_b' => 'owner-b-bot']);
+
+        $finding = $this->onlyFinding($this->runOn([
+            'owner-b/two' => $this->mapping(),
+            'owner-b/special' => $this->mapping(),
+        ]));
+
+        $this->assertSame("github token source: source store key owner_b; file {$keyFile}; repos owner-b/two, owner-b/special; authenticates as owner-b-bot", $finding->message);
+        Http::assertSentCount(1);
+    }
+
     public function test_the_single_file_is_listed_when_no_repo_is_routed_to_it(): void
     {
         $single = $this->singleFile('ghp_single');

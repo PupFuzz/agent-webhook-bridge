@@ -1518,8 +1518,9 @@ class CheckGoldenTest extends TestCase
                 ['id' => 53, 'name' => 'Done', 'position' => 2048.0],
                 ['id' => 54, 'name' => "Won't Do", 'position' => 3072.0],
             ]]]]]),
-            // github.token_sources asks who the placed token is; the catch-all
-            // answers no login, which the leg reports as not measured.
+            // github.token_sources asks who the placed token is. Stubbed so its line is
+            // the `ok` one: left to the catch-all below, `{"data": []}` carries no login and
+            // the line would be `unvalidated`, which this fixture is not about.
             'https://api.github.com/user' => Http::response(['login' => 'gh-bot']),
             '*' => Http::response(['data' => []]),
         ]);

@@ -22,10 +22,11 @@ use Throwable;
  *
  * The repos are those of the runtime legs ({@see GitHubTokenFileCheck::CONSUMERS}), each resolved
  * as the receiver resolves it ({@see GitHubTokenResolver::resolveFor()}, never `GH_TOKEN`, which
- * is no file). Repos that resolve the same source share one line and one `GET /user`. A repo whose
- * token does not resolve is `github.token_file`'s to report and is not listed here. The single
- * token file is listed even when no repo is routed to it, because it is still a token this install
- * holds.
+ * is no file). Repos that resolve the same file through the same source (the same `write_token_path`
+ * file, the same store key, or the single file) share one line and one `GET /user`. A repo whose
+ * token does not resolve is `github.token_file`'s to report and is not listed here. Once
+ * `writeback.json` has loaded, the single token file is listed even when no repo is routed to it,
+ * because it is still a token this install holds.
  *
  * Every line is the field list {@see fields()} builds, so a field is added in one place. The token
  * is never printed; the login is GitHub's text and goes through `UntrustedText`. A `GET /user` that
@@ -61,13 +62,14 @@ final class GitHubTokenSourcesCheck implements Check
         foreach (self::repos($ctx) as $repo) {
             $resolution = $resolver->resolveFor($repo);
             if ($resolution->ok()) {
-                $sources[(string) $resolution->source] ??= [$resolution, []];
-                $sources[(string) $resolution->source][1][] = $repo;
+                $key = self::identity($resolution);
+                $sources[$key] ??= [$resolution, []];
+                $sources[$key][1][] = $repo;
             }
         }
         $single = $resolver->resolveFromFile();
         if ($single->ok()) {
-            $sources[(string) $single->source] ??= [$single, []];
+            $sources[self::identity($single)] ??= [$single, []];
         }
 
         foreach ($sources as [$resolution, $repos]) {
@@ -75,6 +77,15 @@ final class GitHubTokenSourcesCheck implements Check
         }
 
         yield Silence::because('no GitHub token file resolves on this install — github.token_file reports a token that does not resolve');
+    }
+
+    /**
+     * Which source a resolution read, without the repo or the map pattern that routed to it (its
+     * `source` label carries both), so every repo served by one file under one source shares a line.
+     */
+    private static function identity(TokenResolution $resolution): string
+    {
+        return json_encode([$resolution->sourceKind?->name, $resolution->storeKey, $resolution->path], JSON_THROW_ON_ERROR);
     }
 
     /** @return list<string> */

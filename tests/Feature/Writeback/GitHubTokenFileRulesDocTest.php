@@ -264,9 +264,14 @@ class GitHubTokenFileRulesDocTest extends TestCase
             'mode.0640' => fn () => $this->singleFileOnly(0o640),
             'mode.0604' => fn () => $this->singleFileOnly(0o604),
             'content.trimmed' => fn () => $this->withOverride($this->overrideFile("  ghp_override \n")),
-            'content.blank' => fn () => $this->withOverride($this->overrideFile(" \n\t")),
+            'content.blank' => function () {
+                $this->singleFile('ghp_single');
+
+                return $this->withOverride($this->overrideFile(" \n\t"));
+            },
             'content.placeholder' => fn () => $this->withOverride($this->overrideFile('REPLACE_ME')),
             'content.not-a-file' => function () {
+                $this->singleFile('ghp_single');
                 File::ensureDirectoryExists($this->dir.'/config/a-dir');
 
                 return $this->withOverride($this->dir.'/config/a-dir');

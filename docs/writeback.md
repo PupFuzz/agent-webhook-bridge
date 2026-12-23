@@ -1160,9 +1160,9 @@ So a single file holding one owner's PAT never shadows another owner's mapped re
 | `mode.0640` | The single file is `0640` | receiver | `refused` |
 | `mode.0604` | The single file is `0604` | receiver | `refused` |
 | `content.trimmed` | The `write_token_path` file holds the token between spaces and a trailing newline; the trimmed token is the one sent | receiver | `write_token_path` |
-| `content.blank` | The `write_token_path` file holds only whitespace | receiver | `refused` |
+| `content.blank` | The `write_token_path` file holds only whitespace; the single file is in place | receiver | `refused` |
 | `content.placeholder` | The `write_token_path` file holds `REPLACE_ME` | receiver | `refused` |
-| `content.not-a-file` | The `write_token_path` is a directory | receiver | `refused` |
+| `content.not-a-file` | The `write_token_path` is a directory; the single file is in place | receiver | `refused` |
 | `owner.write-token-path` | The `write_token_path` file is owned by another user than the config dir's owner | receiver | `refused` |
 | `owner.store-key` | The store key's file is owned by another user than the store's owner | receiver | `refused` |
 | `owner.single-file` | The single file is owned by another user than the config dir's and the store's owner | receiver | `single file` |
@@ -1210,7 +1210,7 @@ mv -f "$tmp" "$f"
 
 How to place a value without it reaching a terminal, an argv or your history is owned by [`config-schema.md`](config-schema.md) § *Handling a secret VALUE*.
 
-**4. Check.** Run `php artisan bridge:check` again. The source's line should name the same file and repos and the login of the new token's account, and `github.token_file` and `github.repo_access` judge whether the new token can serve those repos' legs. If writes were dropped while no token worked, `github.token_file` counts them and `php artisan bridge:github-owed --fix` makes them.
+**4. Check.** Run `php artisan bridge:check` again. The source's line should name the same file and repos and the login of the new token's account, and `github.token_file` and `github.repo_access` judge whether the new token can serve those repos' legs. Then always run `php artisan bridge:github-owed`, which only reports, and run it again with `--fix` if it lists anything. Writes that failed during the rotation are owed whether or not `github.token_file` counts them: that leg counts only the writes dropped because no token resolved (`token_unresolved`), while a write the revoked token sent between steps 2 and 3 was refused with a `401` and is recorded as `post_refused` or `dedupe_read_refused` (the correlation comment) or `add_refused` (the `protocol:invalid` label). Nothing retries an owed write until an operator runs `--fix` (§ *A refused GitHub write is remembered, and `bridge:github-owed` finishes it*).
 
 ### The seam: the bridge reads a format the framework owns
 
@@ -1417,14 +1417,14 @@ One finding per repo; a refusal outranks an unmeasured leg, which the finding st
 
 ### `bridge:check` lists each token source (card#15455)
 
-The `github.token_sources` leg lists the GitHub token files this install reads, one line per source, for a rotation (§ *Rotating a GitHub token file*) to start from. Its repos are those of the legs `github.token_file` asks about (`GitHubTokenFileCheck::CONSUMERS`), each resolved as the receiver resolves it (`GitHubTokenResolver::resolveFor()`, never `GH_TOKEN`). Repos that resolve the same source share one line, and the single token file is listed even when no repo is routed to it. Each line is the fields below, in this order, joined by `; ` after the prefix `github token source:`; the leg's tests pin the exact text:
+The `github.token_sources` leg lists the GitHub token files this install reads, one line per source, for a rotation (§ *Rotating a GitHub token file*) to start from. Its repos are those of the legs `github.token_file` asks about (`GitHubTokenFileCheck::CONSUMERS`), each resolved as the receiver resolves it (`GitHubTokenResolver::resolveFor()`, never `GH_TOKEN`). Repos that resolve the same file through the same source (one `write_token_path` file, one store key, or the single file) share one line, however many `[git-credential-map]` patterns route to that key, and the single token file is listed even when no repo is routed to it. Each line is the fields below, in this order, joined by `; ` after the prefix `github token source:`; the leg's tests pin the exact text:
 
 - **source** is the source's label as the log rows print it (§ *Which GitHub token a repo uses*): `single token file`, `store key <key>` or `write_token_path`;
 - **file** is the path the bridge reads, never the token;
 - **repos** are the repos routed to it, or *none of the repos this install maps*;
 - **authenticates as** is the `login` GitHub answers to one `GET /user` made with the token. Where GitHub answers anything but a `2xx` with a login, or cannot be reached, the line is **`unvalidated`** and says *NOT measured*, with the status or the error. It still names the file and the repos.
 
-The leg judges nothing else and never fails: whether the token can serve its legs is `github.token_file`'s and `github.repo_access`'s, and a repo whose token does not resolve is `github.token_file`'s to report and is not listed. A `writeback.json` that did not load leaves the leg silent, since which repo resolves which token was not determined. **Cost:** one `GET /user` per source, with a 10 s timeout.
+The leg judges nothing else and never fails: whether the token can serve its legs is `github.token_file`'s and `github.repo_access`'s, and a repo whose token does not resolve is `github.token_file`'s to report and is not listed. A `writeback.json` that did not load leaves the leg silent, since which repo resolves which token was not determined. **Cost:** one `GET /user` per line, with a 10 s timeout.
 
 ## Failure behaviour (what retries vs not)
 
