@@ -481,11 +481,11 @@ final class WritebackConfig
                 }
             }
             // Optional per-repo token FILE (DL-456), ahead of the coord credential store and the
-            // single file. A PATH, never a token. ABSOLUTE only: relative, it would resolve against
-            // the checkout under the CLI and `public/` under FPM, and `~` against whichever user's
-            // HOME the process has — two files under one setting. An unusable value is recorded on
-            // the mapping rather than thrown: it refuses this repo's GitHub token only
-            // ({@see GitHubTokenResolver}), and nothing else in the file reads it.
+            // single file. A PATH, never a token. Absolute or `~/` only: a relative path would
+            // resolve against the checkout under the CLI and `public/` under FPM — two files under
+            // one setting. `~/` is stored as written; {@see GitHubTokenResolver} expands it. An
+            // unusable value is recorded on the mapping rather than thrown: it refuses this repo's
+            // GitHub token only, and nothing else in the file reads it.
             $writeTokenPath = null;
             $writeTokenPathRefusal = null;
             if (array_key_exists('write_token_path', $m) && $m['write_token_path'] !== null) {
