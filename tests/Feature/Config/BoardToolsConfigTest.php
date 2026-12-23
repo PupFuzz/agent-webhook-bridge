@@ -5,7 +5,9 @@ namespace Tests\Feature\Config;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\BoardToolsConfig;
+use App\Bridge\Support\ProcessIdentity;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\TestCase;
 
 /**
@@ -154,6 +156,39 @@ class BoardToolsConfigTest extends TestCase
 
         $this->assertSame('/secrets/alias-token', $bt->tokenPath);   // alias honored FIRST
         $this->assertFalse($bt->bearerFromChannel);
+    }
+
+    public function test_alias_token_path_tilde_is_expanded(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity('/home/fixture'));
+        $bt = $this->config(['board_tools' => [
+            'enabled' => true,
+            'transport' => 'http',
+            'auth' => ['token_path' => '~/secrets/tools-token'],
+            'board_id' => 10, 'swimlane_id' => 4, 'create_stage_id' => 55,
+        ]])->boardTools;
+
+        $this->assertSame('/home/fixture/secrets/tools-token', $bt->tokenPath);
+    }
+
+    public function test_alias_token_path_tilde_with_no_home_throws_naming_the_setting(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            $this->config(['board_tools' => [
+                'enabled' => true,
+                'transport' => 'http',
+                'auth' => ['token_path' => '~/secrets/tools-token'],
+                'board_id' => 10, 'swimlane_id' => 4, 'create_stage_id' => 55,
+            ]]);
+            $this->fail('expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringStartsWith('board_tools.auth.token_path starts with `~`', $e->getMessage());
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
     }
 
     // ─── row 7: explicit enabled:true + no alias + HTTP channel token → channel bearer ─

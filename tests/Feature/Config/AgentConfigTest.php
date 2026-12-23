@@ -535,6 +535,28 @@ class AgentConfigTest extends TestCase
         $this->assertSame('/custom/tok', $overridden->tokenPath('/secrets', 'kanban'));
     }
 
+    public function test_api_token_path_tilde_is_expanded(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity('/home/fixture'));
+        $cfg = AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '~/secrets/kanban-token']]]));
+        $this->assertSame('/home/fixture/secrets/kanban-token', $cfg->tokenPath('/secrets', 'kanban'));
+    }
+
+    public function test_api_token_path_tilde_with_no_home_throws_naming_the_setting(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '~/secrets/kanban-token']]]));
+            $this->fail('expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringStartsWith('api.kanban.token_path starts with `~`', $e->getMessage());
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+    }
+
     public function test_surface_silent_drop_warnings_bool(): void
     {
         $cfg = AgentConfig::fromArray('a', $this->raw(['surface' => ['silent_drop_warnings' => false]]));

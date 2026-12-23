@@ -2125,7 +2125,7 @@ class CiAwaitTest extends TestCase
         $this->assertStringContainsString('mapping for '.self::REPO.' write_token_path must be an absolute path', $error);
         $this->assertStringContainsString('Tell your operator, who can set '.self::REPO."'s write_token_path in writeback.json to the absolute path of a token file holding a token that can read its workflow runs (chmod 600, owned by the config dir's owner), or remove it — or, if", $error);
         $this->assertStringNotContainsString('[git-credential-map]', $error);
-        $this->assertStringNotContainsString('~/ci-read-token', $error, 'the configured value is never echoed');
+        $this->assertStringNotContainsString('~other/ci-read-token', $error, 'the configured value is never echoed');
         $this->assertSame(0, CiAwait::query()->count());
         $this->assertSentRunsReads(0);
     }
