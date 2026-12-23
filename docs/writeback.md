@@ -1161,13 +1161,13 @@ So a single file holding one owner's PAT never shadows another owner's mapped re
 | `mode.0604` | The single file is `0604` | receiver | `refused` |
 | `content.trimmed` | The `write_token_path` file holds the token between spaces and a trailing newline; the trimmed token is the one sent | receiver | `write_token_path` |
 | `content.blank` | The `write_token_path` file holds only whitespace; the single file is in place | receiver | `refused` |
-| `content.placeholder` | The `write_token_path` file holds `REPLACE_ME` | receiver | `refused` |
+| `content.placeholder` | The `write_token_path` file holds `REPLACE_ME`; the single file is in place | receiver | `refused` |
 | `content.not-a-file` | The `write_token_path` is a directory; the single file is in place | receiver | `refused` |
-| `owner.write-token-path` | The `write_token_path` file is owned by another user than the config dir's owner | receiver | `refused` |
-| `owner.store-key` | The store key's file is owned by another user than the store's owner | receiver | `refused` |
+| `owner.write-token-path` | The `write_token_path` file is owned by another user than the config dir's owner; the single file is in place | receiver | `refused` |
+| `owner.store-key` | The store key's file is owned by another user than the store's owner; the single file is in place | receiver | `refused` |
 | `owner.single-file` | The single file is owned by another user than the config dir's and the store's owner | receiver | `single file` |
 | `symlink.followed` | The `write_token_path` is a symlink to a `0600` file | receiver | `write_token_path` |
-| `symlink.target-mode` | The `write_token_path` is a symlink to a `0644` file | receiver | `refused` |
+| `symlink.target-mode` | The `write_token_path` is a symlink to a `0644` file; the single file is in place | receiver | `refused` |
 <!-- token-file-rules:end -->
 
 ⛔ **Fail loud, never a wrongly scoped token.** A repo the store maps gets NO token — a fault named for that repo — when its key's file is missing, empty, the unfilled `REPLACE_ME`, group/world-readable (the mode rule above), or owned by another user than the store's owner, or when the key has no `<key>_file` pointer, holds an inline value, or points at a relative path. It never falls through to the single file, which may belong to another owner. **`REPLACE_ME` is refused in EVERY leg's file** — the store's, `write_token_path`'s and the single file's alike — in one reader, so a template placeholder is never sent to GitHub as a bearer. **Who may own the file:** a token file the store names must belong to the store's owner, and a `write_token_path` file to the owner of the config dir; each is another account's to write and `bridge:check` may run as root. The single file (`token_path` / `<secret_dir>/github/token`) is not held to an owner rule, because the documented `token_path` override is a centralized credential another account may own; it is still refused where group/world-readable. An owner this process cannot read is *undetermined*, never a pass. A store that is present and cannot be read or parsed blocks EVERY repo, because it may map any of them. An ABSENT store is an empty store: every repo is unmapped and the single file serves it.

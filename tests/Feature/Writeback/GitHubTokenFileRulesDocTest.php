@@ -269,7 +269,11 @@ class GitHubTokenFileRulesDocTest extends TestCase
 
                 return $this->withOverride($this->overrideFile(" \n\t"));
             },
-            'content.placeholder' => fn () => $this->withOverride($this->overrideFile('REPLACE_ME')),
+            'content.placeholder' => function () {
+                $this->singleFile('ghp_single');
+
+                return $this->withOverride($this->overrideFile('REPLACE_ME'));
+            },
             'content.not-a-file' => function () {
                 $this->singleFile('ghp_single');
                 File::ensureDirectoryExists($this->dir.'/config/a-dir');
@@ -277,12 +281,14 @@ class GitHubTokenFileRulesDocTest extends TestCase
                 return $this->withOverride($this->dir.'/config/a-dir');
             },
             'owner.write-token-path' => function () {
+                $this->singleFile('ghp_single');
                 $path = $this->overrideFile('ghp_override');
                 $this->owners[$path] = self::OTHER_UID;
 
                 return $this->withOverride($path);
             },
             'owner.store-key' => function () {
+                $this->singleFile('ghp_single');
                 $path = $this->storeMaps('ghp_store');
                 $this->owners[$path] = self::OTHER_UID;
 
@@ -301,6 +307,7 @@ class GitHubTokenFileRulesDocTest extends TestCase
                 return $this->withOverride($this->dir.'/config/link');
             },
             'symlink.target-mode' => function () {
+                $this->singleFile('ghp_single');
                 $target = $this->overrideFile('ghp_override', 0o644);
                 symlink($target, $this->dir.'/config/link');
 
