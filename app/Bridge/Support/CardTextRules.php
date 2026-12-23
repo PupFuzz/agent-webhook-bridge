@@ -525,27 +525,36 @@ final class CardTextRules
         $out = [];
         foreach ($rules as $i => $rule) {
             $rule = is_array($rule) ? $rule : [];
-            $tag = $rule['tag'] ?? null;
-            $summary = $rule['summary'] ?? null;
-            $kind = $rule['kind'] ?? null;
-            $line = $rule['line'] ?? null;
-            $words = $rule['leading_words'] ?? null;
-            $wordEnd = $rule['word_end_ere'] ?? null;
-            $wordsOk = is_array($words) && array_is_list($words) && $words !== []
-                && array_filter($words, static fn (mixed $w): bool => ! is_string($w) || ! self::isLiteralLabel($w)) === [];
-            if (! is_string($tag) || $tag === '' || ! is_string($summary) || ! in_array($kind, $kinds, true)
-                || ! is_string($line) || ! self::isLiteralLabel($line) || ! $wordsOk || ! is_string($wordEnd) || $wordEnd === '') {
+            if (! self::isDerivedTagRule($rule, $kinds)) {
                 throw new CardTextRulesException("{$source}: description.derived_tags[{$i}] is not {tag, summary, kind (a filing_bar kind), line, leading_words[], word_end_ere} with literal uppercase line and words");
             }
-            self::guardPattern($wordEnd, "{$source}: description.derived_tags[{$i}] word_end_ere");
-            /** @var list<string> $words */
-            foreach ($words as $w) {
-                self::compiles(self::labelPattern($description, $line).str_replace(' ', $description['label_space'], $w).$wordEnd, $source);
+            /** @var array{tag: string, summary: string, kind: string, line: string, leading_words: list<string>, word_end_ere: string} $rule */
+            self::guardPattern($rule['word_end_ere'], "{$source}: description.derived_tags[{$i}] word_end_ere");
+            foreach ($rule['leading_words'] as $w) {
+                self::compiles(self::labelPattern($description, $rule['line']).str_replace(' ', $description['label_space'], $w).$rule['word_end_ere'], $source);
             }
-            $out[] = ['tag' => $tag, 'summary' => $summary, 'kind' => $kind, 'line' => $line, 'leading_words' => $words, 'word_end' => $wordEnd];
+            $out[] = ['tag' => $rule['tag'], 'summary' => $rule['summary'], 'kind' => $rule['kind'], 'line' => $rule['line'],
+                'leading_words' => $rule['leading_words'], 'word_end' => $rule['word_end_ere']];
         }
 
         return $out;
+    }
+
+    /**
+     * @param  array<mixed>  $rule
+     * @param  list<mixed>  $kinds
+     */
+    private static function isDerivedTagRule(array $rule, array $kinds): bool
+    {
+        $nonEmpty = static fn (mixed $v): bool => is_string($v) && $v !== '';
+        $words = $rule['leading_words'] ?? null;
+        $wordsOk = is_array($words) && array_is_list($words) && $words !== []
+            && array_filter($words, static fn (mixed $w): bool => ! is_string($w) || ! self::isLiteralLabel($w)) === [];
+        $line = $rule['line'] ?? null;
+
+        return $wordsOk && $nonEmpty($rule['tag'] ?? null) && is_string($rule['summary'] ?? null)
+            && in_array($rule['kind'] ?? null, $kinds, true)
+            && is_string($line) && self::isLiteralLabel($line) && $nonEmpty($rule['word_end_ere'] ?? null);
     }
 
     private static function isLiteralLabel(string $text): bool
