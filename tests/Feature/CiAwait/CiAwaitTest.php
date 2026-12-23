@@ -2113,7 +2113,7 @@ class CiAwaitTest extends TestCase
         // The single token file (setUp) would serve the repo; it does not stand in for a repo
         // that declares its own token, so the remedy must not offer the store either.
         File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
-            self::REPO => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/ci-read-token'],
+            self::REPO => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~other/ci-read-token'],
         ]]));
         Http::fake();
 

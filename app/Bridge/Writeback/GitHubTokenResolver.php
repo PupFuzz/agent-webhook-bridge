@@ -139,6 +139,11 @@ final class GitHubTokenResolver
         }
         $override = $mapping?->writeTokenPath;
         if ($override !== null) {
+            try {
+                $override = PathHelper::expandUser($override, 'write_token_path');
+            } catch (ConfigException $e) {
+                return TokenResolution::problem(RedactedErrorText::of($e).". {$configured} resolves no GitHub token until it is fixed: no other source stands in for a repo that declares its own", TokenFileFault::Undetermined, TokenSource::WriteTokenPath);
+            }
             $configDir = rtrim((string) config('bridge.config_dir'), '/');
             if (($refusal = $this->ownerRefusal($override, "write_token_path for {$configured}", $configured, $configDir === '' ? null : app(ProcessIdentity::class)->ownerOf($configDir), "the config dir {$configDir}", "the config dir's owner", TokenSource::WriteTokenPath)) !== null) {
                 return $refusal;

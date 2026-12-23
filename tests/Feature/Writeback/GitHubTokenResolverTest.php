@@ -686,6 +686,70 @@ class GitHubTokenResolverTest extends TestCase
         $this->assertStringContainsString("not by the config dir's owner", (string) $r->problem);
     }
 
+    public function test_a_home_write_token_path_resolves_under_the_effective_users_home_whatever_home_says(): void
+    {
+        $this->writeFileToken('ghp_single');
+        File::ensureDirectoryExists($this->dir.'/seat/.config/coord');
+        File::put($this->dir.'/seat/.config/coord/write-token', 'ghp_write');
+        chmod($this->dir.'/seat/.config/coord/write-token', 0o600);
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity($this->dir.'/seat'));
+        $home = getenv('HOME');
+        putenv('HOME=/nonexistent-home');
+        try {
+            $r = $this->resolver(['o/r' => new WritebackMapping(8, ['merged' => 52], writeTokenPath: '~/.config/coord/write-token')])->resolveFor('o/r');
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        $this->assertSame('ghp_write', $r->token);
+        $this->assertSame(TokenSource::WriteTokenPath, $r->sourceKind);
+        $this->assertSame($this->dir.'/seat/.config/coord/write-token', $r->path);
+        $this->assertSame("write_token_path for o/r ({$this->dir}/seat/.config/coord/write-token)", $r->source);
+    }
+
+    public function test_the_owner_rule_judges_the_file_a_home_write_token_path_expands_to(): void
+    {
+        File::ensureDirectoryExists($this->dir.'/seat');
+        File::put($this->dir.'/seat/write-token', 'ghp_write');
+        chmod($this->dir.'/seat/write-token', 0o600);
+        $this->ownersAre([$this->dir.'/seat/write-token' => 4242], $this->dir.'/seat');
+
+        $r = $this->resolver(['o/r' => new WritebackMapping(8, ['merged' => 52], writeTokenPath: '~/write-token')])->resolveFor('o/r');
+
+        $this->assertFalse($r->ok());
+        $this->assertSame(TokenFileFault::Misconfigured, $r->fileFault);
+        $this->assertStringContainsString("not by the config dir's owner", (string) $r->problem);
+    }
+
+    public function test_a_home_write_token_path_with_no_home_is_undetermined_and_nothing_stands_in(): void
+    {
+        // Every lower source would serve o/r: the store's key, the single file, and GH_TOKEN for a
+        // CLI caller.
+        $this->writeFileToken('ghp_single');
+        $this->storeMapping('github.com/o/r', 'readonly', 'ghp_readonly');
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        $home = getenv('HOME');
+        putenv('HOME');
+        putenv('GH_TOKEN=ghp_ambient');
+        try {
+            $resolver = $this->resolver(['o/r' => new WritebackMapping(8, ['merged' => 52], writeTokenPath: '~/write-token')]);
+            $receiver = $resolver->resolveFor('o/r');
+            $cli = $resolver->resolveForCli('o/r');
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        foreach ([$receiver, $cli] as $r) {
+            $this->assertFalse($r->ok());
+            $this->assertNull($r->token);
+            $this->assertSame(TokenFileFault::Undetermined, $r->fileFault);
+            $this->assertSame(TokenSource::WriteTokenPath, $r->sourceKind);
+            $this->assertNull($r->path);
+            $this->assertStringContainsString('write_token_path starts with `~`, and this process has no home to expand it against', (string) $r->problem);
+            $this->assertStringContainsString('o/r resolves no GitHub token until it is fixed', (string) $r->problem);
+        }
+    }
+
     public function test_a_write_token_path_whose_owner_cannot_be_read_is_undetermined(): void
     {
         config(['bridge.config_dir' => $this->dir]);
@@ -716,7 +780,7 @@ class GitHubTokenResolverTest extends TestCase
         $this->storeMapping('github.com/o/bad', 'readonly', 'ghp_readonly');
         putenv('GH_TOKEN=ghp_ambient');
         File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
-            'o/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/write-token'],
+            'o/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~other/write-token'],
             'o/good' => ['board_id' => 8, 'stages' => ['merged' => 52]],
         ]]));
         $resolver = new GitHubTokenResolver;
@@ -727,7 +791,7 @@ class GitHubTokenResolverTest extends TestCase
             $this->assertSame(TokenFileFault::Misconfigured, $bad->fileFault);
             $this->assertSame(TokenSource::WriteTokenPath, $bad->sourceKind);
             $this->assertNull($bad->path);
-            $this->assertStringContainsString('writeback.json: mapping for o/bad write_token_path must be an absolute path to a token file', (string) $bad->problem);
+            $this->assertStringContainsString('writeback.json: mapping for o/bad write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file', (string) $bad->problem);
             $this->assertStringContainsString('o/bad resolves no GitHub token until it is fixed', (string) $bad->problem);
         }
         $this->assertSame('ghp_single', $resolver->resolveFor('o/good')->token);
@@ -784,13 +848,13 @@ class GitHubTokenResolverTest extends TestCase
         $this->assertSame('ghp_second', $resolver->resolveForCli('o/r')->token);
     }
 
-    /** @param  array<string, ?int>  $owners  path => owner (null: unreadable); every other path its real owner */
-    private function ownersAre(array $owners): void
+    /** @param  array<string, ?int>  $owners  path => owner (null: unreadable); every other path its real owner; `$home` is every uid's home */
+    private function ownersAre(array $owners, ?string $home = null): void
     {
-        $this->app->instance(ProcessIdentity::class, new class($owners) implements ProcessIdentity
+        $this->app->instance(ProcessIdentity::class, new class($owners, $home) implements ProcessIdentity
         {
             /** @param  array<string, ?int>  $owners */
-            public function __construct(private array $owners) {}
+            public function __construct(private array $owners, private ?string $home) {}
 
             public function euid(): ?int
             {
@@ -809,7 +873,7 @@ class GitHubTokenResolverTest extends TestCase
 
             public function homeOf(int $uid): ?string
             {
-                return null;
+                return $this->home;
             }
         });
     }
