@@ -820,14 +820,32 @@ class WritebackConfigTest extends TestCase
     }
 
     #[DataProvider('unusableWriteTokenPaths')]
-    public function test_a_write_token_path_that_is_not_an_absolute_path_throws(mixed $value): void
+    public function test_a_write_token_path_that_is_not_an_absolute_path_refuses_only_that_repos_token(mixed $value): void
     {
         $this->write(json_encode(['mappings' => [
             'o/r' => ['board_id' => 8, 'stages' => ['opened' => 50], 'write_token_path' => $value],
+            'o/s' => ['board_id' => 9, 'stages' => ['opened' => 60], 'write_token_path' => '/abs/write-token'],
+        ]]));
+
+        $config = WritebackConfig::load($this->dir);
+
+        $bad = $config->mappingFor('o/r');
+        $this->assertNull($bad->writeTokenPath);
+        $this->assertSame('writeback.json: mapping for o/r write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself', $bad->writeTokenPathRefusal);
+        $this->assertSame(50, $bad->stageFor('opened'), 'the rest of the refused repo\'s mapping still loads: no card move reads its token path');
+        $this->assertSame('/abs/write-token', $config->mappingFor('o/s')->writeTokenPath);
+        $this->assertNull($config->mappingFor('o/s')->writeTokenPathRefusal);
+    }
+
+    public function test_a_refused_write_token_path_does_not_shield_another_error_in_the_file(): void
+    {
+        $this->write(json_encode(['mappings' => [
+            'o/r' => ['board_id' => 8, 'stages' => ['opened' => 50], 'write_token_path' => 'relative'],
+            'o/s' => ['board_id' => 'eight', 'stages' => ['opened' => 60]],
         ]]));
 
         $this->expectException(ConfigException::class);
-        $this->expectExceptionMessage('write_token_path must be an absolute path to a token file');
+        $this->expectExceptionMessage('mapping for o/s needs a numeric board_id');
         WritebackConfig::load($this->dir);
     }
 

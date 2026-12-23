@@ -7,7 +7,10 @@
 # it to docs/card-text-parity-corpus.json on every run (tests/Unit/Support/CardTextParityTest.php).
 # THIS program holds the AUTHORITY to the same file: every vector goes through the named checkout's
 # own `kbcard title-check` / `kbcard description-check`, never a re-implementation — a local copy of
-# the rule under test would agree with the port by construction and measure nothing.
+# the rule under test would agree with the port by construction and measure nothing. The `derivedTags`
+# vectors (the tags a description earns, the rule file's description.derived_tags) have no dry-run
+# verb, so they go through the checkout's own `_kbc_derived_tags`, with that kbcard SOURCED, which is
+# how its own selftest drives it.
 #
 # It also checks the vendored COPY: resources/card-text-rules.json must be byte-identical to the
 # toolkit's bin/_card-text-rules.json at the pinned SOURCE_COMMIT, and to the checkout's working file
@@ -19,7 +22,8 @@
 #   0  every vector, known divergence and pinned constant AGREED.
 #   1  DRIFTED: at least one disagreed.
 #   2  COULD NOT MEASURE: no kbcard / rule file / git history at the checkout, no jq, an unreadable
-#      corpus, an unknown method, or a vector whose verb or tail is not the one kbcard's dry run uses.
+#      corpus, an unknown method, a vector whose verb or tail is not the one kbcard's dry run uses, or
+#      a kbcard with no `_kbc_derived_tags` (one from before toolkit 2624b14c).
 #
 # USAGE
 #   bin/card-text-parity.sh --corpus docs/card-text-parity-corpus.json --toolkit <toolkit git checkout>
@@ -64,11 +68,12 @@ agree=0 disagree=0 unmeasured=0
 # The authority's answer for one vector, as JSON: null when kbcard passes the text (rc 0), else its
 # stderr less the `kbcard: ` prefix and the final newline — the shape the port returns. A vector whose
 # verb or tail is not kbcard's own dry-run spelling cannot be asked, and says so.
-authority() {  # $1 = method, $2 = the vector's args JSON [text, verb, tail]
+authority() {  # $1 = method, $2 = the vector's args JSON [text, verb, tail] ([text, verb] for derivedTags)
     local method="$1" args="$2" verb flag tail text err rc
     case "$method" in
         title) verb=title-check; flag=--name; tail='this was a dry run; no request is ever sent.' ;;
         description) verb=description-check; flag=--description; tail='This was a dry run; no request is ever sent.' ;;
+        derivedTags) derived_authority "$args"; return ;;
         *) jq -cn --arg w "unknown method $method" '{unclassified: $w}'; return ;;
     esac
     if [[ "$(jq -r '.[1]' <<<"$args")" != "$verb" || "$(jq -r '.[2]' <<<"$args")" != "$tail" ]]; then
@@ -84,8 +89,36 @@ authority() {  # $1 = method, $2 = the vector's args JSON [text, verb, tail]
     esac
 }
 
+# The authority's derived tags for one description, as JSON: [{tag, note}] in kbcard's order, the note
+# being its stderr line less the `kbcard: ` prefix. kbcard is sourced in a bash of its own, so its
+# `set -e` and globals stay out of this runner.
+derived_authority() {  # $1 = the vector's args JSON [text, verb]
+    local args="$1" verb text out rc
+    verb="$(jq -r '.[1] | strings' <<<"$args")"
+    if [[ -z "$verb" || "$(jq 'length' <<<"$args")" != 2 ]]; then
+        jq -cn '{unclassified: "a derivedTags vector takes [description, verb], the verb a non-empty string"}'; return
+    fi
+    text="$(jq -j '.[0]' <<<"$args"; printf x)"; text="${text%x}"
+    out="$(cd "$tmp" && env -i HOME="$tmp" PATH="$PATH" bash -c '
+        source "$1" >/dev/null 2>&1 || exit 3
+        declare -F _kbc_derived_tags >/dev/null || exit 4
+        KBC_TEXT_RULES="$2"; _KBC_RULES=""
+        _kbc_derived_tags "$3" "$4" 2>&1 || exit 5
+        printf "%s\x1e%s" "$_KBC_DERIVED" "$_KBC_DERIVED_NOTE"' _ "$kbcard" "$rules" "$verb" "$text")"; rc=$?
+    case "$rc" in
+        0) ;;
+        4) jq -cn '{unclassified: "this kbcard has no _kbc_derived_tags, so it reads no derived tags"}'; return ;;
+        *) jq -cn --arg w "sourcing kbcard for _kbc_derived_tags exited $rc: $out" '{unclassified: $w}'; return ;;
+    esac
+    jq -cn --arg tags "${out%%$'\x1e'*}" --arg notes "${out#*$'\x1e'}" '
+        ($tags | if . == "" then [] else split(",") end) as $t
+        | ($notes | rtrimstr("\n") | if . == "" then [] else split("\n") end | map(ltrimstr("kbcard: "))) as $n
+        | if ($t | length) != ($n | length) then {unclassified: "kbcard named \($t | length) tag(s) and \($n | length) note line(s)"}
+          else [range(0; $t | length) | {tag: $t[.], note: $n[.]}] end'
+}
+
 perturb() {  # $1 = an expectation JSON → a value the authority must NOT answer
-    jq -c 'if . == null then "perturbed" else . + "\u0000perturbed" end' <<<"$1"
+    jq -c 'if . == null then "perturbed" elif type == "array" then . + ["perturbed"] else . + "\u0000perturbed" end' <<<"$1"
 }
 
 compare() {  # $1 = label, $2 = what the corpus says, $3 = what the authority answered

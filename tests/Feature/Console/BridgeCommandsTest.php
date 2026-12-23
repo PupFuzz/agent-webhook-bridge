@@ -109,7 +109,7 @@ class BridgeCommandsTest extends TestCase
      * A usable GitHub token FILE, as an install whose runtime GitHub legs work has one. Without
      * it `github.token_file` FAILs every install that maps a repo (card#11201 / DL-453), and a
      * test asserting some OTHER leg's exit code would be measuring that instead. The stub
-     * answers exactly the two reads a placed file adds — {@see isGithubTokenFileRead()} — and
+     * answers exactly the reads a placed file adds — {@see isGithubTokenFileRead()} — and
      * returns null for everything else, so a test's own stubs still answer what they did.
      * Call it FIRST: stubs are tried in the order registered.
      *
@@ -134,6 +134,7 @@ class BridgeCommandsTest extends TestCase
 
             return match (true) {
                 str_ends_with($request->url(), '/rate_limit') => Http::response([], 200, ['X-OAuth-Scopes' => 'repo']),
+                $request->url() === 'https://api.github.com/user' => Http::response(['login' => 'token-bot']),
                 // github.repo_access's write probe: a comment with body {} — a token that can write gets 422.
                 $request->method() === 'POST' => Http::response(['message' => 'Validation Failed'], 422),
                 str_contains($request->url(), '/issues/comments') => Http::response([]),
@@ -144,12 +145,13 @@ class BridgeCommandsTest extends TestCase
     }
 
     /**
-     * The token-file leg's scope read, the reconcile probe of one mapped repo, or one of
+     * The token-file leg's scope read, github.token_sources' `GET /user`, the reconcile probe of one mapped repo, or one of
      * github.repo_access's probes of it (the dedupe read, the pull-request pick and the comment probe).
      */
     private static function isGithubTokenFileRead(string $url): bool
     {
         return $url === 'https://api.github.com/rate_limit'
+            || $url === 'https://api.github.com/user'
             || preg_match('#^https://api\.github\.com/repos/[^/]+/[^/]+(/issues/comments\?per_page=1|/pulls\?state=all&per_page=30|/issues/7/comments)?$#', $url) === 1;
     }
 
@@ -678,6 +680,25 @@ class BridgeCommandsTest extends TestCase
         File::put($this->dir.'/writeback.json', 'not json {');
         $this->artisan('bridge:check')
             ->expectsOutputToContain('writeback.json')
+            ->assertExitCode(1);
+    }
+
+    public function test_check_fails_on_a_refused_write_token_path_naming_its_repo_and_still_checks_the_rest(): void
+    {
+        $this->placeUsableGithubTokenFile();
+        $this->writeAgent();
+        File::put($this->dir.'/writeback.json', (string) json_encode([
+            'identity_id' => 4242,
+            'mappings' => [
+                'owner/repo' => ['board_id' => 8, 'stages' => ['merged' => 52]],
+                'owner/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/github-write-token'],
+            ],
+        ]));
+
+        $this->artisan('bridge:check')
+            ->expectsOutputToContain('writeback.json: 2 repo mapping(s)')
+            ->expectsOutputToContain('mapping for owner/bad write_token_path must be an absolute path to a token file')
+            ->expectsOutputToContain("Set the repo's write_token_path in writeback.json")
             ->assertExitCode(1);
     }
 

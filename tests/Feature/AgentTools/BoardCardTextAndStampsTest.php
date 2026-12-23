@@ -68,14 +68,8 @@ class BoardCardTextAndStampsTest extends TestCase
 
                 return Http::response(['data' => $archived && $which === 'id' ? [] : ($rows[$key] ?? [])]);
             }
-            if ($request->method() === 'POST') {
-                return Http::response(['data' => ['id' => 77]], 201);
-            }
-            if ($request->method() === 'GET') {
-                return Http::response(['data' => ['id' => 77, 'board_id' => self::BOARD, 'swimlane_id' => 4, 'assigned_user_id' => null]]);
-            }
 
-            return Http::response(['data' => ['id' => 42]]);
+            return self::cardWriteResponse($request, self::BOARD);
         });
     }
 

@@ -21,7 +21,8 @@ use Throwable;
  *
  * Precedence (per repo, most specific first — DL-456, card#11208):
  *   1. the repo's own `write_token_path` in `writeback.json` — for a repo whose store key is
- *      deliberately read-only. A PATH, never a copy. Authoritative: missing/blank fails loud.
+ *      deliberately read-only. A PATH, never a copy. Authoritative: missing/blank fails loud, and
+ *      so does a value `WritebackConfig` refused (not absolute) — for that repo only.
  *   2. the coord credential store, read in-process ({@see CoordCredentialStore}):
  *      `[git-credential-map]` routes the repo to a key, `[github] <key>_file` names the file.
  *      A MAPPED repo whose file is missing, blank, unreadable or misdeclared fails loud — it never
@@ -97,6 +98,32 @@ final class GitHubTokenResolver
         return $this->memo['cli:'.$repo] ??= $this->resolve($repo, true);
     }
 
+    /**
+     * The fix for a repo whose own `write_token_path` gave it no usable token, as a clause a
+     * message continues ("…, or remove it"): no other source stands in for such a repo, so pointing
+     * the operator at the store or `GH_TOKEN` would not help. `$tokenScope` continues "a token
+     * file" with what the token must be able to do. Never prints the configured value.
+     */
+    public static function writeTokenPathRemedy(string $repo, string $tokenScope = ''): string
+    {
+        return "set {$repo}'s write_token_path in writeback.json to the absolute path of a token file{$tokenScope} (chmod 600, owned by the config dir's owner), or remove it";
+    }
+
+    /**
+     * {@see writeTokenPathRemedy()} when `$repo` declares a `write_token_path`, valid or refused, so
+     * that is the only source it reads; null when it declares none or `writeback.json` did not load.
+     */
+    public function writeTokenPathRemedyFor(string $repo, string $tokenScope = ''): ?string
+    {
+        $this->loadWriteback();
+        $mapping = $this->writeback?->mappingFor($repo);
+        if ($mapping === null || ($mapping->writeTokenPath === null && $mapping->writeTokenPathRefusal === null)) {
+            return null;
+        }
+
+        return self::writeTokenPathRemedy($repo, $tokenScope);
+    }
+
     private function resolve(string $repo, bool $ambient): TokenResolution
     {
         $this->loadWriteback();
@@ -106,7 +133,11 @@ final class GitHubTokenResolver
         $configured = $this->writeback?->configuredRepoFor($repo) ?? $repo;
 
         // 1: the repo's own override.
-        $override = $this->writeback?->mappingFor($repo)?->writeTokenPath;
+        $mapping = $this->writeback?->mappingFor($repo);
+        if ($mapping?->writeTokenPathRefusal !== null) {
+            return TokenResolution::problem("{$mapping->writeTokenPathRefusal}. {$configured} resolves no GitHub token until it is fixed: no other source stands in for a repo that declares its own", TokenFileFault::Misconfigured, TokenSource::WriteTokenPath);
+        }
+        $override = $mapping?->writeTokenPath;
         if ($override !== null) {
             $configDir = rtrim((string) config('bridge.config_dir'), '/');
             if (($refusal = $this->ownerRefusal($override, "write_token_path for {$configured}", $configured, $configDir === '' ? null : app(ProcessIdentity::class)->ownerOf($configDir), "the config dir {$configDir}", "the config dir's owner", TokenSource::WriteTokenPath)) !== null) {

@@ -63,12 +63,14 @@ final class ReconcileRepoTokensCheck implements Check
             return;
         }
 
-        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($ctx->writeback));
+        $resolver = GitHubTokenResolver::forWriteback($ctx->writeback);
+        $probe = new GitHubRepoProbe($resolver);
         foreach (array_keys($ctx->writeback->mappings) as $repo) {
             $result = $probe->probe((string) $repo);
             switch ($result->kind) {
                 case GitHubRepoProbeKind::Unresolvable:
-                    yield Finding::warn("reconcile: {$repo}: {$result->problem} — bridge:reconcile will FAIL for this repo until you place a read-only token (chmod 600), map it in the coordination store's [git-credential-map], or export GH_TOKEN; the event-driven writeback is unaffected");
+                    $remedy = $resolver->writeTokenPathRemedyFor((string) $repo, ' holding a read-only token') ?? "place a read-only token (chmod 600), map it in the coordination store's [git-credential-map], or export GH_TOKEN";
+                    yield Finding::warn("reconcile: {$repo}: {$result->problem} — bridge:reconcile will FAIL for this repo until you {$remedy}; the event-driven writeback is unaffected");
                     break;
                 case GitHubRepoProbeKind::Http:
                     yield Finding::warn("reconcile: {$repo}: token from {$result->source} → HTTP {$result->status}{$result->hint} — bridge:reconcile will SKIP this repo. Fix or replace the token at that source: it is the one this repo resolves (a write_token_path in writeback.json, then the coord credential store's key for the repo, then the single token file, then GH_TOKEN).");

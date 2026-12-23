@@ -14,7 +14,10 @@ use App\Bridge\Support\PathHelper;
  * dir alongside `shared-identities.json`, NOT the repo-tracked `config/bridge.php`
  * (DL-007). Absent file ⇒ writeback is disabled (`load()` returns null). A
  * present-but-malformed file is FAIL-CLOSED (throws) — a half-configured
- * writeback must not silently move cards to the wrong place.
+ * writeback must not silently move cards to the wrong place. The one exception is a
+ * repo's `write_token_path`: no card move reads it, so an unusable one loads as a
+ * per-repo refusal ({@see WritebackMapping::$writeTokenPathRefusal}) that blocks only
+ * that repo's GitHub token.
  *
  * Shape:
  *   {
@@ -477,18 +480,22 @@ final class WritebackConfig
                     ];
                 }
             }
-            // Optional per-repo token FILE (card#11208 / DL-456), ahead of the coord credential
-            // store and the single file. A PATH, never a token. ABSOLUTE only: relative, it would
-            // resolve against the checkout under the CLI and `public/` under FPM, and `~` against
-            // whichever user's HOME the process has — two files under one setting.
+            // Optional per-repo token FILE (DL-456), ahead of the coord credential store and the
+            // single file. A PATH, never a token. ABSOLUTE only: relative, it would resolve against
+            // the checkout under the CLI and `public/` under FPM, and `~` against whichever user's
+            // HOME the process has — two files under one setting. An unusable value is recorded on
+            // the mapping rather than thrown: it refuses this repo's GitHub token only
+            // ({@see GitHubTokenResolver}), and nothing else in the file reads it.
             $writeTokenPath = null;
+            $writeTokenPathRefusal = null;
             if (array_key_exists('write_token_path', $m) && $m['write_token_path'] !== null) {
                 if (! is_string($m['write_token_path']) || ! str_starts_with($m['write_token_path'], '/')) {
-                    throw new ConfigException("writeback.json: mapping for {$repo} write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself");
+                    $writeTokenPathRefusal = "writeback.json: mapping for {$repo} write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself";
+                } else {
+                    $writeTokenPath = $m['write_token_path'];
                 }
-                $writeTokenPath = $m['write_token_path'];
             }
-            $mappings[$repo] = new WritebackMapping((int) $m['board_id'], $stages, $createDependabotCards, $swimlaneId, $startedFromStages, $draftOverlay, $unparkFromStages, $holdMarkerTags, $draftBlockReason, $reviveOnReopen, $createCoordCards, $coordCardStageId, $moveCoordCards, $coordCardTerminalStageId, $cardIdTagTemplate, $promoteOnRelease, $issuePopulation, $coordCardLaneStageIds, $boards, $writeTokenPath);
+            $mappings[$repo] = new WritebackMapping((int) $m['board_id'], $stages, $createDependabotCards, $swimlaneId, $startedFromStages, $draftOverlay, $unparkFromStages, $holdMarkerTags, $draftBlockReason, $reviveOnReopen, $createCoordCards, $coordCardStageId, $moveCoordCards, $coordCardTerminalStageId, $cardIdTagTemplate, $promoteOnRelease, $issuePopulation, $coordCardLaneStageIds, $boards, $writeTokenPath, $writeTokenPathRefusal);
         }
 
         return new self($identityId, $mappings, self::parseAlertChannel($raw));

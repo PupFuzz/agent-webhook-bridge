@@ -168,7 +168,14 @@ final class WritebackMapping
      *                                   credential store and the single token file — for a repo whose
      *                                   store key is deliberately read-only. A path, never a token;
      *                                   `GitHubTokenResolver` owns the precedence. null ⇒ the store,
-     *                                   then the single file.
+     *                                   then the single file — unless $writeTokenPathRefusal is set.
+     * @param  ?string  $writeTokenPathRefusal  why the `write_token_path` this repo declares was
+     *                                          refused (not an absolute path), or null when it declares
+     *                                          none or a valid one. Refused, the repo resolves NO token:
+     *                                          the operator configured a per-repo token, so the store
+     *                                          and the single file never stand in. Only this repo is
+     *                                          refused; the rest of the mapping, and every other
+     *                                          repo, load as usual.
      */
     public function __construct(
         public readonly int $boardId,
@@ -191,6 +198,7 @@ final class WritebackMapping
         public readonly ?array $coordCardLaneStageIds = null,
         public readonly ?array $boards = null,
         public readonly ?string $writeTokenPath = null,
+        public readonly ?string $writeTokenPathRefusal = null,
     ) {
         $this->mappedBoardId = $boardId;
     }

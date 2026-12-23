@@ -6,6 +6,7 @@ use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\ToolRefusalException;
 use App\Bridge\Support\BoardCardTextRefusal;
 use App\Bridge\Support\BoardToolsConfig;
+use App\Bridge\Support\CardTextCheck;
 use App\Bridge\Writeback\CardTags;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\KanbanFieldLimits;
@@ -120,6 +121,15 @@ use Illuminate\Support\Facades\Log;
  * event the terminal move card#8289 exists to prevent. This tool already refuses
  * `block_reason` by name; preserving only half the same pin would protect one half and
  * destroy the other.
+ *
+ * ⭐ A NEW DESCRIPTION CAN ADD A TAG. When the `description` written earns a tag under the rule
+ * file's `description.derived_tags` ({@see CardTextCheck::derivedTags}, e.g. `operator-directed`),
+ * the tag is added — to the caller's `tags` list when the call sends one, otherwise to every tag the
+ * row already carries — unless it is already there, and the result's `derived_tags` says which and
+ * why. It is only ever added: a description that earns nothing, or a clear, touches no tag. This tool
+ * has no tag-removal argument, so `kbcard patch --remove-tags` winning over the description has no
+ * counterpart here; a later `tags` list without the tag and without such a description drops it,
+ * as `kbcard patch --tags` does.
  *
  * ⚠ `kbcard` records the sharp edge of a read-merge-write on this field — an unreadable
  * tag list treated as "no tags" destroys every tag. The mint stamp is the payload key or the
@@ -247,6 +257,8 @@ final class BoardCorrectCardTool implements Tool
             throw new ToolRefusalException('board_correct_card: nothing to correct — pass at least one of `name`, `description`, `tags`. Nothing was written.');
         }
 
+        $derived = ($fields['description'] ?? '') === '' ? [] : CardTextCheck::derivedTags($fields['description'], $this->name());
+
         $boardId = (int) $cfg->boardId;
         // Resolved BEFORE the lookup, so a call that cannot establish the hold
         // vocabulary reads nothing and writes nothing — and so a config fault is
@@ -254,10 +266,13 @@ final class BoardCorrectCardTool implements Tool
         $holdTags = $callerTags === null ? [] : $this->installHoldTags($boardId);
         [$row, $authorizedBy] = $this->ownedRow($client, $boardId, $cardId, $agentName);
 
+        $tagsWritten = null;
         if ($callerTags !== null) {
-            $this->requireReadableTagList($row, $cardId, $boardId, $agentName);
+            $this->requireReadableTagList($row, $cardId, $boardId, $agentName, 'correcting `tags` REPLACES the card\'s whole list');
+            $tagsWritten = $this->tagsToWrite($row, [...$callerTags, ...DerivedCardTags::missingFrom($derived, $callerTags)], $holdTags);
+        } elseif ($derived !== []) {
+            $tagsWritten = $this->tagsWithDerived($row, $derived, $cardId, $boardId, $agentName);
         }
-        $tagsWritten = $callerTags === null ? null : $this->tagsToWrite($row, $callerTags, $holdTags);
         if ($tagsWritten !== null) {
             $fields['tags'] = $tagsWritten;
         }
@@ -298,6 +313,9 @@ final class BoardCorrectCardTool implements Tool
         ];
         if ($tagsWritten !== null) {
             $result['tags_written'] = $tagsWritten;
+        }
+        if ($derived !== []) {
+            $result['derived_tags'] = $derived;
         }
 
         return $result;
@@ -619,7 +637,8 @@ final class BoardCorrectCardTool implements Tool
     }
 
     /**
-     * Refuse a `tags` correction on a row whose tag list cannot be read IN FULL. kanban replaces
+     * The row's tag list, or a refusal of any tag write — a `tags` correction, or the tag a new
+     * description earns — on a row whose tag list cannot be read IN FULL. `$why` names that write. kanban replaces
      * `tags` wholesale, so the preserved half ({@see tagsToWrite}) is only as complete as the
      * row's list, and {@see rowTags} keeps string entries only: composed from a list that is
      * absent, not a list, or holds ANY non-string entry, the write would silently omit — and so
@@ -633,18 +652,38 @@ final class BoardCorrectCardTool implements Tool
      * discloses nothing.
      *
      * @param  array<string, mixed>  $row
+     * @return list<string>
      */
-    private function requireReadableTagList(array $row, int $cardId, int $boardId, string $agentName): void
+    private function requireReadableTagList(array $row, int $cardId, int $boardId, string $agentName, string $why): array
     {
-        if (CardTags::readable($row) !== null) {
-            return;
+        $tags = CardTags::readable($row);
+        if ($tags !== null) {
+            return $tags;
         }
 
-        Log::warning('board_correct_card: refused a tag correction — the row carries no readable tag list, so a wholesale replace could delete tags this call cannot see', [
+        Log::warning('board_correct_card: refused a tag write — the row carries no readable tag list, so a wholesale replace could delete tags this call cannot see', [
             'agent' => $agentName, 'card_id' => $cardId, 'board_id' => $boardId,
         ]);
 
-        throw new ToolRefusalException("board_correct_card: the board's row for card {$cardId} carries no readable tag list, and correcting `tags` REPLACES the card's whole list — so this call cannot tell which tags that would delete, and it refuses rather than delete them. Nothing was written. Correcting `name`/`description` alone is unaffected. This is an INSTALL fault (the board is answering a shape the bridge does not recognise); report it to your operator.");
+        throw new ToolRefusalException("board_correct_card: the board's row for card {$cardId} carries no readable tag list, and {$why} — so this call cannot tell which tags that would delete, and it refuses rather than delete them. Nothing was written. Correcting `name`, or a `description` that earns no tag, is unaffected. This is an INSTALL fault (the board is answering a shape the bridge does not recognise); report it to your operator.");
+    }
+
+    /**
+     * The tag list that adds what a new description earns to the card's own, or null when the card
+     * already holds all of it. Without a caller `tags` list the PATCH re-sends EVERY tag the row
+     * carries, so no hold vocabulary is needed — but the row's list must be readable in full, for the
+     * reason {@see requireReadableTagList} gives.
+     *
+     * @param  array<string, mixed>  $row
+     * @param  list<array{tag: string, note: string}>  $derived
+     * @return list<string>|null
+     */
+    private function tagsWithDerived(array $row, array $derived, int $cardId, int $boardId, string $agentName): ?array
+    {
+        $held = $this->requireReadableTagList($row, $cardId, $boardId, $agentName, "this `description` earns the tag '{$derived[0]['tag']}', and adding it REPLACES the card's whole tag list");
+        $missing = DerivedCardTags::missingFrom($derived, $held);
+
+        return $missing === [] ? null : [...$held, ...$missing];
     }
 
     /**

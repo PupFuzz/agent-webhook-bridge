@@ -380,7 +380,10 @@ const TOOL_DEFINITIONS = [
             'summary first, then the line "Technical notes (for agents)", then below it ' +
             'the agent detail and one "IMPACT: RUNTIME | SECURITY | REQUESTED | BELOW-BAR" ' +
             'line (REQUESTED also needs a "REQUESTED BY:" line, BELOW-BAR a ' +
-            '"BELOW-BAR REASON:" line).',
+            '"BELOW-BAR REASON:" line). When IMPACT is REQUESTED and the first ' +
+            'non-empty REQUESTED BY: line starts with the word operator or the ' +
+            'operator, the card also gets the tag operator-directed, and the ' +
+            "result's derived_tags says so and why.",
         },
         tags: {
           type: 'array',
@@ -456,7 +459,9 @@ const TOOL_DEFINITIONS = [
           description:
             'Replacement body, held to the same filing bar and D1 as board_create_card. ' +
             'Present-and-empty CLEARS it (a clear is not held to them); omit it to ' +
-            'leave it alone.',
+            'leave it alone. A body that earns the operator-directed tag at create ' +
+            'adds it here too, even when you send no tags (derived_tags in the ' +
+            'result says so); the tag is only ever added, never removed.',
         },
         tags: {
           type: 'array',
