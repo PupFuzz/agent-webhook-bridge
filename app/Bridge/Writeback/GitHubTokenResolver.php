@@ -260,7 +260,7 @@ final class GitHubTokenResolver
         try {
             $path = $this->tokenPath();
         } catch (ConfigException $e) {
-            return TokenResolution::problem('no github token file: '.$e->getMessage(), TokenFileFault::Undetermined, TokenSource::TokenFile);
+            return TokenResolution::problem('no github token file: '.RedactedErrorText::of($e), TokenFileFault::Undetermined, TokenSource::TokenFile);
         }
         $shown = PastedSecretShape::displayPathSetting($path);
         $resolution = $this->readTokenFile($path, TokenSource::TokenFile, $override ? "token_path override ({$shown})" : "token file ({$shown})", 'the configured token_path');
