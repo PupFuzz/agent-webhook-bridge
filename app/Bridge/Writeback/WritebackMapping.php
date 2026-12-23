@@ -163,14 +163,15 @@ final class WritebackMapping
      *                                                                                                                                   relationship to board 13's stage 22 — which is
      *                                                                                                                                   why a per-board stage map is required rather
      *                                                                                                                                   than a bare list of board ids.
-     * @param  ?string  $writeTokenPath  optional (card#11208 / DL-456): the ABSOLUTE path of a token
-     *                                   FILE this repo's GitHub requests use ahead of the coord
+     * @param  ?string  $writeTokenPath  optional (card#11208 / DL-456): the path of a token FILE,
+     *                                   absolute or `~/…` as written (`GitHubTokenResolver` expands
+     *                                   the `~`), that this repo's GitHub requests use ahead of the coord
      *                                   credential store and the single token file — for a repo whose
      *                                   store key is deliberately read-only. A path, never a token;
      *                                   `GitHubTokenResolver` owns the precedence. null ⇒ the store,
      *                                   then the single file — unless $writeTokenPathRefusal is set.
      * @param  ?string  $writeTokenPathRefusal  why the `write_token_path` this repo declares was
-     *                                          refused (not an absolute path), or null when it declares
+     *                                          refused (neither absolute nor `~/…`), or null when it declares
      *                                          none or a valid one. Refused, the repo resolves NO token:
      *                                          the operator configured a per-repo token, so the store
      *                                          and the single file never stand in. Only this repo is

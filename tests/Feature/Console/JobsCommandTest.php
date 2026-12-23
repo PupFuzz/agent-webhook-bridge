@@ -275,6 +275,11 @@ class JobsCommandTest extends TestCase
             {
                 return null;
             }
+
+            public function homeOf(int $uid): ?string
+            {
+                return null;
+            }
         });
 
         $shim = sys_get_temp_dir().'/jobs-crontab-shim-'.uniqid();

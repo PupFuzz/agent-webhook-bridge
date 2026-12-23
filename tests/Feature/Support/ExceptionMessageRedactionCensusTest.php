@@ -119,6 +119,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Handlers/ChannelPushHandler.php::validateLocalhostUrl#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Handlers/ChannelPushHandler.php::validateSocketPath#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WebhookProvisioner.php::ensureMatchedSubscription#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::compareOtherTokens#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::prepare#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

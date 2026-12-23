@@ -11,6 +11,7 @@ use App\Bridge\Scheduling\JobPassSource;
 use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobScheduler;
 use App\Bridge\Scheduling\JobSpec;
+use App\Bridge\Support\ProcessIdentity;
 use App\Models\ScheduledJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Feature\IdleNudge\FleetSnapshotReaderTest;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\TestCase;
 use Tests\Unit\IdleNudge\SeatRecordReaderTest;
 
@@ -364,12 +366,13 @@ class IdleNudgeSeatRecordJobTest extends TestCase
         $this->assertSame(['pm' => $this->dir.'/seat/pm-lane-wake-offer.json'], IdleNudgePassRecord::read()['seat_records']);
     }
 
-    public function test_a_tilde_record_resolves_against_the_home_of_the_process_running_the_pass(): void
+    public function test_a_tilde_record_resolves_against_the_home_of_the_user_running_the_pass(): void
     {
         $this->agent('pm', 8788, "idle_nudge:\n  seat_record: ~/pm-lane-wake-offer.json\n");
         $this->offer();
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity($this->dir.'/seat'));
         $home = getenv('HOME');
-        putenv('HOME='.$this->dir.'/seat');
+        putenv('HOME=/nonexistent/elsewhere');
         try {
             $this->pass();
         } finally {
@@ -382,12 +385,13 @@ class IdleNudgeSeatRecordJobTest extends TestCase
 
     /**
      * The receiver loads these same YAMLs under PHP-FPM, whose `clear_env` default leaves it no
-     * HOME: the load must not throw, and a pass with no HOME reads the record as unresolved.
+     * HOME: the load must not throw, and a pass with no home at all reads the record as unresolved.
      */
     public function test_a_tilde_record_in_a_process_with_no_home_is_unmeasured_by_name_and_every_yaml_still_loads(): void
     {
         $this->agent('pm', 8788, "idle_nudge:\n  seat_record: ~/pm-lane-wake-offer.json\n");
         $this->offer();
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
         $home = getenv('HOME');
         putenv('HOME');
         try {

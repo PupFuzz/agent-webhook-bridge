@@ -31,4 +31,14 @@ final class SystemProcessIdentity implements ProcessIdentity
 
         return is_array($pw) ? $pw['name'] : null;
     }
+
+    public function homeOf(int $uid): ?string
+    {
+        if (! function_exists('posix_getpwuid')) {
+            return null;
+        }
+        $pw = posix_getpwuid($uid);
+
+        return is_array($pw) && $pw['dir'] !== '' ? $pw['dir'] : null;
+    }
 }

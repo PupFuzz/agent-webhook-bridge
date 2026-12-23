@@ -7,10 +7,12 @@ use App\Bridge\Classifiers\InboxOnlyClassifier;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\PastedSecretShape;
+use App\Bridge\Support\ProcessIdentity;
 use App\Bridge\Support\RedactedErrorText;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\TestCase;
 
 class AgentConfigTest extends TestCase
@@ -464,12 +466,30 @@ class AgentConfigTest extends TestCase
 
     public function test_channel_auth_token_path_parsed_and_expanded(): void
     {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity('/home/fixture'));
         $cfg = AgentConfig::fromArray('a', $this->raw(['channel' => [
             'url' => 'http://127.0.0.1:8789/',
             'auth' => ['token_path' => '~/secrets/channel-token'],
         ]]));
+        $this->assertSame('/home/fixture/secrets/channel-token', $cfg->channel->tokenPath);
+    }
+
+    public function test_channel_auth_token_path_tilde_with_no_home_throws_naming_the_setting(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
         $home = getenv('HOME');
-        $this->assertSame($home.'/secrets/channel-token', $cfg->channel->tokenPath);
+        putenv('HOME');
+        try {
+            AgentConfig::fromArray('a', $this->raw(['channel' => [
+                'url' => 'http://127.0.0.1:8789/',
+                'auth' => ['token_path' => '~/secrets/channel-token'],
+            ]]));
+            $this->fail('expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringStartsWith('channel.auth.token_path starts with `~`', $e->getMessage());
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
     }
 
     public function test_channel_auth_token_path_empty_throws(): void
@@ -513,6 +533,28 @@ class AgentConfigTest extends TestCase
 
         $overridden = AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '/custom/tok']]]));
         $this->assertSame('/custom/tok', $overridden->tokenPath('/secrets', 'kanban'));
+    }
+
+    public function test_api_token_path_tilde_is_expanded(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity('/home/fixture'));
+        $cfg = AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '~/secrets/kanban-token']]]));
+        $this->assertSame('/home/fixture/secrets/kanban-token', $cfg->tokenPath('/secrets', 'kanban'));
+    }
+
+    public function test_api_token_path_tilde_with_no_home_throws_naming_the_setting(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '~/secrets/kanban-token']]]));
+            $this->fail('expected a ConfigException');
+        } catch (ConfigException $e) {
+            $this->assertStringStartsWith('api.kanban.token_path starts with `~`', $e->getMessage());
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
     }
 
     public function test_surface_silent_drop_warnings_bool(): void

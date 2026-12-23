@@ -691,13 +691,13 @@ class BridgeCommandsTest extends TestCase
             'identity_id' => 4242,
             'mappings' => [
                 'owner/repo' => ['board_id' => 8, 'stages' => ['merged' => 52]],
-                'owner/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/github-write-token'],
+                'owner/bad' => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~other/github-write-token'],
             ],
         ]));
 
         $this->artisan('bridge:check')
             ->expectsOutputToContain('writeback.json: 2 repo mapping(s)')
-            ->expectsOutputToContain('mapping for owner/bad write_token_path must be an absolute path to a token file')
+            ->expectsOutputToContain('mapping for owner/bad write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file')
             ->expectsOutputToContain("Set the repo's write_token_path in writeback.json")
             ->assertExitCode(1);
     }

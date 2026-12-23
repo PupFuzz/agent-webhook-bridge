@@ -332,8 +332,9 @@ final class BoardToolsConfig
      * Resolve the full scope into an enabled config. Shared by the explicit path
      * (throws propagate) and the default path (the caller catches ConfigException
      * and suppresses). Every helper here throws ONLY a board_tools-scoped
-     * ConfigException — expandUser cannot throw (unlike expandRuntimeTokens, which
-     * stays out of this call graph); a future field parsed here must preserve that.
+     * ConfigException — expandUser's message names the setting it is handed, here
+     * `board_tools.auth.token_path` (expandRuntimeTokens stays out of this call graph);
+     * a future field parsed here must preserve that.
      *
      * @param  array<mixed>  $block
      */
@@ -515,7 +516,7 @@ final class BoardToolsConfig
                     throw new ConfigException('board_tools.auth.token_path must be a non-empty path');
                 }
 
-                return [PathHelper::expandUser($raw), false];
+                return [PathHelper::expandUser($raw, 'board_tools.auth.token_path'), false];
             }
         }
 

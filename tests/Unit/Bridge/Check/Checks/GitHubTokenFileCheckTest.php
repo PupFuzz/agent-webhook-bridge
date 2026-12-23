@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CoordCredentialStoreFixture;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -273,6 +274,41 @@ class GitHubTokenFileCheckTest extends TestCase
         Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer ghp_write'));
     }
 
+    public function test_a_home_write_token_path_is_judged_at_the_file_it_expands_to(): void
+    {
+        $this->tokenFile('ghp_single');
+        File::ensureDirectoryExists($this->dir.'/seat');
+        File::put($this->dir.'/seat/write-token', 'ghp_write');
+        chmod($this->dir.'/seat/write-token', 0o600);
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity($this->dir.'/seat'));
+        Http::fake(['https://api.github.com/rate_limit' => Http::response([], 200, ['X-OAuth-Scopes' => 'repo'])]);
+
+        $finding = $this->onlyFinding($this->runCheck(new WritebackMapping(8, ['merged' => 52], writeTokenPath: '~/write-token')));
+
+        $this->assertSame(Severity::Ok, $finding->severity);
+        $this->assertStringContainsString("write_token_path for owner/repo ({$this->dir}/seat/write-token)", $finding->message);
+        Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer ghp_write'));
+    }
+
+    public function test_a_home_write_token_path_with_no_home_is_unvalidated_and_the_single_file_does_not_stand_in(): void
+    {
+        $this->tokenFile('ghp_single');
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        Http::fake();
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            $finding = $this->onlyFinding($this->runCheck(new WritebackMapping(8, ['merged' => 52], writeTokenPath: '~/write-token')));
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        $this->assertSame(Severity::Unvalidated, $finding->severity);
+        $this->assertStringContainsString('write_token_path starts with `~`, and this process has no home to expand it against', $finding->message);
+        $this->assertStringContainsString('was NOT determined', $finding->message);
+        Http::assertNothingSent();
+    }
+
     public function test_a_missing_write_token_path_fails_and_names_writeback_json(): void
     {
         $this->tokenFile('ghp_single');
@@ -291,7 +327,7 @@ class GitHubTokenFileCheckTest extends TestCase
 
         $findings = $this->runCheckOn([
             'owner/good' => $this->mapping(),
-            'owner/bad' => new WritebackMapping(8, ['merged' => 52], writeTokenPathRefusal: 'writeback.json: mapping for owner/bad write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself'),
+            'owner/bad' => new WritebackMapping(8, ['merged' => 52], writeTokenPathRefusal: 'writeback.json: mapping for owner/bad write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file (chmod 600) — a path, never the token itself'),
         ]);
 
         $this->assertCount(2, $findings);
@@ -948,6 +984,11 @@ class GitHubTokenFileCheckTest extends TestCase
             public function accountName(int $uid): ?string
             {
                 return $this->names[$uid] ?? null;
+            }
+
+            public function homeOf(int $uid): ?string
+            {
+                return null;
             }
         });
     }

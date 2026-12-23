@@ -25,4 +25,7 @@ interface ProcessIdentity
 
     /** The account name for $uid, or null when it cannot be looked up (no such account, or no `posix_getpwuid`). */
     public function accountName(int $uid): ?string;
+
+    /** The home directory the account database gives $uid, or null when it gives none (no such account, an empty `dir`, or no `posix_getpwuid`). */
+    public function homeOf(int $uid): ?string;
 }
