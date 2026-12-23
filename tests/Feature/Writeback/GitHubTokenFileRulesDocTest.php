@@ -170,6 +170,16 @@ class GitHubTokenFileRulesDocTest extends TestCase
      */
     private function cases(): array
     {
+        return [...$this->sourceCases(), ...$this->fileCases()];
+    }
+
+    /**
+     * The rows about which source answers, and the settings that pick one.
+     *
+     * @return array<string, Closure(): GitHubTokenResolver>
+     */
+    private function sourceCases(): array
+    {
         return [
             'order.write-token-path' => function () {
                 $this->singleFile('ghp_single');
@@ -259,6 +269,17 @@ class GitHubTokenFileRulesDocTest extends TestCase
 
                 return $this->plain();
             },
+        ];
+    }
+
+    /**
+     * The rows about a token file itself: its mode, content, owner and symlinks.
+     *
+     * @return array<string, Closure(): GitHubTokenResolver>
+     */
+    private function fileCases(): array
+    {
+        return [
             'mode.0600' => fn () => $this->singleFileOnly(0o600),
             'mode.0400' => fn () => $this->singleFileOnly(0o400),
             'mode.0640' => fn () => $this->singleFileOnly(0o640),
