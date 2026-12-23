@@ -1,7 +1,7 @@
 {
   "schema": "agent-board-toolkit/card-text-rules",
   "schema_version": 1,
-  "about": "The plain-language rules for board card text: titles (T1-T6), the description layout (D1) with the filing bar's IMPACT line, and the tags kept for filtering. bin/kbcard reads this file; other writers read the same file rather than restating it. README.md section 'Plain-language card text' owns the schema note and the matching algorithm.",
+  "about": "The plain-language rules for board card text: titles (T1-T6), the description layout (D1) with the filing bar's IMPACT line, the tags a description earns, the tags kept for filtering, and the twin check that finds a likely duplicate title. bin/kbcard reads this file; other writers read the same file rather than restating it. README.md section 'Plain-language card text' owns the schema note and the matching algorithm; its subsection 'The twin check' owns the twin section's.",
   "title": {
     "rules": [
       {
@@ -85,6 +85,16 @@
         { "kind": "BELOW-BAR", "requires_line": "BELOW-BAR REASON", "requires_text": "<why it is filed anyway>" }
       ]
     },
+    "derived_tags": [
+      {
+        "tag": "operator-directed",
+        "summary": "the description says the operator asked for this card",
+        "kind": "REQUESTED",
+        "line": "REQUESTED BY",
+        "leading_words": ["OPERATOR", "THE OPERATOR"],
+        "word_end_ere": "([[:space:],;:(]|$)"
+      }
+    ],
     "rules": [
       {
         "id": "D1",
@@ -92,6 +102,19 @@
         "divider": "Technical notes (for agents)"
       }
     ]
+  },
+  "twin": {
+    "summary": "the new title shares enough distinctive words with a live card's title that the two may be the same work",
+    "token_ere": "[a-z0-9]+",
+    "min_token_length": 4,
+    "stop_words": [
+      "about", "after", "also", "been", "before", "card", "cards", "could", "does", "each", "every", "from",
+      "have", "into", "just", "more", "most", "once", "only", "other", "over", "same", "should", "some",
+      "than", "that", "their", "them", "then", "there", "these", "they", "this", "those", "under", "were",
+      "what", "when", "where", "which", "while", "will", "with", "would", "your"
+    ],
+    "min_shared": 3,
+    "min_share_of_union": 0.3
   },
   "tags": {
     "summary": "tags are for filtering; data belongs in a field",

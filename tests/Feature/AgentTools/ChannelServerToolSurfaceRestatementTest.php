@@ -553,6 +553,24 @@ class ChannelServerToolSurfaceRestatementTest extends TestCase
         $this->assertStringContainsString('held to the same plain-language title rules as board_create_card', self::joinedText($this->property('board_correct_card', 'name')));
     }
 
+    /**
+     * Both `description` properties name each tag the vendored rule file says a
+     * description earns, because a seat reads the schema and not the rule file; a tag the toolkit
+     * adds reds here until the schema names it.
+     */
+    public function test_both_description_properties_name_every_tag_a_description_earns(): void
+    {
+        $tags = array_column(self::vendoredCardTextRules()['description']['derived_tags'] ?? [], 'tag');
+        $this->assertNotSame([], $tags, 'control: the vendored rule file names no derived tag');
+        foreach (['board_create_card', 'board_correct_card'] as $tool) {
+            $block = self::joinedText($this->property($tool, 'description'));
+            foreach ($tags as $tag) {
+                $this->assertStringContainsString((string) $tag, $block, "{$tool}'s `description` does not name the tag {$tag} a description earns");
+            }
+            $this->assertStringContainsString('derived_tags', $block, "{$tool}'s `description` does not name the result key that reports the tag");
+        }
+    }
+
     /** @return array<string, mixed> */
     private static function vendoredCardTextRules(): array
     {

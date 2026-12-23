@@ -2,7 +2,10 @@
 
 namespace Tests\Support;
 
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 
 /**
  * A seat `me` with board tools on the HTTP door, configured in a temp dir, and the call that
@@ -74,5 +77,21 @@ trait BoardToolsHttpSeat
             'name' => "card {$id}", 'tags' => [], 'assigned_user_id' => $assignee, 'position' => $position,
             'priority' => $priority,
         ];
+    }
+
+    /**
+     * Kanban's answer to a card write once the reads are faked: a create gets card 77, the read-back
+     * of card 77 sits on lane 4 of `$boardId`, and any other write answers with card 42.
+     */
+    private static function cardWriteResponse(Request $request, int $boardId): PromiseInterface
+    {
+        if ($request->method() === 'POST') {
+            return Http::response(['data' => ['id' => 77]], 201);
+        }
+        if ($request->method() === 'GET') {
+            return Http::response(['data' => ['id' => 77, 'board_id' => $boardId, 'swimlane_id' => 4, 'assigned_user_id' => null]]);
+        }
+
+        return Http::response(['data' => ['id' => 42]]);
     }
 }

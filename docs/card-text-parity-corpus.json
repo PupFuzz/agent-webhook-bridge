@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "about": "The behavioural corpus for the bridge's PORT of agent-board-toolkit's plain-language card-text checks (card#11987). The toolkit OWNS the rules — titles T1-T6, the description's filing bar (the IMPACT line) and D1 — and declares them once, in bin/_card-text-rules.json; `kbcard` reads that file, and the bridge vendors it verbatim (resources/card-text-rules.json) and reads it in PHP, because board_create_card and board_correct_card must refuse exactly the text `kbcard` refuses, with the same words. What is compared is the WHOLE refusal text after kbcard's `kbcard: ` prefix — the verdict, the findings, the suggested rewrite — or null for text that passes. tests/Unit/Support/CardTextParityTest.php runs every vector against the port on every test run; bin/card-text-parity.sh runs the same vectors against a toolkit checkout's own kbcard.",
+  "about": "The behavioural corpus for the bridge's PORT of agent-board-toolkit's plain-language card-text checks (card#11987). The toolkit OWNS the rules — titles T1-T6, the description's filing bar (the IMPACT line) and D1, and the tags a description earns (description.derived_tags, card#15472) — and declares them once, in bin/_card-text-rules.json; `kbcard` reads that file, and the bridge vendors it verbatim (resources/card-text-rules.json) and reads it in PHP, because board_create_card and board_correct_card must refuse exactly the text `kbcard` refuses, with the same words. What is compared is the WHOLE refusal text after kbcard's `kbcard: ` prefix — the verdict, the findings, the suggested rewrite — or null for text that passes; for `derivedTags`, the list of tags a description earns, each with kbcard's stderr note for it after the same prefix (an empty list for none). tests/Unit/Support/CardTextParityTest.php runs every vector against the port on every test run; bin/card-text-parity.sh runs the same vectors against a toolkit checkout's own kbcard.",
   "mirror": {
     "repo": "PupFuzz/agent-webhook-bridge",
     "class": "App\\Bridge\\Support\\CardTextCheck",
@@ -10,31 +10,32 @@
   },
   "authority": {
     "repo": "PupFuzz/agent-board-toolkit",
-    "symbol": "kbcard title-check / kbcard description-check (_kbc_title_bar, _kbc_mint_bar) over bin/_card-text-rules.json",
+    "symbol": "kbcard title-check / kbcard description-check (_kbc_title_bar, _kbc_mint_bar) and _kbc_derived_tags, over bin/_card-text-rules.json",
     "path": "bin/kbcard",
     "relationship": "The toolkit OWNS these rules (its README § \"Plain-language card text\" states them and § \"The rule file's schema\" defines the matching for a non-bash reader). The port follows kbcard's ACTUAL behaviour wherever a PCRE reader can — what a seat is told by the CLI — and where it cannot, follows the README and publishes the pair under known_divergences for the toolkit to settle. Any other disagreement is the bridge's defect to fix by re-porting."
   },
-  "how_the_far_end_runs_this": "From a bridge checkout: `bin/card-text-parity.sh --corpus docs/card-text-parity-corpus.json --toolkit <toolkit git checkout>`. Each vector's first argument goes to that checkout's `bin/kbcard title-check --name` (method `title`) or `description-check --description` (method `description`), in a sandbox HOME with no KB_TITLE_BAR / KB_MINT_BAR; rc 0 is null, rc 2 is its stderr less the `kbcard: ` prefix and the final newline, which must equal `expect` byte for byte. The second and third arguments are the verb and tail kbcard's dry run prints, and are checked, not sent. SOURCE_COMMIT / SOURCE_SHA256 are checked against the checkout's git history and the bridge's vendored file. Exit 0 agreed, 1 drifted, 2 could not measure. `--control` perturbs every expectation and constant and must report each one.",
+  "how_the_far_end_runs_this": "From a bridge checkout: `bin/card-text-parity.sh --corpus docs/card-text-parity-corpus.json --toolkit <toolkit git checkout>`. Each vector's first argument goes to that checkout's `bin/kbcard title-check --name` (method `title`) or `description-check --description` (method `description`), in a sandbox HOME with no KB_TITLE_BAR / KB_MINT_BAR; rc 0 is null, rc 2 is its stderr less the `kbcard: ` prefix and the final newline, which must equal `expect` byte for byte. The second and third arguments are the verb and tail kbcard's dry run prints, and are checked, not sent. A `derivedTags` vector is `[description, verb]`: there is no dry-run verb for it, so the runner SOURCES that checkout's kbcard in a bash of its own and calls `_kbc_derived_tags <verb> <description>`, and the answer is its tags (`_KBC_DERIVED`) zipped with its stderr note lines (`_KBC_DERIVED_NOTE`, less `kbcard: `); a kbcard without that function is could-not-measure. SOURCE_COMMIT / SOURCE_SHA256 are checked against the checkout's git history and the bridge's vendored file. Exit 0 agreed, 1 drifted, 2 could not measure. `--control` perturbs every expectation and constant and must report each one.",
   "not_checked_by_this_repo": [
     "NOTHING IN THIS REPO'S CI RUNS THE TOOLKIT: a change to kbcard or to its rule file reds nothing here until someone runs bin/card-text-parity.sh against the changed toolkit. Run it on a toolkit bump. This repo's suite does check that the vendored bytes still hash to SOURCE_SHA256.",
     "The check is VECTOR-granular: a rule, or a branch of kbcard, that no published vector reaches is invisible to both ends. POSIX ERE leftmost-longest and PCRE backtracking can differ in ways the port's load-time alternation guard does not cover; only the vectors hold those.",
     "A BLANK title or description never reaches the rules at either end, so no vector carries one: kbcard refuses it as holding no text, and the bridge refuses a blank title with its own `title` refusal and treats a blank description as absent.",
-    "The rule file's `tags` block is not read by the bridge; tag policy is CallerTagPolicy's."
+    "The rule file's `tags` block is not read by the bridge; tag policy is CallerTagPolicy's. Nor is its `twin` block (toolkit card#14129): the bridge's board_create_card runs no twin check, so a likely duplicate title kbcard create-card refuses is created through the bridge.",
+    "`derivedTags` is held through `_kbc_derived_tags`, an internal kbcard function, not a verb: a toolkit that renames it reads as could-not-measure (exit 2), never as agreement. What kbcard's `create-card` and `patch` then DO with the tags (dedupe, `--remove-tags` winning, the read-merge-write) is not compared; the bridge's tools apply them by their own rules, stated in docs/board-tools.md."
   ],
   "last_measured": {
-    "date": "2026-10-17",
-    "authority_ref": "PupFuzz/agent-board-toolkit 94d0ede65e6d9e98bf19fcbbcca5bd2a113b0960 (toolkit dev after PR #473, card#12002), a local git checkout at that commit",
-    "authority_blob": "sha256:ebf1a1b6d9bb073d2341f60240ad367cc1fa5d56c665c94256513312ab759aff (bin/kbcard), sha256:fa825cb983a79f244075600e934aab19c2b13d9e61a9f8cbfe71ad43a75fc4e8 (bin/_card-text-rules.json) — copied from the runner's own `executed:` lines, not typed",
-    "vectors_digest": "sha256:905c5a12f49fe87588bb36780d3bc800bd795adf0171f0aba4744daca044290f",
-    "method": "`bin/card-text-parity.sh --corpus docs/card-text-parity-corpus.json --toolkit <that checkout>` sent every vector through that checkout's kbcard and checked both pinned constants (the rule file is unchanged since SOURCE_COMMIT, so the pin still holds); `--control` was run on the same checkout and reported every perturbed expectation. A copy of that checkout with T1's limit edited to 79 was reported as DRIFTED (exit 1), so the runner is seen to fail on a changed rule. The same corpus run against the pre-fix kbcard (c4c7fa65) reported the trailing-dash title vectors (`flag --x-`, `--x--`, `--flag-`) as DRIFTED (exit 1): those vectors are what would catch kbcard cutting the trailing `-` again.",
+    "date": "2026-12-23",
+    "authority_ref": "PupFuzz/agent-board-toolkit 2624b14c1179a41591d5daa2f8164ece23567601 (toolkit dev after PR #537, card#15471), a fresh git clone checked out at that commit",
+    "authority_blob": "sha256:52553d5d4e58b2e1d53f05e451cd9b1097671575bf40677773ed3aa57f856133 (bin/kbcard), sha256:a8c0557653d5639c2a8579a0ea79c5ed032cccb60a2bb8b2013f50fa72a9aae7 (bin/_card-text-rules.json) — copied from the runner's own `executed:` lines, not typed",
+    "vectors_digest": "sha256:04493ffeac9ece7c2ede388278bec604699b029825f0a68061f3560d440c7a9e",
+    "method": "`bin/card-text-parity.sh --corpus docs/card-text-parity-corpus.json --toolkit <that checkout>` sent every title and description vector through that checkout's kbcard dry runs and every derivedTags vector through its sourced `_kbc_derived_tags`, and checked both pinned constants; `--control` on the same checkout reported every perturbed expectation. A copy of that checkout with `word_end_ere` widened by `.` was reported as DRIFTED (exit 1, on the `operator.bot` vector), so the derivedTags leg is seen to fail on a changed rule; the same corpus against the toolkit commit before it (2624b14c~1, no `_kbc_derived_tags`) reported every derivedTags vector UNMEASURED (exit 2). The derivedTags expectations were written from that checkout's own `_kbc_derived_tags` output, not from the bridge's port.",
     "result": "Exit 0: every vector and both pinned constants agreed; no known divergence is published. Whoever adds, changes or deletes a vector re-takes this measurement over the WHOLE corpus and re-writes vectors_digest — CardTextParityTest reds when the digest no longer matches."
   },
   "mirror_local": {},
   "mirrored_but_not_driven": {},
   "known_divergences": {},
   "constants": {
-    "SOURCE_COMMIT": "c4c7fa65f9be9d2e7f898983cfe0fed9087dd360",
-    "SOURCE_SHA256": "fa825cb983a79f244075600e934aab19c2b13d9e61a9f8cbfe71ad43a75fc4e8"
+    "SOURCE_COMMIT": "2624b14c1179a41591d5daa2f8164ece23567601",
+    "SOURCE_SHA256": "a8c0557653d5639c2a8579a0ea79c5ed032cccb60a2bb8b2013f50fa72a9aae7"
   },
   "vectors": {
     "title": [
@@ -1093,6 +1094,242 @@
           "This was a dry run; no request is ever sent."
         ],
         "expect": null
+      }
+    ],
+    "derivedTags": [
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator, chat 2026-10-29: \"add it\"",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "operator, then a comma: tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\n**REQUESTED BY:** The operator, chat 2026-10-29: \"add it\"",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"the operator\")"
+          }
+        ],
+        "note": "The operator, emphasised label, any case: tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator (via sola-pm), 2026-10-29",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "operator then ( : tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: sola-pm, chat 2026-10-29: \"the operator may want this\"",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "sola-pm quoting the operator: the name must come first, no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: RUNTIME",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "IMPACT RUNTIME with no REQUESTED BY line: no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: RUNTIME\nREQUESTED BY: operator, 2026-10-29",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "IMPACT RUNTIME beside a REQUESTED BY: operator line: the kind decides, no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator's PM, chat",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator's: an apostrophe continues the word, no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator’s PM, chat",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator with a curly apostrophe: no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator.bot",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator.bot: no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator/sola-pm",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator/sola-pm: no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operators-team",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operators-team: no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator-bot, 2026-10-29",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator-bot: a dash continues the word, no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: sola-pm, 2026-10-29\nREQUESTED BY: operator, 2026-10-29",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "the first REQUESTED BY line decides: sola-pm first, no tag"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY:\nREQUESTED BY: operator",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "an empty REQUESTED BY line is skipped: the first NON-EMPTY one decides, tagged"
+      },
+      {
+        "args": [
+          "S.\r\nTechnical notes (for agents)\r\nIMPACT: REQUESTED\r\nREQUESTED BY: operator\r\n",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "CRLF lines: the CR is a blank, tagged"
+      },
+      {
+        "args": [
+          "IMPACT: REQUESTED\nREQUESTED BY: theoperator",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "theoperator: no tag"
+      },
+      {
+        "args": [
+          "S.\nTechnical notes (for agents)\n**IMPACT:** requested\n> - **Requested  by:** The   Operator, chat",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"the operator\")"
+          }
+        ],
+        "note": "quoted, emphasised, widened label and words: tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "operator at the end of the line: tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: OPERATOR; via chat",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "OPERATOR then ; : tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator:",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "operator then : : tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\tchat",
+          "board_create_card"
+        ],
+        "expect": [
+          {
+            "tag": "operator-directed",
+            "note": "board_create_card: the card gets the tag 'operator-directed', because the description says the operator asked for this card (IMPACT is REQUESTED and the REQUESTED BY line starts with \"operator\")"
+          }
+        ],
+        "note": "operator then a tab: tagged"
+      },
+      {
+        "args": [
+          "What it is, in plain words.\n\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator\\x",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "operator then a backslash: no tag"
+      },
+      {
+        "args": [
+          "What it is.\n\nTechnical notes (for agents)\nREQUESTED BY: operator, chat",
+          "board_create_card"
+        ],
+        "expect": [],
+        "note": "no IMPACT line at all: no tag"
       }
     ]
   }

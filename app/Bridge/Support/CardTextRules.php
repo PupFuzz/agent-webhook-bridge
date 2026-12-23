@@ -5,13 +5,14 @@ namespace App\Bridge\Support;
 use App\Bridge\Exceptions\CardTextRulesException;
 
 /**
- * The plain-language card-text rules (titles T1-T6, the description's filing bar and D1), read from
- * the ONE declaration both writers share: agent-board-toolkit's `bin/_card-text-rules.json`, vendored
- * byte-for-byte at {@see VENDORED_PATH}. Nothing here restates a limit, a list or a pattern; the
- * file is the rule. What this class owns is the MATCHING ALGORITHM, ported from `bin/kbcard`
- * (`_kbc_title_findings`, `_kbc_title_bar`, `_kbc_mint_bar`) as the toolkit README's "The rule
- * file's schema" defines it for a PCRE reader, plus the refusal text, which is kbcard's line for
- * line so a seat sees the same reason and rewrite from either writer.
+ * The plain-language card-text rules (titles T1-T6, the description's filing bar and D1, and the
+ * tags a description earns), read from the ONE declaration both writers share: agent-board-toolkit's
+ * `bin/_card-text-rules.json`, vendored byte-for-byte at {@see VENDORED_PATH}. Nothing here restates
+ * a limit, a list or a pattern; the file is the rule. What this class owns is the MATCHING
+ * ALGORITHM, ported from `bin/kbcard` (`_kbc_title_findings`, `_kbc_title_bar`, `_kbc_mint_bar`,
+ * `_kbc_derived_tags`) as the toolkit README's "The rule file's schema" defines it for a PCRE
+ * reader, plus the refusal and derived-tag text, which is kbcard's line for line so a seat sees the
+ * same words from either writer. The file's `twin` and `tags` blocks are not read here.
  *
  * The pin ({@see CardTextCheck}), the published-copy check and the behaviour corpus are `docs/card-text-parity-corpus.json`'s
  * (held here by `Tests\Unit\Support\CardTextParityTest`, against the toolkit by
@@ -48,8 +49,9 @@ final class CardTextRules
     /**
      * @param  list<array{id: string, summary: string, hint: string, checks: list<array{kind: string, limit: int, values: list<string>, pattern: string}>}>  $titleRules
      * @param  array{lead: string, trail: string, label: string, label_space: string, label_sep: string, kind_end: string, value: string, divider: string, kinds: list<array{kind: string, requires_line: string, requires_text: string}>}  $description
+     * @param  list<array{tag: string, summary: string, kind: string, line: string, leading_words: list<string>, word_end: string}>  $derivedTags
      */
-    private function __construct(private readonly array $titleRules, private readonly array $description) {}
+    private function __construct(private readonly array $titleRules, private readonly array $description, private readonly array $derivedTags) {}
 
     /** The vendored copy, loaded once per process. Throws {@see CardTextRulesException} rather than pass unchecked text. */
     public static function vendored(): self
@@ -74,7 +76,9 @@ final class CardTextRules
             throw new CardTextRulesException("{$source} is not a schema_version ".self::SCHEMA_VERSION.' card-text rule file (schema '.self::SCHEMA.') — this reader refuses any other, as kbcard does');
         }
 
-        return new self(self::titleRules($doc, $source), self::descriptionRules($doc, $source));
+        $description = self::descriptionRules($doc, $source);
+
+        return new self(self::titleRules($doc, $source), $description, self::derivedTagRules($doc, $description, $source));
     }
 
     /**
@@ -134,54 +138,31 @@ final class CardTextRules
     public function descriptionRefusal(string $description, string $verb, string $tail): ?string
     {
         $d = $this->description;
-        $labelRe = $d['lead'].str_replace(' ', $d['label_space'], $d['label']).$d['label_sep'];
         $lines = explode("\n", $description);
+        $upper = array_map('strtoupper', $lines);
         $divider = strtoupper($d['divider']);
 
-        $kind = null;
-        $kindAt = -1;
+        [$kind, $kindAt] = $this->impactKind($upper);
         $dividerAt = -1;
         $textAbove = false;
-        $requiredRe = null;
-        foreach ($lines as $n => $line) {
-            $up = strtoupper($line);
-            if ($kind === null) {
-                foreach ($d['kinds'] as $k) {
-                    if (self::matches($labelRe.$k['kind'].$d['kind_end'], $up)) {
-                        $kind = $k;
-                        $kindAt = $n;
-                        if ($k['requires_line'] !== '') {
-                            $requiredRe = $d['lead'].str_replace(' ', $d['label_space'], $k['requires_line']).$d['label_sep'].$d['value'];
-                        }
-                        break;
-                    }
-                }
+        foreach ($upper as $n => $up) {
+            $rest = $up;
+            if (preg_match('@'.$d['lead'].'@D', $rest, $m) === 1) {
+                $rest = substr($rest, strlen($m[0]));
             }
-            if ($dividerAt < 0) {
-                $rest = $up;
-                if (preg_match('@'.$d['lead'].'@D', $rest, $m) === 1) {
-                    $rest = substr($rest, strlen($m[0]));
-                }
-                if (preg_match('@'.$d['trail'].'@D', $rest, $m) === 1) {
-                    $rest = substr($rest, 0, strlen($rest) - strlen($m[0]));
-                }
-                if ($rest === $divider) {
-                    $dividerAt = $n;
-                } elseif (trim($line, self::BLANKS) !== '') {
-                    $textAbove = true;
-                }
+            if (preg_match('@'.$d['trail'].'@D', $rest, $m) === 1) {
+                $rest = substr($rest, 0, strlen($rest) - strlen($m[0]));
+            }
+            if ($rest === $divider) {
+                $dividerAt = $n;
+                break;
+            }
+            if (trim($lines[$n], self::BLANKS) !== '') {
+                $textAbove = true;
             }
         }
 
-        $hasRequiredLine = false;
-        if ($requiredRe !== null) {
-            foreach ($lines as $line) {
-                if (self::matches($requiredRe, strtoupper($line))) {
-                    $hasRequiredLine = true;
-                    break;
-                }
-            }
-        }
+        $hasRequiredLine = $kind !== null && $kind['requires_line'] !== '' && $this->firstValueLine($upper, $kind['requires_line']) !== null;
 
         $label = $d['label'];
         $clauses = [];
@@ -212,6 +193,98 @@ final class CardTextRules
         }
 
         return null;
+    }
+
+    /**
+     * The tags the description earns under the rule file's `description.derived_tags`, each with
+     * kbcard's stderr note for it (less the `kbcard: ` prefix; `$verb` is the caller's), in file order.
+     * A rule applies when the description's IMPACT kind is the rule's `kind` and the first line
+     * carrying a non-empty `line:` value starts, after that label, with one of `leading_words` followed
+     * by `word_end_ere` — the toolkit README's "The rule file's schema" owns the algorithm. A file
+     * without the key earns nothing. The tag is only ever added; what it means to the caller's tag list
+     * is the caller's to decide.
+     *
+     * @return list<array{tag: string, note: string}>
+     */
+    public function derivedTags(string $description, string $verb): array
+    {
+        $upper = array_map('strtoupper', explode("\n", $description));
+        [$kind] = $this->impactKind($upper);
+        if ($kind === null) {
+            return [];
+        }
+
+        $earned = [];
+        foreach ($this->derivedTags as $rule) {
+            if ($rule['kind'] !== $kind['kind']) {
+                continue;
+            }
+            $line = $this->firstValueLine($upper, $rule['line']);
+            if ($line === null) {
+                continue;
+            }
+            $labelRe = self::labelPattern($this->description, $rule['line']);
+            foreach ($rule['leading_words'] as $word) {
+                if (self::matches($labelRe.str_replace(' ', $this->description['label_space'], $word).$rule['word_end'], $line)) {
+                    $earned[] = [
+                        'tag' => $rule['tag'],
+                        'note' => "{$verb}: the card gets the tag '{$rule['tag']}', because {$rule['summary']} (IMPACT is {$kind['kind']} and the {$rule['line']} line starts with \"".strtolower($word).'")',
+                    ];
+                    break;
+                }
+            }
+        }
+
+        return $earned;
+    }
+
+    /**
+     * The description's IMPACT kind — the first line on which the label, then one kind, then
+     * `kind_end_ere` match, kinds tried in file order — and that line's index; `[null, -1]` for none.
+     *
+     * @param  list<string>  $upper  the description's lines, upper-cased
+     * @return array{0: array{kind: string, requires_line: string, requires_text: string}|null, 1: int}
+     */
+    private function impactKind(array $upper): array
+    {
+        $labelRe = self::labelPattern($this->description, $this->description['label']);
+        foreach ($upper as $n => $up) {
+            foreach ($this->description['kinds'] as $k) {
+                if (self::matches($labelRe.$k['kind'].$this->description['kind_end'], $up)) {
+                    return [$k, $n];
+                }
+            }
+        }
+
+        return [null, -1];
+    }
+
+    /**
+     * The first line carrying a non-empty `<label>:` value, wherever it sits, or null.
+     *
+     * @param  list<string>  $upper  the description's lines, upper-cased
+     */
+    private function firstValueLine(array $upper, string $label): ?string
+    {
+        $re = self::labelPattern($this->description, $label).$this->description['value'];
+        foreach ($upper as $up) {
+            if (self::matches($re, $up)) {
+                return $up;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The pattern that opens a `<label>:` line: the line lead, the label with each space widened to
+     * `label_space_ere`, then the separator.
+     *
+     * @param  array{lead: string, label_space: string, label_sep: string}  $d
+     */
+    private static function labelPattern(array $d, string $label): string
+    {
+        return $d['lead'].str_replace(' ', $d['label_space'], $label).$d['label_sep'];
     }
 
     /**
@@ -417,16 +490,71 @@ final class CardTextRules
         }
 
         $out = ['label' => $label, 'divider' => $divider, 'kinds' => $kinds] + array_map('strval', $patterns);
-        $labelRe = $out['lead'].str_replace(' ', $out['label_space'], $label).$out['label_sep'];
+        $labelRe = self::labelPattern($out, $label);
         foreach ($kinds as $k) {
             self::compiles($labelRe.$k['kind'].$out['kind_end'], $source);
             if ($k['requires_line'] !== '') {
-                self::compiles($out['lead'].str_replace(' ', $out['label_space'], $k['requires_line']).$out['label_sep'].$out['value'], $source);
+                self::compiles(self::labelPattern($out, $k['requires_line']).$out['value'], $source);
             }
         }
         self::compiles($out['trail'], $source);
 
         return $out;
+    }
+
+    /**
+     * `description.derived_tags`, checked as the README's schema states it. An absent key is no
+     * rules — the toolkit added the key without a schema bump because a reader that ignores it adds
+     * no tag — and a present one this reader cannot apply is refused, like every other part of the file.
+     *
+     * @param  array<mixed>  $doc
+     * @param  array{lead: string, trail: string, label: string, label_space: string, label_sep: string, kind_end: string, value: string, divider: string, kinds: list<array{kind: string, requires_line: string, requires_text: string}>}  $description
+     * @return list<array{tag: string, summary: string, kind: string, line: string, leading_words: list<string>, word_end: string}>
+     */
+    private static function derivedTagRules(array $doc, array $description, string $source): array
+    {
+        $desc = is_array($doc['description'] ?? null) ? $doc['description'] : [];
+        if (! array_key_exists('derived_tags', $desc)) {
+            return [];
+        }
+        $rules = $desc['derived_tags'];
+        if (! is_array($rules) || ! array_is_list($rules)) {
+            throw new CardTextRulesException("{$source}: description.derived_tags is not a list");
+        }
+        $kinds = array_column($description['kinds'], 'kind');
+        $out = [];
+        foreach ($rules as $i => $rule) {
+            $rule = is_array($rule) ? $rule : [];
+            if (! self::isDerivedTagRule($rule, $kinds)) {
+                throw new CardTextRulesException("{$source}: description.derived_tags[{$i}] is not {tag, summary, kind (a filing_bar kind), line, leading_words[], word_end_ere} with literal uppercase line and words");
+            }
+            /** @var array{tag: string, summary: string, kind: string, line: string, leading_words: list<string>, word_end_ere: string} $rule */
+            self::guardPattern($rule['word_end_ere'], "{$source}: description.derived_tags[{$i}] word_end_ere");
+            foreach ($rule['leading_words'] as $w) {
+                self::compiles(self::labelPattern($description, $rule['line']).str_replace(' ', $description['label_space'], $w).$rule['word_end_ere'], $source);
+            }
+            $out[] = ['tag' => $rule['tag'], 'summary' => $rule['summary'], 'kind' => $rule['kind'], 'line' => $rule['line'],
+                'leading_words' => $rule['leading_words'], 'word_end' => $rule['word_end_ere']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<mixed>  $rule
+     * @param  list<mixed>  $kinds
+     */
+    private static function isDerivedTagRule(array $rule, array $kinds): bool
+    {
+        $nonEmpty = static fn (mixed $v): bool => is_string($v) && $v !== '';
+        $words = $rule['leading_words'] ?? null;
+        $wordsOk = is_array($words) && array_is_list($words) && $words !== []
+            && array_filter($words, static fn (mixed $w): bool => ! is_string($w) || ! self::isLiteralLabel($w)) === [];
+        $line = $rule['line'] ?? null;
+
+        return $wordsOk && $nonEmpty($rule['tag'] ?? null) && is_string($rule['summary'] ?? null)
+            && in_array($rule['kind'] ?? null, $kinds, true)
+            && is_string($line) && self::isLiteralLabel($line) && $nonEmpty($rule['word_end_ere'] ?? null);
     }
 
     private static function isLiteralLabel(string $text): bool

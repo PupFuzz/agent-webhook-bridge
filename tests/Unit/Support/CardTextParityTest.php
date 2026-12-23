@@ -72,6 +72,25 @@ class CardTextParityTest extends MirrorParityTestCase
         }
     }
 
+    /** The same for the derived tags: descriptions that earn a tag AND ones that earn none. */
+    public function test_the_corpus_publishes_tagged_and_untagged_descriptions(): void
+    {
+        $vectors = static::corpus()['vectors']['derivedTags'] ?? [];
+        $this->assertNotSame([], array_filter($vectors, static fn (array $v): bool => $v['expect'] !== []), 'no derivedTags vector earns a tag');
+        $this->assertNotSame([], array_filter($vectors, static fn (array $v): bool => $v['expect'] === []), 'no derivedTags vector earns none');
+    }
+
+    /** The comparator control for the derived tags: a reader answering [] for everything must not agree. */
+    public function test_the_comparator_tells_an_earned_tag_from_none(): void
+    {
+        $args = ["S.\nTechnical notes (for agents)\nIMPACT: REQUESTED\nREQUESTED BY: operator, chat", 'board_create_card'];
+        $this->assertNull(static::disagreement('derivedTags', ["S.\nTechnical notes (for agents)\nIMPACT: RUNTIME", 'board_create_card'], []));
+
+        $said = static::disagreement('derivedTags', $args, []);
+        $this->assertIsString($said, 'the comparator answered AGREEMENT on a description that earns a tag, so every derivedTags vector is vacuous.');
+        $this->assertStringContainsString('operator-directed', $said);
+    }
+
     /** The vendored copy is the pinned copy: a local edit to it reds here, not at the far end. */
     public function test_the_vendored_rule_file_is_the_pinned_bytes(): void
     {
