@@ -25,22 +25,13 @@ FIX="$HERE/fixtures"
 FAILURES=0
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
-# MEMBERSHIP IS A `case` — NOT A PIPE INTO `grep -q`, AND NOT A HERESTRING EITHER (card#8080).
-# `grep -q` exits on its FIRST match and closes the pipe, so the writer takes SIGPIPE and dies
-# 141; under `pipefail` the PIPELINE is 141, and a TRUE membership comes back FALSE. Every
-# assertion below is a membership question about `$out`, an audit report that grows with the
-# population it describes, so the size gate is a matter of fixtures rather than of principle.
-# The herestring these lines USED to be (`grep -q PAT <<< "$out"`) removes the SIGPIPE and buys
-# the worse defect: a HUNG test instead of a silent wrong answer on the fleet's Windows seat
-# (card#12619 — `_ci_py` in ci-verdict.sh owns the measurement).
+# MEMBERSHIP IS A `case` — NOT A PIPE INTO `grep -q`, AND NOT A HERESTRING. `grep -q` exits on its
+# first match, the writer dies of SIGPIPE, and under `pipefail` a TRUE membership comes back FALSE;
+# a herestring hangs on the Windows seat instead (`_ci_py` in ci-verdict.sh owns the measurement).
 # `has` and `has_line` are byte-identical to `plugins/coord/hooks/bin/_selftest_match.sh`, which
-# owns the argument and the measurement; IN-FILE rather than sourced because this file SHIPS into
-# an adopter's repo, where that path is not one it can name. Two FRAMEWORK-REPO guards keep them
-# honest — neither ships, so nothing in your install runs either and nothing here depends on them
-# being present: `.githooks/pipe-grep-membership.selftest.py` reds if any membership test goes
-# back to the pipe (or to the refused herestring), and
-# `.githooks/membership-primitive-drift.selftest.py` reds if either copy stops being
-# byte-identical to the authority.
+# owns the argument; IN-FILE because this file SHIPS into an adopter's repo. Framework-repo guards
+# (not shipped) keep them so: `.githooks/pipe-grep-membership.selftest.py` and
+# `.githooks/membership-primitive-drift.selftest.py`.
 has() { case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac; }
 # has_line <haystack> <needle> — TRUE when one whole line of the haystack is the needle.
 has_line() { [ -n "$2" ] || return 1; case $'\n'"$1"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac; }
@@ -136,13 +127,9 @@ ADVISORY_CONTROL_REPO=\"$ctrl\"
 $(cat "$prelude")
 $blocks" 2>&1
   ) > "$TMP/audit_out" || rc=$?
-  # ⛔ THE CLASS GUARD, applied to EVERY leg rather than to the legs someone remembered.
-  # `err` does two things — print, and increment the counter the verdict and the exported
-  # population read — and nothing makes those agree. When they disagree, the run has PRINTED an
-  # error it did not RECORD, which is a green over a source that failed. That shipped once, from
-  # an `err` reached only inside `$(...)`, where the increment died with the subshell.
-  # Recorded to a FILE, not asserted here: run_audit is itself called inside `$(...)`, so a
-  # `fail` raised here would be discarded by the very mechanism this guard exists to catch.
+  # ⛔ THE CLASS GUARD, on EVERY leg. `err` prints AND increments the counter the verdict reads;
+  # an `err` reached only inside `$(...)` printed an error the run never recorded (the increment
+  # died with the subshell). Recorded to a FILE, since run_audit itself runs inside `$(...)`.
   if grep -q 'AUDIT-ERROR\[' "$TMP/audit_out"; then
     local e; e="$(pop errors)"
     [[ $e =~ ^[0-9]+$ ]] && [ "$e" -ge 1 ] \

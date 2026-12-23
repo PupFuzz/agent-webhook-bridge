@@ -2,134 +2,58 @@
 r"""pr-body-lint.selftest.py — the PR-body lint's own controls (card#9073).
 
 THE FAILURE THIS GUARDS IS SILENT, WHICH IS WHY EVERY ROW IS RED-THEN-GREEN. A lint that has
-stopped reding is byte-indistinguishable from a body that complies: both print one OK line and
-exit 0. So no rule here is trusted because it passed — each is driven against a body built to
-break it, and each is additionally driven through a MUTANT of the shipped file with that one rule
-disabled, which must flip the answer. A rule whose mutant still reds was never what produced the
-red.
+stopped reding is indistinguishable from a body that complies. So each rule is driven against a
+body built to break it, and through a MUTANT of the shipped file with that one rule disabled,
+which must flip the answer: a rule whose mutant still reds was never what produced the red.
 
-THERE IS ONE SUCH PAIR PER RULING, each keyed in `FIXTURES` below. Each is a REAL BODY OF A REAL PR
-BEFORE AND AFTER IT, except where its negative is HAND-BUILT and says so below (`pr-body-lint-
-fixtures/README.md` owns their provenance and the sha256 pins are in `FIXTURES`). The fw#847 pair —
-its v0.50.0 body — is the commentary ruling:
+ONE PAIR PER RULING, keyed in `FIXTURES`: a REAL BODY OF A REAL PR BEFORE AND AFTER IT, unless its
+negative is HAND-BUILT and says so (`pr-body-lint-fixtures/README.md` owns provenance; `FIXTURES`
+pins sha256s). A rule that reds on both is measuring length, not the standard.
+  * fw#847 (commentary): the positive must red on the two rows the operator named BY NAME.
+  * fw#891 (attribution-line, `arm_f`): a body opening on `FROM: pm`, before and after; driven
+    through a mutant too, because the positive also reds on `heading-not-allowed`.
+  * fw#873 (live-state-reading, `arm_g`): ⛔ its negative is HAND-BUILT, so `arm_g` asserts it is
+    BYTE-IDENTICAL to the real positive except on exactly the lines the rule reds on.
+  * `arm_h` (bot-author exemption): one body under two author types; every value that is not the
+    exact string GitHub emits must leave the two audit rows required.
+  * `arm_i` (release scope): one body under two TITLES; its controls force `judged_as_release`
+    each way and move rules BEHIND it.
+  * `arm_j` (ai-attribution): fw#891's live footer, and that body with the line removed by its
+    literal text; each shape has a near miss that must pass.
+  * `arm_o` (merge-instruction, release-only): reconstructed rows, and controls that unwire,
+    widen and narrow each part of the rule.
+  * `arm_n` (repo-declared release headings) and `arm_l` (every derived rule id has a
+    `VERSION_CLASSIFICATION` row).
 
-  * the KNOWN POSITIVE — fw#847's v0.50.0 body as the operator read it, which must RED, and must
-    red on the two rows the operator named BY NAME, not merely somewhere;
-  * the KNOWN NEGATIVE — the same body after the rewrite, which must PASS.
+⛔ THE MUTANTS ARE ASSERTED TO HAVE APPLIED: a substitution that matched nothing reads exactly like a
+control that ran. ⛔ AND THE SHIPPED FILE IS NEVER TOUCHED: its sha256 is taken before the first row
+and after the last, and a difference is a FAILURE.
 
-The fw#891 pair — its v0.51.0 body — is the ATTRIBUTION-LINE ruling (operator, 2026-09-11,
-card#9229 → card#9073 leg E: a PR body carries no `FROM:` / `TO:` line, on any repo). Its positive
-is the body at `2026-09-10T14:08:53Z`, which opened on `FROM: pm`; its negative is the same body
-after the line was struck. `arm_f` drives it, and it drives the same pair through a mutant with the
-rule unwired, because the positive ALSO reds on `heading-not-allowed` — "it reds" would therefore
-have been true of that body before this rule existed at all.
+HERMETIC: no network, no `$HOME`, no coordination config. Beyond this directory it reads the CI
+workflow (step (9) checks it passes the PR title; step (10) runs its lint step in throwaway PR
+checkouts, to check a PR is judged by its BASE's copy) and, in a copy with no
+`coord-ask-operator`, `../../.claude-plugin/plugin.json`. Every CLI row runs in an empty
+directory of its own except `arm_n`'s: the lint reads declared release headings from it.
 
-The fw#873 pair — its body — is the LIVE-STATE READING rule (card#9073 comment 4102, leg B-2).
-Its positive is the body as first published (`2026-09-08T20:59:57Z`), whose `CI has not run on this
-head. The branch is not pushed` and `2 commits behind origin/dev` lines are the instance the rule
-was minted on. ⛔ ITS NEGATIVE IS HAND-BUILT, not a later revision: fw#873 never rewrote those lines
-into derivations (its later revisions restated readings), so no real negative exists. The warning
-below applies to it, and what answers that warning is an assertion rather than trust: `arm_g`
-requires the negative to be BYTE-IDENTICAL to the real positive on every line but exactly the lines
-the rule reds on, each replaced by the command that re-derives it and its pass conditions. And
-`arm_g` drives the pair through a mutant with the rule unwired, because the positive ALSO reds on
-older rules.
-
-`arm_h` is the BOT-AUTHOR exemption (card#9927) and it has no PR pair, because its subject is not a
-body at all — it is WHO authored one. Its positive and negative are therefore the same body under
-two author types, and the arm's long half is the negative side: every value that is not the exact
-string GitHub emits must leave the two audit rows required, the author LOGIN spellings a
-login-based discriminator would have keyed on included.
-
-`arm_i` is the RELEASE SCOPE (card#10493), and like `arm_h` its pair is not two bodies but one body
-under two TITLES: a feature title must not judge a feature repo's own `## Summary` against the
-release allow-set, and a release title must still red on it — while the OUT table's content rules
-still red on a feature PR, fw#873's own body under its own feature title included. Its controls force
-the one predicate, `judged_as_release`, each way, plus a copy that reads a blank title as a feature
-PR, and two copies that move rules BEHIND the predicate: the content rules, and every rule.
-
-`arm_j` is `ai-attribution` (card#10673). Its known positive is a REAL body: fw#891's live body
-ends on the harness's `Generated with [Claude Code]` footer. Its negative is that body with that one
-line removed by its literal text, never by the matcher under test. Every shape is driven red on a
-line the harness actually writes (or `coord-post` wrote, before card#10673 retired its stamp), and each has a near miss that must pass — a
-placeholder, or the same words mid-line in prose. Its control unwires the rule, and fw#891's footer
-must then pass.
-
-`arm_o` is `merge-instruction` (card#13034), a RELEASE-only rule. Its known positive is
-AIMLA-org/platform#467's line as card#13034 quotes it; PupFuzz/kanban-board#592's struck line could
-not be read, so its rows are RECONSTRUCTED from the release-body template that PR was drafted from,
-and say so. Its negatives are lines naming squash as a subject, the generated `## Bundled` list, and
-the same positive line on a feature PR. Its controls unwire the rule, run it on every PR, drop the
-`## Bundled` skip, disable each shape, and drop the clause-opening narrowing.
-
-A rule that reds on both is measuring length, not the standard. The pair is what tells them apart,
-and it is why a hand-written "compliant body" fixture is present as well but is not the whole of
-the negative side: a body someone wrote to pass the lint they just wrote proves nothing about a
-body someone wrote to ship a release.
-
-⛔ THE MUTANTS ARE ASSERTED TO HAVE APPLIED. A substitution that matched nothing yields an
-unmutated copy that passes every assertion and reads exactly like a control that ran (this repo's
-own measured lesson — `coord-review.selftest.py`'s `MUTANTS` table states it). Every mutation here
-is checked for having changed the bytes before its result is believed.
-
-⛔ AND THE SHIPPED FILE IS NEVER TOUCHED. Mutants are written into a temp directory; the original's
-sha256 is taken before the first row and re-taken after the last, and a difference is a FAILURE of
-this suite rather than a note — a guard that edits the thing it guards has no way to say so.
-
-HERMETIC: no network, no `$HOME`, no coordination config. Everything it reads is in this
-directory, except the workflow that runs the lint in CI, which `arm_i` step (9) reads to
-check that it passes the PR title (card#10493), and step (10) runs — its lint step's script, with
-`bash`, in throwaway local `git` repos shaped as a PR's merge-commit checkout — to check that a PR
-is judged by its BASE's copy of the lint (card#12387); and, in a copy with no `coord-ask-operator`
-beside it, the plugin manifest two directories up, `../../.claude-plugin/plugin.json`, which says
-whether that copy is the coord plugin's own. The lint itself also reads a repo's declared release
-headings from the directory it runs in (card#12387); every CLI row runs it in an empty directory
-of its own, except `arm_n`'s, which build the file they mean.
-
-WHERE THAT WORKFLOW IS, IS AN INPUT (card#10719). In this plugin it sits at
-`templates/workflows/pr-body-lint.yml`, beside this file's `bin/`, and that is the default. A repo
-that vendors the lint and this selftest into its own `bin/` keeps the workflow at
-`.github/workflows/<its name>.yml`, so it names the file:
+WHERE THAT WORKFLOW IS, IS AN INPUT. The default is `templates/workflows/pr-body-lint.yml`; a repo
+that vendors the lint and this selftest into its own `bin/` names its copy:
 
     python3 bin/pr-body-lint.selftest.py --workflow .github/workflows/pr-body-lint.yml
     PR_BODY_LINT_WORKFLOW=.github/workflows/pr-body-lint.yml python3 bin/pr-body-lint.selftest.py
 
-`--workflow` wins over the variable. A workflow that cannot be read is a FAILURE of arm i that names
-the path it tried and these two ways to point it elsewhere; every other arm still runs and reports.
-It is never a skip: a vendored install that could not find its workflow would otherwise never
-check its own gate. `arm_k` builds a vendored copy and runs it both ways: with no input, and with
-`--workflow`.
+`--workflow` wins over the variable. An unreadable workflow is a FAILURE of arm i naming the path
+and both remedies, never a skip. `arm_k` runs a vendored copy both ways.
 
-WHERE THE LINT IS, IS THE WORKFLOW'S (card#13778). Step (10) runs the workflow's lint step once
-under `bash -x` and reads off the trace the path it takes the base's copy from (`HEAD^1:<path>`, or
-`HEAD^:` / `HEAD~1:` / `HEAD~:`), then builds its PR checkouts with the lint there. So a repo that
-vendors under `.github/pr-body-lint/` is driven in its own layout, and the step's quotes, its `git`
-command and a path held in a variable do not matter. A revision spelled without that `HEAD` (a
-commit sha) is not recognised.
+WHERE THE LINT IS, IS THE WORKFLOW'S. Step (10) runs the lint step under `bash -x` and reads off the
+trace the path it takes the base's copy from (`HEAD^1:<path>`, or `HEAD^:` / `HEAD~1:` / `HEAD~:`);
+a revision spelled without that `HEAD` is not recognised.
 
-A REPORT-ONLY WORKFLOW IS DECLARED, AND THE DECLARATION IS CHECKED (card#13778). A repo may run
-the lint with a wrapper that never fails a job on a finding; such a workflow judges each PR with
-the PR's own copy, so step (10) has nothing to drive. `--report-only` says so: step (10) is
-SKIPPED, every other arm and step (9) run. The flag is a failure on a workflow with an uncommented
-`HEAD^1:` (or alias) on any line; a judge that reaches the base by a spelling without one is not
-recognised, and the flag is taken at its word. Without the flag, a workflow whose lint step reads
-no base copy fails arm i, and the message names both remedies: the flag, and the spelling step (10)
-recognises. `arm_k` runs a vendored copy with the flag, on a report-only workflow.
+A REPORT-ONLY WORKFLOW IS DECLARED: `--report-only` skips step (10), and is itself a failure on a
+workflow with an uncommented `HEAD^1:` (or alias). Without it, a lint step that reads no base copy
+fails arm i, naming both remedies.
 
-A SKIP IS NAMED AND COUNTED. Every skipped row prints a `SKIPPED:` line and the verdict line counts
-them. The rows that can skip: step (10) under `--report-only`, and M's id-pattern guard in a
-vendored copy, which ships no `coord-ask-operator` (in this plugin's own tree a missing one is a
-failure, and so is a plugin manifest that exists and cannot be read). `arm_k` asserts the vendored
-copy names M's skip.
-
-`arm_n` is the REPO-DECLARED RELEASE HEADINGS (card#12387): a release body carrying a heading the
-adopting repo declares passes; the same body with no file reds `heading-not-allowed` (its control);
-an undeclared heading, and a near miss of a declared one, still red with the file present; a line
-written with the `## ` marker is a fault; and a feature PR's verdict does not move.
-
-`arm_l` is the VERSION CLASSIFICATION (card#9748): every rule id derived from this lint's own
-`Finding("<id>", …)` sites carries a `VERSION_CLASSIFICATION` row, and a planted rule with no row
-is seen unclassified.
+A SKIP IS NAMED AND COUNTED: each prints `SKIPPED:` and the verdict line counts them. Step (10)
+under `--report-only` and M's id-pattern guard in a vendored copy are the rows that can skip.
 """
 from __future__ import annotations
 
@@ -146,8 +70,7 @@ import subprocess
 import sys
 import tempfile
 
-# card#11746: pin UTF-8 + `backslashreplace` on stdout/stderr, so on a cp1252 seat a character the
-# code page cannot encode costs its own glyph, never this suite's verdict.
+# Pin UTF-8 + `backslashreplace`, so a glyph a cp1252 code page cannot encode costs only itself.
 if __name__ == "__main__":
     for _stream in (sys.stdout, sys.stderr):
         try:
@@ -330,14 +253,10 @@ def load_tool(path=TOOL):
     return mod
 
 
-# ── card#11037: the provenance rows, and the arms written before them ─────────────────────────────
-# Every body this suite judged before card#11037 declares no `Origin:`, and that card made the line
-# required on every PR. An arm about some OTHER rule still asserts "this body passes", so the
-# harness judges such a body WITH a declared origin added (`declared`), through `rules_on` and
-# `run_cli` alike — the arm then measures the rule it was written for, and its "passes" means what
-# it meant. `arm_m_provenance` drives the provenance rows themselves with `raw=True`, so nothing is
-# added there. The line is `Origin: bundle` because most of these bodies are release bodies; it is
-# appended at the END, so no line a finding quotes moves.
+# ── the provenance rows, and the arms written before them ─────────────────────────────────────────
+# `Origin:` is required on every PR, so an arm about another rule judges its body WITH a declared
+# origin appended at the END (`declared`, so no quoted line moves): its "passes" keeps its meaning.
+# `arm_m_provenance` drives the provenance rows with `raw=True`, so nothing is added there.
 DECLARED_ORIGIN = "Origin: bundle"
 
 
@@ -349,11 +268,9 @@ def declared(body):
 
 
 def rules_on(mod, body, author_type=None, title=None, raw=False):
-    """The set of RULE NAMES `mod` reports on `body`, for a PR whose author account type is
-    `author_type` (`None` = the caller has none, which is every caller but CI) and whose TITLE is
-    `title`. `title=None` passes NO title at all, which is how every arm but `arm_i` calls it — and
-    that is deliberate: those arms keep driving the no-title path, which is judged as a RELEASE body
-    (the behaviour before card#10493), so the whole release standard stays pinned by them."""
+    """The set of RULE NAMES `mod` reports on `body`, for author account type `author_type`
+    (`None` for every caller but CI) and `title`. `title=None` passes NO title, which every arm but
+    `arm_i` does deliberately: the no-title path is judged as RELEASE, pinning the release standard."""
     kw = {} if title is None else {"title": title}
     return sorted({f.rule for f in mod.findings(body if raw else declared(body), author_type, **kw)})
 
@@ -419,14 +336,10 @@ def arm_b_each_rule(mod):
         got = rules_on(mod, body)
         check("B `%s` reds on %s" % (rule, why), rule in got, got)
 
-    # ⛔ AND THE DECORATION ARM, because `### Why` and `- **Why**` are the shapes that actually
-    # ship — a rule that only matches a bare word at column 0 would have passed the very body
-    # this card was minted against.
-    # ⛔ `__Why__` AND `_Why_` ARE IN THIS LIST BECAUSE THEY PASSED. The decoration stripper
-    # strips the LEADING `__`, so the phrase arrived at the opener pattern as `Why__ MINOR`, and a
-    # `(?![\w-])` lookahead refused it — `_` is a `\w` character. The rule's coverage turned on
-    # which of two equivalent markdown bold spellings the author typed (fw#898 r1, M2). The row
-    # below is the one this list could not have been written from reading the code.
+    # ⛔ AND THE DECORATION ARM: `### Why` and `- **Why**` are the shapes that actually ship.
+    # `__Why__` AND `_Why_` ARE HERE BECAUSE THEY PASSED: the stripper takes the leading `__`, and
+    # a `(?![\w-])` lookahead then refused `Why__` (`_` is `\w`). The row below is the one this
+    # list could not have been written from reading the code.
     for lead in ("Why", "### Why", "- Why", "  - **Why**", "> Why", "1. Why", "#### **Why**",
                  "__Why__", "_Why_", "> __Why__"):
         body = COMPLIANT_BODY + "\n%s this release is MINOR.\n" % lead
@@ -746,14 +659,10 @@ def arm_f_attribution(mod, td):
         seen_red("F the attribution-line rule, driven red by an unwired copy that lets fw#891's "
                  "own `FROM: pm` line through")
 
-    # ⛔ AND THE MACHINE-LINE FAMILY NO LONGER CONTAINS `FROM`/`TO`, WHICH IS A SEPARATE CLAIM
-    # FROM "the new rule reds". `_MACHINE_LINE_RE` is what `rule_scope_line` SKIPS, and while it
-    # carried the attribution rows this body — an attribution line plus the two audit rows, and no
-    # prose at all — reported `scope-line` (every content row was skipped, so the rule fell through
-    # to its no-scope-line finding). Now the attribution line is ordinary content: the body reds on
-    # `attribution-line` ALONE, and deleting the line is what re-exposes the scope-line question.
-    # Pinned on the pattern as well as the behaviour, because a regexp that quietly regained the
-    # two names would restore the skip while every rule above stayed green.
+    # ⛔ AND THE MACHINE-LINE FAMILY NO LONGER CONTAINS `FROM`/`TO`: `_MACHINE_LINE_RE` is what
+    # `rule_scope_line` SKIPS, so with them in it this body reported `scope-line` instead. It now
+    # reds on `attribution-line` ALONE. Pinned on the pattern as well as the behaviour, because a
+    # regexp that regained the two names would restore the skip while every rule stayed green.
     only_attr = ("FROM: pm\n\nBuilt: dispatched (coder ×1 / mechanic ×0)\n"
                  "Coordinated in: acme/coordination#1\n")
     check("F a body of an attribution line + the audit rows reds on `attribution-line` and nothing "
@@ -811,13 +720,10 @@ LIVE_NOT_JUDGED = (
     ("a digit-only tag in words (fw#910 r1 M1)", "- Tag 2026091 pushed"),
 )
 
-# ⛔ THE NARROWINGS fw#910 r1 (M1, m1) FORCED, EACH AS A CONTROL. The shapes used to red on lines
-# that are not readings: the pass conditions the finding tells the author to write, descriptions
-# of what a tool does, a decimal number taken for a sha, and a base that merely BEGINS with `dev` or
-# `main`. Each row is `(what the narrowing refuses, (its shipped spelling, the pre-fix spelling),
-# the lines it ALONE withholds)`. Every line must PASS on the shipped lint and RED on a copy with
-# that one narrowing reverted at EVERY occurrence — so each narrowing is shown to be what keeps its
-# lines quiet, rather than some other shape happening not to match them.
+# ⛔ THE NARROWINGS, EACH AS A CONTROL: pass conditions, tool descriptions, a decimal taken for a
+# sha, a base that merely BEGINS with `dev`/`main`. Each row is `(what it refuses, (shipped
+# spelling, pre-fix spelling), the lines it ALONE withholds)`: each line must PASS shipped and RED
+# with that one narrowing reverted at EVERY occurrence.
 LIVE_NARROWINGS = (
     ("a count of ZERO is not judged — a pass condition and a reading share the shape, so the "
      "zero-count reading is a named residue",
@@ -852,11 +758,8 @@ LIVE_NARROWINGS = (
 )
 
 
-# ⛔ THE NAMED FALSE REDS (fw#910 r2 m-B, r3 m-2): lines that are NOT readings and red all the same,
-# pinned RED so the header's claim is measured — a false red the header names with no row here is
-# unchecked. `behind-base` does not open its clause (its own reading puts
-# a word before the count), so no shape separates a tool description with a non-zero count from a
-# reading. Each row is `(the shape it reds on, the line)`.
+# ⛔ THE NAMED FALSE REDS: lines that are NOT readings and red all the same, pinned RED so the
+# header's claim is measured. Each row is `(the shape it reds on, the line)`.
 LIVE_KNOWN_FALSE_REDS = (
     ("behind-base", "- `coord-release` refuses when the branch is 5 commits behind `dev`."),
     ("behind-base", "- `coord-release` warns when the branch is 3 commits ahead of `main`."),
@@ -1208,13 +1111,10 @@ def _arm_h_discriminator_control(td, both, no_rows):
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 # I — THE RELEASE SCOPE (card#10493): the release standard judges RELEASE PRs, and only them
 # ══════════════════════════════════════════════════════════════════════════════════════════════
-# THE KNOWN POSITIVE IS A SHAPE card#10493 MEASURED, NOT ONE INVENTED HERE — the measurement is the
-# card author's, cited, not re-taken. `BWtek-Medical/sola-device` mandates
-# `## Summary`, `## SaMD boundary check` and `## CI action-pin resync check` on its feature PRs (its
-# own PR template and `pr_body_shape_guard.py`), and each of its PRs card#10493 lists spent a
-# review finding on this lint's `heading-not-allowed` rows for exactly those headings. The body
-# below carries them — the SECTION CONTENT under them is hand-written, because that repo is not
-# readable from this seat, and the rows below assert on headings and audit rows only.
+# THE KNOWN POSITIVE IS A MEASURED SHAPE: an adopting repo mandates `## Summary`, `## SaMD boundary
+# check` and `## CI action-pin resync check` on its feature PRs, and each spent a review finding
+# on `heading-not-allowed`. The section content is hand-written; the rows assert on headings and
+# audit rows only.
 FEATURE_BODY = """## Summary
 
 Adds the retry window to the sync daemon.
@@ -1346,7 +1246,7 @@ def arm_i_release_scope(mod, td):
 def _arm_i_title_predicate(mod):
     """I's rows on `judged_as_release` alone: its prefix, its case and its transport."""
     for title in ("release: v1.4.0", "Release: v1.4.0", "RELEASE: v1.4.0", "  release: v1.4.0",
-                  "release: post-aimla-v1.0.0"):
+                  "release: post-acme-v1.0.0"):
         check("I title %r is a RELEASE PR" % title, mod.judged_as_release(title) is True,
               mod.judged_as_release(title))
     for title in ("feat: add release notes", "fix(release-pr): scope the claim", "releases: x",
@@ -1365,7 +1265,7 @@ def _arm_i_predicate_controls(td, rel):
            if f.rule == "heading-not-allowed"]
     if check("I CONTROL: with the scope predicate forced to RELEASE — the pre-card#10493 lint — the "
              "feature body reds on `heading-not-allowed` for `## Summary`, the finding each "
-             "sola-device PR card#10493 lists carried", any(f.text == "## Summary" for f in got),
+             "adopting-repo PR card#10493 lists carried", any(f.text == "## Summary" for f in got),
              [f.text for f in got]):
         seen_red("I the release scope, driven red by a copy that judges every PR as a release and "
                  "reds a feature body's own `## Summary`")
@@ -1476,77 +1376,30 @@ def _workflow_step_script(wf_text):
 
 # The fixture builds real repositories, so it must not inherit a hook's GIT_DIR (card fw#823).
 # VENDOR-BEGIN(git-env)
-# GENERATED — do not edit; source: plugins/coord/_vendor/git-env.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 537972ca69e8e779
+# GENERATED — do not edit; source: plugins/coord/_vendor/git-env.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: a3509fc83e7de9ea
 # jscpd:ignore-start
 def git_env(base=None, **overrides):
     """An environment for a git aimed at a repository OTHER than the ambient one: every
     inherited `GIT_*` variable dropped, then `overrides` layered on top.
 
-    WHY IT EXISTS. `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE`, `GIT_PREFIX` and their
-    siblings OUTRANK both the child's working directory and an explicit `git -C <dir>`, so
-    the target written at the call site does not win the argument. Git EXPORTS them to its
-    own hooks, and in a LINKED WORKTREE it exports an ABSOLUTE `GIT_DIR`
-    (`…/.git/worktrees/<name>`) — so every nested git call made from a worktree hook lands
-    in the HOOK'S repository rather than the one the caller named:
+    `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` and their siblings OUTRANK both the child's
+    working directory and `git -C <dir>`. Git exports them to its hooks, and from a LINKED
+    WORKTREE an absolute `GIT_DIR`, so a nested git call from a worktree hook lands in the
+    HOOK'S repository. A main checkout exports none, which is why it stays invisible there.
 
-        $ GIT_DIR=<other>/.git git -C <fresh-dir> init -q -b b
-        warning: re-init: ignored --initial-branch=b        <- it RE-INIT'd <other>
+    THE WHOLE `GIT_` PREFIX, NEVER AN ENUMERATED LIST: a list is always one variable behind.
 
-    A NON-worktree checkout exports no `GIT_DIR` and only a RELATIVE `.git/index`, which is
-    why this stays invisible from a main checkout and green on every hand run.
+    NOTHING INHERITED SURVIVES — the keep-list is EMPTY, measured on git 2.53: dropping
+    `GIT_CEILING_DIRECTORIES` can only add a true answer below the repo root; dropping
+    `GIT_CONFIG_GLOBAL` can only turn a `safe.directory` exception into an honest rc 128;
+    `GIT_EXEC_PATH` was probed and is not load-bearing. Add a survivor only with a measurement
+    showing that dropping it answers WRONGLY, never merely less often.
 
-    THE WHOLE `GIT_` PREFIX, NEVER AN ENUMERATED LIST. A list can only name the variables
-    that have already bitten someone, so it is permanently one variable behind; the prefix
-    is the namespace git itself reserves, and it covers the next variable with no edit.
-
-    NOTHING INHERITED SURVIVES — the keep-list is EMPTY, and that is a decision taken WITH
-    the population that would have survived, not for want of one. Measured on git 2.53
-    against `git -C <dir> rev-parse --show-toplevel`:
-
-      GIT_CEILING_DIRECTORIES  A ceiling stops only discovery that must ASCEND, and that
-        bound is the whole of its reach. With a ceiling on the target's own repo root,
-        `git -C <root>` still answers with the toplevel — the start directory holds the
-        `.git` itself, so nothing is walked upward — while `git -C <root>/sub` from the
-        identical environment is `fatal: not a git repository`, rc 128. (Re-measured on git
-        2.43 for card#8617, with the two forms as the control for each other; the wording
-        here previously claimed the rc 128 for both.) Dropping the variable can therefore
-        ADD the true answer for a caller whose path sits BELOW the repo root, and can never
-        redirect one — so the keep-list stays empty on its own argument either way.
-      GIT_CONFIG_GLOBAL        Load-bearing in the OPPOSITE direction: on a repo git judges
-        dubiously owned, the `safe.directory` exception lives in whichever global config is
-        in force. Dropping the variable returns git to the user's own `~/.gitconfig`, where
-        the exception is found or it is not — and when it is not the answer is rc 128, an
-        honest refusal rather than a wrong answer.
-      GIT_EXEC_PATH            Not load-bearing, PROBED rather than reasoned: aimed at an
-        empty directory it leaves `rev-parse` answering normally (a builtin) while
-        `git submodule` from the same environment dies with "is not a git command" and
-        recovers the instant the variable is unset — so the probe was shown capable of the
-        other answer before its null result was believed.
-
-    NEITHER LOAD-BEARING VARIABLE CAN PRODUCE A FALSE ANSWER, which is the only outcome this
-    contract cannot survive. Add a survivor here only with a measurement showing that
-    dropping it answers WRONGLY, never merely that it answers less often.
-
-    SCRUB THEN LAYER, AND THE ORDER IS STRUCTURAL RATHER THAN A CONVENTION. A caller that
-    deliberately sets a `GIT_*` value — `GIT_TERMINAL_PROMPT=0` so a credential-less clone
-    fails instead of stalling on a prompt no terminal will answer, `GIT_AUTHOR_DATE` for a
-    reproducible fixture commit — passes it as an `overrides` keyword and it is applied
-    AFTER the drop. The inverse order silently deletes exactly the value the caller meant
-    to set, and `git_env(GIT_TERMINAL_PROMPT="0")` cannot be written in that order. An
-    INHERITED value is by definition not a deliberate one, which is why no keep-list is
-    needed to protect the deliberate case.
-
-    `base` is the mapping to scrub, defaulting to `os.environ`. A caller that has already
-    built a child environment passes it here rather than scrubbing afterwards, so the drop
-    is never applied to a dict that a later `dict(...)` re-widens.
-
-    A COPY, never an in-place edit: the caller's own AMBIENT git calls — a hook asking
-    about the repository it was invoked for — must keep the environment they were handed,
-    and that environment is exactly what this function refuses to hand onward.
-
-    WINDOWS IS REASONED, NOT MEASURED, and is recorded as such: Windows Python upper-cases
-    every `os.environ` key and git's own variables are already upper-case, so a
-    `startswith("GIT_")` filter matches there by construction.
+    SCRUB THEN LAYER: `overrides` (`GIT_TERMINAL_PROMPT=0`, a fixture's `GIT_AUTHOR_DATE`) are
+    applied AFTER the drop; the inverse order deletes exactly the value the caller set. `base`
+    defaults to `os.environ`; pass an already-built child environment here rather than
+    scrubbing afterwards. The result is a COPY, so the caller's own ambient git calls keep
+    their environment. Windows is reasoned, not measured: its `os.environ` keys are upper-case.
     """
     src = os.environ if base is None else base
     env = {k: v for k, v in src.items() if not k.startswith("GIT_")}
@@ -1582,14 +1435,14 @@ def _under_system_root(path):
 def _resolve_tool(name):
     """ANCHORED path to `name` on PATH, or None — the `resolve-tool-kernel` region."""
     # VENDOR-BEGIN(resolve-tool-kernel)
-    # GENERATED — do not edit; source: plugins/coord/_vendor/resolve-tool-kernel.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 9ec5d33b270f6722
+    # GENERATED — do not edit; source: plugins/coord/_vendor/resolve-tool-kernel.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 86258f8dfee32210
     # jscpd:ignore-start
     w = None
     if sys.platform == "win32" and not os.path.dirname(name):
-        for d in filter(None, os.environ.get("PATH", "").split(os.pathsep)):
-            w = shutil.which(os.path.join(d, name))
-            if w:
-                break
+        tries = [os.path.join(d, name)
+                 for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+        w = (next(filter(None, map(shutil.which, tries)), None)
+             or next(filter(os.path.isfile, tries), None))
     else:
         w = shutil.which(name)
     if not w:
@@ -1627,13 +1480,10 @@ def git(cwd, *args):
 def _pr_checkout(td, name, lint_rel, base_lint, head_lint, depth, merge=True,
                  head_is_merge=False):
     """A clone shaped as `actions/checkout` leaves a `pull_request` run: the PR's MERGE commit
-    (first parent the base, second the PR head) fetched at `depth`, and the PR head's sha — what
-    the event's `pull_request.head.sha` names. `base_lint` / `head_lint` are the bytes of the lint
-    at `lint_rel` (the repo-relative path the workflow reads) on each side, `None` for no file.
-    `merge=False` checks out the PR head itself instead — the checkout of an adopter who set `ref:`
-    to the head sha. `head_is_merge` makes the PR head a merge of the base INTO the PR branch
-    ("Update branch"), so that head has a second parent of its own and its first parent carries
-    the PR's lint."""
+    (first parent the base, second the PR head) fetched at `depth`, and the PR head's sha.
+    `base_lint` / `head_lint` are the lint's bytes at `lint_rel` on each side, `None` for no file.
+    `merge=False` checks out the PR head itself (an adopter who set `ref:` to the head sha).
+    `head_is_merge` makes the PR head a merge of the base INTO the PR branch ("Update branch")."""
     origin = os.path.join(td, name + "-origin")
     os.makedirs(origin)
     git(origin, "init", "-q")
@@ -1915,14 +1765,12 @@ def _base_copy_control(td, run_step, script, lint_rel, real_lint):
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 # J — `ai-attribution`: NO LINE NAMES THE AI MODEL OR CARRIES A SESSION LINK (card#10673)
 # ══════════════════════════════════════════════════════════════════════════════════════════════
-# The literal footer line the harness wrote on fw#891 — the known positive's own last line. The
-# negative is that body with THIS line removed by its literal text, never by the matcher under
-# test: a negative built with the rule's own matcher would pass by construction.
+# The literal footer line the harness wrote on fw#891. The negative removes THIS line by its text,
+# never by the matcher under test, which would pass by construction.
 FW891_FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 
-# One row per shape, each a line the harness actually writes (or the stamp `coord-post` wrote before
-# card#10673 retired it),
-# and one row per shape that must NOT red: a placeholder or a mid-line mention of the same words.
+# One row per shape, each a line the harness (or an old `coord-post` stamp) actually wrote, and
+# one per shape that must NOT red: a placeholder or a mid-line mention of the same words.
 AI_REDS = (
     ("co-author-trailer", "Co-Authored-By: Claude Opus 4.6 (1M context) <noreply@anthropic.com>"),
     ("co-author-trailer", "co-authored-by: Claude <noreply@anthropic.com>"),
@@ -1943,10 +1791,8 @@ AI_PASSES = (
     # Prose that QUOTES the footer's words in backticks is not the footer (fw#1095 r1).
     "- `Generated with [Claude Code]` footer is now dropped",
     "The harness adds a `Co-Authored-By: Claude` trailer by default.",
-    # BOTH TRAILERS QUOTED MID-LINE, IN FULL (fw#1095 r2). The trailer shapes are anchored at the
-    # line start, and these two lines are what holds that anchor: the co-author line carries the
-    # harness's own address, so only the anchor keeps it from red; the session line is the
-    # session-trailer's one near miss.
+    # BOTH TRAILERS QUOTED MID-LINE, IN FULL: only the line-start anchor keeps the co-author line
+    # (the harness's own address) from red; the session line is the session-trailer's near miss.
     "The harness ends each commit on `Co-Authored-By: Claude Opus 4.6 (1M context) "
     "<noreply@anthropic.com>` unless the composer drops it.",
     "The composer also drops the Claude-Session: trailer the harness writes after it.",
@@ -2004,19 +1850,14 @@ def arm_j_ai_attribution(mod, td):
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 # O — `merge-instruction`: THE MERGE-METHOD NOTE, ON A RELEASE PR (card#13034)
 # ══════════════════════════════════════════════════════════════════════════════════════════════
-# The KNOWN POSITIVE is AIMLA-org/platform#467's line, verbatim as card#13034 quotes it: that body
-# passed `pr-body-lint.py --title 'release: aimla-v0.1.1'` clean, and its live body no longer
-# carries the line. It is a constant here, not a committed body: the rule judges one line, and the
-# rest of that body is another repo's release text.
-P467_LINE = ('**Merge with "Create a merge commit", never squash.** Tag `aimla-v0.1.1` is applied '
+# The KNOWN POSITIVE is an adopting repo's release-PR line, its tag renamed: that body passed the
+# lint with a release title, and the rest of it is another repo's text, so only the line is kept.
+P467_LINE = ('**Merge with "Create a merge commit", never squash.** Tag `acme-v0.1.1` is applied '
              'by hand after the merge.')
 
-# PupFuzz/kanban-board#592's struck line, RECONSTRUCTED. That body's edit history was not readable
-# when this arm was written (the repo 404s to every token this seat holds, and the edit history is
-# GraphQL-only), so the struck text itself is not here. These are the merge-method and merge-gate
-# lines of the release-body template `skills/release-pr/SKILL.md` Step 10 carried when #592 was
-# drafted (`git show 6ba6ccaa^:plugins/coord/skills/release-pr/SKILL.md`, the commit card#6344
-# struck them in), which is what a body drafted from that template carried.
+# PupFuzz/kanban-board#592's struck line, RECONSTRUCTED: its edit history was not readable, so these
+# are the merge-method and merge-gate lines of the release-body template it was drafted from
+# (`git show 6ba6ccaa^:plugins/coord/skills/release-pr/SKILL.md`).
 KB592_RECONSTRUCTED = (
     ("merge-method", "- [x] Merge-button intent: **Create a merge commit**"),
     ("merger-named", "- User is the merger (release PRs to the release branch are the production "
@@ -2086,7 +1927,8 @@ def arm_o_merge_instruction(mod, td):
     got = rules_on(mod, body, title=RELEASE_TITLE)
     hits = [f for f in mod.findings(declared(body), None, title=RELEASE_TITLE)
             if f.rule == "merge-instruction"]
-    check("O platform#467's line in a release body reds on `merge-instruction` and nothing else",
+    check("O the adopting repo's release-PR line in a release body reds on `merge-instruction` "
+          "and nothing else",
           got == ["merge-instruction"], got)
     check("O ...on that line, quoting it, naming `merge-method` and `tag-after-merge`, and citing "
           "§ PR body", len(hits) == 1 and hits[0].text == P467_LINE
@@ -2125,7 +1967,7 @@ def arm_o_merge_instruction(mod, td):
           _merge_hits(mod, P467_LINE, title=None))
 
     # ⛔ THE CONTROLS. Unwired, every positive above passes — the state before card#13034, in which
-    # platform#467's body passed clean.
+    # that release PR's body passed clean.
     _arm_o_rule_controls(td, feature, in_bundled)
 
     _arm_o_shape_controls(mod, td)
@@ -2159,10 +2001,10 @@ def _arm_o_rule_controls(td, feature, in_bundled):
                      ("        out += rule_merge_instruction(rendered)\n", ""))
     still = [line for _, line in MERGE_ROWS + (("", P467_LINE),)
              if rules_on(unwired, _in_highlights(line), title=RELEASE_TITLE)]
-    if check("O CONTROL: with `rule_merge_instruction` UNWIRED, platform#467's line and every "
+    if check("O CONTROL: with `rule_merge_instruction` UNWIRED, the release-PR line and every "
              "reconstructed kanban-board#592 line pass", not still, still):
         seen_red("O the merge-instruction rule, driven red by an unwired copy that lets "
-                 "platform#467's merge-method line through")
+                 "the release PR's merge-method line through")
     every = mutant(td, "merge-instruction-every-pr",
                    ("           + rule_declarations(body or \"\", author_type))\n",
                     "           + rule_declarations(body or \"\", author_type)"
@@ -2300,10 +2142,9 @@ def arm_m_provenance(mod, td):
 
 def _arm_m_refactor_rows(mod, body, feat):
     """M's refusal rows on a `refactor` origin with no `card#<n>`."""
-    # card#13487: `refactor` is a known kind that names its card the way `bug-fix` does. The fault
-    # must be the card-ref one — an unknown kind's fault would refuse the same line for the wrong
-    # reason, and would pass this leg on a copy that does not know `refactor` at all. The second ref
-    # is one `operator-directive` accepts, so only the per-kind card check can refuse it.
+    # `refactor` names its card as `bug-fix` does. The fault must be the card-ref one (an unknown
+    # kind would refuse the same line for the wrong reason); the second ref is one
+    # `operator-directive` accepts, so only the per-kind card check can refuse it.
     for line in ("Origin: refactor", "Origin: refactor opq-1790000000-0dd1"):
         got = [f for f in mod.findings(body(line), None, title=feat)
                if f.rule == "origin-malformed"]
@@ -2390,11 +2231,10 @@ def _arm_m_filer_absent_rows(td):
 # ══════════════════════════════════════════════════════════════════════════════════════════════
 # N — THE REPO-DECLARED RELEASE HEADINGS (card#12387 item 4)
 # ══════════════════════════════════════════════════════════════════════════════════════════════
-# An adopting repo can REQUIRE a section on every PR — sola-device's shape guard requires
-# `## SaMD boundary check` at level 2 — and the closed release set reds it, so no release body could
-# pass both. The repo declares its extra release H2s in one file the lint reads from the directory
-# it runs in; the vendored lint stays byte-identical. Driven through the CLI, because the file is
-# read there and nowhere else.
+# An adopting repo can REQUIRE a section on every PR — one adopter's shape guard requires
+# An adopting repo can REQUIRE a section on every PR that the closed release set reds, so it
+# declares its extra release H2s in one file the lint reads from its working directory; the
+# vendored lint stays byte-identical. Driven through the CLI, where the file is read.
 HEADINGS_AS_DIRECTORY = object()   # sentinel: the declared-headings PATH exists as a directory
 
 
@@ -2674,10 +2514,8 @@ def arm_e_cli(td):
     check("E ...and an UNSET variable is a FAULT (exit 2), never an empty body (exit 1)",
           proc.returncode == 2 and "not set" in proc.stderr, (proc.returncode, proc.stderr[:200]))
 
-    # ⛔ ONE VERDICT WHICHEVER ROUTE CARRIED THE BODY (card#10815 r1 review, m1). `review-prep.py`
-    # calls `findings()` on the API body directly, never through `read_body`; CI runs `--env`. A
-    # newline fold done only in the body read gave a lone-CR body two answers — clean under
-    # `--env`, `built-missing` from the direct call — so the fold belongs to the parse.
+    # ⛔ ONE VERDICT WHICHEVER ROUTE CARRIED THE BODY: `review-prep.py` calls `findings()` on the
+    # API body directly, CI runs `--env`, so a lone-CR body must get one answer from both.
     lone_cr = ("**Coordinated in:** card#1\rBuilt: inline (trivial-tier: one-line fix)\r"
                "Origin: bug-fix card#1\r\rSummary here.\r")
     proc = run_cli(["--env", "COORD_PR_BODY", "--title", "fix: x", "--json"],
@@ -2695,10 +2533,8 @@ def arm_e_cli(td):
     proc = run_cli([])
     check("E no source is a usage fault, not a pass", proc.returncode != 0, proc.returncode)
 
-    # ⛔ A CRASH IS A FAULT (exit 2), NEVER A FINDING (exit 1) — card#12387 item 1. A CI step that
-    # tells "the body is wrong" from "the lint could not judge it" reads the exit status, and a
-    # traceback that exits 1 reads as a body the author must fix. The crash is planted in a copy,
-    # past the input reads, so the exception is one no handler in `main` anticipates.
+    # ⛔ A CRASH IS A FAULT (exit 2), NEVER A FINDING (exit 1), which would read as a body the author
+    # must fix. Planted in a copy past the input reads, where no handler in `main` anticipates it.
     crashing = mutant_path(td, "planted-crash",
                            ("    found = findings(body, author_type, title, release_headings)\n",
                             "    found = None.planted_crash\n"))
@@ -2714,9 +2550,7 @@ def arm_e_cli(td):
 def _finding_ids(path, source):
     """(rule ids, unreadable sites) from `source`'s `Finding(...)` calls — the SAME rule as
     `_reconciled.lint_rule_population`, which this file cannot import once vendored: a `Finding`
-    with no argument, or whose id is not a string literal, is a site the derivation cannot read,
-    never one it may skip (fw#955 r2/r3 MAJOR 2 — skipping it here kept this arm green while the
-    mechanism could not derive the population at all)."""
+    with no argument, or a non-literal id, is a site the derivation cannot read, never one to skip."""
     ids, unreadable = set(), []
     for node in ast.walk(ast.parse(source, filename=path)):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)

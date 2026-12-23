@@ -18,7 +18,11 @@
 #     A sweep that moves a token between lines — a brace onto its own line — is not whitespace-only.
 #   * a NEW file over RATCHET_MAX_NEW_FILE_CODE_LINES code lines, or of at least
 #     RATCHET_COMMENT_RATIO_MIN_CODE_LINES code lines whose comment ratio
-#     comment / (comment + code) is over RATCHET_MAX_NEW_FILE_COMMENT_RATIO;
+#     comment / (comment + code) is over RATCHET_MAX_NEW_FILE_COMMENT_RATIO. A comment marker inside a
+#     string or a regex is not a comment: cloc counts a copy of the file in which the markers of those
+#     literals are hidden (Python, JavaScript, TypeScript, C#, PHP and PowerShell; bash, Blade and XAML
+#     are counted as they are). A triple-quoted Python string counts as a comment whether or not it is a
+#     docstring;
 #   * a NEW copy — a clone absent from the base tree, of at least RATCHET_COPY_MIN_LINES lines and
 #     RATCHET_COPY_MIN_TOKENS tokens, one of whose two fragments lies wholly inside lines this PR adds.
 # WHAT IS A WARNING (never fails): an over-limit function the PR touched but did not wholly add (the
@@ -61,7 +65,9 @@
 # a body rewritten under an unchanged signature line (warned); complexity in bash, PowerShell, XAML,
 # Blade or Razor, and in C# property accessors (no reader in lizard — the file rules still apply);
 # copies inside extensionless scripts (jscpd reads by extension); near-miss and semantic clones; class
-# length (the file rule is its proxy, for new files only); dead code.
+# length (the file rule is its proxy, for new files only); dead code. In the file rule, a marker inside a
+# COMMENT is still read as one (`$x = 1; # src/*` opens a block), and so is one in HTML text outside `<?php`;
+# a bash here-document line that starts with `#` counts as a comment.
 #
 # ⛔ CUSTOMIZE — the ONLY lines a repository edits, and a `/coord:update` refresh keeps them: `runs-on:`,
 # the thresholds and globs in the job's `env:` block, and the install steps (if your runner forbids
@@ -116,11 +122,11 @@ jobs:
       # The interpreter the install step and the predicate run under.
       RATCHET_PYTHON: python3
       # ⛔ CUSTOMIZE — the limits. The operator set CCN 15, NLOC 80, 800 code lines and a 10-line /
-      # 100-token copy; 0.40 at 20 or more code lines is decision Q1 option A.
+      # 100-token copy; 0.25 at 20 or more code lines is the operator's (card#14008).
       RATCHET_MAX_CCN: "15"
       RATCHET_MAX_FUNCTION_NLOC: "80"
       RATCHET_MAX_NEW_FILE_CODE_LINES: "800"
-      RATCHET_MAX_NEW_FILE_COMMENT_RATIO: "0.40"
+      RATCHET_MAX_NEW_FILE_COMMENT_RATIO: "0.25"
       RATCHET_COMMENT_RATIO_MIN_CODE_LINES: "20"
       RATCHET_COPY_MIN_LINES: "10"
       RATCHET_COPY_MIN_TOKENS: "100"
@@ -214,7 +220,7 @@ jobs:
           sys.stdout.reconfigure(newline="\n", errors="backslashreplace")
 
           # VENDOR-BEGIN(quality-ratchet)
-          # GENERATED — do not edit; source: plugins/coord/_vendor/quality-ratchet.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 0b26138b4fc9adeb
+          # GENERATED — do not edit; source: plugins/coord/_vendor/quality-ratchet.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 0c190d406368dbaf
           # jscpd:ignore-start
           """THE QUALITY RATCHET (card#12586 Layer A): code a pull request ADDS must meet the bar; existing
           code is reported, never gated.
@@ -289,11 +295,14 @@ jobs:
                          "if p]; ")
           LIZARD_PROGRAM = LIZARD_PATH + "from lizard_core.cli import main; sys.exit(main())"
           LIZARD_PROBE = LIZARD_PATH + "import lizard_core.cli"
+          # What cloc or one of its filters reads as a comment or docstring delimiter, one character of it.
+          MARKER_CHARACTER = re.compile(r"[/*#\"']")
+          TRIPLE_QUOTES = ('"""', "'''")
           THRESHOLD_ENV = (
               ("max_ccn", "RATCHET_MAX_CCN", "15", int),
               ("max_nloc", "RATCHET_MAX_FUNCTION_NLOC", "80", int),
               ("max_new_file_code", "RATCHET_MAX_NEW_FILE_CODE_LINES", "800", int),
-              ("max_comment_ratio", "RATCHET_MAX_NEW_FILE_COMMENT_RATIO", "0.40", Fraction),
+              ("max_comment_ratio", "RATCHET_MAX_NEW_FILE_COMMENT_RATIO", "0.25", Fraction),
               ("comment_floor", "RATCHET_COMMENT_RATIO_MIN_CODE_LINES", "20", int),
               ("copy_min_lines", "RATCHET_COPY_MIN_LINES", "10", int),
               ("copy_min_tokens", "RATCHET_COPY_MIN_TOKENS", "100", int),
@@ -547,12 +556,103 @@ jobs:
               return proc.stdout.decode("utf-8", "replace")
 
 
-          def run_cloc(paths, scratch, name):
-              if not paths:
+          def literal_lexers(pythonpath):
+              """{language: lexer} for the languages in which a glob or a URL in a string can open a comment for
+              cloc. The lexers are those of Pygments, which lizard imports (so `prerequisites` has seen it),
+              with rules put in front of its own where it misreads code that is in ordinary use.
+
+              The other languages are counted as they are. cloc reads bash line by line, so a string there opens
+              no block; its Blade filters know only `{{--` and `<!--`, and XML allows no `<` in an attribute."""
+              sys.path[:0] = [p for p in pythonpath.split(os.pathsep) if p]
+              from pygments.lexer import include, inherit
+              from pygments.lexers.dotnet import CSharpLexer
+              from pygments.lexers.javascript import JavascriptLexer, TypeScriptLexer
+              from pygments.lexers.php import PhpLexer
+              from pygments.lexers.python import PythonLexer
+              from pygments.lexers.shell import PowerShellLexer
+              from pygments.token import Comment, Keyword, Operator, Other, Punctuation, String, Text
+
+              class Php(PhpLexer):
+                  tokens = {
+                      # Outside `<?php` only a quoted attribute value is a string: `accept="image/*"`.
+                      "root": [(r"""=\s*(?:"[^"<\n]*"|'[^'<\n]*')""", String), (r"[^<=]+|=", Other), inherit],
+                      # A heredoc may end inside an expression (`EOT);`) and its label is case-sensitive, a line
+                      # comment ends at `?>`, and `#[` opens an attribute. An operator stops where a comment or a
+                      # heredoc starts. `class` is a keyword wherever it stands, so neither `Foo::class` nor
+                      # `new readonly class {` enters a class-name state that only a name can leave.
+                      "php": [(r"<<<[ \t]*(['\"]?)(\w+)\1\n(?:.*?\n)??[ \t]*(?-i:\2)\b", String),
+                              (r"#\[", Punctuation),
+                              (r"(?:#|//)(?:(?!\?>)[^\n])*", Comment.Single),
+                              (r"(?:(?!/[*/]|<<<)[~!%^&*+=|:.<>/@-])+", Operator),
+                              (r"class\b", Keyword), inherit],
+                      # A double-quoted string's `{$...}` is code that can hold braces and strings; `\{` is not.
+                      "string": [(r"\\\{", String), (r"\{(?=\$)", String.Interpol, "interpolation"), inherit],
+                      "interpolation": [(r"\}", String.Interpol, "#pop"), (r"\{", Punctuation, "interpolation"),
+                                        (r"[\[\]();,]", Punctuation), include("php")],
+                  }
+
+              # A quote that does not close on its line is JSX text (`Don't`), not a string; `</b>` is a closing
+              # tag, not a regex; an arrow can return a regex; braces nest inside a template's `${}`.
+              script_rules = {
+                  "root": [(r"""(["'])(?:\\.|(?!\1)[^\\\n])*\1""", String), (r"[\"']", Text),
+                           (r"</[\w.:-]*>", Punctuation), (r"=>", Punctuation, "slashstartsregex"), inherit],
+                  "interp-inside": [(r"\{", Punctuation, ("interp-inside", "slashstartsregex")), inherit],
+              }
+
+              class Script(JavascriptLexer):
+                  tokens = script_rules
+
+              class TypedScript(TypeScriptLexer):
+                  tokens = script_rules
+
+              class CSharp(CSharpLexer):
+                  # `[Route("files/*")]` at the start of a line is code holding a string.
+                  tokens = {"basic": dict(CSharpLexer.tokens["basic"], root=[
+                      (r"^\s*\[", Punctuation), *CSharpLexer.tokens["basic"]["root"]])}
+
+              return {
+                  "python": PythonLexer(), "powershell": PowerShellLexer(), "php": Php(),
+                  "javascript": Script(), "typescript": TypedScript(), "csharp": CSharp(),
+              }
+
+
+          def hide_markers(text, lexer):
+              """`text` with every marker character inside a string literal or a regex replaced by a letter, so
+              that cloc reads none of them as a comment. Lines keep their number and their blankness. What cloc
+              itself goes by is kept: the triple quotes of a Python string, the delimiters of a doc comment. The
+              `#` of a PHP attribute is replaced too: it opens code."""
+              from pygments.token import String
+
+              out, done = [], 0
+              for start, kind, value in lexer.get_tokens_unprocessed(text):
+                  if value == "#[" or (kind in String and value not in TRIPLE_QUOTES):
+                      keep = 3 if kind in String.Doc else 0
+                      end = max(start + len(value) - keep, start + keep)  # `/***/` is all delimiter
+                      out += [text[done:start + keep], MARKER_CHARACTER.sub("x", text[start + keep:end])]
+                      done = end
+              return "".join(out) + text[done:]
+
+
+          def counted_copy(path, lexer, scratch):
+              """The path of the file cloc counts in place of `path`: a copy `hide_markers` has been over."""
+              with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:
+                  text = fh.read().replace("\r\n", "\n")
+              dest = os.path.join(scratch, "counted", os.path.relpath(path, scratch))
+              os.makedirs(os.path.dirname(dest), exist_ok=True)
+              with open(dest, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+                  fh.write(hide_markers(text, lexer))
+              return dest
+
+
+          def run_cloc(languages, lexers, scratch, name):
+              """{path: cloc's row} for the files in `languages`, a {path: language}."""
+              if not languages:
                   return {}
+              counted = {counted_copy(p, lexers[lang], scratch) if lang in lexers else p: p
+                         for p, lang in languages.items()}
               listing = os.path.join(scratch, name + ".list")
               with open(listing, "w", encoding="utf-8", newline="\n") as fh:
-                  fh.write("".join(p + "\n" for p in paths))
+                  fh.write("".join(p + "\n" for p in counted))
               # --skip-uniqueness: without it cloc counts only the first of two byte-identical files.
               out = run_tool(["cloc", "--by-file", "--json", "--quiet", "--skip-uniqueness",
                               "--list-file=" + listing], "cloc", cwd=scratch)
@@ -561,7 +661,7 @@ jobs:
               data = json.loads(out)
               data.pop("header", None)
               data.pop("SUM", None)
-              return data
+              return {counted[path]: row for path, row in data.items()}
 
 
           class Function:
@@ -612,7 +712,7 @@ jobs:
                         "skipped": skipped}
               if entries:
                   measured = copy_entries(base, head, entries, scratch, refusals)
-                  result["files"] = measure_files(measured, scratch, refusals)
+                  result["files"] = measure_files(measured, cfg, scratch, refusals)
                   result["functions"] = measure_functions(measured, cfg, scratch)
               return result
 
@@ -639,9 +739,10 @@ jobs:
               return measured
 
 
-          def measure_files(measured, scratch, refusals):
-              head_rows = run_cloc([e.copy for e in measured], scratch, "head")
-              base_rows = run_cloc([e.base_copy for e in measured if e.base_copy], scratch, "base")
+          def measure_files(measured, cfg, scratch, refusals):
+              lexers = literal_lexers(cfg["pythonpath"])
+              head_rows = run_cloc({e.copy: e.lang for e in measured}, lexers, scratch, "head")
+              base_rows = run_cloc({e.base_copy: e.lang for e in measured if e.base_copy}, lexers, scratch, "base")
               files = []
               for e in measured:
                   row = head_rows.get(e.copy)
