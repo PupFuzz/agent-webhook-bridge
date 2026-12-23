@@ -949,6 +949,11 @@ class GitHubTokenFileCheckTest extends TestCase
             {
                 return $this->names[$uid] ?? null;
             }
+
+            public function homeOf(int $uid): ?string
+            {
+                return null;
+            }
         });
     }
 

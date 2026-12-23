@@ -311,8 +311,8 @@ final class IdleNudgePostureCheck implements Check
                 default => "declared as {$declared}",
             };
             yield Finding::warn("idle_nudge: {$agent}'s seat record {$path} ".match ($code) {
-                'seat_record_home_unresolved' => 'could not be resolved on the last pass: it starts with `~/` and the process the pass ran in has no usable HOME. Write the seat\'s absolute path, or give the tick a HOME.',
-                'seat_record_absent' => 'was ABSENT on the last pass. The seat writes it at every turn end only while its `lanes.wake.enabled` is exactly `true`; `~` in the YAML resolves against the home of the process the pass ran in, so a tick running as another OS user needs the seat\'s absolute path.',
+                'seat_record_home_unresolved' => 'could not be resolved on the last pass: it starts with `~/` and the process the pass ran in has no usable home (the account database gives its OS user none, and HOME is unset). Write the seat\'s absolute path.',
+                'seat_record_absent' => 'was ABSENT on the last pass. The seat writes it at every turn end only while its `lanes.wake.enabled` is exactly `true`; `~` in the YAML resolves against the home of the OS user the pass ran as, so a tick running as another OS user needs the seat\'s absolute path.',
                 'seat_record_not_visible' => 'could not be looked for on the last pass: a directory above it is not traversable by the OS user the pass ran as. Give that user +x on each directory down to the file (and read on the file).',
                 'seat_record_unreadable' => 'was present but not read on the last pass: not readable by the pass\'s OS user, a symbolic link (refused), or past the size bound.',
                 'seat_record_malformed' => 'is not a valid schema-v1 offer record (not a JSON object, or a member outside its contract).',

@@ -12,6 +12,7 @@ use App\Bridge\Writeback\WritebackMapping;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\CoordCredentialStoreFixture;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
 
@@ -88,6 +89,47 @@ class GitHubTokenResolverTest extends TestCase
         $this->assertSame("token_path override ({$custom})", $r->source);
         $this->assertSame(TokenSource::TokenFile, $r->sourceKind);
         $this->assertSame($custom, $r->path);
+    }
+
+    public function test_a_tilde_override_resolves_under_the_effective_users_home_whatever_home_says(): void
+    {
+        File::ensureDirectoryExists($this->dir.'/seat/.config/coord');
+        File::put($this->dir.'/seat/.config/coord/github-pat', 'ghp_home');
+        chmod($this->dir.'/seat/.config/coord/github-pat', 0o600);
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity($this->dir.'/seat'));
+        config(['bridge.providers.github.token_path' => '~/.config/coord/github-pat']);
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            $r = $this->resolver()->resolveFor('owner/repo');
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        $this->assertSame('ghp_home', $r->token);
+        $this->assertSame($this->dir.'/seat/.config/coord/github-pat', $r->path);
+    }
+
+    public function test_a_tilde_override_with_no_home_is_undetermined_naming_the_setting_and_never_falls_through(): void
+    {
+        $this->writeFileToken('ghp_conventional');
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        config(['bridge.providers.github.token_path' => '~/.config/coord/github-pat']);
+        $home = getenv('HOME');
+        putenv('HOME');
+        putenv('GH_TOKEN=ghp_env');
+        try {
+            $receiver = $this->resolver()->resolveFor('owner/repo');
+            $cli = $this->resolver()->resolveForCli('owner/repo');
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        foreach ([$receiver, $cli] as $r) {
+            $this->assertFalse($r->ok());
+            $this->assertSame(TokenFileFault::Undetermined, $r->fileFault);
+            $this->assertStringStartsWith('no github token file: BRIDGE_GITHUB_TOKEN_PATH starts with `~`', (string) $r->problem);
+        }
     }
 
     public function test_a_missing_token_path_override_fails_loud_even_for_a_caller_that_asks_for_gh_token(): void
@@ -761,6 +803,11 @@ class GitHubTokenResolverTest extends TestCase
             }
 
             public function accountName(int $uid): ?string
+            {
+                return null;
+            }
+
+            public function homeOf(int $uid): ?string
             {
                 return null;
             }

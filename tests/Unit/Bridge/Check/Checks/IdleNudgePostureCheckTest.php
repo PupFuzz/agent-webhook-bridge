@@ -10,6 +10,7 @@ use App\Bridge\IdleNudge\IdleNudgeSources;
 use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\Finding;
+use App\Bridge\Support\ProcessIdentity;
 use App\Bridge\Support\Severity;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
@@ -19,6 +20,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Support\FixedHomeProcessIdentity;
 use Tests\Support\MaterializesChecks;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
@@ -296,6 +298,22 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f): bool => str_contains($f->message, 'NOT SET UP')));
     }
 
+    public function test_a_tilde_token_path_with_no_home_is_a_misconfigured_fail_naming_the_setting(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        config(['bridge.idle_nudge.token_path' => '~/fleet-token']);
+        $home = getenv('HOME');
+        putenv('HOME');
+        try {
+            $cfg = IdleNudgeConfig::fromConfig(IdleNudgeSources::of((new SubscriptionRegistry($this->dir))->agentConfigs()));
+        } finally {
+            putenv($home === false ? 'HOME' : 'HOME='.$home);
+        }
+
+        $this->assertNull($cfg->tokenPath);
+        $this->assertStringStartsWith('BRIDGE_IDLE_NUDGE_TOKEN_PATH starts with `~`', (string) $cfg->problem);
+    }
+
     public function test_an_out_of_bound_default_horizon_fails_rather_than_clamping(): void
     {
         config(['bridge.idle_nudge.default_after' => '60']);
@@ -557,7 +575,7 @@ class IdleNudgePostureCheckTest extends TestCase
     public static function seatRecordFaults(): array
     {
         return [
-            'home unresolved' => ['seat_record_home_unresolved', 'the process the pass ran in has no usable HOME'],
+            'home unresolved' => ['seat_record_home_unresolved', 'the process the pass ran in has no usable home'],
             'absent' => ['seat_record_absent', "pm's seat record /home/seat/.cache/coord/pm-lane-wake-offer.json was ABSENT on the last pass"],
             'not visible' => ['seat_record_not_visible', 'a directory above it is not traversable by the OS user the pass ran as'],
             'unreadable' => ['seat_record_unreadable', 'was present but not read on the last pass'],

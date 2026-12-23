@@ -529,6 +529,11 @@ class ClientPackInstallCommandTest extends TestCase
             {
                 return $this->names[$uid] ?? null;
             }
+
+            public function homeOf(int $uid): ?string
+            {
+                return null;
+            }
         });
     }
 }

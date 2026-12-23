@@ -32,4 +32,9 @@ final class GoldenProcessIdentity implements ProcessIdentity
     {
         return null;
     }
+
+    public function homeOf(int $uid): ?string
+    {
+        return null;
+    }
 }

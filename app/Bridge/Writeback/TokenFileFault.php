@@ -41,7 +41,8 @@ enum TokenFileFault
     /**
      * A source that takes precedence could not be read by this process, so which file applies was
      * not determined — `writeback.json` did not load (it may declare a `write_token_path`), or the
-     * store's owner could not be identified to expand its `~` (DL-456). Nothing is resolved rather
+     * store's owner could not be identified to expand its `~` (DL-456), or this process has no home
+     * to expand a `~` in `BRIDGE_GITHUB_TOKEN_PATH` against. Nothing is resolved rather
      * than a lower source standing in.
      */
     case Undetermined;
