@@ -175,7 +175,7 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
     {
         // The active leg READ the hook list and found nothing: that is the cause, and it already carries the remedy.
         $this->bootInstall(withToken: true);
-        Http::fake(['*/repos/owner/repo/hooks*' => Http::response([], 200)]);
+        Http::fake(['*/repos/owner/repo/hooks*' => Http::response([], 200), 'https://api.github.com/user' => Http::response(['login' => 'gh-bot'])]);
 
         [, $doc] = $this->runJson();
 

@@ -706,7 +706,11 @@ class CheckGoldenTest extends TestCase
                     ->secret('github/token', 'gh-token');
                 // An EMPTY list, not a stray request: the leg must have LOOKED and found
                 // nothing, which is the only state that earns the fail.
-                Http::fake(['*/repos/owner/repo/hooks*' => Http::response([])]);
+                Http::fake([
+                    '*/repos/owner/repo/hooks*' => Http::response([]),
+                    // github.token_sources asks who the placed token is.
+                    'https://api.github.com/user' => Http::response(['login' => 'gh-bot']),
+                ]);
 
                 return $default;
         }
@@ -1514,6 +1518,9 @@ class CheckGoldenTest extends TestCase
                 ['id' => 53, 'name' => 'Done', 'position' => 2048.0],
                 ['id' => 54, 'name' => "Won't Do", 'position' => 3072.0],
             ]]]]]),
+            // github.token_sources asks who the placed token is; the catch-all
+            // answers no login, which the leg reports as not measured.
+            'https://api.github.com/user' => Http::response(['login' => 'gh-bot']),
             '*' => Http::response(['data' => []]),
         ]);
     }
