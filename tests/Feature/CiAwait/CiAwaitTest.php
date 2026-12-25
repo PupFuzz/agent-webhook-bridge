@@ -2113,7 +2113,7 @@ class CiAwaitTest extends TestCase
         // The single token file (setUp) would serve the repo; it does not stand in for a repo
         // that declares its own token, so the remedy must not offer the store either.
         File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [
-            self::REPO => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~/ci-read-token'],
+            self::REPO => ['board_id' => 8, 'stages' => ['merged' => 52], 'write_token_path' => '~other/ci-read-token'],
         ]]));
         Http::fake();
 
@@ -2125,7 +2125,7 @@ class CiAwaitTest extends TestCase
         $this->assertStringContainsString('mapping for '.self::REPO.' write_token_path must be an absolute path', $error);
         $this->assertStringContainsString('Tell your operator, who can set '.self::REPO."'s write_token_path in writeback.json to the absolute path of a token file holding a token that can read its workflow runs (chmod 600, owned by the config dir's owner), or remove it — or, if", $error);
         $this->assertStringNotContainsString('[git-credential-map]', $error);
-        $this->assertStringNotContainsString('~/ci-read-token', $error, 'the configured value is never echoed');
+        $this->assertStringNotContainsString('~other/ci-read-token', $error, 'the configured value is never echoed');
         $this->assertSame(0, CiAwait::query()->count());
         $this->assertSentRunsReads(0);
     }

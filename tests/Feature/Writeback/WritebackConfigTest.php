@@ -808,19 +808,32 @@ class WritebackConfigTest extends TestCase
         $this->assertNull($config->mappingFor('o/s')->writeTokenPath);
     }
 
+    public function test_loads_a_home_write_token_path_as_written_for_the_resolver_to_expand(): void
+    {
+        $this->write(json_encode(['mappings' => [
+            'o/r' => ['board_id' => 8, 'stages' => ['opened' => 50], 'write_token_path' => '~/x'],
+        ]]));
+
+        $mapping = WritebackConfig::load($this->dir)->mappingFor('o/r');
+
+        $this->assertSame('~/x', $mapping->writeTokenPath);
+        $this->assertNull($mapping->writeTokenPathRefusal);
+    }
+
     /** @return array<string, array{0: mixed}> */
     public static function unusableWriteTokenPaths(): array
     {
         return [
-            'relative' => ['tokens/write'],
-            'home-relative (FPM has another HOME)' => ['~/write-token'],
+            'relative' => ['relative/x'],
+            'another user\'s home' => ['~user/x'],
+            'the home directory itself' => ['~'],
             'empty' => [''],
             'not a string' => [123],
         ];
     }
 
     #[DataProvider('unusableWriteTokenPaths')]
-    public function test_a_write_token_path_that_is_not_an_absolute_path_refuses_only_that_repos_token(mixed $value): void
+    public function test_a_write_token_path_that_is_neither_absolute_nor_home_refuses_only_that_repos_token(mixed $value): void
     {
         $this->write(json_encode(['mappings' => [
             'o/r' => ['board_id' => 8, 'stages' => ['opened' => 50], 'write_token_path' => $value],
@@ -831,7 +844,7 @@ class WritebackConfigTest extends TestCase
 
         $bad = $config->mappingFor('o/r');
         $this->assertNull($bad->writeTokenPath);
-        $this->assertSame('writeback.json: mapping for o/r write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself', $bad->writeTokenPathRefusal);
+        $this->assertSame('writeback.json: mapping for o/r write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file (chmod 600) — a path, never the token itself', $bad->writeTokenPathRefusal);
         $this->assertSame(50, $bad->stageFor('opened'), 'the rest of the refused repo\'s mapping still loads: no card move reads its token path');
         $this->assertSame('/abs/write-token', $config->mappingFor('o/s')->writeTokenPath);
         $this->assertNull($config->mappingFor('o/s')->writeTokenPathRefusal);

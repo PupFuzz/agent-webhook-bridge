@@ -121,8 +121,15 @@ final class IdleNudgeConfig
                 $roomProblem = null;
             }
         }
+        $tokenPath = null;
         if ($rawToken === null) {
             $unset['BRIDGE_IDLE_NUDGE_TOKEN_PATH'] = 'BRIDGE_IDLE_NUDGE_TOKEN_PATH is unset — the fleet_read token is read from a FILE, never inline';
+        } else {
+            try {
+                $tokenPath = PathHelper::expandUser($rawToken, 'BRIDGE_IDLE_NUDGE_TOKEN_PATH');
+            } catch (ConfigException $e) {
+                $invalid ??= $e->getMessage();
+            }
         }
 
         $invalid ??= match (true) {
@@ -140,7 +147,7 @@ final class IdleNudgeConfig
 
         return new self(
             baseUrl: $baseUrl,
-            tokenPath: $rawToken === null ? null : PathHelper::expandUser($rawToken),
+            tokenPath: $tokenPath,
             install: $install,
             timeoutS: $timeout ?? 0,
             defaultAfterS: $defaultAfter ?? 0,

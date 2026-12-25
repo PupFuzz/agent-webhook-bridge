@@ -151,7 +151,7 @@ class ReconcileRepoTokensCheckTest extends TestCase
         // offer it, or the store, to a repo whose own entry is the only source it reads.
         Http::fake();
 
-        $findings = $this->findings(mapping: new WritebackMapping(boardId: 8, stages: [], writeTokenPathRefusal: 'writeback.json: mapping for '.self::REPO.' write_token_path must be an absolute path to a token file (chmod 600) — a path, never the token itself'));
+        $findings = $this->findings(mapping: new WritebackMapping(boardId: 8, stages: [], writeTokenPathRefusal: 'writeback.json: mapping for '.self::REPO.' write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file (chmod 600) — a path, never the token itself'));
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);

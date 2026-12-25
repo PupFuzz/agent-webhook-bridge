@@ -19,9 +19,10 @@
 # the token had to be verified BY HAND against the workflow's own regex to know whether the
 # board card could move.
 #
-# ⇒ A PROJECT THAT NEEDS A GRACE PERIOD EXPRESSES THAT BY NOT ADOPTING YET. A flag in the
-# template would be the same promise in a new file. Adopt when you are ready to enforce; until
-# then, run nothing and let the absence be legible.
+# ⇒ A PROJECT THAT NEEDS A GRACE PERIOD EXPRESSES THAT BY OPTING OUT UNTIL IT IS READY: its
+# `owner/name` in `dl_traceability.declined_repos` (coordination.config.json), without which the
+# next `/coord:update` installs this file. A flag in the template would be the same promise in a
+# new file. Until you are ready to enforce, run nothing and let the absence be legible.
 #
 # ── ⚠ ADOPTION NOTE — READ BEFORE YOU COMMIT THIS FILE ────────────────────────────────────
 #
@@ -36,9 +37,11 @@
 #      default 30 rows, answers exit 0, and says nothing about the PRs it dropped -- card#9723.)
 #   2. FIX THEM FIRST — retitling a PR is free and this workflow re-runs on `edited`, so the
 #      cheapest remedy for every affected PR is a title edit, done BEFORE the gate exists.
-#   3. THEN make it a required status check in branch protection. Merging the workflow does
-#      not by itself block anything; the required-context setting is what does, and it is a
-#      separate, deliberate act.
+#   3. THEN make it a required status check in branch protection, a separate, deliberate act:
+#      that setting is what makes GitHub itself refuse the merge. Merging this file can block
+#      before that, because the framework's merge wrappers judge every run where the base has no
+#      required check or its protection cannot be read. The coord plugin's
+#      `docs/DL-TRACEABILITY.md` § 3 step 3 owns which repos that covers.
 #
 # ⚑ THIS FILE CANNOT OBSERVE ITS OWN REQUIRED-CHECK STATUS. A workflow has no read of the
 # branch-protection API, so any claim here about being a required context would be

@@ -85,6 +85,11 @@ class GitHubTokenFileRulesDocTest extends TestCase
             {
                 return null;
             }
+
+            public function homeOf(int $uid): ?string
+            {
+                return null;
+            }
         });
     }
 

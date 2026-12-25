@@ -1,5 +1,5 @@
 # continue-on-error-guard.yml — red when ANY workflow, or any composite action, in this repository
-# carries the `continue-on-error` key, at job or step level, at any value (card#9022).
+# carries the `continue-on-error` key, at job or step level, at any value.
 #
 # WHY IT EXISTS. A step under `continue-on-error` that FAILS leaves its job, and the job's check
 # run, reporting `success`. Every CI-green reader grades that job-level signal — GitHub's own
@@ -12,13 +12,11 @@
 # check. `templates/bin/ci-read`'s contract header, the paragraph headed WHAT `CLEAN` DOES NOT SEE
 # (in your coord install), owns the mechanism and its exact width.
 #
-# THERE IS NO EXEMPTION, AND THAT IS A RULING, NOT A GAP. The operator ruled that the key may not
-# appear in any workflow (or composite action) of an adopting repository — no per-step opt-out, no
-# marker, no allow-list (card#9022, item (m), option A). `continue-on-error: false` is refused
-# exactly like `true`: the key is the seed, and flipping it is a one-character diff that reads like
-# configuration rather than like deleting a gate. A check you are not ready to block on is expressed
-# by NOT adopting it yet, never by adopting it advisory. The value is not read, and an expression
-# value is refused like any other.
+# THERE IS NO EXEMPTION: no per-step opt-out, no marker, no allow-list. A check you are not ready
+# to block on is not adopted yet, never adopted advisory.
+# The value is never read: `false` and an expression are refused like `true`, because the key is the
+# seed (`templates/bin/continue-on-error-guard.selftest.py`, cases `key-false-reds-like-true` and
+# `key-expression-reds`).
 #
 # WHAT IT READS. Every tracked-or-untracked `.yml` / `.yaml` (in any letter case) in the checkout
 # that parses as a workflow BY CONTENT (a trigger block plus a `jobs:` mapping) — not only
@@ -73,21 +71,20 @@
 # review to catch.
 #
 # THE TWO GATES, AND WHAT EACH OF THEIR MODES DOES WITH THIS CHECK.
-#   * `ci-verdict.sh`, in its required-contexts mode, PINS this check by its job name
+#   * `ci-verdict.sh`, in both of its modes, PINS this check by its job name
 #     `continue-on-error-guard`: absent, still running, or red, it is refused like a required
-#     context. KEEP THE JOB NAME when you copy this file — renamed, the pin reads it as never
-#     reported and every self-merge in that mode is refused. The pin matches by NAME ONLY: ANY
+#     context — including where the base declares no required contexts at all. KEEP THE JOB NAME
+#     when you copy this file — renamed, the pin reads it as never reported and every self-merge
+#     is refused. The pin matches by NAME ONLY: ANY
 #     check run named `continue-on-error-guard` satisfies it, whatever produced it — so a PR that
 #     deletes or replaces this file with one of the same job name is caught by review, not by the
 #     pin.
 #   * BOUNDARY 3 of `coord-auto-merge.yml` PINS it the same way, by the same job name: a head with
 #     no check run of that name is not auto-merged (a skip — a human merges), and a red or
 #     still-running one stops that merge like any other check.
-#   * `ci-verdict.sh`'s ALL-RUNS mode (a base that declares no required contexts) does NOT pin it:
-#     a red run here stops that merge, an absent one is not missed. Install it wherever any of
-#     these gates merges.
-# `docs/SELF-MERGE-WRAPPER-COINSTALL.md § The continue-on-error guard workflow` (in your coord
-# install) owns the install step and its ordering.
+#   Install it wherever any of these gates merges.
+# The coord plugin's `docs/SELF-MERGE-WRAPPER-COINSTALL.md § The continue-on-error guard workflow`
+# owns the install step and its ordering.
 #
 # THE PREDICATE IS NOT WRITTEN HERE. The two regions below are GENERATED from
 # `plugins/coord/_vendor/` in the framework repo — the same code that repo runs over its own tree
@@ -95,11 +92,32 @@
 # of this file refreshed by `/coord:update` replaces them.
 #
 # ⚠ RUNNER PREREQUISITE. This workflow requires an Actions runner that supports node24 (its action
-# references are SHA pins at majors that declare `runs.using: node24`) and network access to PyPI
-# for the one pinned dependency, PyYAML. Do NOT unpin an action to get node20 back: a tag can be
-# repointed and a SHA cannot. If your runner is too old for node24, pin instead to a SHA you have
-# READ as node20 — read the object id itself, never infer the runtime from the major:
+# references are SHA pins at majors that declare `runs.using: node24`), on Linux with bash (the
+# guard step is a bash script, and a Windows runner's default shell is pwsh). On a SELF-HOSTED
+# runner it uses the runner's own `python3`, which must import PyYAML
+# (`python3 -I -c 'import yaml'`; Debian and Ubuntu package it as `python3-yaml`); without it the
+# guard step refuses, red. It downloads no interpreter there, because `actions/setup-python`'s
+# newest builds need a newer CPU than some self-hosted hosts have. On a GitHub-hosted runner it
+# installs Python with `actions/setup-python` and PyYAML from PyPI, so it needs network access to
+# PyPI there. Do NOT unpin an action to get node20 back: a tag can be repointed and a SHA cannot. If
+# your runner is too old for node24, pin instead to a SHA you have READ as node20 — read the object
+# id itself, never infer the runtime from the major:
 #     curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
+#
+# WHICH RUNNER. By default the job runs on any runner labelled both `self-hosted` and `linux`.
+# GitHub gives a self-hosted runner its OS label when it registers, unless it was registered with
+# `--no-default-labels`; the default matches LABELS, not the OS. List your runners' labels with:
+#     gh api repos/<owner>/<repo>/actions/runners --jq '.runners[].labels[].name'
+# The repository Actions variable `COORD_GUARD_RUNNER` overrides that with a JSON value: a list
+# of labels, or one label as a JSON string. Set it instead of editing `runs-on:`, so a refresh of
+# this file keeps your choice:
+#     gh variable set COORD_GUARD_RUNNER -R <owner>/<repo> --body '["self-hosted","linux","x64"]'
+# A repository with no online runner labelled both `self-hosted` and `linux` MUST set it to its
+# own runners' labels (the list above) or to a GitHub-hosted label:
+#     gh variable set COORD_GUARD_RUNNER -R <owner>/<repo> --body '"ubuntu-latest"'
+# The value must be valid JSON (a bare `ubuntu-latest` without the quotes fails the run). If no
+# online runner carries every label, the job waits in the queue with no verdict, and every
+# pinning gate refuses the merge until it reports.
 
 name: continue-on-error guard
 
@@ -109,7 +127,7 @@ on:
     # as `pull_request.edited` — without it the verdict would describe a merge into the old base.
     types: [opened, edited, reopened, synchronize]
 
-# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS (card#11008) — KEEP IT when you copy this
+# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS — KEEP IT when you copy this
 # file. A newer `pull_request` run for the same PR cancels this workflow's older run for it; every
 # other event gets a group of its own (`github.run_id`), so no push run is cancelled or evicted.
 # `plugins/coord/docs/CUSTOMIZING.md § Superseded PR runs are cancelled in the shipped workflows`
@@ -122,7 +140,7 @@ permissions:
   contents: read
 
 env:
-  # UTF-8 stdio pinned at WORKFLOW scope (card#7869) — KEEP IT when you copy this file.
+  # UTF-8 stdio pinned at WORKFLOW scope — KEEP IT when you copy this file.
   # `plugins/coord/docs/CUSTOMIZING.md § UTF-8 stdio in the shipped workflows` (in your coord
   # install) OWNS the argument and the measurement — deliberately not restated.
   PYTHONUTF8: "1"
@@ -147,7 +165,7 @@ jobs:
       - name: Refuse the continue-on-error key in this repository's workflows
         run: |
           set -euo pipefail
-          python3 -X utf8 - <<'COE_GUARD_PY'
+          python3 -I -X utf8 - <<'COE_GUARD_PY'
           import codecs
           import os
           import posixpath
@@ -211,6 +229,7 @@ jobs:
 
           # VENDOR-BEGIN(workflow-discovery)
           # GENERATED — do not edit; source: plugins/coord/_vendor/workflow-discovery.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 862dae9c00bca867
+          # jscpd:ignore-start
           PARSE_FAIL = "PARSE_FAIL"
 
 
@@ -255,10 +274,12 @@ jobs:
               return (isinstance(doc, dict)
                       and trigger_block(doc) is not None
                       and isinstance(doc.get("jobs"), dict))
+          # jscpd:ignore-end
           # VENDOR-END(workflow-discovery)
 
           # VENDOR-BEGIN(continue-on-error-key)
           # GENERATED — do not edit; source: plugins/coord/_vendor/continue-on-error-key.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 0571f96df9b1e83b
+          # jscpd:ignore-start
           KEY = "continue-on-error"
 
 
@@ -307,10 +328,11 @@ jobs:
 
               walk(doc, "")
               return found
+          # jscpd:ignore-end
           # VENDOR-END(continue-on-error-key)
 
 
-          # ── LOCAL ACTIONS (card#9022 r2, r3). A composite action's steps take the key too, and a
+          # ── LOCAL ACTIONS. A composite action's steps take the key too, and a
           # composite action kept in this checkout IS a file here — so it is judged like a workflow.
           # Every decision below about a file the runner also reads follows the runner's own rule
           # (read from actions/runner's source). Where that rule depends on the runner's OS (letter
@@ -538,3 +560,4 @@ jobs:
 
           sys.exit(main())
           COE_GUARD_PY
+      # --- end coe-guard-step

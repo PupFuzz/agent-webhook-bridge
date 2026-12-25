@@ -265,7 +265,8 @@ final class AgentConfig
         $overrides = [];
         foreach ($api as $provider => $cfg) {
             if (is_array($cfg) && isset($cfg['token_path']) && is_string($cfg['token_path']) && $cfg['token_path'] !== '') {
-                $overrides[(string) $provider] = PathHelper::expandUser($cfg['token_path']);
+                $name = (string) $provider;
+                $overrides[$name] = PathHelper::expandUser($cfg['token_path'], "api.{$name}.token_path");
             }
         }
 
@@ -350,7 +351,7 @@ final class AgentConfig
                 if (! is_string($raw) || $raw === '') {
                     throw new ConfigException('channel.auth.token_path must be a non-empty path');
                 }
-                $tokenPath = PathHelper::expandUser($raw);
+                $tokenPath = PathHelper::expandUser($raw, 'channel.auth.token_path');
             }
         }
         // A Bearer token is meaningful only on the HTTP transport (channel.url);

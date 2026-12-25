@@ -1,0 +1,40 @@
+{
+  "ghsa_id": "GHSA-4mg9-vhxq-vm7j",
+  "type": "reviewed",
+  "withdrawn_at": null,
+  "html_url": "https://github.com/advisories/GHSA-4mg9-vhxq-vm7j",
+  "vulnerabilities": [
+    {
+      "package": {
+        "ecosystem": "composer",
+        "name": "laravel/framework"
+      },
+      "vulnerable_version_range": ">= 8.0.0, < 8.40.0",
+      "first_patched_version": "8.40.0"
+    },
+    {
+      "package": {
+        "ecosystem": "composer",
+        "name": "laravel/framework"
+      },
+      "vulnerable_version_range": "< 6.20.26",
+      "first_patched_version": "6.20.26"
+    },
+    {
+      "package": {
+        "ecosystem": "composer",
+        "name": "illuminate/database"
+      },
+      "vulnerable_version_range": ">= 8.0.0, < 8.40.0",
+      "first_patched_version": "8.40.0"
+    },
+    {
+      "package": {
+        "ecosystem": "composer",
+        "name": "illuminate/database"
+      },
+      "vulnerable_version_range": "< 6.20.26",
+      "first_patched_version": "6.20.26"
+    }
+  ]
+}

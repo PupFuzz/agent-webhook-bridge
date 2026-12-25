@@ -7,19 +7,30 @@ use App\Bridge\Exceptions\ConfigException;
 final class PathHelper
 {
     /**
-     * Expand a leading `~` or `~/` to the current user's home directory for the
-     * config's path fields. Returns the value unchanged when there is no home
-     * dir or no leading ~.
+     * Expand a leading `~` or `~/` in the path setting named $setting to the home
+     * directory the account database gives this process's EFFECTIVE uid, so a web
+     * receiver (PHP-FPM's `clear_env` removes HOME) and a shell CLI resolve the same
+     * file. HOME is consulted only when the account database gives no home. Any
+     * other value, `~user/...` included, is returned unchanged.
+     *
+     * @throws ConfigException when the path needs a home and neither source gives one
      */
-    public static function expandUser(string $path): string
+    public static function expandUser(string $path, string $setting): string
     {
         if ($path !== '~' && ! str_starts_with($path, '~/')) {
             return $path;
         }
 
-        $home = getenv('HOME');
-        if ($home === false || $home === '') {
-            return $path;
+        $identity = app(ProcessIdentity::class);
+        $euid = $identity->euid();
+        $home = $euid === null ? null : $identity->homeOf($euid);
+        if ($home === null) {
+            $env = getenv('HOME');
+            $home = $env === false || $env === '' ? null : $env;
+        }
+        if ($home === null) {
+            $who = $euid === null ? 'its uid could not be read (no posix extension)' : "the account database gives uid {$euid} no home directory";
+            throw new ConfigException("{$setting} starts with `~`, and this process has no home to expand it against: {$who} and HOME is unset — write an absolute path");
         }
 
         return $home.substr($path, 1);

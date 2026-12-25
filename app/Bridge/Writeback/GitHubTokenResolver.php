@@ -139,6 +139,11 @@ final class GitHubTokenResolver
         }
         $override = $mapping?->writeTokenPath;
         if ($override !== null) {
+            try {
+                $override = PathHelper::expandUser($override, 'write_token_path');
+            } catch (ConfigException $e) {
+                return TokenResolution::problem(RedactedErrorText::of($e).". {$configured} resolves no GitHub token until it is fixed: no other source stands in for a repo that declares its own", TokenFileFault::Undetermined, TokenSource::WriteTokenPath);
+            }
             $configDir = rtrim((string) config('bridge.config_dir'), '/');
             if (($refusal = $this->ownerRefusal($override, "write_token_path for {$configured}", $configured, $configDir === '' ? null : app(ProcessIdentity::class)->ownerOf($configDir), "the config dir {$configDir}", "the config dir's owner", TokenSource::WriteTokenPath)) !== null) {
                 return $refusal;
@@ -257,7 +262,11 @@ final class GitHubTokenResolver
     private function resolveFileLeg(): ?TokenResolution
     {
         $override = $this->hasTokenPathOverride();
-        $path = $this->tokenPath();
+        try {
+            $path = $this->tokenPath();
+        } catch (ConfigException $e) {
+            return TokenResolution::problem('no github token file: '.RedactedErrorText::of($e), TokenFileFault::Undetermined, TokenSource::TokenFile);
+        }
         $shown = PastedSecretShape::displayPathSetting($path);
         $resolution = $this->readTokenFile($path, TokenSource::TokenFile, $override ? "token_path override ({$shown})" : "token file ({$shown})", 'the configured token_path');
         if ($resolution === null && $override) {
@@ -340,12 +349,14 @@ final class GitHubTokenResolver
      * The single file leg 3 reads: an explicit `bridge.providers.github.token_path` override (e.g.
      * a centralized credential reused without a per-install symlink), else the conventional
      * <secret_dir>/github/token.
+     *
+     * @throws ConfigException when the override starts with `~` and this process has no home
      */
     public function tokenPath(): string
     {
         $override = config('bridge.providers.github.token_path');
         if (is_string($override) && trim($override) !== '') {
-            return PathHelper::expandUser(trim($override));
+            return PathHelper::expandUser(trim($override), 'BRIDGE_GITHUB_TOKEN_PATH');
         }
 
         return TokenPath::for((string) config('bridge.secret_dir'), 'github');
