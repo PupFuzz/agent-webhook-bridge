@@ -65,19 +65,10 @@
 # — and carry a stamp naming their source and revision. Do not edit between the markers; a copy
 # of this file refreshed by `/coord:update` replaces them.
 #
-# ⚠ RUNNER PREREQUISITE. This workflow requires an Actions runner that supports node24 (its action
-# references are SHA pins at majors that declare `runs.using: node24`). On a SELF-HOSTED runner it
-# uses the runner's own `python3`, which must import PyYAML (`python3 -I -c 'import yaml'`; Debian
-# and Ubuntu package it as `python3-yaml`); without it the guard step refuses, red. It downloads no
-# interpreter there, because `actions/setup-python`'s builds need a newer CPU than some self-hosted
-# hosts have. On a GitHub-hosted runner it installs Python with `actions/setup-python` and PyYAML
-# from PyPI, so it needs network access to PyPI there. Do NOT unpin an action to get node20 back: a
-# tag can be repointed and a SHA cannot. If your runner is too old for node24, pin instead to a SHA
-# you have READ as node20 — read the object id itself, never infer the runtime from the major:
-#     curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
-# Run it on your self-hosted runner where you have one (set the `LINUX_RUNNER` Actions variable,
-# `plugins/coord/docs/CUSTOMIZING.md § GitHub storage and minutes`): GitHub-hosted minutes are billed
-# too.
+# WHICH RUNNER. This copy runs on the GitHub-hosted `ubuntu-latest` runner and reads no Actions
+# variable to choose another. It installs Python with `actions/setup-python` and PyYAML from PyPI, so
+# it needs network access to PyPI. Its action references are SHA pins at majors that declare
+# `runs.using: node24`. Do NOT unpin an action: a tag can be repointed and a SHA cannot.
 
 name: storage cost guard
 

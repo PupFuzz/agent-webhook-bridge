@@ -11,9 +11,9 @@ use App\Bridge\Validation\SocketPath;
  * resolved only when the pass reads the record.
  *
  * ⛔ NEVER RESOLVED AT LOAD. Every process that loads the agent YAMLs runs the load — the webhook
- * receiver under PHP-FPM included, whose `clear_env` default leaves it no HOME — and an agent
- * YAML that does not load fails every delivery (`SubscriptionRegistry` is fail-closed). A home
- * that cannot be resolved is therefore a fact about ONE pass's read, never a config error.
+ * receiver included — and an agent YAML that does not load fails every delivery
+ * (`SubscriptionRegistry` is fail-closed). A home that cannot be resolved is therefore a fact
+ * about ONE pass's read, never a config error.
  *
  * ⚠ `~` RESOLVES AGAINST THE HOME OF THE OS USER THAT RUNS THE PASS (the tick; see
  * {@see PathHelper::expandUser()}), and the record lives in the SEAT's home. The two are one

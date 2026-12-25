@@ -987,7 +987,7 @@ class ReconcileCommandTest extends TestCase
         // naive "demote a mention" reading) would walk the whole board backwards on the
         // first run. It must derive NO expectation at all.
         //
-        // (Make the gate return the `opened` stage instead of skipping ⇒ a backward
+        // (Make the gate return the `opened` stage instead of skipping ⇒ an unorderable
         // SKIP-DRIFT row appears ⇒ RED; make it fall through to the merged stage ⇒ the
         // in-sync count is 1 instead of the skip ⇒ RED.)
         //
@@ -1008,7 +1008,7 @@ class ReconcileCommandTest extends TestCase
             ->expectsOutputToContain('1 skipped')
             ->assertExitCode(0);
 
-        // Nothing was written, and nothing was even PLANNED — a backward row would have
+        // Nothing was written, and nothing was even PLANNED — an unorderable row would have
         // printed SKIP-DRIFT and an in-sync read would have counted it as reconciled.
         Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH');
     }

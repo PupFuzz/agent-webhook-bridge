@@ -384,8 +384,8 @@ class IdleNudgeSeatRecordJobTest extends TestCase
     }
 
     /**
-     * The receiver loads these same YAMLs under PHP-FPM, whose `clear_env` default leaves it no
-     * HOME: the load must not throw, and a pass with no home at all reads the record as unresolved.
+     * Every process that loads these YAMLs runs the load, the receiver included: with no home at
+     * all the load must not throw, and the pass reads the record as unresolved.
      */
     public function test_a_tilde_record_in_a_process_with_no_home_is_unmeasured_by_name_and_every_yaml_still_loads(): void
     {

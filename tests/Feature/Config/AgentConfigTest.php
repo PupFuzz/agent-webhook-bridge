@@ -305,8 +305,8 @@ class AgentConfigTest extends TestCase
     }
 
     /**
-     * PHP-FPM's `clear_env` defaults to yes, so the webhook receiver may load this YAML with no
-     * HOME at all — and a YAML that does not load fails every delivery.
+     * The webhook receiver loads this YAML too, and a YAML that does not load fails every
+     * delivery, so a process with no HOME must still load it.
      */
     public function test_idle_nudge_seat_record_tilde_loads_in_a_process_with_no_home(): void
     {

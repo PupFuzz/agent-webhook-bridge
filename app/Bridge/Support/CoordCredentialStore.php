@@ -13,9 +13,10 @@ use App\Bridge\Exceptions\UnreadableFileException;
  * install mapping repos under two owners needs a token per repo, and the store already holds one:
  * `[git-credential-map]` routes `host/owner/repo` to a key, and `[github] <key>_file` names the
  * file. The framework's helper (`git-credential-coord`) answers the same question, but as a
- * subprocess that finds the store through `$HOME` / `$COORD_CREDENTIALS`, which PHP-FPM does not
- * have — so the receiver never reached it (DL-184). Reading the two sections in-process gives the
- * receiver and the CLI one answer, and copies nothing: the bridge reads the file the store points at.
+ * subprocess that finds the store through `$COORD_CREDENTIALS` or `$HOME`. Under PHP-FPM's default
+ * `clear_env` the receiver does not inherit the first, and the second is the pool user's home,
+ * which need not hold the store. Reading the two sections in-process gives the receiver and the
+ * CLI one answer, and copies nothing: the bridge reads the file the store points at.
  *
  * ⛔ THE SEAM (canon #7). The INI format is the FRAMEWORK's: the bridge is a consumer of a file it
  * does not own. The framework has agreed to treat the two sections' shape as a published contract

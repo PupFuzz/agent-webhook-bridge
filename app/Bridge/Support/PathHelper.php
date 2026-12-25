@@ -9,8 +9,8 @@ final class PathHelper
     /**
      * Expand a leading `~` or `~/` in the path setting named $setting to the home
      * directory the account database gives this process's EFFECTIVE uid, so a web
-     * receiver (PHP-FPM's `clear_env` removes HOME) and a shell CLI resolve the same
-     * file. HOME is consulted only when the account database gives no home. Any
+     * receiver and a shell CLI running as one user resolve the same file whatever HOME
+     * each has. HOME is consulted only when the account database gives no home. Any
      * other value, `~user/...` included, is returned unchanged.
      *
      * @throws ConfigException when the path needs a home and neither source gives one
