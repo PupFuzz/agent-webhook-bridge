@@ -211,14 +211,118 @@ class ReconcileCommandTest extends TestCase
     public function test_backward_drift_is_reported_but_never_moved(): void
     {
         $this->writeWriteback();
-        // card at `merged` (52, pos 5); PR open → expected `opened` (50, pos 4) — backward.
-        $this->fake([$this->card(5, 52, ['pr_url' => $this->prUrl(5)])], [5 => $this->openPr()]);
+        // card in a column between `opened` (50) and `merged` (52); PR open → expected 50 — backward.
+        $this->fake([$this->card(5, 51, ['pr_url' => $this->prUrl(5)])], [5 => $this->openPr()], self::ORDER + [51 => 4.5]);
 
         $this->artisan('bridge:reconcile', ['--fix' => true])
-            ->expectsOutputToContain('SKIP-DRIFT card 5 board 8: stage 52 ↛ 50 (opened; backward')
+            ->expectsOutputToContain('SKIP-DRIFT card 5 board 8: stage 51 ↛ 50 (opened; backward')
             ->assertExitCode(0);
 
         Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH');
+    }
+
+    /**
+     * Finished columns: Shipped to dev (52), and Done / Won't Do columns to its right.
+     *
+     * @return array<string, array{0: int, 1: string}>
+     */
+    public static function finishedCards(): array
+    {
+        return [
+            'shipped, PR open (backward drift if read)' => [52, 'open'],
+            'shipped, PR merged to dev' => [52, 'dev'],
+            'shipped, PR merged to main' => [52, 'main'],
+            'released, PR open' => [53, 'open'],
+            'done, PR merged to dev' => [113, 'dev'],
+            'wont do, PR open' => [78, 'open'],
+        ];
+    }
+
+    #[DataProvider('finishedCards')]
+    public function test_a_card_in_a_finished_column_is_left_alone_without_reading_its_pull_request(int $stage, string $pr): void
+    {
+        $this->writeWriteback();
+        $pull = match ($pr) {
+            'open' => $this->openPr(),
+            'dev' => $this->mergedToDevPr(),
+            'main' => ['base' => ['ref' => 'main']] + $this->mergedToDevPr(),
+        };
+        $this->fake([
+            $this->card(5, $stage, ['pr_url' => $this->prUrl(5)]),
+            $this->card(6, 50, ['pr_url' => $this->prUrl(6)]),
+        ], [5 => $pull, 6 => $this->mergedToDevPr(6)], self::ORDER + [113 => 7.0, 78 => 8.0]);
+
+        $this->assertSame(0, Artisan::call('bridge:reconcile', ['--fix' => true]));
+        $output = Artisan::output();
+
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/pulls/5'));
+        Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH' && str_contains($r->url(), '/tasks/5.json'));
+        $this->assertStringContainsString('Left alone: 1 card in a finished column (at or past Shipped) — pull request not read from GitHub.', $output);
+        $this->assertStringContainsString('0 skipped, 1 terminal.', $output);
+
+        // The card that is not finished is still read and moved, off one board-structure read.
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), '/pulls/6'));
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
+            && str_contains($r->url(), '/tasks/6.json')
+            && $r->data() === ['workflow_stage_id' => 52]);
+        $this->assertCount(1, Http::recorded(fn (Request $r) => str_contains($r->url(), 'preload.json')));
+    }
+
+    public function test_a_card_in_a_done_column_left_of_shipped_is_still_read_and_moved_forward(): void
+    {
+        // The event path moves this card to Shipped on the merge, and the release promotion scans
+        // Shipped only, so skipping the column would lose a move this command exists to recover.
+        $this->writeWriteback();
+        Http::fake(['*preload.json' => Http::response(['data' => ['workflows' => [['stages' => [
+            ['id' => 50, 'position' => 4.0],
+            ['id' => 113, 'position' => 4.5, 'is_terminal' => true, 'lane_type' => 'done'],
+            ['id' => 52, 'position' => 5.0],
+            ['id' => 53, 'position' => 6.0],
+        ]]]]])]);
+        $this->fake([$this->card(5, 113, ['pr_url' => $this->prUrl(5)])], [5 => $this->mergedToDevPr()]);
+
+        $this->artisan('bridge:reconcile', ['--fix' => true])->assertExitCode(0);
+
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
+            && str_contains($r->url(), '/tasks/5.json')
+            && $r->data() === ['workflow_stage_id' => 52]);
+    }
+
+    public function test_finished_is_judged_by_the_cards_own_mapping_on_a_shared_board(): void
+    {
+        // Column 51 is Shipped for owner/other and an ordinary column for owner/repo.
+        $this->writeWriteback([
+            'owner/repo' => ['board_id' => 8, 'stages' => ['opened' => 50, 'merged' => 52, 'merged_to_main' => 53]],
+            'owner/other' => ['board_id' => 8, 'stages' => ['opened' => 50, 'merged' => 51, 'merged_to_main' => 53]],
+        ]);
+        $this->fake([
+            $this->card(5, 51, ['pr_url' => $this->prUrl(5)]),
+            $this->card(6, 51, ['pr_url' => 'https://github.com/owner/other/pull/6']),
+        ], [5 => $this->mergedToDevPr(), 6 => $this->openPr()], self::ORDER + [51 => 4.5]);
+
+        $this->artisan('bridge:reconcile', ['--fix' => true])->assertExitCode(0);
+
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
+            && str_contains($r->url(), '/tasks/5.json')
+            && $r->data() === ['workflow_stage_id' => 52]);
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/pulls/6'));
+    }
+
+    public function test_with_the_board_order_unread_only_the_released_column_is_left_alone(): void
+    {
+        $this->writeWriteback();
+        $this->fake([
+            $this->card(5, 52, ['pr_url' => $this->prUrl(5)]),
+            $this->card(6, 53, ['pr_url' => $this->prUrl(6)]),
+        ], [5 => $this->openPr(), 6 => $this->openPr()], []);
+
+        $this->artisan('bridge:reconcile', ['--fix' => true])
+            ->expectsOutputToContain('SKIP-DRIFT card 5 board 8: stage 52 ↛ 50 (opened; unorderable')
+            ->expectsOutputToContain('Left alone: 1 card in a finished column')
+            ->assertExitCode(1);
+
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), '/pulls/5'));
+        Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/pulls/6'));
     }
 
     public function test_pinned_card_is_skipped_without_a_github_call(): void
@@ -886,15 +990,18 @@ class ReconcileCommandTest extends TestCase
         // (Make the gate return the `opened` stage instead of skipping ⇒ a backward
         // SKIP-DRIFT row appears ⇒ RED; make it fall through to the merged stage ⇒ the
         // in-sync count is 1 instead of the skip ⇒ RED.)
+        //
+        // The board order is unread here, because that is the only way a card in the merged
+        // stage reaches the gate: with an order it is left alone before its PR is read.
         $this->writeWriteback();
-        $this->fake([$this->card(5, 52, ['pr_url' => $this->prUrl(5)])], [5 => $this->mentioningMergedPr()]);
+        $this->fake([$this->card(5, 52, ['pr_url' => $this->prUrl(5)])], [5 => $this->mentioningMergedPr()], []);
 
         $this->artisan('bridge:reconcile', ['--fix' => true])
             ->expectsOutputToContain('a MENTION, not a closure claim')
             // ⛔ THE DEMOTION ASSERTION ITSELF, and it is the one that makes this witness
             // about mass-demotion rather than about a message: the naive rule derives the
-            // pre-merge stage here, and stage 52 → 50 is BACKWARD, which this command
-            // prints as SKIP-DRIFT. Its absence is what says nothing walked backwards.
+            // pre-merge stage here, and with no order stage 52 → 50 is UNORDERABLE, which this
+            // command prints as SKIP-DRIFT. Its absence is what says nothing walked backwards.
             // (Chained matchers were CONTROLLED before this was trusted: replacing the
             // second one with a string that cannot print reds the test.)
             ->doesntExpectOutputToContain('SKIP-DRIFT')
@@ -1015,9 +1122,9 @@ class ReconcileCommandTest extends TestCase
         // DL-308's branch route already moved to the merged stage has a PR that is now a bare
         // mention. This command re-derives an expectation for each of them on every pass, so a
         // gate that returned an earlier stage would walk them all backwards on the first run.
-        // It skips them instead, and the card stays shipped.
+        // It skips them instead, and the card stays shipped. (Order unread, as in witness 3.)
         $this->writeWriteback();
-        $this->fake([$this->card(5, 52, ['pr_url' => $this->prUrl(5)])], [5 => $this->mergedPrOnBranch('card-5-widget')]);
+        $this->fake([$this->card(5, 52, ['pr_url' => $this->prUrl(5)])], [5 => $this->mergedPrOnBranch('card-5-widget')], []);
 
         $this->artisan('bridge:reconcile', ['--fix' => true])
             ->doesntExpectOutputToContain('SKIP-DRIFT')
