@@ -91,33 +91,10 @@
 # — and carry a stamp naming their source and revision. Do not edit between the markers; a copy
 # of this file refreshed by `/coord:update` replaces them.
 #
-# ⚠ RUNNER PREREQUISITE. This workflow requires an Actions runner that supports node24 (its action
-# references are SHA pins at majors that declare `runs.using: node24`), on Linux with bash (the
-# guard step is a bash script, and a Windows runner's default shell is pwsh). On a SELF-HOSTED
-# runner it uses the runner's own `python3`, which must import PyYAML
-# (`python3 -I -c 'import yaml'`; Debian and Ubuntu package it as `python3-yaml`); without it the
-# guard step refuses, red. It downloads no interpreter there, because `actions/setup-python`'s
-# newest builds need a newer CPU than some self-hosted hosts have. On a GitHub-hosted runner it
-# installs Python with `actions/setup-python` and PyYAML from PyPI, so it needs network access to
-# PyPI there. Do NOT unpin an action to get node20 back: a tag can be repointed and a SHA cannot. If
-# your runner is too old for node24, pin instead to a SHA you have READ as node20 — read the object
-# id itself, never infer the runtime from the major:
-#     curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
-#
-# WHICH RUNNER. By default the job runs on any runner labelled both `self-hosted` and `linux`.
-# GitHub gives a self-hosted runner its OS label when it registers, unless it was registered with
-# `--no-default-labels`; the default matches LABELS, not the OS. List your runners' labels with:
-#     gh api repos/<owner>/<repo>/actions/runners --jq '.runners[].labels[].name'
-# The repository Actions variable `COORD_GUARD_RUNNER` overrides that with a JSON value: a list
-# of labels, or one label as a JSON string. Set it instead of editing `runs-on:`, so a refresh of
-# this file keeps your choice:
-#     gh variable set COORD_GUARD_RUNNER -R <owner>/<repo> --body '["self-hosted","linux","x64"]'
-# A repository with no online runner labelled both `self-hosted` and `linux` MUST set it to its
-# own runners' labels (the list above) or to a GitHub-hosted label:
-#     gh variable set COORD_GUARD_RUNNER -R <owner>/<repo> --body '"ubuntu-latest"'
-# The value must be valid JSON (a bare `ubuntu-latest` without the quotes fails the run). If no
-# online runner carries every label, the job waits in the queue with no verdict, and every
-# pinning gate refuses the merge until it reports.
+# WHICH RUNNER. This copy runs on the GitHub-hosted `ubuntu-latest` runner and reads no Actions
+# variable to choose another. It installs Python with `actions/setup-python` and PyYAML from PyPI, so
+# it needs network access to PyPI. Its action references are SHA pins at majors that declare
+# `runs.using: node24`. Do NOT unpin an action: a tag can be repointed and a SHA cannot.
 
 name: continue-on-error guard
 
