@@ -51,6 +51,7 @@ use Throwable;
  *  - treats the released_to_main / promote-owned stage as TERMINAL — never moves a
  *    card out of it, and never moves one INTO it (the promote workflow owns that
  *    transition, so release-promotion is excluded from scope);
+ *  - leaves a card at or past its mapping's Shipped column alone, without reading its PR;
  *  - a truncated board read ABORTS that board (never reconciles a partial view);
  *  - --max-moves caps a run: MORE planned moves than the cap aborts before applying
  *    ANY (mass movement means a bug, not drift);
@@ -82,8 +83,11 @@ class ReconcileCommand extends BridgeCommand
 
     private int $skipped = 0;
 
-    /** Cards sitting in the promote-owned released stage (silently skipped — not noise). */
+    /** Cards in a finished column, plus unfinished ones whose PR merged to main (no line per card). */
     private int $terminal = 0;
+
+    /** The part of {@see $terminal} in a finished column, whose PR was not read. */
+    private int $leftAlone = 0;
 
     private bool $hadError = false;
 
@@ -349,11 +353,17 @@ class ReconcileCommand extends BridgeCommand
             return;
         }
 
-        // The released_to_main / promote-owned stage is TERMINAL: never move a card
-        // out of it (a released card stays released; the promote workflow owns it).
-        $releasedStage = $mapping->stageFor('merged_to_main');
-        if ($releasedStage !== null && $current === $releasedStage) {
+        // A finished card is never moved from here, so its PR is not worth a GitHub request. The
+        // released stage (promote-owned) is known by id alone; every other column needs the board
+        // order, and without it the PR is read.
+        //
+        // ⛔ The mapping's own floor, not `FinishedStages`: that union also counts a column the
+        // board declares done LEFT of Shipped, which the event path does move to Shipped on a
+        // merge, and columns that are finished only for another repo sharing the board.
+        $released = $current === $mapping->stageFor('merged_to_main');
+        if ($released || (isset($order[$current]) && $mapping->isTerminalStage($current, $order))) {
             $this->terminal++;
+            $this->leftAlone++;
 
             return;
         }
@@ -419,9 +429,9 @@ class ReconcileCommand extends BridgeCommand
         // be closed by a closing form naming that DL, mirroring the classifier's DL arm. Since
         // card#10850 / DL-436 the head branch is closure evidence on neither path.
         //
-        // ⛔ NO DEMOTION. A card DL-308's retired route already moved to the shipped stage
-        // lands here, is skipped with the line below, and stays where it is: this leg never
-        // regresses a card, and the gate returns before any drift is computed.
+        // ⛔ NO DEMOTION. A card already in the shipped stage reaches this gate only when the
+        // board order does not place it; it is skipped with the line below and stays where it
+        // is: this leg never regresses a card, and the gate returns before any drift is computed.
         //
         // PLACED AFTER THE TERMINAL RETURN, which is what keeps it from adding a line about
         // a decision this command does not make: `merged_to_main` is out of scope here by
@@ -751,6 +761,13 @@ class ReconcileCommand extends BridgeCommand
             $this->skipped,
             $this->terminal,
         ));
+        if ($this->leftAlone > 0) {
+            $this->line(sprintf(
+                'Left alone: %d card%s in a finished column (at or past Shipped) — pull request not read from GitHub.',
+                $this->leftAlone,
+                $this->leftAlone === 1 ? '' : 's',
+            ));
+        }
 
         return $this->hadError ? self::FAILURE : self::SUCCESS;
     }

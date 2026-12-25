@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15637 / DL-522** — **`bridge:reconcile` no longer asks GitHub about cards that are already finished.** It read the pull request of every tracked card outside the `stages.merged_to_main` column, so a board with many finished cards cost hundreds of GitHub requests a run against an hourly limit that installs on one account share. A card in its repo's `stages.merged` (Shipped) column, or in any column to the right of the earlier of `stages.merged` and `stages.merged_to_main`, is now left alone with no GitHub request. The run counts these cards in the summary's `terminal` total and prints `Left alone: N cards in a finished column (at or past Shipped) — pull request not read from GitHub.` Which cards `--fix` moves does not change on a board whose mapped columns run In Review, Shipped, Released from left to right; on a board ordered otherwise, a card already at or past the earlier of Shipped and Released is no longer moved. A Done or Won't Do column placed left of Shipped is still read, because a merge moves a card from there to Shipped. When the board order cannot be read, every card outside `stages.merged_to_main` is read, as before.
+
+### Upgrade warnings
+
+- **`bridge:reconcile` says less about finished cards.** A card at or past Shipped no longer gets a `SKIP-DRIFT … backward` line when its pull request is open again, a skip line, or a GitHub error line, and it moves from the summary's `in sync`, `backward/unorderable` or `skipped` count to `terminal`. If a script reads those counts or lines, check it. No migration, no config key, nothing to run.
+
 ## [0.116.1] - 2026-12-23
 
 ### Fixed
