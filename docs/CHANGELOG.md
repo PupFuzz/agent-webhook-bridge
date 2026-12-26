@@ -13,6 +13,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
 - **card#15654 / DL-524** — **CI only: the main test job runs its tests in several processes at once.** The tests took 190 seconds of the job (median), one at a time. The same tests now run in one process per CPU of the runner, fewer when memory is short. The other checks in the job and its name do not change, and the MariaDB jobs still run one test at a time. `brianium/paratest` is a new development dependency; `composer install --no-dev`, which an install runs, leaves it out.
 - **card#15654** — **The agent-board-toolkit actions move from v0.56.0 to v0.57.2.** The release job that promotes cards now keeps a password in the board's API address out of its log.
+- **card#15684** — **CI only: the dependency-audit selftest runs on a pull request only when the pull request changes a file it tests.** It ran on every pull request and on every push to `dev`, at 4.3 minutes a run. It still runs on every push to `main`.
 
 ## [0.116.2] - 2026-12-25
 
