@@ -12,9 +12,21 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - **card#15652 / DL-523** — **A seat waiting with `ci_await` is told as soon as the first job on its commit fails.** Until now it heard nothing before the last job had finished. The new event `ci_red` is sent once per wait when a job of a run the commit started (`push` or `pull_request`) ends `failure`, `timed_out` or `startup_failure`. It names the repo, commit, pull request, workflow, run, job, conclusion and job page. It is an early notice and not a verdict: other jobs may still be running, and a job allowed to fail (`continue-on-error: true`) sends it too although its run can pass. The wait stays registered, and `ci_settled`, `ci_await_overdue`, `ci_await_expired` and `ci_await_unreadable` are sent as before. A second failure, a re-run or a refreshed wait sends no second `ci_red`; a job that failed before the wait was registered sends none. It is driven by GitHub's `workflow_job` webhook, with no polling: a commit nobody waits on and a job that did not fail cost no GitHub request, and a failed job costs at most one, only when no `workflow_run` delivery said what started its run. `bridge:check` warns (exit code unchanged) when a repo's webhook does not send *Workflow jobs* while an agent is served `ci_await`, except for a repo in `BRIDGE_CI_AWAIT_NO_CI_REPOS`, and no longer reports `workflow_job` as an event nothing consumes on such an install. Reference channel-server snapshot 0.9.97: the `ci_await` and `ci_await_cancel` descriptions name the event. One migration; no config key.
 
+### Upgrade warnings
+
+- **To get `ci_red`, switch on *Workflow jobs* on the webhook of every GitHub repo with CI** (card#15652 / DL-523): repo Settings → Webhooks → the hook that delivers here → *Let me select individual events* → tick **Workflow jobs** → *Update webhook*. It needs admin on the repo. Until then `ci_await` works as before and `bridge:check` warns for that repo while an agent is served it; the exit code does not change. GitHub sends one delivery for each step of every job, so a run of 88 jobs stores 264 `webhook_events` rows plus one `agent_dispatches` row per subscribed agent for each, which retention clears like any other event (`CLAUDE_DEPLOYMENT.md` § *Retention config*).
+- Run `php artisan migrate --force` (card#15652): one migration adds the nullable `ci_awaits.red_sent_at`. Waits already registered can get a `ci_red` too.
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.97 (card#15652). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
+
+## [0.116.3] - 2026-12-26
+
 ### Security
 
-- **card#15785** — **`nesbot/carbon` is updated to 3.17.0 for a published advisory** (GHSA-3hfg-7jjg-93f8, low: `CarbonInterval::createFromFormat()` takes very long on very long input). This app does not call that function. The release also fixes GHSA-wmq3-qcp5-6wrg and GHSA-5cvh-686p-h46c. `composer.lock` only.
+- **card#15785** — 🔒 **`nesbot/carbon` 3.16.1 → 3.17.0 fixes three published advisories, two moderate and one low.** `composer.lock` only; no other package moved for it. None is reachable from the bridge's own code:
+  - **GHSA-wmq3-qcp5-6wrg (moderate):** unserializing an untrusted `CarbonPeriod` could call any function the attacker named. The bridge's code never calls `unserialize()`, and its cache is configured to restore no PHP objects (`serializable_classes` is `false` in `config/cache.php`).
+  - **GHSA-5cvh-686p-h46c (moderate):** parsing a very long localized date or duration (`parseFromLocale()`, `createFromLocaleFormat()`, `createFromLocaleIsoFormat()`) takes a very long time. The bridge calls none of them.
+  - **GHSA-3hfg-7jjg-93f8 (low):** `CarbonInterval::createFromFormat()` takes a very long time on very long input. The bridge does not call it.
+  - Not checked: an install's own classifiers or handlers. If yours unserialize outside data or parse localized dates, this update matters to you.
 
 ### Changed
 
@@ -35,9 +47,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Upgrade warnings
 
-- **To get `ci_red`, switch on *Workflow jobs* on the webhook of every GitHub repo with CI** (card#15652 / DL-523): repo Settings → Webhooks → the hook that delivers here → *Let me select individual events* → tick **Workflow jobs** → *Update webhook*. It needs admin on the repo. Until then `ci_await` works as before and `bridge:check` warns for that repo while an agent is served it; the exit code does not change. GitHub sends one delivery for each step of every job, so a run of 88 jobs stores 264 `webhook_events` rows plus one `agent_dispatches` row per subscribed agent for each, which retention clears like any other event (`CLAUDE_DEPLOYMENT.md` § *Retention config*).
-- Run `php artisan migrate --force` (card#15652): one migration adds the nullable `ci_awaits.red_sent_at`. Waits already registered can get a `ci_red` too.
-- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.97 (card#15652). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
+- Run `composer install --no-dev` on deploy as usual. The `nesbot/carbon` security fix takes effect only once it has run.
+- **If a log alert or script matches the board tools' `the board refused …` lines, check it.** When the board answers `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the log no longer has a `board_create_card: the board refused the create` or `board_correct_card: the board refused the correction write` line for it. Match `agent-tools: upstream kanban error` to see those. When a card is created but its assignment fails that way, the line now reads `… the board answered its assignment to the creating seat with an error — it may be left unassigned`.
+- **Already on 0.116.2? The 0.116.2 warning below has been corrected.** Since 0.116.2, `bridge:reconcile --fix` no longer moves a card out of a finished column. This matters only on a board where Released sits left of Shipped, where In Review sits right of either, or where another column shares Shipped's position. On such a board, look through those columns and move by hand any card whose pull request state calls for another column.
+- No migration, no config key.
 
 ## [0.116.2] - 2026-12-25
 
