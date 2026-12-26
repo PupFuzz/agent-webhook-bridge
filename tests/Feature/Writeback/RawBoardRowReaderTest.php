@@ -3,10 +3,8 @@
 namespace Tests\Feature\Writeback;
 
 use App\Bridge\Writeback\KanbanClient;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use ReflectionMethod;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -145,17 +143,12 @@ class RawBoardRowReaderTest extends TestCase
     /** @return array<string, int> */
     private function readersUnderApp(): array
     {
-        $root = base_path('app');
         $counts = [];
 
-        /** @var SplFileInfo $file */
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root)) as $file) {
-            if (! $file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $n = $this->countIn((string) file_get_contents($file->getPathname()));
+        foreach (SourceScan::appFiles() as $path) {
+            $n = $this->countIn((string) file_get_contents($path));
             if ($n > 0) {
-                $counts[str_replace(base_path().'/', '', $file->getPathname())] = $n;
+                $counts[str_replace(base_path().'/', '', $path)] = $n;
             }
         }
 
@@ -168,13 +161,6 @@ class RawBoardRowReaderTest extends TestCase
      */
     private function countIn(string $source): int
     {
-        $code = '';
-        foreach (token_get_all($source) as $token) {
-            $code .= is_array($token)
-                ? (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true) ? ' ' : $token[1])
-                : $token;
-        }
-
-        return substr_count($code, '->readBoardCards(');
+        return substr_count(SourceScan::withoutComments($source), '->readBoardCards(');
     }
 }

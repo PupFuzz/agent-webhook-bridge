@@ -16,13 +16,6 @@ class CoalescingTargetsClassifier implements Classifier
 {
     public function classify(ClassifyContext $ctx): ClassifyResult
     {
-        $eventType = $ctx->eventType;
-        $payload = $ctx->payload;
-        $actor = $ctx->actor;
-        $provider = $ctx->provider;
-        $scopeId = $ctx->scopeId;
-        $agent = $ctx->agent;
-
         return new ClassifyResult(
             targets: [
                 ReactionTarget::make('log_intent', 'A', debounceKey: 'bucket-x'),

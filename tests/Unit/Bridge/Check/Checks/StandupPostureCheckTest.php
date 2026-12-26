@@ -173,6 +173,10 @@ class StandupPostureCheckTest extends TestCase
      * the NOT-SET-UP line said nothing about it. `recipientUnset` is now true only when the
      * recipient is the SOLE problem, so this combination falls to the MISCONFIGURED line instead,
      * which names the interval.
+     *
+     * The interval and the recipient are independent axes, so both reasons land on the one line:
+     * reporting only the first would leave the second to surface on the NEXT run, after the
+     * operator fixed the first and believed the digest was set up.
      */
     public function test_an_unset_recipient_with_an_also_bad_interval_surfaces_the_interval(): void
     {
@@ -183,21 +187,6 @@ class StandupPostureCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('MISCONFIGURED', $findings[0]->message);
-        $this->assertStringContainsString('positive number of seconds', $findings[0]->message);
-    }
-
-    /**
-     * The interval and the recipient are independent axes, so both reasons land on the one line:
-     * reporting only the first would leave the second to surface on the NEXT run, after the
-     * operator fixed the first and believed the digest was set up.
-     */
-    public function test_a_bad_interval_and_an_unset_recipient_are_both_named(): void
-    {
-        config(['bridge.standup.agent' => null, 'bridge.standup.enabled_explicit' => null, 'bridge.standup.interval' => 0]);
-
-        $findings = $this->findingsOf(new StandupPostureCheck);
-
-        $this->assertCount(1, $findings);
         $this->assertStringContainsString('positive number of seconds', $findings[0]->message);
         $this->assertStringContainsString('names no seat', $findings[0]->message);
     }

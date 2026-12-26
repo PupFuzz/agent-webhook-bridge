@@ -4,10 +4,8 @@ namespace Tests\Feature\Console\Check;
 
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use ReflectionClass;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -474,14 +472,11 @@ class UnvalidatedCallSiteTest extends TestCase
     private function unvalidatedSitesUnderApp(): array
     {
         $counts = [];
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app')));
-        foreach ($files as $file) {
-            if (! $file instanceof SplFileInfo || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $n = substr_count($this->codeOf($file->getPathname()), 'Finding::unvalidated(');
+        foreach (SourceScan::appFiles() as $path) {
+            // Comments stripped: a docblock that names the factory is not a call site.
+            $n = substr_count(SourceScan::withoutComments((string) file_get_contents($path)), 'Finding::unvalidated(');
             if ($n > 0) {
-                $counts[str_replace(base_path().'/', '', $file->getPathname())] = $n;
+                $counts[str_replace(base_path().'/', '', $path)] = $n;
             }
         }
 
@@ -496,31 +491,5 @@ class UnvalidatedCallSiteTest extends TestCase
         }
 
         return $ordered + $counts;
-    }
-
-    /**
-     * One PHP file with its comments removed.
-     *
-     * A raw `substr_count` over the source counts a docblock that MENTIONS the factory as a
-     * call site — `Finding` itself carries one — which would put a file in the list that
-     * constructs nothing. Excluding that file by name would have been a hole; dropping
-     * comments makes the scan measure code, which is what the pin is about.
-     */
-    private function codeOf(string $path): string
-    {
-        $code = '';
-        foreach (token_get_all((string) file_get_contents($path)) as $token) {
-            if (is_array($token)) {
-                if ($token[0] === T_COMMENT || $token[0] === T_DOC_COMMENT) {
-                    continue;
-                }
-                $code .= $token[1];
-
-                continue;
-            }
-            $code .= $token;
-        }
-
-        return $code;
     }
 }

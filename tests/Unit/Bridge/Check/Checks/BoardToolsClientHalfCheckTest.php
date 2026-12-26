@@ -23,6 +23,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use Tests\Support\ClientPackFixture;
 use Tests\Support\MaterializesChecks;
+use Tests\Support\SourceScan;
 use Tests\Support\UsesUnmigratedDatabase;
 use Tests\TestCase;
 
@@ -649,7 +650,8 @@ class BoardToolsClientHalfCheckTest extends TestCase
     {
         $source = (string) file_get_contents((string) (new ReflectionMethod(BoardToolsClientHalfCheck::class, 'runFor'))->getFileName());
 
-        preg_match_all('/Finding::(ok|warn|unvalidated|fail)\(/', $this->codeOf($source), $m);
+        // Comments stripped: this check's docblocks name every severity in the enum.
+        preg_match_all('/Finding::(ok|warn|unvalidated|fail)\(/', SourceScan::withoutComments($source), $m);
         $emitted = array_values(array_unique($m[1]));
         sort($emitted);
 
@@ -1241,28 +1243,5 @@ class BoardToolsClientHalfCheckTest extends TestCase
             ['agent' => $agent],
             ['transport' => $transport, 'call_provenance' => $provenance, 'client_version' => $clientVersion, 'last_success_at' => now()->subSeconds($ageSeconds)],
         );
-    }
-
-    /**
-     * One PHP file with its comments removed — the same reason
-     * `UnvalidatedCallSiteTest::codeOf()` does it: a docblock MENTIONING a factory is not a
-     * construction site, and this class's own docblocks name every severity in the enum.
-     */
-    private function codeOf(string $source): string
-    {
-        $code = '';
-        foreach (token_get_all($source) as $token) {
-            if (is_array($token)) {
-                if ($token[0] === T_COMMENT || $token[0] === T_DOC_COMMENT) {
-                    continue;
-                }
-                $code .= $token[1];
-
-                continue;
-            }
-            $code .= $token;
-        }
-
-        return $code;
     }
 }

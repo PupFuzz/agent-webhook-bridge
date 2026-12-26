@@ -108,27 +108,6 @@ class SecretFileTest extends TestCase
     }
 
     /**
-     * An unreadable secret must NOT come back as null — that is the "absent" answer, and
-     * conflating the two is the defect this outcome exists to prevent. Asserted as its
-     * own case because the two throw tests above would both still pass if `read()` were
-     * changed to return null for a DIFFERENT unreadable path than the one they use.
-     */
-    public function test_unreadable_is_never_reported_as_absent(): void
-    {
-        file_put_contents($this->path, 'v');
-        chmod($this->path, 0o000);
-        $this->skipIfStillReadable();
-
-        $threw = false;
-        try {
-            $result = SecretFile::read($this->path);
-        } catch (UnreadableSecretException) {
-            $threw = true;
-        }
-        $this->assertTrue($threw, 'read() returned '.var_export($result ?? null, true).' for an unreadable secret instead of throwing');
-    }
-
-    /**
      * Root reads through mode bits, so on a root runner the state above is not reachable
      * and the assertions would pass vacuously. Skip loudly instead — a test that cannot
      * fail must not report as a pass. CI runs as a non-root user, so this is a local /

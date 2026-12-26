@@ -3,9 +3,7 @@
 namespace Tests\Feature\Console\Check;
 
 use App\Bridge\Support\PathVisibility;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -117,50 +115,24 @@ class PathVisibilityAdoptionTest extends TestCase
     }
 
     /**
+     * Counted over comment-stripped source: the guard's own docblock carries a usage example
+     * and the channel probe's cites it with `{@see}`, neither of which is an adoption.
+     *
      * @return array<string, int>
      */
     private function adoptionSitesUnderApp(): array
     {
-        $root = base_path('app');
         $counts = [];
 
-        /** @var SplFileInfo $file */
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root)) as $file) {
-            if (! $file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $code = $this->codeWithoutComments($file->getPathname());
+        foreach (SourceScan::appFiles() as $path) {
+            $code = SourceScan::withoutComments((string) file_get_contents($path));
             $n = substr_count($code, 'PathVisibility::unverifiedUnlessVisible(')
                 + substr_count($code, 'PathVisibility::notVisibleFinding(');
             if ($n > 0) {
-                $counts[str_replace(base_path().'/', '', $file->getPathname())] = $n;
+                $counts[str_replace(base_path().'/', '', $path)] = $n;
             }
         }
 
         return $counts;
-    }
-
-    /**
-     * Comments STRIPPED before counting, or the pin measures the wrong thing: the guard's
-     * own docblock carries a usage example and the channel probe's cites it with `{@see}`,
-     * so a raw text scan counted three PROSE mentions as adoptions — and would then have
-     * red on a doc reword while staying green on a deleted call.
-     */
-    private function codeWithoutComments(string $path): string
-    {
-        $code = '';
-        foreach (token_get_all((string) file_get_contents($path)) as $token) {
-            if (is_array($token)) {
-                if ($token[0] === T_COMMENT || $token[0] === T_DOC_COMMENT) {
-                    continue;
-                }
-                $code .= $token[1];
-
-                continue;
-            }
-            $code .= $token;
-        }
-
-        return $code;
     }
 }

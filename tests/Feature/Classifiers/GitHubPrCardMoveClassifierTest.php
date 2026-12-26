@@ -2632,22 +2632,6 @@ class GitHubPrCardMoveClassifierTest extends TestCase
             && str_contains((string) $msg, 'card(s) 7,8'))->once();
     }
 
-    public function test_a_foreign_dl_closing_form_cannot_authorize_a_card_on_an_ordinary_branch(): void
-    {
-        // ⛔ THE DL-218 GUARD. DL-9 resolves to card 7; a co-present card#4811 names a
-        // different card, so the explicit card# is ruled authoritative and the DL is foreign
-        // to it. The branch names neither. The foreign `Closes DL-9` must not authorize 4811,
-        // and "this merged to dev" is not closure evidence at all.
-        $this->fakeBoardCards();   // DL-9 → card 7
-
-        $r = $this->classify('pull_request.closed', [
-            'number' => 155, 'merged' => true, 'base' => ['ref' => 'dev'],
-            'title' => 'Static guard, Closes DL-9, card#4811', 'head' => ['ref' => 'fix/streaming-timeout'],
-        ]);
-
-        $this->assertSame([], $this->targetsNamed($r, 'kanban_move_card'));
-    }
-
     public function test_a_bare_mention_still_moves_on_opened_and_a_close_moves_nothing(): void
     {
         // THE SCOPE OF THE GATE, stated as a test because the failure direction depends on

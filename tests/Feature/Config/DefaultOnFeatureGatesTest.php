@@ -3,8 +3,7 @@
 namespace Tests\Feature\Config;
 
 use PHPUnit\Framework\Attributes\DataProvider;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -64,17 +63,12 @@ class DefaultOnFeatureGatesTest extends TestCase
         // `armed_mutators` as a bare substring and must not trip this on its own name.
         $pattern = '/(?<!dis)armed_mutators|BRIDGE_JOBS_ARMED_MUTATORS/';
         $readers = [];
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app')));
-        foreach ($files as $file) {
-            if (! $file->isFile() || ! str_ends_with($file->getFilename(), '.php')) {
-                continue;
-            }
-            $source = (string) file_get_contents($file->getPathname());
-            if (preg_match($pattern, $source) === 1) {
-                $readers[] = substr($file->getPathname(), strlen(base_path()) + 1);
+        foreach (SourceScan::appFiles() as $path) {
+            if (preg_match($pattern, (string) file_get_contents($path)) === 1) {
+                $readers[] = substr($path, strlen(base_path()) + 1);
             }
         }
 
-        $this->assertSame(['app/Bridge/Check/Checks/JobsPostureCheck.php'], array_values(array_unique($readers)));
+        $this->assertSame(['app/Bridge/Check/Checks/JobsPostureCheck.php'], $readers);
     }
 }

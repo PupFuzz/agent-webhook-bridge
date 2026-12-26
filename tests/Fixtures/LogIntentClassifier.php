@@ -13,12 +13,9 @@ class LogIntentClassifier implements Classifier
 {
     public function classify(ClassifyContext $ctx): ClassifyResult
     {
-        $eventType = $ctx->eventType;
         $payload = $ctx->payload;
         $actor = $ctx->actor;
         $provider = $ctx->provider;
-        $scopeId = $ctx->scopeId;
-        $agent = $ctx->agent;
         $subjectId = (string) ($payload['subject_id'] ?? '0');
 
         return new ClassifyResult(

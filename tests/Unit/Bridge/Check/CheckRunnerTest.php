@@ -15,6 +15,7 @@ use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use InvalidArgumentException;
 use RuntimeException;
+use Tests\Support\FixedChecks;
 use Tests\TestCase;
 
 /**
@@ -31,24 +32,7 @@ use Tests\TestCase;
  */
 class CheckRunnerTest extends TestCase
 {
-    private function fixedCheck(string $id, Finding ...$findings): Check
-    {
-        return new class($id, $findings) implements Check
-        {
-            /** @param list<Finding> $findings */
-            public function __construct(private string $id, private array $findings) {}
-
-            public function id(): string
-            {
-                return $this->id;
-            }
-
-            public function run(CheckContext $ctx): iterable
-            {
-                return $this->findings;
-            }
-        };
-    }
+    use FixedChecks;
 
     private function fixedPerAgentCheck(string $id, string $message): PerAgentCheck
     {
@@ -66,14 +50,6 @@ class CheckRunnerTest extends TestCase
                 return [Finding::ok($this->message)];
             }
         };
-    }
-
-    private function agent(string $name): AgentConfig
-    {
-        return AgentConfig::fromArray($name, [
-            'identity' => ['kanban_user_id' => 1],
-            'subscriptions' => [],
-        ]);
     }
 
     public function test_it_reports_findings_attributed_to_the_check_that_produced_them(): void

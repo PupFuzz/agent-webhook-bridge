@@ -12,10 +12,9 @@ use SplFileInfo;
  * LINE walk that skips prose, and a TOKENIZED walk over the whole of `app/` that keys every
  * site it finds to the function it sits in.
  *
- * ⚠ MIGRATED, not ALL: census instruments over `app/` still carry their own copy of this
- * walk — one of them beside the classes that DID migrate — and `CLAUDE_TESTING.md`
- * § *The un-migrated remainder* carries the card that owns consolidating them. Do not read
- * a class's absence from this file's callers as a licence to write another walk.
+ * ⚠ MIGRATED, not ALL: `CLAUDE_TESTING.md` § *The un-migrated remainder* says which census
+ * instruments still walk `app/` themselves and how to find them. Do not read a class's
+ * absence from this file's callers as a licence to write another walk.
  *
  * Extracted at the second real caller (canon #5, card#7212 review, then card#8530). Four
  * copies of the line loop had been written in one directory, differing only in the regex
@@ -271,6 +270,23 @@ final class SourceScan
         }
 
         return ($tokens[$index + 1][1] ?? null) === '(' ? $name : null;
+    }
+
+    /**
+     * $source with each comment and docblock replaced by one space, for a census that counts a
+     * literal spelling in code: prose naming the literal is not a site. The space keeps two
+     * tokens that only a comment separates from joining into the literal.
+     */
+    public static function withoutComments(string $source): string
+    {
+        $code = '';
+        foreach (token_get_all($source) as $token) {
+            $code .= is_array($token)
+                ? (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true) ? ' ' : $token[1])
+                : $token;
+        }
+
+        return $code;
     }
 
     /**

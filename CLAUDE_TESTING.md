@@ -618,7 +618,7 @@ population THROUGH the shared primitive. ⛔
 before you conclude that a class you are reading is out of scope for the rule.
 
 **Read the source through `Tests\Support\SourceScan`, never through a walk of your own.** That
-class owns the two shapes:
+class owns the shapes:
 
 - **`codeLines($source)`** — the LINE walk, for a regex-per-line census. It skips lines that open
   or continue a comment; its bound (a trailing comment on a code line is not skipped) is in its
@@ -629,6 +629,8 @@ class owns the two shapes:
   excluded by construction rather than by a regex the next spelling walks past, and the key never
   carries a LINE NUMBER — an offset pin reds on an unrelated docblock edit, and its only
   remediation ("re-derive the offsets") is the same action that absorbs a real new site.
+- **`withoutComments($source)`** — the source with each comment replaced by a space, for a census that
+  counts a literal spelling with `substr_count` or a regex.
 - **`phpFilesUnder($dir)`** — the FILE walk `appFiles()` is spelled through, for a census whose
   population spans trees other than `app/` (`ConfigDefaultsDefinedOnceTest`'s `SCANNED_DIRS` names
   its trees, and it feeds each file to `sites()`).
@@ -676,16 +678,12 @@ answer is known — real sites found, prose and near-miss spellings skipped.
 
 ### The un-migrated remainder
 
-⛔ **The rule above is the STANDARD, not a description of this tree.** Census instruments over
-`app/` still carry their own copy of the walk and do not go through `SourceScan` — one of them
-(`BoardScopedReadConstructionTest`'s private `appPhpFiles()`) is a duplicate of
-`SourceScan::appFiles()`, sitting in `tests/Feature/Writeback/` beside the two classes this rule
-was minted for and censusing the same tenant boundary. They are neither exempt nor minuted
-narrower populations: they predate the primitive, and migrating them was out of scope for the card
-that minted it (card#8530 — one change does one thing). **bridge card#8575 owns that
-consolidation.** ⚠ Do not read their existence as licence. Copying the nearest neighbour is exactly
-how the N+1th copy gets minted, which is the failure this § exists to stop — and an un-migrated
-walk is where the next silently-narrow population comes from.
+⛔ **The rule above is the STANDARD, not a description of this tree.** For example,
+`ExemptCallerSendersTest` and `SeatClientEventsNoWriterTest` (both `tests/Unit/ClientUpdate/`) still
+walk `app/` themselves: they extend `PHPUnit\Framework\TestCase`, where `SourceScan`'s
+`base_path()` has no application to ask, and the first also reads `.py` and `.sh` files under
+`bin/`. ⚠ Do not read their existence as licence: an un-migrated walk is where the next
+silently-narrow population comes from.
 
 ⚠ **The FILE WALK is not the only un-hoisted half. The call-site PREDICATE is the other**, and
 `SourceScan::methodCallAt()` is where it is now spelled — with only card#10063's own copy bound to
@@ -714,9 +712,7 @@ by construction. **The stage-2 alternation is in there because that blind spot w
 hypothetical:** keyed on `'app/'` alone this recipe missed a classifier census that spells the tree
 `app_path(`, while the sentence above it told the reader an empty result meant the remainder was
 gone. Reading a recipe's silence as coverage is the same defect as reading a stated bound as a
-check — the one this whole § exists to stop, re-minted by the § itself. **The enumeration belongs
-to bridge card#8575, not to this recipe and not to this page:** take what this prints to that card,
-and let the card own what the population is and when it is empty.
+check — the one this whole § exists to stop, re-minted by the § itself.
 
 ## Anti-patterns to avoid
 

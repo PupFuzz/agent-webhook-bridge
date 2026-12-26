@@ -5,10 +5,8 @@ namespace Tests\Unit\Bridge\Support;
 use App\Bridge\Support\ForeignText;
 use App\Bridge\Support\UntrustedText;
 use Error;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use ReflectionClass;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -175,19 +173,13 @@ class ForeignTextTest extends TestCase
     /** @return array<string, int> */
     private function deriveRawUses(): array
     {
-        $root = base_path('app');
         $found = [];
-        /** @var SplFileInfo $file */
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root)) as $file) {
-            if (! $file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $uses = $this->countRawUses((string) file_get_contents($file->getPathname()));
+        foreach (SourceScan::appFiles() as $path) {
+            $uses = $this->countRawUses((string) file_get_contents($path));
             if ($uses > 0) {
-                $found[str_replace($root.'/', '', $file->getPathname())] = $uses;
+                $found[SourceScan::relativeToApp($path)] = $uses;
             }
         }
-        ksort($found);
 
         return $found;
     }
