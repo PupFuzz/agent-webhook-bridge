@@ -17,6 +17,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#15654** — **The agent-board-toolkit actions move from v0.56.0 to v0.57.2.** The release job that promotes cards now keeps a password in the board's API address out of its log.
 - **card#15684** — **CI only: the dependency-audit selftest runs on a pull request only when the pull request changes a file it tests.** It ran on every pull request and on every push to `dev`, at 4.3 minutes a run. It still runs on every push to `main`.
 
+### Fixed
+
+- **card#15749** — **The board tools' log no longer calls a passing board error a refusal, and three operator texts are corrected.**
+  - When the board answered `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the bridge logged `the board refused …` although it told the caller to retry. It now logs only `agent-tools: upstream kanban error` with the status. When only the assignment after a create fails that way, the line says the board answered with an error; that line now carries `status`. A real refusal (401, 403, 404, 422) is logged as before, and no tool answers differently.
+  - `bridge:jobs` with an unknown action now names `install-tick` among the valid actions.
+  - `bin/provision-board-tools-samebox.py`, run without root, no longer says it writes `/etc/ssh`. It names the `authorized_keys` file it writes.
+  - `examples/README.md` no longer calls the examples scaffolding.
+
 ## [0.116.2] - 2026-12-25
 
 ### Changed

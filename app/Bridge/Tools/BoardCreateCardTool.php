@@ -107,7 +107,7 @@ use Illuminate\Support\Facades\Log;
  */
 final class BoardCreateCardTool implements Tool
 {
-    /** `assignee_unset_reason`: the board REFUSED the assignee PATCH, so the card is unassigned. */
+    /** `assignee_unset_reason`: the board answered the assignee PATCH with an error: a refusal, or a fault that may clear (a 5xx). */
     private const ASSIGN_FAILED = 'assign_failed';
 
     /** `assignee_unset_reason`: the assignee PATCH got NO answer, so it may have landed or not. */
@@ -318,8 +318,11 @@ final class BoardCreateCardTool implements Tool
         try {
             $client->patchCard($cardId, ['assigned_user_id' => $scope->kanbanUserId]);
         } catch (RequestException $e) {
-            Log::warning('board_create_card: the card exists, but the board refused assigning it to the creating seat — it is left unassigned', [
-                'agent' => $agentName, 'card_id' => $cardId, 'assigned_user_id' => $scope->kanbanUserId, 'error' => RedactedErrorText::of($e),
+            $outcome = BoardCallRefusal::permanentOnWrite($e) === null
+                ? 'the board answered its assignment to the creating seat with an error — it may be left unassigned'
+                : 'the board refused assigning it to the creating seat — it is left unassigned';
+            Log::warning("board_create_card: the card exists, but {$outcome}", [
+                'agent' => $agentName, 'card_id' => $cardId, 'assigned_user_id' => $scope->kanbanUserId, 'status' => $e->response->status(), 'error' => RedactedErrorText::of($e),
             ]);
 
             return ['assigned_user_id' => null, 'assignee_unset_reason' => self::ASSIGN_FAILED];
@@ -583,14 +586,14 @@ final class BoardCreateCardTool implements Tool
      */
     private function createRefusal(RequestException $e, int $boardId, string $agentName): \Throwable
     {
-        Log::warning('board_create_card: the board refused the create', [
-            'agent' => $agentName, 'board_id' => $boardId, 'status' => $e->response->status(),
-        ]);
-
         $status = BoardCallRefusal::permanentOnWrite($e);
         if ($status === null) {
             return $e;
         }
+
+        Log::warning('board_create_card: the board refused the create', [
+            'agent' => $agentName, 'board_id' => $boardId, 'status' => $status,
+        ]);
 
         return new ToolRefusalException(match ($status) {
             404 => "board_create_card: the board answered 404 for the create itself, which is an API-surface fault rather than anything about board {$boardId} — NO card was created. This is an INSTALL fault, not something your arguments can fix; report it to your operator.",

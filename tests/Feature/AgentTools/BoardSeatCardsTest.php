@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\BoardToolsHttpSeat;
 use Tests\Support\CoordRosterFixture;
@@ -433,6 +434,40 @@ class BoardSeatCardsTest extends TestCase
         $this->assertSame(1, $res['body']['result']['card_id']);
         $this->assertNull($res['body']['result']['assigned_user_id']);
         $this->assertSame('assign_failed', $res['body']['result']['assignee_unset_reason']);
+    }
+
+    /** @return array<string, array{int, bool}> */
+    public static function assigneeWriteFailures(): array
+    {
+        return [
+            'refused 403' => [403, true],
+            'refused 422' => [422, true],
+            'not a refusal 400' => [400, false],
+            'not a refusal 429' => [429, false],
+            'not a refusal 500' => [500, false],
+        ];
+    }
+
+    /** The seat's answer is the same for each status; only the log says whether the board refused. */
+    #[DataProvider('assigneeWriteFailures')]
+    public function test_a_failed_assignee_write_is_logged_as_a_refusal_only_when_the_board_refused_it(int $status, bool $refused): void
+    {
+        Log::spy();
+        Http::fake(fn (Request $request) => match (true) {
+            $request->method() === 'PATCH' => Http::response(['message' => 'no'], $status),
+            str_contains($request->url(), '/tasks.json') => Http::response(['data' => ['id' => 1]], 201),
+            default => Http::response(['data' => ['id' => 1, 'board_id' => 10, 'swimlane_id' => self::HOME]]),
+        });
+
+        $res = $this->tool('board_create_card', ['title' => 'born without an owner', 'description' => PlainCardText::DESCRIPTION]);
+
+        $this->assertSame(200, $res['status'], json_encode($res['body']));
+        $this->assertSame('assign_failed', $res['body']['result']['assignee_unset_reason']);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn (string $message, array $context = []) => str_starts_with($message, 'board_create_card: the card exists')
+                && str_contains($message, 'refused') === $refused
+                && ($context['status'] ?? null) === $status)
+            ->once();
     }
 
     public function test_create_reports_an_unanswered_assignee_write_as_unconfirmed_not_unassigned(): void
