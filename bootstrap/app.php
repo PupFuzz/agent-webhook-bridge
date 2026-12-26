@@ -14,8 +14,6 @@ use Illuminate\Support\Facades\Route;
 
 $app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
-        web: __DIR__.'/../routes/web.php',
-        commands: __DIR__.'/../routes/console.php',
         health: '/up',
         // Webhook routes load OUTSIDE the web group — no CSRF, no session.
         // They carry only their own HMAC + size-limit middleware. The board-tools
