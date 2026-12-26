@@ -104,6 +104,13 @@ class JobsCommandTest extends TestCase
         $this->artisan('bridge:jobs', ['action' => 'frobnicate'])->assertExitCode(1);
     }
 
+    public function test_an_unknown_action_is_answered_with_every_valid_action(): void
+    {
+        $this->artisan('bridge:jobs', ['action' => 'frobnicate'])
+            ->expectsOutputToContain("unknown action 'frobnicate' — one of: list, add, remove, enable, disable, run, install-tick")
+            ->assertExitCode(1);
+    }
+
     public function test_run_drives_one_pass_now_and_says_what_it_did(): void
     {
         $this->add()->assertExitCode(0);

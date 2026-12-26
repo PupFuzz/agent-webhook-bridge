@@ -635,7 +635,7 @@ php artisan bridge:writeback-exposure                 # is THIS install exposed 
                                                       # N exposed, N unreachable. Fleet-wide: not derivable.` Non-zero exit
                                                       # whenever anything was unreachable — docs/writeback.md § boards
 php artisan bridge:standup [--dry-run]                # PM standup digest (DL-306); --dry-run prints it as JSON and pushes nothing
-php artisan bridge:jobs [list|add|remove|enable|disable|run] [name] [--json] [--assert-tick]   # the periodic-job registry (DL-325)
+php artisan bridge:jobs [list|add|remove|enable|disable|run|install-tick] [name] [--json] [--assert-tick]   # the periodic-job registry (DL-325)
 php artisan bridge:tick                               # one bounded pass over that registry — the opt-in crontab ingress (DL-325)
 php artisan bridge:sign --scope=<scope> [--provider=github] [--body-file=]   # print `sha256=<hex>` for a raw body read from stdin (DL-322)
 php artisan bridge:client-pack:install                # publish THIS release's channel-server client pack from its GitHub release

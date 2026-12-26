@@ -6,14 +6,26 @@ name: Dependency-audit selftest
 # verbatim and run them against the vendored fixtures in .github/dependency-audit/, with no
 # network. Each step runs even when an earlier one failed, so one red suite does not hide another.
 #
-# Its own workflow rather than a job in laravel-tests.yml: every job there is a PHPUnit job, and
-# GenClientCapabilitiesTest holds that file to it. Not a required status check.
+# Its own workflow rather than a job in laravel-tests.yml: every test job there runs PHPUnit, and
+# GenClientCapabilitiesTest holds that file to it. Not a required status check, so the paths filter
+# below blocks no PR.
+#
+# The paths are every repo file the suites read, plus this workflow. The push to main has no filter,
+# so every release also runs the suites against the runner image's current jq, awk and bash, which
+# no path names. A push to dev has no run: a PR that changes one of these files already ran the
+# suites on its merge with dev, and a filter on `push:` would cover main too.
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
     branches: [main, dev]
+    paths:
+      - '.github/dependency-audit/**'
+      - '.github/workflows/dependency-audit.yml'
+      - '.github/workflows/dependency-ref-matrix.yml'
+      - '.github/workflows/dependency-advisory-notices.yml'
+      - '.github/workflows/dependency-audit-selftest.yml'
 
 concurrency:
   group: dependency-audit-selftest-${{ github.ref }}

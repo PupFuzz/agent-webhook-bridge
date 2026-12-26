@@ -549,11 +549,12 @@ class GenClientCapabilitiesTest extends TestCase
         $check = array_values(array_filter($steps, fn (array $s): bool => ($s['run'] ?? null) === 'node bin/gen-client-capabilities.mjs --check'));
         $this->assertCount(1, $check);
         // Either key would let the step fail and the job still pass (or skip, which a required
-        // check also reads as passing).
+        // check also reads as passing). The job's own `if:` is held by AlreadyGreenTest: it skips the
+        // job only after a merge to dev, never on a pull request.
         foreach (['continue-on-error', 'if'] as $key) {
             $this->assertArrayNotHasKey($key, $check[0], "the --check step carries `{$key}:`, so it cannot block a merge");
-            $this->assertArrayNotHasKey($key, $job, "the SQLite job carries `{$key}:`, so --check cannot block a merge");
         }
+        $this->assertArrayNotHasKey('continue-on-error', $job, 'the SQLite job carries `continue-on-error:`, so --check cannot block a merge');
     }
 
     /**
@@ -581,6 +582,7 @@ class GenClientCapabilitiesTest extends TestCase
         $this->assertSame($expected, $nodeOf($action['runs']['steps']));
 
         $wf = Yaml::parseFile(base_path('.github/workflows/laravel-tests.yml'));
+        unset($wf['jobs']['already-green']);
         foreach ($wf['jobs'] as $id => $job) {
             $uses = array_map(fn (array $s): string => (string) ($s['uses'] ?? ''), $job['steps']);
             $this->assertContains('./.github/actions/setup-app', $uses, "laravel-tests.yml job {$id} runs PHPUnit without the setup-app action, so without Node");

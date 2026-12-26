@@ -51,7 +51,7 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       # Pin maintained by dependabot's github-actions ecosystem (see .github/dependabot.yml).
-      - uses: PupFuzz/agent-board-toolkit/changelog-gate@a292d8513eee766aa2cb41f722aeb64542c2fbee  # v0.56.0
+      - uses: PupFuzz/agent-board-toolkit/changelog-gate@0901decb08e5af7a2e975b929647855ed084838d  # v0.57.2
         with:
           base-sha: ${{ steps.pr-base.outputs.sha }}
           head-sha: ${{ github.event.pull_request.head.sha }}

@@ -3963,30 +3963,24 @@ class BridgeCommandsTest extends TestCase
         // (~/agent-webhook-bridge-channel → <checkout>/examples/channel-servers)
         // LOOKS external but resolves internal: the snapshot IS the checkout, so a
         // version compare would be a meaningless self-compare.
+        //
+        // The checkout is a copy under this test's own directory, because the dependency
+        // leg applies here too (an agent launched straight out of the checkout needs
+        // node_modules as much as a copied snapshot does) and a node_modules planted in
+        // the real tree would be seen by the other processes of a parallel run.
+        $checkout = $this->dir.'/checkout';
+        $this->copyOfTheReference($checkout.'/examples/channel-servers');
+        foreach (['vendor', 'resources', 'VERSION'] as $readOnly) {
+            symlink(base_path($readOnly), $checkout.'/'.$readOnly);
+        }
         $link = $this->dir.'/channel-server';
-        symlink(base_path('examples/channel-servers'), $link);
+        symlink($checkout.'/examples/channel-servers', $link);
         $this->writeAgentWithChannelServerPath($link);
 
-        // The dependency leg applies HERE TOO — an agent whose MCP client launches
-        // straight out of the checkout needs node_modules exactly as much as a
-        // copied snapshot does (CLAUDE_DEPLOYMENT.md: "just run npm ci in that
-        // dir"). node_modules is gitignored, so it is present after a local npm ci
-        // and absent in CI: pin it either way rather than letting the ambient
-        // checkout decide this test's verdict.
-        $modules = base_path('examples/channel-servers/node_modules');
-        $borrowed = ! is_dir($modules);
-        if ($borrowed) {
-            File::ensureDirectoryExists($modules);
-        }
+        $this->app->setBasePath($checkout);
 
-        try {
-            $code = Artisan::call('bridge:check');
-            $out = Artisan::output();
-        } finally {
-            if ($borrowed) {
-                File::deleteDirectory($modules);
-            }
-        }
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
 
         $this->assertSame(0, $code);
         $this->assertStringContainsString("IS this checkout's examples/channel-servers", $out);

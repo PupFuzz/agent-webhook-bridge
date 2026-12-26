@@ -5,6 +5,7 @@ namespace App\Console\Commands\Bridge;
 use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\WebhookOutageRecord;
+use App\Bridge\Tools\ToolsCallStdio;
 
 /**
  * Surface unseen inbox intents to the agent's context. Dedups on the stable
@@ -41,7 +42,7 @@ class InboxCommand extends BridgeCommand
         'UserPromptExpansion', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PostToolBatch',
     ];
 
-    public function handle(): int
+    public function handle(ToolsCallStdio $io): int
     {
         $agent = $this->resolveAgent();
         $seenPath = BridgePaths::seenPath($agent);
@@ -64,7 +65,7 @@ class InboxCommand extends BridgeCommand
 
         // Read once — it consumes stdin — and before the health lines, whose repeat floor is
         // decided on which hook event (if any) is driving this invocation.
-        $hookEvent = $this->readHookEvent();
+        $hookEvent = $this->readHookEvent($io);
 
         // The seen-cursor's own file name IS the consumer identity, so "once per consumer"
         // for a recovery, and "not again for an hour" for a run still failing, mean exactly
@@ -248,12 +249,12 @@ class InboxCommand extends BridgeCommand
         return implode("\n", $out);
     }
 
-    private function readHookEvent(): ?string
+    private function readHookEvent(ToolsCallStdio $io): ?string
     {
-        if (! defined('STDIN') || ! function_exists('stream_isatty') || stream_isatty(STDIN)) {
+        if (! defined('STDIN') || ! function_exists('stream_isatty') || stream_isatty($io->in())) {
             return null;
         }
-        $raw = stream_get_contents(STDIN);
+        $raw = stream_get_contents($io->in());
         if (! is_string($raw) || trim($raw) === '') {
             return null;
         }

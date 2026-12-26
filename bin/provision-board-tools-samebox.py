@@ -282,7 +282,7 @@ def preflight(args, fs) -> Plan:
     its fix (card 5090 hard requirement 2). Read-only — safe to run under --dry-run."""
     if fs.geteuid() != 0:
         raise PreflightError(
-            "run as root — this drops to the agent user (role-b) and writes /etc/ssh + "
+            "run as root — this drops to the agent user (role-b) and writes "
             "another account's authorized_keys (role-a). Re-run with sudo."
         )
 
