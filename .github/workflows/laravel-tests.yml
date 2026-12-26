@@ -19,7 +19,7 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
-    # NO paths filter — deliberately. These three jobs are REQUIRED status checks
+    # NO paths filter — deliberately. The test jobs are REQUIRED status checks
     # in dev/main branch protection, so they must run and report on EVERY PR. A
     # paths-ignore (e.g. skipping docs-only PRs) makes the required check never
     # report on those PRs, which permanently BLOCKS them. The suite is fast
@@ -33,7 +33,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  already-green:
+    # After a merge to `dev`, asks whether the pull request already passed this workflow on exactly
+    # the same tree; bin/already-green.sh owns the proof. The test jobs run unless `proven` is
+    # `true`: on a pull request and on `main` this job is skipped, which leaves it empty, and so
+    # does a failure here. "Re-run all jobs" on a `dev` run skips it too, and so repeats the tests.
+    # A skipped matrix job reports under its unexpanded name, so a proven `dev` head carries no
+    # `PHPUnit (MariaDB <version>)` check. Branch protection reads those names on pull requests,
+    # where no job is skipped.
+    name: Did the pull request pass on this tree
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for the proof
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if bin/already-green.sh "$GITHUB_SHA"; then
+            echo "proven=true" >> "$GITHUB_OUTPUT"
+          fi
+
   phpunit:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # DO NOT put a version — of PHP, MariaDB or anything else — in this job's
     # name. It is a required-status-check context pinned in BOTH dev and main
     # branch protection, so the name is an IDENTIFIER, not a description.
@@ -66,7 +100,7 @@ jobs:
         run: node bin/gen-client-capabilities.mjs --check
 
       - name: Pint (code style)
-        run: vendor/bin/pint --test
+        run: vendor/bin/pint --test --parallel
 
       - name: PHPStan (level 7; scope is phpstan-laravel.neon's own `paths`)
         run: bin/phpstan.sh --no-progress
@@ -74,10 +108,16 @@ jobs:
       - name: Doc-sync (the run prints each rule's own surface)
         run: php bin/check-doc-refs.php
 
+      # bin/paratest.sh owns how many processes run. The timeout is for a test that reads the
+      # real stdin: a process's stdin is ParaTest's open pipe, so it would wait for the job's
+      # six-hour limit.
       - name: PHPUnit (SQLite in-memory)
-        run: vendor/bin/phpunit
+        timeout-minutes: 15
+        run: bin/paratest.sh
 
   phpunit-mariadb:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     name: PHPUnit (MariaDB ${{ matrix.mariadb }})
     runs-on: ubuntu-latest
     strategy:
@@ -118,5 +158,17 @@ jobs:
       - name: Verify MariaDB connectivity
         run: php artisan db:show
 
+      # Each test process creates a database of its own (tests/bootstrap.php). The image gives
+      # ci_user rights on MARIADB_DATABASE alone; this adds the names made from it, no others.
+      - name: Let the test user create one database per process
+        env:
+          MARIADB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          docker exec -i "$MARIADB_CONTAINER" sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot' <<'SQL'
+          GRANT ALL PRIVILEGES ON `agent\_webhook\_bridge\_ci\_test\_%`.* TO 'ci_user'@'%';
+          SQL
+
+      # The timeout is for the reason the SQLite step gives.
       - name: PHPUnit (MariaDB)
-        run: vendor/bin/phpunit
+        timeout-minutes: 15
+        run: bin/paratest.sh

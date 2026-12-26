@@ -10,6 +10,7 @@ vendor/bin/phpunit --filter ProvisionTest       # one test class
 vendor/bin/phpunit --filter test_happy_path     # one test method by name
 vendor/bin/phpunit tests/Feature/Webhook/       # one directory
 php artisan test                                # same as phpunit, with pretty output
+bin/paratest.sh --processes=2                   # full suite as CI runs it, here in 2 processes
 ```
 
 Static analysis and style:
@@ -75,9 +76,19 @@ Full Laravel application context. Routes are real, middleware runs, the database
 
 #### Isolation — "touches the DB" includes what a primitive does behind your back
 
-⛔ **The SQLite suite cannot see a missing isolation trait, and CI's MariaDB legs can.** On SQLite `:memory:` a class with no `RefreshDatabase` gets a database with **no tables**, so a write it did not mean to make throws, and any caller that swallows the error leaves the run green. On the MariaDB matrix the same class writes into the **shared** database and every later test in the run sees the rows. That is not hypothetical: `DL-300` made `MappedBoardGuard::boardContext()` persist an audit row, six writeback test classes that had never needed a database began writing one, and the branch was green on SQLite and red on both MariaDB legs — in a test class two directories away from the cause.
+⛔ **The SQLite suite cannot see a missing isolation trait, and CI's MariaDB legs can.** On SQLite `:memory:` a class with no `RefreshDatabase` gets a database with **no tables**, so a write it did not mean to make throws, and any caller that swallows the error leaves the run green. On the MariaDB matrix the same class writes into a database that outlives it, and every later test in the same process sees the rows. That is not hypothetical: `DL-300` made `MappedBoardGuard::boardContext()` persist an audit row, six writeback test classes that had never needed a database began writing one, and the branch was green on SQLite and red on both MariaDB legs — in a test class two directories away from the cause.
 
 So the rule is not *"does my test call the DB?"* but *"can anything my test calls write?"*. A handler, a console command, or a shared writeback primitive can, and its write is not visible in the test body. **`Tests\TestCase` fails any test that leaves rows behind with no isolation trait**, naming the class that did it — but only on a driver where the table exists, so a green SQLite run is not evidence. When you add a test class that exercises a writeback path, add `use RefreshDatabase;`.
+
+#### Isolation — CI runs several test processes at once
+
+ParaTest gives each test file to one of several PHPUnit processes (DL-524, DL-525). Every process has its own PHP state and its own database: SQLite `:memory:`, or on the MariaDB jobs `<DB_DATABASE>_test_<n>`, which `tests/bootstrap.php` creates and puts in `DB_DATABASE` for the process and every program that inherits its environment. A helper that passes an environment of its own must add `DB_*` for that. The disk, the ports, the checkout and the database **server** are shared. So a test must not write to a path another process reads:
+
+- Put files in a directory of the test's own, with a random or per-process part in its name (`Tests\Support\TempPath::unique()`), and never clean up with a pattern that could match another class's directory.
+- Do not create, change or remove anything in the checkout: not `storage/framework/down` (it turns every other process's HTTP tests into 503s), not `bootstrap/cache`, not `.env`, not a directory under `examples/`. A test about the checkout itself builds a copy and points the app at it with `setBasePath()`, as `BridgeCommandsTest::test_check_skips_the_version_leg_for_a_repo_direct_server_path` does.
+- Bind port 0 and read the port back; never a fixed port.
+- On a database server, read the database name from the connection, never write one down, and change nothing server-wide (`SET GLOBAL`, a user, a named lock).
+- Do not read the real stdin. In a ParaTest process it is the open pipe that brings the next test file, so a read to the end never returns. A command reads stdin through `App\Bridge\Tools\ToolsCallStdio`, which `Tests\TestCase` binds to an empty stream for every test; a test about the stdin payload binds its own `FakeToolsCallStdio` or starts a subprocess.
 
 **HTTP testing — no separate PHP server.** The old Python suite booted `php -S` in the background and posted HTTP requests from outside the process. Feature tests hit the real route in-process via `$this->postJson()` or `$this->call()`:
 
@@ -407,21 +418,22 @@ read first, means a value edited on the `<env>` line alone would be silently ign
 
 ## CI
 
-`.github/workflows/laravel-tests.yml` — the `Laravel Tests` workflow — runs these checks in two jobs:
+`.github/workflows/laravel-tests.yml` — the `Laravel Tests` workflow — runs these checks in two jobs. After a merge to `dev` a third job, `already-green`, runs first and the two are skipped when it proves that the pull request already passed this workflow on exactly the same files (DL-526; `bin/already-green.sh` owns the proof). In any doubt they run, and so they do on "Re-run all jobs". Nothing is skipped on a pull request or on `main`.
 
 **Job 1 — `PHPUnit + Pint + PHPStan (SQLite)`:**
 - Push to `main`/`dev`; pull requests to `main`/`dev`
 - Runs on the PHP and Node versions `.github/actions/setup-app` pins (Node because PHPUnit runs `bin/gen-client-capabilities.mjs`), `pdo_sqlite` + `pdo_mysql` extensions installed. The job **label** carries no version on purpose — it's a required-status-check identifier pinned in `dev`/`main` branch protection, so renaming it must be done together with a `gh api` branch-protection contexts update (see DL-040), not in a routine PR.
 - Checks out the **whole history** (`fetch-depth: 0`) and first runs `node bin/gen-client-capabilities.mjs --check` — is `resources/client-capabilities.json` what the history of `examples/channel-servers/` derives (DL-425)? It lives in this job, and not in the path-filtered channel-server workflow, so a PR touching only the table or the generator is checked too, and a red blocks the merge.
-- Pint style check, PHPStan level 7 through `bin/phpstan.sh` (its scope is `phpstan-laravel.neon`'s own `paths`, which say why each file is there), the doc-sync gate (`bin/check-doc-refs.php` — each run prints the surface every rule actually read, and that is deliberately not copied here: every rule's surface is narrower than its name, so a restatement drifts), then PHPUnit against SQLite `:memory:`
+- Pint style check, PHPStan level 7 through `bin/phpstan.sh` (its scope is `phpstan-laravel.neon`'s own `paths`, which say why each file is there), the doc-sync gate (`bin/check-doc-refs.php` — each run prints the surface every rule actually read, and that is deliberately not copied here: every rule's surface is narrower than its name, so a restatement drifts), then the PHPUnit suite against SQLite `:memory:`, in parallel processes (DL-524) through `bin/paratest.sh`, whose header says how many
 
 **Job 2 — `PHPUnit (MariaDB ${{ matrix.mariadb }})` (matrix: `["10.6", "11"]`):**
 - Spins up a `mariadb:<version>` service container matching the production driver versions
 - Overrides `phpunit.xml`'s SQLite defaults via real environment variables (`DB_CONNECTION=mysql`, `DB_HOST`, etc.)
-- Runs the full PHPUnit suite against the live MariaDB — no subset, the same suite
+- Grants the test user the databases named `agent_webhook_bridge_ci_test_*`, and no other new one, so that each test process can create its own
+- Runs the full PHPUnit suite against the live MariaDB through the same `bin/paratest.sh` (DL-525) — no subset, the same suite
 
-`.github/workflows/dependency-audit-selftest.yml` — the `Dependency-audit selftest` workflow, on the same push / pull-request triggers:
-- Runs each suite in `.github/dependency-audit/`, each with `--workflows .github/workflows`: `dependency-audit.selftest.sh` and `dependency-audit-sources.selftest.sh` extract the shell of the scheduled dependency audit (`dependency-audit.yml`, called by `dependency-ref-matrix.yml`), and `dependency-advisory-notices.selftest.sh` and `dependency-advisory-notices-shape.selftest.sh` that of the notices workflow (`dependency-advisory-notices.yml`) and the YAML around it. Each runs the shell verbatim against the vendored fixtures beside it, with no network, and sources `dependency-selftest-lib.sh` beside it. Every step after the first runs even when an earlier one failed. It is **not a required status check** on `dev` or `main`, so a red run here does not block a merge on its own. It is a workflow of its own, not a job in `laravel-tests.yml`, because `GenClientCapabilitiesTest` holds every job in that file to being a PHPUnit job.
+`.github/workflows/dependency-audit-selftest.yml` — the `Dependency-audit selftest` workflow, on every push to `main` and on pull requests to `main`/`dev` that change a file it tests (its `paths:` list):
+- Runs each suite in `.github/dependency-audit/`, each with `--workflows .github/workflows`: `dependency-audit.selftest.sh` and `dependency-audit-sources.selftest.sh` extract the shell of the scheduled dependency audit (`dependency-audit.yml`, called by `dependency-ref-matrix.yml`), and `dependency-advisory-notices.selftest.sh` and `dependency-advisory-notices-shape.selftest.sh` that of the notices workflow (`dependency-advisory-notices.yml`) and the YAML around it. Each runs the shell verbatim against the vendored fixtures beside it, with no network, and sources `dependency-selftest-lib.sh` beside it. Every step after the first runs even when an earlier one failed. It is **not a required status check** on `dev` or `main`, so a red run here does not block a merge on its own. It is a workflow of its own, not a job in `laravel-tests.yml`, because `GenClientCapabilitiesTest` holds every test job in that file to running PHPUnit with the shared setup.
 - The three dependency workflows (the caller, the callee and the notices workflow), the suites, their library and their fixtures are refreshed from the coord plugin's v0.88.0 `templates/security/`, so a refresh diffs against that template version. The plugin's `docs/DEPENDENCY-AUDIT.md` owns the audit's rules: § Accepting one advisory for the acceptance input (`ACCEPT_FILE`, `.github/dependency-audit-accept.json`), which turns one advisory's unreadable range into a printed `NOTICE[ACCEPTED]` at the versions it lists, and § Advisory notices for the issue the notices workflow keeps per advisory, labelled `dependency-advisory` (DL-510). The differences a refresh must keep:
   - **The CUSTOMIZE values:** the pinned osv-scanner install (version and SHA-256), `OSV_SCANNER_BIN` required from that step rather than defaulted, the callee job's `timeout-minutes: 30`, the caller's cron (`41 6 * * *`), its `uses:` slug and the report job's `timeout-minutes: 5`.
   - The callee's comment naming its selftest gives this repo's path, `.github/dependency-audit/dependency-audit.selftest.sh`.
@@ -446,6 +458,7 @@ docker run -d --name bridge-test-mariadb \
 DB_CONNECTION=mysql DB_HOST=127.0.0.1 DB_PORT=3306 \
   DB_DATABASE=agent_webhook_bridge_ci DB_USERNAME=ci_user DB_PASSWORD=ci_user_password \
   vendor/bin/phpunit
+# In parallel, as CI does: run the GRANT of laravel-tests.yml as root first, then bin/paratest.sh.
 docker rm -f bridge-test-mariadb
 ```
 

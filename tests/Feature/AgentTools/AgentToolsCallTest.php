@@ -3171,6 +3171,65 @@ class AgentToolsCallTest extends TestCase
         $this->assertStringContainsString('A 403 cannot say which of the three refused', $error);
     }
 
+    /**
+     * @return array<string, array{array<string, mixed>, int}>
+     */
+    public static function writeFailuresThatAreNotRefusals(): array
+    {
+        $cases = [];
+        foreach (self::writeRefusingTools() as $tool => [$call]) {
+            foreach (self::nonPermanentWriteStatuses() as $name => [$status]) {
+                $cases["{$tool} {$name}"] = [$call, $status];
+            }
+        }
+
+        return $cases;
+    }
+
+    /**
+     * The seat gets the retryable 502, so the log must not call the same answer a refusal: it
+     * carries the dispatcher's upstream-error line with the status instead.
+     *
+     * @param  array<string, mixed>  $call
+     */
+    #[DataProvider('writeFailuresThatAreNotRefusals')]
+    public function test_a_transient_board_status_on_a_create_or_a_correction_is_not_logged_as_a_refusal(array $call, int $status): void
+    {
+        Log::spy();
+        Http::fake($call['tool'] === 'board_correct_card'
+            ? $this->correctFake(live: [$this->ownCardRow()], patchStatus: $status)
+            : ['*/tasks.json' => Http::response('nope', $status)]);
+
+        $this->callTool($call)->assertStatus(502);
+
+        Log::shouldNotHaveReceived('warning', [\Mockery::pattern('/refused/'), \Mockery::any()]);
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn (string $message, array $context = []) => $message === 'agent-tools: upstream kanban error'
+                && ($context['status'] ?? null) === $status)
+            ->once();
+    }
+
+    /**
+     * The control for the test above: a write the board did refuse is still logged as one.
+     *
+     * @param  array<string, mixed>  $call
+     */
+    #[DataProvider('writeRefusingTools')]
+    public function test_a_permanent_board_status_on_a_create_or_a_correction_is_logged_as_a_refusal(array $call): void
+    {
+        Log::spy();
+        Http::fake($call['tool'] === 'board_correct_card'
+            ? $this->correctFake(live: [$this->ownCardRow()], patchStatus: 403)
+            : ['*/tasks.json' => Http::response('nope', 403)]);
+
+        $this->callTool($call)->assertStatus(422);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn (string $message, array $context = []) => str_starts_with($message, "{$call['tool']}: the board refused the ")
+                && ($context['status'] ?? null) === 403)
+            ->once();
+    }
+
     public function test_correct_maps_a_404_on_the_write_to_a_named_refusal(): void
     {
         // The card stopped existing between the ownership check and the write.

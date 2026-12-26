@@ -8,6 +8,40 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.116.3] - 2026-12-26
+
+### Security
+
+- **card#15785** — 🔒 **`nesbot/carbon` 3.16.1 → 3.17.0 fixes three published advisories, two moderate and one low.** `composer.lock` only; no other package moved for it. None is reachable from the bridge's own code:
+  - **GHSA-wmq3-qcp5-6wrg (moderate):** unserializing an untrusted `CarbonPeriod` could call any function the attacker named. The bridge's code never calls `unserialize()`, and its cache is configured to restore no PHP objects (`serializable_classes` is `false` in `config/cache.php`).
+  - **GHSA-5cvh-686p-h46c (moderate):** parsing a very long localized date or duration (`parseFromLocale()`, `createFromLocaleFormat()`, `createFromLocaleIsoFormat()`) takes a very long time. The bridge calls none of them.
+  - **GHSA-3hfg-7jjg-93f8 (low):** `CarbonInterval::createFromFormat()` takes a very long time on very long input. The bridge does not call it.
+  - Not checked: an install's own classifiers or handlers. If yours unserialize outside data or parse localized dates, this update matters to you.
+
+### Changed
+
+- **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
+- **card#15654 / DL-524** — **CI only: the main test job runs its tests in several processes at once.** The tests took 190 seconds of the job (median), one at a time. The same tests now run in one process per CPU of the runner, fewer when memory is short. The other checks in the job and its name do not change. `brianium/paratest` is a new development dependency; `composer install --no-dev`, which an install runs, leaves it out.
+- **card#15678 / DL-525** — **CI only: the two MariaDB test jobs run their tests in several processes at once.** They took 4.1 and 3.8 minutes (median), one test at a time. The same tests now run as in the main test job, and each process has a database of its own. The job names do not change.
+- **card#15686 / DL-526** — **CI only: after a merge to `dev`, the test jobs do not repeat when the pull request already passed them on exactly the same files.** GitHub then shows those jobs as skipped. When anything differs, or the proof cannot be read, every test runs. Nothing is skipped on a pull request or on `main`, and the security checks still run on every push.
+- **card#15654** — **The agent-board-toolkit actions move from v0.56.0 to v0.57.2.** The release job that promotes cards now keeps a password in the board's API address out of its log.
+- **card#15684** — **CI only: the dependency-audit selftest runs on a pull request only when the pull request changes a file it tests.** It ran on every pull request and on every push to `dev`, at 4.3 minutes a run. It still runs on every push to `main`.
+
+### Fixed
+
+- **card#15749** — **The board tools' log no longer calls a passing board error a refusal, and three operator texts are corrected.**
+  - When the board answered `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the bridge logged `the board refused …` although it told the caller to retry. It now logs only `agent-tools: upstream kanban error` with the status. When only the assignment after a create fails that way, the line says the board answered with an error; that line now carries `status`. A real refusal (401, 403, 404, 422) is logged as before, and no tool answers differently.
+  - `bridge:jobs` with an unknown action now names `install-tick` among the valid actions.
+  - `bin/provision-board-tools-samebox.py`, run without root, no longer says it writes `/etc/ssh`. It names the `authorized_keys` file it writes.
+  - `examples/README.md` no longer calls the examples scaffolding.
+
+### Upgrade warnings
+
+- Run `composer install --no-dev` on deploy as usual. The `nesbot/carbon` security fix takes effect only once it has run.
+- **If a log alert or script matches the board tools' `the board refused …` lines, check it.** When the board answers `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the log no longer has a `board_create_card: the board refused the create` or `board_correct_card: the board refused the correction write` line for it. Match `agent-tools: upstream kanban error` to see those. When a card is created but its assignment fails that way, the line now reads `… the board answered its assignment to the creating seat with an error — it may be left unassigned`.
+- **Already on 0.116.2? The 0.116.2 warning below has been corrected.** Since 0.116.2, `bridge:reconcile --fix` no longer moves a card out of a finished column. This matters only on a board where Released sits left of Shipped, where In Review sits right of either, or where another column shares Shipped's position. On such a board, look through those columns and move by hand any card whose pull request state calls for another column.
+- No migration, no config key.
+
 ## [0.116.2] - 2026-12-25
 
 ### Changed
@@ -16,7 +50,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Upgrade warnings
 
-- **`bridge:reconcile` says less about finished cards.** A card at or past Shipped no longer gets a `SKIP-DRIFT … backward` line when its pull request is open again, a skip line, or a GitHub error line, and it moves from the summary's `in sync`, `backward/unorderable` or `skipped` count to `terminal`. A pinned card is the exception: it keeps its `pinned` line and stays in `skipped`. The exit status can change too: a finished card used to make the run exit 1 when the stage its pull request called for was not on the board, or when GitHub answered 401 or 403 for that card mid-run; it no longer does, so a run with no other error exits 0. If a script reads those counts, lines or the exit status, check it. No migration, no config key, nothing to run.
+- **`bridge:reconcile` says less about finished cards.** A card at or past Shipped no longer gets a `SKIP-DRIFT … backward` line when its pull request is open again, a skip line, or a GitHub error line, and it moves from the summary's `in sync`, `backward/unorderable` or `skipped` count to `terminal`. Cards the run skips before it looks at the pull request are reported as before and stay in `skipped`: a pinned card, a card with no usable `pr_url`, and a card whose repo is not mapped to the board or cannot be read. The exit status can change too: a finished card used to make the run exit 1 when the stage its pull request called for was not on the board, or when GitHub answered 401 or 403 for that card mid-run; it no longer does, so a run with no other error exits 0. If a script reads those counts, lines or the exit status, check it. If you run `bridge:reconcile --fix` on a board where Released sits left of Shipped, where In Review sits right of either, or where another column shares Shipped's position, move by hand any card you relied on it to move out of those columns. To list them, run `php artisan bridge:reconcile` without `--fix` before you upgrade and note the `DRIFT` lines for cards in those columns. No migration, no config key.
 
 ## [0.116.1] - 2026-12-23
 

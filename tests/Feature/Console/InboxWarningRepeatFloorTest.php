@@ -13,9 +13,9 @@ use Tests\TestCase;
  *
  * ⚑ WHY A SUBPROCESS ({@see InboxSubprocess} owns the general reason). Which
  * invocations the floor silences is decided by the hook event, and that arrives on the process's
- * own STDIN. In-process (`Artisan::call`) stdin is the runner's, so every invocation reads as a
- * non-hook run — the one arm the floor never applies to. A test that could only take that arm
- * would certify the throttle without ever reaching it.
+ * own STDIN. In-process (`Artisan::call`) stdin is the empty stream `Tests\TestCase` binds, so
+ * every invocation reads as a non-hook run — the one arm the floor never applies to. A test
+ * that could only take that arm would certify the throttle without ever reaching it.
  *
  * ⚑ THE FLOOR IS ALSO THE ONLY BEHAVIOURAL INSTRUMENT for the RECOVERY → WARNING half of
  * `WebhookOutageRecord`'s "the two notice classes must not prune each other", for the same
