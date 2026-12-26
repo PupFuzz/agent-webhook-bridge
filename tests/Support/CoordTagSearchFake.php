@@ -10,21 +10,13 @@ use Illuminate\Support\Str;
 trait CoordTagSearchFake
 {
     /**
-     * A ONE-callback fake for the tests that need the coord tag search answered DIFFERENTLY
-     * per call, because a URL-pattern map cannot express it: Laravel invokes every stub for
-     * every request and keeps the first non-null answer, so a `search.json*` stub still runs
-     * (and a `Http::sequence()` still POPS) for a request another stub answered. Two tag reads
-     * share that path — the live pre-check and the `archived=1` twin read — so a sequence hands
-     * the post-create re-read the archived read's element.
+     * One callback, not a URL-pattern map: Laravel invokes every stub for every request, so an
+     * `Http::sequence()` on `search.json*` also pops for the `archived=1` twin read, and the
+     * post-create re-read gets the wrong element.
      *
-     * `$live` is one `data` payload per LIVE tag search in call order (an extra call fails the
-     * test rather than silently repeating the last answer); `$archived` answers every
-     * `archived=1` tag search; `$rest` is an ordinary pattern => response map for every other
-     * URL.
-     *
-     * @param  list<list<array<string, mixed>>>  $live
+     * @param  list<list<array<string, mixed>>>  $live  one payload per LIVE search, in call order
      * @param  list<array<string, mixed>>  $archived
-     * @param  array<string, mixed>  $rest
+     * @param  array<string, mixed>  $rest  pattern => response, for every other URL
      */
     private function coordSearchFake(array $live, array $archived, array $rest = []): Closure
     {

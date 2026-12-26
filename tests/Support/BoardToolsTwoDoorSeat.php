@@ -6,31 +6,17 @@ use App\Bridge\Tools\ToolsCallStdio;
 use Illuminate\Support\Facades\File;
 
 /**
- * A seat `me` whose one board tool, the using class's `TOOL`, is called through either front door:
- * `POST /agent-tools/call` or `bridge:tools-call`. {@see BoardToolsHttpSeat} is the HTTP-only seat.
+ * {@see BoardToolsHttpSeat}'s seat, whose one board tool, the using class's `TOOL`, is called
+ * through either front door: `POST /agent-tools/call` or `bridge:tools-call`.
  */
 trait BoardToolsTwoDoorSeat
 {
-    private string $dir;
-
-    private string $token;
+    use BoardToolsHttpSeat;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->token = 'tools-bearer-'.self::TOOL;
-        $this->dir = TempPath::unique('tools-'.self::TOOL);
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
+        $this->seatTokens(self::TOOL);
     }
 
     protected function tearDown(): void
@@ -55,20 +41,10 @@ trait BoardToolsTwoDoorSeat
      */
     private function http(array $args = [], mixed ...$agent): array
     {
-        CallingSeatSeal::forANewServingProcess();
         $this->writeAgent('http', ...$agent);
+        $response = $this->postToolCall($this->requestBody($args));
 
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], $this->requestBody($args));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['ok' => $response->status() === 200, 'status' => $response->status(), 'body' => $body];
+        return ['ok' => $response['status'] === 200] + $response;
     }
 
     /**

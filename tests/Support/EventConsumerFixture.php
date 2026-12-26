@@ -4,10 +4,7 @@ namespace Tests\Support;
 
 use App\Models\WebhookEvent;
 
-/**
- * The two inputs of the event-consumer reconciliation: a consumer row and an arrived github event.
- * The using class defines `SCOPE` and `PINNED`, the scope and arrival time of each event.
- */
+/** The using class defines `SCOPE` and `PINNED`, the scope and arrival time of each event. */
 trait EventConsumerFixture
 {
     /**
@@ -33,8 +30,7 @@ trait EventConsumerFixture
             'event_type' => $eventType,
             'payload' => ['x' => 1],
         ]);
-        // `received_at` is not fillable (DB-defaulted to the insert clock) and assertions read
-        // it, so leaving it at the clock would make them depend on the minute the suite ran in.
+        // Not fillable, defaulted to the insert clock, and read by the assertions: pin it.
         $event->forceFill(['received_at' => self::PINNED])->save();
     }
 }
