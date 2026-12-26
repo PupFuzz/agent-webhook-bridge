@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Security
+
+- **card#15785** — **`nesbot/carbon` is updated to 3.17.0 for a published advisory** (GHSA-3hfg-7jjg-93f8, low: `CarbonInterval::createFromFormat()` takes very long on very long input). This app does not call that function. The release also fixes GHSA-wmq3-qcp5-6wrg and GHSA-5cvh-686p-h46c. `composer.lock` only.
+
 ### Changed
 
 - **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
