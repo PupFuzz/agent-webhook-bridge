@@ -278,16 +278,7 @@ final class BoardToolsConfig
 
     private static function disabled(): self
     {
-        return new self(
-            enabled: false,
-            tokenPath: null,
-            boardId: null,
-            swimlaneId: null,
-            createStageId: null,
-            sharedSwimlaneId: null,
-            coordBoardId: null,
-            addressTags: [],
-        );
+        return self::off();
     }
 
     /**
@@ -300,20 +291,15 @@ final class BoardToolsConfig
      */
     private static function retired(string $reason): self
     {
-        return new self(
-            enabled: false,
-            tokenPath: null,
-            boardId: null,
-            swimlaneId: null,
-            createStageId: null,
-            sharedSwimlaneId: null,
-            coordBoardId: null,
-            addressTags: [],
-            retiredReason: $reason,
-        );
+        return self::off(retiredReason: $reason);
     }
 
     private static function suppressed(string $reason): self
+    {
+        return self::off(suppressedReason: $reason);
+    }
+
+    private static function off(?string $suppressedReason = null, ?string $retiredReason = null): self
     {
         return new self(
             enabled: false,
@@ -324,7 +310,8 @@ final class BoardToolsConfig
             sharedSwimlaneId: null,
             coordBoardId: null,
             addressTags: [],
-            suppressedReason: $reason,
+            suppressedReason: $suppressedReason,
+            retiredReason: $retiredReason,
         );
     }
 

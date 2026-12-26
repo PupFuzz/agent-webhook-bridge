@@ -1082,19 +1082,15 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
     private function coordBlock(KanbanClient $client, BoardToolsConfig $cfg, ?int $descriptionCap, string $agentName, int $limit): array
     {
         $coordBoardId = (int) $cfg->coordBoardId;
-        $byId = [];
+        $tagged = [];
         try {
             foreach ($cfg->addressTags as $tag) {
-                foreach ($client->cardRowsByTag($coordBoardId, $tag) as $row) {
-                    $id = $row['id'] ?? null;
-                    if (is_numeric($id)) {
-                        $byId[(int) $id] = $row;
-                    }
-                }
+                array_push($tagged, ...$client->cardRowsByTag($coordBoardId, $tag));
             }
         } catch (RequestException $e) {
             throw $this->readRefusal($e, $agentName, 'coord', BoardReadRoute::Search, "the coordination board {$coordBoardId} your address tags are on");
         }
+        $byId = BoardCreateCardTool::rowsById($tagged);
         ksort($byId);
         $rows = array_values($byId);
 

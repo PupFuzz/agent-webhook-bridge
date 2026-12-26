@@ -218,7 +218,7 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
         $kanban = WritebackClientFactory::make();   // throws (→ 5xx) on a missing/insecure writeback token
 
         $read = $kanban->readBoardCards($mapping->boardId);
-        if ($read['truncated']) {
+        if ($read->truncated) {
             // The board read hit the page ceiling (MAX_PAGES × SEARCH_LIMIT): cards beyond it
             // are invisible to this scan. Unlike the cap/token gaps, a truncation-stranded card
             // is NOT re-reached next release (its id-desc position only recedes). Proceed on the
@@ -239,7 +239,7 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
         // skipped exactly as bridge:reconcile skips it. DL-only cards have no PR to read a
         // merge_sha from (the same PR-driven boundary the reconcile draws).
         $candidates = [];
-        foreach ($read['cards'] as $card) {
+        foreach ($read->cards as $card) {
             if (($card['workflow_stage_id'] ?? null) !== $shipped || PinGuard::isPinned($card)) {
                 continue;
             }

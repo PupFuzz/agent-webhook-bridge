@@ -3,18 +3,15 @@
 namespace App\Bridge\Scheduling\Handlers;
 
 use App\Bridge\Scheduling\JobCapability;
+use App\Bridge\Scheduling\JobClockGap;
 use App\Bridge\Scheduling\JobContext;
 use App\Bridge\Scheduling\JobHandler;
 use App\Bridge\Scheduling\JobHandlerRegistry;
 use App\Bridge\Scheduling\JobOutcome;
-use App\Bridge\Scheduling\JobsConfig;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\HandlerRegistry;
-use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Writeback\OwedWriteQueue;
-use App\Models\ScheduledJob;
-use Throwable;
 
 /**
  * The periodic drain of owed durable writes (card#10849 / DL-440): every subject whose head
@@ -101,29 +98,13 @@ final class OwedWriteRetryJob implements JobHandler
         if ($disarmedBy !== null) {
             return $disarmedBy.' switches the owed-write retry sweep off — unset it to turn it back on';
         }
-        try {
-            $posture = JobsConfig::fromConfig();
-            if (! $posture->enabled) {
-                return 'BRIDGE_JOBS_ENABLED=false — no periodic job runs on this install, so neither the owed-write retry sweep nor its watchdog does';
-            }
-            if ($posture->problem !== null) {
-                return 'the job registry can run no pass on this install, so neither the owed-write retry sweep nor its watchdog does: '.$posture->problem;
-            }
-            $job = ScheduledJob::query()->where('name', self::INSTANCE)->first();
-        } catch (Throwable $e) {
-            return 'whether the owed-write retry sweep can run could not be determined ('.RedactedErrorText::of($e).')';
-        }
-        if ($job === null) {
-            return 'the periodic job `'.self::INSTANCE.'` is not declared — php artisan bridge:jobs add '.self::INSTANCE.' --handler='.self::NAME.' (docs/periodic-jobs.md)';
-        }
-        if (! (bool) $job->enabled) {
-            return 'the periodic job `'.self::INSTANCE.'` is disabled — php artisan bridge:jobs enable '.self::INSTANCE;
-        }
-        if ($job->last_status === ScheduledJob::STATUS_REFUSED) {
-            return 'the periodic job `'.self::INSTANCE.'` was REFUSED at its last run: '.(string) $job->last_error;
-        }
 
-        return null;
+        return JobClockGap::of(
+            self::spec(),
+            sweep: 'the owed-write retry sweep',
+            jobsOff: 'so neither the owed-write retry sweep nor its watchdog does',
+            noPass: 'so neither the owed-write retry sweep nor its watchdog does',
+        );
     }
 
     public static function spec(): JobSpec

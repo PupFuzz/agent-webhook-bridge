@@ -1065,28 +1065,9 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         if ($ref !== "refs/heads/{$releaseBranch}") {
             return null;
         }
-        // A branch DELETE arrives as a push with deleted=true — not a landing.
-        if (($payload['deleted'] ?? false) === true) {
-            return null;
-        }
-        $repo = is_array($payload['repository'] ?? null) ? $payload['repository'] : [];
-        $head = is_array($payload['head_commit'] ?? null) ? $payload['head_commit'] : [];
-        $headSha = is_scalar($payload['after'] ?? null) ? (string) $payload['after']
-            : (is_scalar($head['id'] ?? null) ? (string) $head['id'] : '');
-        $commits = is_array($payload['commits'] ?? null) ? $payload['commits'] : [];
+        $push = $this->pushInboxSignal($payload);
 
-        return [
-            'kind' => 'release_landed',
-            'ref' => $headSha !== '' ? $headSha : $releaseBranch,   // subjectId = the landed commit; branch as fallback
-            'tail' => $this->oneLine(is_scalar($head['message'] ?? null) ? (string) $head['message'] : $releaseBranch),
-            'url' => is_scalar($head['url'] ?? null) ? (string) $head['url']
-                : (is_scalar($repo['html_url'] ?? null) ? (string) $repo['html_url'] : ''),
-            'extra' => [
-                'branch' => $releaseBranch,
-                'head_sha' => $headSha,
-                'commit_count' => count($commits),
-            ],
-        ];
+        return $push === null ? null : ['kind' => 'release_landed'] + $push;
     }
 
     /**
@@ -1231,10 +1212,9 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
     }
 
     /**
-     * A non-wake push staged for the broad inbox (`impl_non_wake_disposition:
-     * inbox_stage`): any non-delete push on any branch. A branch-delete carries no
-     * landed content, so it is not staged. A release-branch push never reaches here —
-     * it is wake-worthy via {@see pushSignal}.
+     * Any non-delete push on any branch; a branch-delete carries no landed content.
+     * Staged as-is for the broad inbox (`impl_non_wake_disposition: inbox_stage`) when the
+     * push is not wake-worthy; {@see pushSignal} turns a release-branch push into the wake.
      *
      * @param  array<mixed>  $payload
      * @return array{kind:string,ref:string,tail:string,url:string,extra:array<string,mixed>}|null

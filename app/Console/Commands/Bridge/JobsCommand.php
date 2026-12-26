@@ -12,8 +12,6 @@ use App\Bridge\Scheduling\TickAssertRecord;
 use App\Bridge\Scheduling\TickRecord;
 use App\Bridge\Support\ProcessIdentity;
 use App\Models\ScheduledJob;
-use Symfony\Component\Console\Output\ConsoleOutputInterface;
-use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Process\Process;
 
 /**
@@ -80,7 +78,7 @@ class JobsCommand extends BridgeCommand
 
     public function handle(): int
     {
-        return $this->guardDatabase($this->handleGuarded(...), $this->stderr());
+        return $this->guardDatabase($this->handleGuarded(...), $this->errorStream());
     }
 
     /**
@@ -116,7 +114,7 @@ class JobsCommand extends BridgeCommand
         $notice = TickAdoptionNotice::forThisInstall();
 
         if ($this->laravel->make(ProcessIdentity::class)->euid() === 0) {
-            $this->stderr()->writeln('bridge:jobs install-tick: REFUSED as root. The tick line belongs in the '
+            $this->errorStream()->writeln('bridge:jobs install-tick: REFUSED as root. The tick line belongs in the '
                 ."seat-owner account's OWN crontab, never root's — a root tick runs every job as root. Re-run as the "
                 .'account that owns this checkout.');
 
@@ -125,7 +123,7 @@ class JobsCommand extends BridgeCommand
 
         $line = $notice->crontabLine();
         if ($line === null) {
-            $this->stderr()->writeln('bridge:jobs install-tick: this install\'s base path does not render into a '
+            $this->errorStream()->writeln('bridge:jobs install-tick: this install\'s base path does not render into a '
                 .'crontab line that would run (a space or a shell metacharacter in the path). Nothing was changed.');
 
             return self::FAILURE;
@@ -133,7 +131,7 @@ class JobsCommand extends BridgeCommand
 
         $existing = $this->readCrontab();
         if ($existing === null) {
-            $this->stderr()->writeln('bridge:jobs install-tick: could not read this account\'s crontab (`crontab -l`). '
+            $this->errorStream()->writeln('bridge:jobs install-tick: could not read this account\'s crontab (`crontab -l`). '
                 .'Nothing was changed — a crontab this command cannot read is one it must not overwrite.');
 
             return self::FAILURE;
@@ -160,7 +158,7 @@ class JobsCommand extends BridgeCommand
 
         if (! $this->option('yes')) {
             if (! $this->input->isInteractive()) {
-                $this->stderr()->writeln('bridge:jobs install-tick: REFUSED — interaction is switched off for this run '
+                $this->errorStream()->writeln('bridge:jobs install-tick: REFUSED — interaction is switched off for this run '
                     .'(`--no-interaction`/`-n`), so there is no prompt to confirm at, and `--yes` was not passed. '
                     .'The confirmation IS the gate; this command does not mutate a crontab unasked. '
                     .'Re-run without `-n` to be asked, or pass `--yes` to install the line without asking.');
@@ -176,7 +174,7 @@ class JobsCommand extends BridgeCommand
         }
 
         if (! $this->writeCrontab(rtrim($existing, "\n")."\n".$line."\n")) {
-            $this->stderr()->writeln('bridge:jobs install-tick: `crontab -` refused the new table. Nothing was changed.');
+            $this->errorStream()->writeln('bridge:jobs install-tick: `crontab -` refused the new table. Nothing was changed.');
 
             return self::FAILURE;
         }
@@ -288,28 +286,12 @@ class JobsCommand extends BridgeCommand
         // breaking its own consumer. Stderr is where a message that is not the answer goes
         // (the same rule `bridge:sign` follows for its diagnostics, DL-322).
         if ($this->option('assert-tick') && $posture->failsAssertion()) {
-            $this->stderr()->writeln('<error>'.$posture->summary().'</error>');
+            $this->errorStream()->writeln('<error>'.$posture->summary().'</error>');
 
             return self::FAILURE;
         }
 
         return self::SUCCESS;
-    }
-
-    /**
-     * The stream a message that is NOT the answer goes to.
-     *
-     * ⚑ THE FALLBACK ARM IS REACHABLE, not a guard against an impossible state: a console
-     * invocation gets a `ConsoleOutputInterface` with a separate error stream, and
-     * `Artisan::call()` / the suite pass a plain buffer that has none. Where there is no
-     * second stream there is also no document to protect, so writing to the one stream is
-     * the right answer there rather than a degraded one.
-     */
-    private function stderr(): OutputInterface
-    {
-        $output = $this->output->getOutput();
-
-        return $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
     }
 
     /**

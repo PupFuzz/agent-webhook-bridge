@@ -217,7 +217,7 @@ final class BoardTakeCardTool implements Tool
         // Arguments first, then identity, then the board — so a refused call reads
         // nothing and writes nothing, and an install fault is reported as itself rather
         // than as a board lookup that went nowhere.
-        $cardId = $this->requireCardId($args);
+        $cardId = BoardToolArgs::cardId($args, 'board_take_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)', 'bad_arguments');
         $start = $this->requireStart($args);
         $userId = SeatKanbanUser::forCallingSeat($this->name());
 
@@ -712,23 +712,7 @@ final class BoardTakeCardTool implements Tool
     }
 
     /**
-     * @param  array<string, mixed>  $args
-     */
-    private function requireCardId(array $args): int
-    {
-        $cardId = $args['card_id'] ?? null;
-        // is_int, not is_numeric — the same rule `board_correct_card` states: a float or a
-        // decorated string is a caller bug whose coercion would name a DIFFERENT card, and
-        // this id selects the row a write lands on.
-        if (! is_int($cardId) || $cardId < 1) {
-            throw new ToolRefusalException('board_take_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)', reason: 'bad_arguments');
-        }
-
-        return $cardId;
-    }
-
-    /**
-     * `start` is optional and strictly boolean — the same no-coercion rule {@see requireCardId}
+     * `start` is optional and strictly boolean — the same no-coercion rule {@see BoardToolArgs::cardId}
      * states, because `"false"` coerced to true would move a card the caller asked not to move.
      *
      * @param  array<string, mixed>  $args

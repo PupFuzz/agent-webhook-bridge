@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Writeback;
 
+use App\Bridge\Writeback\BoardRead;
 use App\Bridge\Writeback\BoardReadRefused;
 use App\Bridge\Writeback\KanbanClient;
 use Illuminate\Support\Facades\Log;
@@ -27,13 +28,12 @@ class KanbanPagedSearchWalkTest extends TestCase
     }
 
     /**
-     * @param  array{cards: list<array<string, mixed>>, truncated: bool}  $read
      * @param  list<int>  $wholeWalk
      */
-    private function assertCompleteOver(array $read, array $wholeWalk): void
+    private function assertCompleteOver(BoardRead $read, array $wholeWalk): void
     {
-        $this->assertFalse($read['truncated'], 'the walk reported a ceiling it did not reach');
-        $got = array_map(fn (array $row) => $row['id'], $read['cards']);
+        $this->assertFalse($read->truncated, 'the walk reported a ceiling it did not reach');
+        $got = array_map(fn (array $row) => $row['id'], $read->cards);
         $this->assertSame([], array_values(array_diff($wholeWalk, $got)), 'a read reported complete is missing a card that was on the board for the whole walk');
         $this->assertSame(count($got), count(array_unique($got)), 'a card was delivered twice');
     }
@@ -140,8 +140,8 @@ class KanbanPagedSearchWalkTest extends TestCase
 
         $read = $this->client()->readBoardCards(8);
 
-        $this->assertTrue($read['truncated']);
-        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read['cards'], 'the confirming page is evidence, not rows');
+        $this->assertTrue($read->truncated);
+        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read->cards, 'the confirming page is evidence, not rows');
     }
 
     /** One card past the ceiling on a quiet board: truncated, and the rows are the first MAX_PAGES pages. */
@@ -151,8 +151,8 @@ class KanbanPagedSearchWalkTest extends TestCase
 
         $read = $this->client()->readBoardCards(8);
 
-        $this->assertTrue($read['truncated']);
-        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read['cards']);
+        $this->assertTrue($read->truncated);
+        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read->cards);
         $this->assertSame(KanbanClient::MAX_PAGES + 1, $sim->requests);
     }
 
@@ -171,8 +171,8 @@ class KanbanPagedSearchWalkTest extends TestCase
 
         $read = $this->client()->readBoardCards(8);
 
-        $this->assertTrue($read['truncated']);
-        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read['cards']);
+        $this->assertTrue($read->truncated);
+        $this->assertCount(KanbanClient::MAX_PAGES * self::LIMIT, $read->cards);
     }
 
     /**

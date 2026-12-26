@@ -5,13 +5,12 @@ namespace App\Bridge\Scheduling\Handlers;
 use App\Bridge\CiAwait\CiAwaitConfig;
 use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\Scheduling\JobCapability;
+use App\Bridge\Scheduling\JobClockGap;
 use App\Bridge\Scheduling\JobContext;
 use App\Bridge\Scheduling\JobHandler;
 use App\Bridge\Scheduling\JobOutcome;
-use App\Bridge\Scheduling\JobsConfig;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\RedactedErrorText;
-use App\Models\ScheduledJob;
 use RuntimeException;
 use Throwable;
 
@@ -106,35 +105,15 @@ final class CiAwaitSweepJob implements JobHandler
      * Why `ci_await_expired` is NOT being emitted on a clock on this install, naming the key or the
      * command that fixes it — or null when nothing stands in the way. Read by `bridge:check`'s
      * `ci_await.awaits` leg. Never throws; an unreadable answer is itself named.
-     *
-     * ⚠ The same shape as {@see OwedWriteRetryJob::clockRetryGap()} with this job's words; the two
-     * are not yet one primitive (DL-452 names the consolidation).
      */
     public static function clockGap(): ?string
     {
-        try {
-            $posture = JobsConfig::fromConfig();
-            if (! $posture->enabled) {
-                return 'BRIDGE_JOBS_ENABLED=false — no periodic job runs on this install, so no await expires and no head is read on a clock';
-            }
-            if ($posture->problem !== null) {
-                return 'the job registry can run no pass on this install, so no await expires: '.$posture->problem;
-            }
-            $job = ScheduledJob::query()->where('name', self::INSTANCE)->first();
-        } catch (Throwable $e) {
-            return 'whether the ci_await sweep can run could not be determined ('.RedactedErrorText::of($e).')';
-        }
-        if ($job === null) {
-            return 'the periodic job `'.self::INSTANCE.'` is not declared — php artisan bridge:jobs add '.self::INSTANCE.' --handler='.self::NAME.' (docs/periodic-jobs.md)';
-        }
-        if (! (bool) $job->enabled) {
-            return 'the periodic job `'.self::INSTANCE.'` is disabled — php artisan bridge:jobs enable '.self::INSTANCE;
-        }
-        if ($job->last_status === ScheduledJob::STATUS_REFUSED) {
-            return 'the periodic job `'.self::INSTANCE.'` was REFUSED at its last run: '.(string) $job->last_error;
-        }
-
-        return null;
+        return JobClockGap::of(
+            self::spec(),
+            sweep: 'the ci_await sweep',
+            jobsOff: 'so no await expires and no head is read on a clock',
+            noPass: 'so no await expires',
+        );
     }
 
     public static function spec(): JobSpec

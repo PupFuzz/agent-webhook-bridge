@@ -32,7 +32,7 @@ namespace App\Bridge\Support;
  * table — migrating `bridge:jobs install-tick` onto the shared predicate — was DECLINED by
  * the operator (card#9255, 2026-09-13), so none is pending; the rule stands for whichever
  * caller comes first. That is when to source the screen half from
- * `$this->output->getOutput()` instead of the `STDOUT` constant; `App\Console\Commands\Bridge\JobsCommand::stderr()` already does exactly that,
+ * `$this->output->getOutput()` instead of the `STDOUT` constant; `App\Console\Commands\Bridge\BridgeCommand::errorStream()` already does exactly that,
  * for exactly this reason, and its docblock names `Artisan::call()` as the live case.
  */
 final class SystemTerminalProbe implements TerminalProbe

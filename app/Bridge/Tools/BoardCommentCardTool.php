@@ -109,7 +109,7 @@ final class BoardCommentCardTool implements Tool
     public function call(array $args, BoardToolsConfig $cfg, KanbanClient $client, string $agentName): array
     {
         // Arguments first, then the board — so a refused call reads nothing and writes nothing.
-        $cardId = $this->requireCardId($args);
+        $cardId = BoardToolArgs::cardId($args, 'board_comment_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)', null);
         $body = $this->attributedBody($args, $agentName);
 
         $boardId = (int) $cfg->boardId;
@@ -130,21 +130,6 @@ final class BoardCommentCardTool implements Tool
             'board_id' => $boardId,
             'attributed_to' => $agentName,
         ];
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     */
-    private function requireCardId(array $args): int
-    {
-        $cardId = $args['card_id'] ?? null;
-        // is_int, not is_numeric — the rule the other card-id tools state: a coerced id can name a
-        // DIFFERENT card.
-        if (! is_int($cardId) || $cardId < 1) {
-            throw new ToolRefusalException('board_comment_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)');
-        }
-
-        return $cardId;
     }
 
     /**

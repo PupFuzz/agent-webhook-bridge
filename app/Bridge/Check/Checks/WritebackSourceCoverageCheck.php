@@ -121,7 +121,7 @@ final class WritebackSourceCoverageCheck implements Check
             // characters, and reduces NO byte class — every codepoint the terminal escape
             // exists to stop survives all three. `$boardId` and `$repos` are NOT escaped:
             // both come from this install's own `writeback.json`.
-            foreach ($read['cards'] as $card) {
+            foreach ($read->cards as $card) {
                 $payload = is_array($card['payload'] ?? null) ? $card['payload'] : [];
                 $dl = $payload['dl_number'] ?? null;
                 if (! is_scalar($dl) || (string) $dl === '') {
@@ -141,9 +141,9 @@ final class WritebackSourceCoverageCheck implements Check
                     $flagged++;
                 }
             }
-            if ($read['truncated']) {
+            if ($read->truncated) {
                 yield Finding::unvalidated("writeback: dl source-coverage check on board {$boardId} is INCOMPLETE — the board read hit the page ceiling; cards beyond it were not checked.");
-            } elseif ($read['cards'] === []) {
+            } elseif ($read->cards === []) {
                 yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, which kanban answers identically for an empty board and for one whose cards this token's user cannot see, so no card was examined and there is no all-clear to give. If you expect cards on that board, verify board_id and the token user's membership.");
             } elseif ($flagged === 0) {
                 yield Finding::ok("writeback: dl_number cards on board {$boardId} all have a mapped source (self-move-eligible)");
