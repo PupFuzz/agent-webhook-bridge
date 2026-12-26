@@ -8,9 +8,15 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.116.3] - 2026-12-26
+
 ### Security
 
-- **card#15785** — **`nesbot/carbon` is updated to 3.17.0 for a published advisory** (GHSA-3hfg-7jjg-93f8, low: `CarbonInterval::createFromFormat()` takes very long on very long input). This app does not call that function. The release also fixes GHSA-wmq3-qcp5-6wrg and GHSA-5cvh-686p-h46c. `composer.lock` only.
+- **card#15785** — 🔒 **`nesbot/carbon` 3.16.1 → 3.17.0 fixes three published advisories, two moderate and one low.** `composer.lock` only; no other package moved for it. None is reachable from the bridge's own code:
+  - **GHSA-wmq3-qcp5-6wrg (moderate):** unserializing an untrusted `CarbonPeriod` could call any function the attacker named. The bridge's code never calls `unserialize()`, and its cache is configured to restore no PHP objects (`serializable_classes` is `false` in `config/cache.php`).
+  - **GHSA-5cvh-686p-h46c (moderate):** parsing a very long localized date or duration (`parseFromLocale()`, `createFromLocaleFormat()`, `createFromLocaleIsoFormat()`) takes a very long time. The bridge calls none of them.
+  - **GHSA-3hfg-7jjg-93f8 (low):** `CarbonInterval::createFromFormat()` takes a very long time on very long input. The bridge does not call it.
+  - Not checked: an install's own classifiers or handlers. If yours unserialize outside data or parse localized dates, this update matters to you.
 
 ### Changed
 
@@ -28,6 +34,13 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `bridge:jobs` with an unknown action now names `install-tick` among the valid actions.
   - `bin/provision-board-tools-samebox.py`, run without root, no longer says it writes `/etc/ssh`. It names the `authorized_keys` file it writes.
   - `examples/README.md` no longer calls the examples scaffolding.
+
+### Upgrade warnings
+
+- Run `composer install --no-dev` on deploy as usual. The `nesbot/carbon` security fix takes effect only once it has run.
+- **If a log alert or script matches the board tools' `the board refused …` lines, check it.** When the board answers `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the log no longer has a `board_create_card: the board refused the create` or `board_correct_card: the board refused the correction write` line for it. Match `agent-tools: upstream kanban error` to see those. When a card is created but its assignment fails that way, the line now reads `… the board answered its assignment to the creating seat with an error — it may be left unassigned`.
+- **Already on 0.116.2? The 0.116.2 warning below has been corrected.** Since 0.116.2, `bridge:reconcile --fix` no longer moves a card out of a finished column. This matters only on a board where Released sits left of Shipped, where In Review sits right of either, or where another column shares Shipped's position. On such a board, look through those columns and move by hand any card whose pull request state calls for another column.
+- No migration, no config key.
 
 ## [0.116.2] - 2026-12-25
 
