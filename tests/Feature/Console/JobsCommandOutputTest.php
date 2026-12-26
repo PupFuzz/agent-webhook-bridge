@@ -208,7 +208,7 @@ class JobsCommandOutputTest extends TestCase
      *
      * ⚑ THE INSTRUMENT HAS TO HAVE TWO STREAMS OR IT CANNOT ANSWER. `Artisan::call()` and
      * `$this->artisan()` both hand the command a plain buffer with no error stream, where
-     * `stderr()` correctly falls back to the one stream — so a test run through either is
+     * `errorStream()` correctly falls back to the one stream — so a test run through either is
      * byte-identical before and after the fix and proves nothing. This drives the command
      * with a real `ConsoleOutputInterface` whose error half is a separate buffer.
      */

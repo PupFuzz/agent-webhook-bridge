@@ -204,7 +204,7 @@ final class StandupService
             return BoardSnapshot::unavailable($boardId, 'board read failed: '.RedactedErrorText::of($e));
         }
 
-        if ($read['truncated']) {
+        if ($read->truncated) {
             return BoardSnapshot::unavailable(
                 $boardId,
                 'the board read hit the '.KanbanClient::MAX_PAGES.'-page ceiling, so a Now-lane count would be a lower bound rather than a depth',
@@ -212,7 +212,7 @@ final class StandupService
         }
 
         $depth = 0;
-        foreach ($read['cards'] as $card) {
+        foreach ($read->cards as $card) {
             $stage = $card['workflow_stage_id'] ?? null;
             if (is_numeric($stage) && (int) $stage === $nowStageId) {
                 $depth++;

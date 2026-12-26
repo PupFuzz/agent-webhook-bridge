@@ -298,7 +298,7 @@ final class KanbanCoordCardHandler implements DeclaresWriteOp, DurableReaction, 
                 // The ROW-returning twin of the ids-only `cardsByTag` the pre-check uses.
                 // Same one GET, so carrying the board through the collapse costs nothing —
                 // it is the ids-only PROJECTION, not the request, that was discarding it.
-                // The twin does NOT carry `correlationIds`' no-card-collection diagnostic
+                // The twin does NOT carry `correlationList`' no-card-collection diagnostic
                 // (DL-026), and nothing is lost: reaching this line means the pre-check's
                 // `cardsByTag` ran on the same board+tag in this same delivery and already
                 // warned if kanban answered a body with no `data` collection.

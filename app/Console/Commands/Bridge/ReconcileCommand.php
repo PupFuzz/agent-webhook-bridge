@@ -254,7 +254,7 @@ class ReconcileCommand extends BridgeCommand
 
             return;
         }
-        if ($read['truncated']) {
+        if ($read->truncated) {
             $this->error("board {$boardId} ({$repoList}): read hit the page ceiling — ABORTING this board (never reconcile a partial view). Cards beyond the ceiling were not read.");
             $this->hadError = true;
 
@@ -277,7 +277,7 @@ class ReconcileCommand extends BridgeCommand
             $byCanonRepo[$refs->canonicalizeSource((string) $repo)] = ['repo' => $repo, 'mapping' => $mapping];
         }
 
-        foreach ($read['cards'] as $card) {
+        foreach ($read->cards as $card) {
             $this->reconcileCard(is_array($card) ? $card : [], $byCanonRepo, $order, $refs);
         }
     }

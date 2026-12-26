@@ -773,8 +773,8 @@ class KanbanClientTest extends TestCase
 
         $read = $this->client()->readBoardCards(8);
 
-        $this->assertTrue($read['truncated']);
-        $this->assertCount(KanbanClient::MAX_PAGES * KanbanClient::SEARCH_LIMIT, $read['cards']);
+        $this->assertTrue($read->truncated);
+        $this->assertCount(KanbanClient::MAX_PAGES * KanbanClient::SEARCH_LIMIT, $read->cards);
         $this->assertSame(KanbanClient::MAX_PAGES + 1, $sim->requests);
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/tasks/search.json?q=board_id%3D8&limit=200&page=1'));
     }
@@ -788,8 +788,8 @@ class KanbanClientTest extends TestCase
 
         $read = $this->client()->readBoardCards(8);
 
-        $this->assertFalse($read['truncated']);
-        $this->assertCount(KanbanClient::SEARCH_LIMIT + 1, $read['cards']);
+        $this->assertFalse($read->truncated);
+        $this->assertCount(KanbanClient::SEARCH_LIMIT + 1, $read->cards);
         Http::assertSentCount(2);
     }
 
@@ -1146,7 +1146,7 @@ class KanbanClientTest extends TestCase
     /**
      * card#8586 — THE PAGED SWIMLANE READ CARRIES THE SAME WARNING, and it did not until this
      * round: it hand-rolled the row extraction instead of projecting through
-     * `correlationRows()`, so a 200 whose body carries no card collection became an EMPTY LANE
+     * `correlationList()`, so a 200 whose body carries no card collection became an EMPTY LANE
      * with no log, no signal, nothing. Its only caller is `board_my_cards`, so a seat asking for
      * its own cards was told "no cards" — a sentence indistinguishable from a genuinely empty
      * lane, when what actually happened is that kanban's response shape changed or something

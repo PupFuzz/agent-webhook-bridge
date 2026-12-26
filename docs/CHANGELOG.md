@@ -19,6 +19,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
   - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
   - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
+- **card#15748** — **Code that existed in two or more copies now exists once.** Nothing the bridge accepts, answers, logs or prints changes.
+  - The board tools share one check of `card_id` and one refusal for a read the board refused.
+  - `KanbanClient` has one degraded-read fallback, one string-list read and one count read. `KanbanClient::readBoardCards()` now returns a `BoardRead` object instead of an array.
+  - The reason a periodic job does not run is worked out in one place, `JobClockGap`, for the `ci_await` sweep and the owed-write retry.
+  - The lookup of an account's name or home directory, the error stream of `bridge:sign` and `bridge:jobs`, and the seat updater's version comparison each have one implementation.
 
 ### Removed
 
@@ -39,10 +44,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - ⚠ **If you or a script run `composer dev`, or run npm at the repo root, stop before you upgrade** (card#15746): the script and the root `package.json` are gone. `composer dev`, `npm ci` and `npm run` now fail there, and `npm install` does nothing useful. Run `php artisan serve` to serve a checkout locally. `npm ci` in `examples/channel-servers/` is unchanged.
 - **If you wrote your own classifier, handler or job, search it for the names under card#15751 above.** A call to a removed one fails with an error. Of these, a classifier is most likely to have used `$ctx->agents->byName($name)`; `$ctx->agents->names()` and `$ctx->agents->kanbanUserIdOf($name)` are still there. In place of the removed `JobRegistry::find($name)`, use `->all()->firstWhere('name', $name)`.
 - **If you added a provider adapter of your own, make sure it returns the actor's id** (card#15751). When it returned none, the bridge used to read `user_id` from the payload; now such an event has no known actor. The kanban and GitHub adapters are unaffected.
+- **If code of your own calls `KanbanClient::readBoardCards()`** (card#15748), read `$read->cards` and `$read->truncated` in place of `$read['cards']` and `$read['truncated']`. The array form now fails with an error.
 - **If you run a changed copy of the channel server that imports or uses `VALID_META_KEY`, define it yourself:** `/^[A-Za-z0-9_]+$/`.
 - **To get `ci_red`, switch on *Workflow jobs* on the webhook of every GitHub repo with CI** (card#15652 / DL-523): repo Settings → Webhooks → the hook that delivers here → *Let me select individual events* → tick **Workflow jobs** → *Update webhook*. It needs admin on the repo. Until then `ci_await` works as before and `bridge:check` warns for that repo while an agent is served it; the exit code does not change. GitHub sends one delivery for each step of every job, so a run of 88 jobs stores 264 `webhook_events` rows plus one `agent_dispatches` row per subscribed agent for each, which retention clears like any other event (`CLAUDE_DEPLOYMENT.md` § *Retention config*).
 - Run `php artisan migrate --force` (card#15652): one migration adds the nullable `ci_awaits.red_sent_at`. Waits already registered can get a `ci_red` too.
-- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.98 (card#15652, card#15751). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.99 (card#15652, card#15751, card#15748). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
 
 ## [0.116.3] - 2026-12-26
 
@@ -5147,7 +5153,7 @@ The tracked `CoordinationClassifier` with its **default families `[coord-message
 
 - **Receiver rejects an over-length envelope field with a deterministic 400, not a 5xx (DL-037).** Only `delivery_id` length was asserted; an over-length `scope_id`/`event_type`/`actor_id` hit the DB column as a `QueryException` → 5xx → an upstream retry-storm of a deterministically-bad body. `assertFieldLengths` now guards every field written to `webhook_events` (fix the primitive). **The one receiver accept/reject change in this release** — realistic kanban/GitHub values are well under the column limits.
 - **Same-event target coalescing keys on `(handler, debounceKey)`, not `debounceKey` alone (DL-037).** Two targets for one subject routed to different handlers (default `debounceKey` is the `targetId`) no longer collide last-wins and silently drop one. No shipped classifier triggers it; a custom-classifier footgun.
-- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple.
+- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple. *(Annotation, card#15748: `KanbanClient::readBoard` was removed; `KanbanClient::readBoardCards` is the one board read.)*
 
 ### Fixed
 

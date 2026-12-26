@@ -2,6 +2,7 @@
 
 namespace App\Bridge\Tools;
 
+use App\Bridge\Exceptions\ToolRefusalException;
 use App\Http\Controllers\AgentTools\AgentToolsController;
 use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Support\Str;
@@ -70,5 +71,21 @@ final class BoardToolArgs
     public static function emptyAfterTrim(string $value): bool
     {
         return self::trimmed($value) === '';
+    }
+
+    /**
+     * The `card_id` argument, or the calling tool's own refusal. `is_int`, not `is_numeric`: a float or
+     * a decorated string is a caller bug whose coercion would name a DIFFERENT card.
+     *
+     * @param  array<string, mixed>  $args
+     */
+    public static function cardId(array $args, string $refusal, ?string $reason): int
+    {
+        $cardId = $args['card_id'] ?? null;
+        if (! is_int($cardId) || $cardId < 1) {
+            throw new ToolRefusalException($refusal, reason: $reason);
+        }
+
+        return $cardId;
     }
 }

@@ -1568,6 +1568,7 @@ test('satisfiesEngines evaluates only the forms it can answer exactly', () => {
   assert.equal(satisfiesEngines('>=20.3 <23', '23.0.0'), false);
   assert.equal(satisfiesEngines('<18 || >=20', '20.1.0'), true);
   assert.equal(satisfiesEngines('=20.1.0', '20.1.0'), true);
+  assert.equal(satisfiesEngines('=20.1.0', '20.1.0-rc.1'), true);
   for (const unsupported of ['^20', '~20.1', '20.x', '>20', '20']) {
     assert.throws(() => satisfiesEngines(unsupported, '20.0.0'), Refusal, unsupported);
   }
