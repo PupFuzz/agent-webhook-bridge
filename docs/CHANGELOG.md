@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#12616** — **CI only: the pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.**
+  - `continue-on-error-guard` now accepts one use of `continue-on-error`: a step's own key, written on one line as `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a card, a repository issue or a URL. It lists each one it accepts and still refuses every other use.
+  - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
+  - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
+  - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
+
 ## [0.116.3] - 2026-12-26
 
 ### Security

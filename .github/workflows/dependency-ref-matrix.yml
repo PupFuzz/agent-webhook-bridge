@@ -6,10 +6,10 @@
 # `docs/DEPENDENCY-AUDIT.md`.
 #
 # WHY TWO REFS. A lockfile advisory is a property of TIME, not of a diff: a tree nobody pushes
-# to goes from clean to vulnerable with no event to notice it. And the two refs genuinely
-# differ — measured on an adopting repo, the integration branch carried a patched version while
-# the release branch carried the vulnerable one, so a gate that audited only the default branch
-# would have reported the fleet green while production ran the affected version.
+# to goes from clean to vulnerable with no event to notice it. And the two refs differ: the
+# integration branch can carry a patched version while the release branch still carries the
+# vulnerable one, so auditing only the default branch can report green while production runs the
+# affected version.
 #
 # WHY THIS FILE MUST LIVE ON THE DEFAULT BRANCH. `schedule:` resolves ONLY from the default
 # branch. A copy on the integration branch never fires — not "fires late", never. So this file
@@ -20,12 +20,10 @@
 # ⛔ THIS CALLER IS UNEXERCISABLE UNTIL IT REACHES THE DEFAULT BRANCH — DO NOT DEBUG THE 404.
 # `workflow_dispatch` registration is created by a RUN, and a workflow that has never run is
 # not registered, so `gh workflow run` on a brand-new caller sitting on a non-default branch
-# returns HTTP 404 naming the default branch. (Measured both directions on two installs: an
-# ALREADY-registered workflow stays dispatchable even after its file leaves the default branch;
-# a never-registered one cannot be dispatched at all. The asymmetry is "has it ever run", not
-# "is the file present".) Consequence, stated so nobody spends a cycle on it: the CALLEE is
-# what the selftest proves, and this caller's FIRST LIVE RUN is its own verification — watch
-# that run, per trigger, rather than assuming the wiring.
+# returns HTTP 404 naming the default branch. (An already-registered workflow stays
+# dispatchable after its file leaves the default branch; what counts is "has it ever run", not
+# "is the file present".) The selftest proves the CALLEE; this caller's FIRST LIVE RUN is its own
+# verification — watch that run, per trigger, rather than assuming the wiring.
 name: Dependency advisory ref matrix
 
 on:
@@ -36,9 +34,9 @@ on:
     - cron: '41 6 * * *'
   workflow_dispatch:
 
-# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level (card#11434): each job gets only
-# what it uses, and an adopter whose posture requires per-job grants needs no local divergence.
-# There is deliberately no top-level `permissions:` key; the selftest reds if one comes back.
+# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level: each job gets only what it uses,
+# and an adopter whose posture requires per-job grants needs no local divergence. There is no
+# top-level `permissions:` key, and the selftest reds if one is added.
 jobs:
   audit:
     # The callee checks out the audited ref and reads public advisories; nothing here writes.
