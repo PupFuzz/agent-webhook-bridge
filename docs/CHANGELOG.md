@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Added
+
+- **card#15652 / DL-523** — **A seat waiting with `ci_await` is told as soon as the first job on its commit fails.** Until now it heard nothing before the last job had finished. The new event `ci_red` is sent once per wait when a job of a run the commit started (`push` or `pull_request`) ends `failure`, `timed_out` or `startup_failure`. It names the repo, commit, pull request, workflow, run, job, conclusion and job page. It is an early notice and not a verdict: other jobs may still be running, and a job allowed to fail (`continue-on-error: true`) sends it too although its run can pass. The wait stays registered, and `ci_settled`, `ci_await_overdue`, `ci_await_expired` and `ci_await_unreadable` are sent as before. A second failure, a re-run or a refreshed wait sends no second `ci_red`; a job that failed before the wait was registered sends none. It is driven by GitHub's `workflow_job` webhook, with no polling: a commit nobody waits on and a job that did not fail cost no GitHub request, and a failed job costs at most one, only when no `workflow_run` delivery said what started its run. `bridge:check` warns (exit code unchanged) when a repo's webhook does not send *Workflow jobs* while an agent is served `ci_await`, except for a repo in `BRIDGE_CI_AWAIT_NO_CI_REPOS`, and no longer reports `workflow_job` as an event nothing consumes on such an install. Reference channel-server snapshot 0.9.97: the `ci_await` and `ci_await_cancel` descriptions name the event. One migration; no config key.
+
 ### Changed
 
 - **card#12616** — **CI only: the pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.**
@@ -15,6 +19,12 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
   - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
   - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
+
+### Upgrade warnings
+
+- **To get `ci_red`, switch on *Workflow jobs* on the webhook of every GitHub repo with CI** (card#15652 / DL-523): repo Settings → Webhooks → the hook that delivers here → *Let me select individual events* → tick **Workflow jobs** → *Update webhook*. It needs admin on the repo. Until then `ci_await` works as before and `bridge:check` warns for that repo while an agent is served it; the exit code does not change. GitHub sends one delivery for each step of every job, so a run of 88 jobs stores 264 `webhook_events` rows plus one `agent_dispatches` row per subscribed agent for each, which retention clears like any other event (`CLAUDE_DEPLOYMENT.md` § *Retention config*).
+- Run `php artisan migrate --force` (card#15652): one migration adds the nullable `ci_awaits.red_sent_at`. Waits already registered can get a `ci_red` too.
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.97 (card#15652). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
 
 ## [0.116.3] - 2026-12-26
 

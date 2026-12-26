@@ -36,8 +36,9 @@ use Throwable;
  * 2026-06-05 writeback-drift RCA). GitHub delivers each webhook ONCE with no
  * auto-retry, so a bridge outage during a PR event leaves the card silently
  * un-moved; nothing but the manual board-session-close catches it. This command
- * recomputes every tracked card's EXPECTED stage from the live PR state and, with
- * --fix, applies the forward moves.
+ * recomputes each unfinished tracked card's EXPECTED stage from the live PR state and,
+ * with --fix, applies the forward moves. A card at or past Shipped is counted as
+ * terminal and left alone without reading its PR.
  *
  * Default is REPORT-ONLY (exit 0 + a line per drifted card + summary counts).
  * Safety posture, all reusing the event-path guards rather than reinventing them:

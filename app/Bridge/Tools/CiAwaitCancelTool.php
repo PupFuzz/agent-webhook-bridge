@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * ci_await_cancel (card#11200 / DL-452) — remove the calling seat's OWN await on one head, so no
- * `ci_settled`, `ci_await_unreadable`, `ci_await_expired` or `ci_await_overdue` is sent for it.
+ * `ci_settled`, `ci_await_unreadable`, `ci_await_expired`, `ci_await_overdue` or `ci_red` is sent for it.
  *
  * ⛔ `cancelled: true` ALSO STOPS THE PER-HEAD AGGREGATE (card#12430 / DL-497): the seat gets no
  * further `ci_settled` for that repo and head from either sender — not for a re-run or a late run

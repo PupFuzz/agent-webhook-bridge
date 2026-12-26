@@ -109,7 +109,8 @@ class WebhookController extends Controller
         $this->dispatcher->dispatch($provider, $scopeId, $event, $payload);
 
         // A seat awaiting CI on this run's head is told once CI there is finished — CiAwaitService
-        // owns what that means (card#11200 / DL-452). Install-wide, after the response, and only
+        // owns what that means (card#11200 / DL-452) — and once, early, when a job there has
+        // failed (CiRedNotice, DL-523). Install-wide, after the response, and only
         // for an awaited head.
         $this->ciAwaitGate->schedule($provider, $event->eventType, $scopeId, $payload);
 

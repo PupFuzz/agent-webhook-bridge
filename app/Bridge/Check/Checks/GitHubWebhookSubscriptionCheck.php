@@ -254,7 +254,9 @@ final class GitHubWebhookSubscriptionCheck implements Check
      *  - no ACTIVE matching hook sends `workflow_run` while some agent here is served the CI
      *    tools ⇒ a seat's `ci_await` settles only through the ci-await-sweep's own reads, at
      *    least one sweep interval late — the polling the tool exists to remove. Not said of a
-     *    repo declared in `BRIDGE_CI_AWAIT_NO_CI_REPOS` (card#11696): it has no runs to send;
+     *    repo declared in `BRIDGE_CI_AWAIT_NO_CI_REPOS` (card#11696): it has no runs to send. The
+     *    same for `workflow_job`, without which the seat gets no early `ci_red` (DL-523); a hook
+     *    missing both gets one line;
      *  - no ACTIVE matching hook sends `issues` while some agent subscribed here declares it consumes
      *    an `issues` event ({@see CheckContext::$githubScopeConsumers}) ⇒ that agent never sees one —
      *    a dependency-advisory notice (default-ON, DL-506) or a coordination issue. Keyed on the
@@ -276,8 +278,14 @@ final class GitHubWebhookSubscriptionCheck implements Check
         if ($result->json === false) {
             yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here sends its payload form-encoded, not as JSON: this receiver parses every delivery as JSON and refuses it (invalid_envelope), so no event on {$scope} reaches any agent. Set its content type to application/json in the repo's webhook settings (someone with admin:repo_hook on {$scope}).");
         }
-        if ($result->workflowRun === false) {
-            yield from $this->workflowRunWarning($ctx, $scope);
+        $lost = array_filter([
+            '"Workflow runs" (workflow_run)' => $result->workflowRun === false
+                ? "an await on {$scope} settles only through the ci-await-sweep's own reads, at least one sweep interval after CI finishes" : null,
+            '"Workflow jobs" (workflow_job)' => $result->workflowJob === false
+                ? "a seat awaiting CI on {$scope} gets no ci_red, the early notice of the first failed job, while its other ci_await events come as before" : null,
+        ]);
+        if ($lost !== []) {
+            yield from $this->ciEventsWarning($ctx, $scope, $lost);
         }
         if ($result->issues === false) {
             yield from $this->issuesWarning($ctx, $scope);
@@ -307,13 +315,14 @@ final class GitHubWebhookSubscriptionCheck implements Check
     }
 
     /**
+     * @param  non-empty-array<string, string>  $lost  each CI event no hook here sends => what a seat loses by it
      * @return iterable<Finding>
      */
-    private function workflowRunWarning(CheckContext $ctx, string $scope): iterable
+    private function ciEventsWarning(CheckContext $ctx, string $scope, array $lost): iterable
     {
         try {
             if (in_array(CiAwaitService::key($scope), CiAwaitConfig::noCiRepos(), true)) {
-                // card#11696: declared to have no CI — no workflow run to send, and ci_await refuses it.
+                // card#11696: declared to have no CI — no workflow run or job to send, and ci_await refuses it.
                 return;
             }
         } catch (ConfigException) {
@@ -322,7 +331,7 @@ final class GitHubWebhookSubscriptionCheck implements Check
         $served = ServedTools::make();
         foreach ($ctx->configs as $config) {
             if (in_array('ci_await', $served->namesFor($config->boardTools), true)) {
-                yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send \"Workflow runs\" (workflow_run), and agent {$config->agentName} is served ci_await: an await on {$scope} settles only through the ci-await-sweep's own reads, at least one sweep interval after CI finishes. Add the event on the repo webhook (someone with admin:repo_hook on {$scope}).");
+                yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send ".implode(' or ', array_keys($lost)).", and agent {$config->agentName} is served ci_await: ".implode('; ', $lost).'. Add '.(count($lost) === 1 ? 'the event' : 'both events')." on the repo webhook (someone with admin:repo_hook on {$scope}).");
 
                 return;
             }

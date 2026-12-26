@@ -4,6 +4,7 @@ namespace App\Bridge\Tools;
 
 use App\Bridge\CiAwait\CiAwaitConfig;
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiRedNotice;
 use App\Bridge\CiAwait\OverdueDeadline;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\ToolRefusalException;
@@ -43,6 +44,9 @@ use Throwable;
  * now ({@see OverdueDeadline}), or `overdue_after_seconds` when the seat sends it. Past it, still
  * unsettled, the seat gets ONE `ci_await_overdue` and the await stays; that event — not a poll — is
  * the seat's cue to check CI by hand.
+ *
+ * ⭐ EARLY. When a job of a run on the head fails, the seat gets ONE `ci_red` and the await stays
+ * ({@see CiRedNotice}, DL-523). It needs the repo's webhook to send *Workflow jobs*.
  */
 final class CiAwaitTool implements SelfScopedTool
 {

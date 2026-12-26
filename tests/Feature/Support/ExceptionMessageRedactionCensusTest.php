@@ -113,6 +113,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Check/Checks/WritebackAlertChannelCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/CiAwait/CiRedNotice.php::startedByCommit#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/ClientUpdate/ClientUpdateDoor.php::report#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/ClientUpdate/SeatClientLedger.php::report#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Handlers/ChannelPushHandler.php::handle#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

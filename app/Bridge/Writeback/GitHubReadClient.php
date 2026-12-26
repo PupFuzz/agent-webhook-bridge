@@ -720,12 +720,28 @@ final class GitHubReadClient
         if ($response->status() === 404) {
             return null;
         }
+
+        return self::runField($response, $repo, $runId, 'head_sha');
+    }
+
+    /**
+     * The `event` that started one workflow run (`push`, `schedule`, …), from the same endpoint. Any
+     * non-2xx throws RequestException, and a 200 whose body names no `event` throws
+     * {@see UnexpectedValueException}.
+     */
+    public function workflowRunEvent(string $repo, int $runId): string
+    {
+        return self::runField($this->http()->get(self::API_BASE."/repos/{$repo}/actions/runs/{$runId}"), $repo, $runId, 'event');
+    }
+
+    private static function runField(Response $response, string $repo, int $runId, string $field): string
+    {
         $body = $response->throw()->json();
-        if (! is_array($body) || ! is_string($body['head_sha'] ?? null)) {
-            throw new UnexpectedValueException("the read of {$repo} run {$runId} returned a 200 whose body is not a run with a head_sha; ".self::UNREADABLE_BODY_CAUSE);
+        if (! is_array($body) || ! is_string($body[$field] ?? null)) {
+            throw new UnexpectedValueException("the read of {$repo} run {$runId} returned a 200 whose body is not a run with its {$field}; ".self::UNREADABLE_BODY_CAUSE);
         }
 
-        return $body['head_sha'];
+        return $body[$field];
     }
 
     /**

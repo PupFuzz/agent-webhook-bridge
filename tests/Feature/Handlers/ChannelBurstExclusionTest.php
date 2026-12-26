@@ -3,6 +3,7 @@
 namespace Tests\Feature\Handlers;
 
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiRedNotice;
 use App\Bridge\Scheduling\Handlers\IdleNudgeJob;
 use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
@@ -28,7 +29,7 @@ final class ChannelBurstExclusionTest extends TestCase
     {
         $prefix = $this->excludedPrefix();
 
-        foreach ([CiAwaitService::SETTLED, CiAwaitService::EXPIRED, CiAwaitService::OVERDUE, CiAwaitService::UNREADABLE] as $kind) {
+        foreach ([CiAwaitService::SETTLED, CiAwaitService::EXPIRED, CiAwaitService::OVERDUE, CiAwaitService::UNREADABLE, CiRedNotice::KIND] as $kind) {
             $this->assertStringStartsWith($prefix, $kind, "the ci_await answer `{$kind}` would be held by the channel server's burst window");
         }
     }

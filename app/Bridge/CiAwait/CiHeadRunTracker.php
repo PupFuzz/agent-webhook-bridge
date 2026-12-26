@@ -84,6 +84,14 @@ final class CiHeadRunTracker
             ])->all());
     }
 
+    /** What started run `$runId`, as its deliveries said — null when none did. */
+    public static function eventOf(int $runId): ?string
+    {
+        $event = CiHeadRun::query()->where('run_id', $runId)->value('event');
+
+        return is_string($event) && $event !== '' ? $event : null;
+    }
+
     /** Whether a tracked run of the head is superseded by a newer run of its workflow. */
     public static function isSuperseded(string $repo, string $headSha, int $runId): bool
     {

@@ -416,7 +416,7 @@ cards on your board matching filters, matches only, or `summary: true` for count
 `ci_settled` event when every workflow run a commit started on that head is terminal — card#11958 — and every job of each — card#12072 — and refuses a repo its GitHub
 token cannot read as `repo_unreadable` — card#11600 — and one its operator declared to have no CI
 as `repo_not_ci` — card#11696 — and one `ci_await_overdue` when a head runs
-past its repo's normal CI time — card#11674) — and acts as a
+past its repo's normal CI time — card#11674 — and one early `ci_red` when a job fails — DL-523) — and acts as a
 **dumb proxy** for them: on a `tools/call` it
 forwards `{tool, args, client_version}` to `BRIDGE_TOOLS_ENDPOINT` with the resolved
 `Authorization: Bearer <token>` and returns the bridge's response verbatim.

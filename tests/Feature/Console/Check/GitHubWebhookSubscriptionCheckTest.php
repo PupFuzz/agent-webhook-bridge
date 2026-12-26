@@ -872,6 +872,54 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         $this->assertStringContainsString('agent gh-agent is served ci_await', $findings[1]['message']);
     }
 
+    public function test_a_hook_missing_both_ci_events_is_one_line_naming_both(): void
+    {
+        $this->bootWithHooks([self::hook(true, ['push'])]);
+
+        [, $doc] = $this->runJson();
+
+        $findings = $this->legFindings($doc);
+        $this->assertSame(['ok', 'warn'], array_column($findings, 'severity'));
+        $this->assertStringContainsString('"Workflow runs" (workflow_run) or "Workflow jobs" (workflow_job)', $findings[1]['message']);
+        $this->assertStringContainsString('Add both events', $findings[1]['message']);
+    }
+
+    public function test_a_hook_without_workflow_job_warns_when_an_agent_is_served_ci_await(): void
+    {
+        $this->bootWithHooks([self::hook(true, ['push', 'workflow_run'])]);
+
+        [$exit, $doc] = $this->runJson();
+
+        $this->assertSame(0, $exit);
+        $findings = $this->legFindings($doc);
+        $this->assertSame(['ok', 'warn'], array_column($findings, 'severity'));
+        $this->assertStringContainsString('does not send "Workflow jobs" (workflow_job), and agent gh-agent is served ci_await', $findings[1]['message']);
+        $this->assertStringContainsString('no ci_red', $findings[1]['message']);
+        $this->assertStringNotContainsString('Workflow runs', $findings[1]['message']);
+    }
+
+    /** Controls: the same hook says nothing when it sends the event, no agent is served ci_await, or the repo has no CI. */
+    #[DataProvider('hooksOwingNoWorkflowJob')]
+    public function test_a_hook_is_silent_about_workflow_job(array $events, bool $ciServed, array $noCiRepos): void
+    {
+        $this->bootWithHooks([self::hook(true, $events)], ciServed: $ciServed);
+        config(['bridge.ci_await.no_ci_repos' => $noCiRepos]);
+
+        [, $doc] = $this->runJson();
+
+        $this->assertSame(['ok'], array_column($this->legFindings($doc), 'severity'));
+    }
+
+    /** @return array<string, array{list<string>, bool, list<string>}> */
+    public static function hooksOwingNoWorkflowJob(): array
+    {
+        return [
+            'sent' => [['workflow_run', 'workflow_job'], true, []],
+            'no agent served' => [['workflow_run'], false, []],
+            'no CI' => [['workflow_run'], true, [self::SCOPE]],
+        ];
+    }
+
     /** Control for the warn above: the same hook says nothing when no agent here is served ci_await. */
     public function test_a_hook_without_workflow_run_is_silent_when_no_agent_is_served_ci_await(): void
     {
@@ -905,7 +953,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
     /** EVERY matching hook is read, not the first: the active one carrying workflow_run satisfies it. */
     public function test_a_second_matching_hook_is_read(): void
     {
-        $this->bootWithHooks([self::hook(true, ['push']), self::hook(true, ['workflow_run'])]);
+        $this->bootWithHooks([self::hook(true, ['push', 'workflow_job']), self::hook(true, ['workflow_run'])]);
         [, $doc] = $this->runJson();
         $this->assertSame(['ok'], array_column($this->legFindings($doc), 'severity'));
     }
@@ -1004,7 +1052,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
     private static function fullHook(array $config = [], array $lastResponse = ['code' => 200, 'status' => 'active', 'message' => 'OK'], bool $active = true): array
     {
         return [
-            'id' => 1, 'active' => $active, 'events' => ['pull_request', 'workflow_run'],
+            'id' => 1, 'active' => $active, 'events' => ['pull_request', 'workflow_run', 'workflow_job'],
             'config' => $config + ['url' => self::RECEIVER, 'content_type' => 'json'],
             'last_response' => $lastResponse,
         ];
