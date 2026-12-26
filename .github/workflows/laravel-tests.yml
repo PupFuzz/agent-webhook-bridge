@@ -74,8 +74,18 @@ jobs:
       - name: Doc-sync (the run prints each rule's own surface)
         run: php bin/check-doc-refs.php
 
+      # ParaTest gives each test file to one of several PHPUnit processes: one per CPU,
+      # fewer when the runner has less than 1 GiB of available memory for each. Every
+      # process has its own `:memory:` database. The floor of one is load-bearing:
+      # with zero processes ParaTest runs no test at all. The timeout is for a test that
+      # reads the real stdin: a process's stdin is ParaTest's open pipe, so it would wait
+      # for the job's six-hour limit.
       - name: PHPUnit (SQLite in-memory)
-        run: vendor/bin/phpunit
+        timeout-minutes: 15
+        run: |
+          fit=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
+          [ "$fit" -ge 1 ] || fit=1
+          vendor/bin/paratest --max-processes="$fit" --fail-on-empty-test-suite
 
   phpunit-mariadb:
     name: PHPUnit (MariaDB ${{ matrix.mariadb }})
