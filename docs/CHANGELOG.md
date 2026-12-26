@@ -19,8 +19,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
   - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
   - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
-- **card#15748** — **Code that existed in two or more copies now exists once.** Nothing the bridge accepts, answers, logs or prints changes.
-  - The board tools share one check of `card_id` and one refusal for a read the board refused.
+- **card#15748** — **Several functions that existed in two or more copies now exist once.** Nothing the bridge accepts, answers, logs or prints changes.
+  - The board tools share one check of `card_id`, and `board_search`, `board_get_cards` and `board_get_card_comments` share one refusal for a read the board refused.
   - `KanbanClient` has one degraded-read fallback, one string-list read and one count read. `KanbanClient::readBoardCards()` now returns a `BoardRead` object instead of an array.
   - The reason a periodic job does not run is worked out in one place, `JobClockGap`, for the `ci_await` sweep and the owed-write retry.
   - The lookup of an account's name or home directory, the error stream of `bridge:sign` and `bridge:jobs`, and the seat updater's version comparison each have one implementation.
@@ -5153,7 +5153,7 @@ The tracked `CoordinationClassifier` with its **default families `[coord-message
 
 - **Receiver rejects an over-length envelope field with a deterministic 400, not a 5xx (DL-037).** Only `delivery_id` length was asserted; an over-length `scope_id`/`event_type`/`actor_id` hit the DB column as a `QueryException` → 5xx → an upstream retry-storm of a deterministically-bad body. `assertFieldLengths` now guards every field written to `webhook_events` (fix the primitive). **The one receiver accept/reject change in this release** — realistic kanban/GitHub values are well under the column limits.
 - **Same-event target coalescing keys on `(handler, debounceKey)`, not `debounceKey` alone (DL-037).** Two targets for one subject routed to different handlers (default `debounceKey` is the `targetId`) no longer collide last-wins and silently drop one. No shipped classifier triggers it; a custom-classifier footgun.
-- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple. *(Annotation, card#15748: `KanbanClient::readBoard` was removed; `KanbanClient::readBoardCards` is the one board read.)*
+- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple. *(Annotation, card#15748: `KanbanClient::readBoard` was removed; `KanbanClient::readBoardCards` replaces it.)*
 
 ### Fixed
 
