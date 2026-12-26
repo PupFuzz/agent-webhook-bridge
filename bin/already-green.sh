@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 #
 # already-green.sh <commit>: exit 0 only when `laravel-tests.yml` already passed on exactly the tree
-# of <commit>, a commit just pushed to `dev`. Any other answer, a failed read included, is not 0: run
-# the tests. Reads GitHub through `gh`, which takes its token from GH_TOKEN.
+# of <commit>, just pushed to `dev`. On any other exit, run the tests. `gh` reads GH_TOKEN.
 #
-# GitHub does not record which merge commit a pull request run tested, so this proves it: when the
-# head H already contains the `dev` commit it was merged onto, merging any earlier `dev` into H
-# changes nothing, so every run tested the tree of H. This needs a `dev` that only moves forward
-# (force-pushes blocked). The commit's subject only finds the pull request; git and GitHub's record
-# decide. It trusts what the pull request's own laravel-tests.yml calls a pass: an edit that turns
-# tests off on pull requests alone is for the review to catch.
+# GitHub does not record which merge commit a pull request run tested. But when the head H already
+# contains the `dev` commit it merged onto, merging any earlier `dev` into H changes nothing, so
+# every run tested the tree of H. This needs a `dev` that is never force-pushed, and it trusts what
+# the pull request's own laravel-tests.yml calls a pass: turning tests off there is for review to
+# catch. The commit's subject only finds the pull request; git and GitHub's record decide.
 set -euo pipefail
 
 SHA="$1"
