@@ -5,13 +5,11 @@ namespace Tests\Feature\Writeback;
 use App\Bridge\Writeback\KanbanClient;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -359,7 +357,7 @@ class BoardScopedReadConstructionTest extends TestCase
     {
         $callSites = 0;
 
-        foreach (self::appPhpFiles() as $path) {
+        foreach (SourceScan::appFiles() as $path) {
             $src = (string) file_get_contents($path);
             if (! str_contains($src, self::SEARCH_ENDPOINT)) {
                 continue;
@@ -605,22 +603,6 @@ class BoardScopedReadConstructionTest extends TestCase
 
         /** @var array<string, string> $query */
         return $query;
-    }
-
-    /** @return list<string> */
-    private static function appPhpFiles(): array
-    {
-        $paths = [];
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator(base_path('app')));
-        /** @var SplFileInfo $file */
-        foreach ($files as $file) {
-            if ($file->isFile() && $file->getExtension() === 'php') {
-                $paths[] = $file->getPathname();
-            }
-        }
-        sort($paths);
-
-        return $paths;
     }
 
     // ── The source derivation, on PHP's own tokenizer ──────────────────────────────────

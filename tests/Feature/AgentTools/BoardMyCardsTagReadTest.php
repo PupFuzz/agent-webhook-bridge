@@ -3,7 +3,6 @@
 namespace Tests\Feature\AgentTools;
 
 use App\Bridge\Tools\BoardMyCardsTool;
-use App\Bridge\Tools\ToolsCallStdio;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\KanbanFieldLimits;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -11,8 +10,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\DataProviderExternal;
-use Tests\Support\CallingSeatSeal;
-use Tests\Support\FakeToolsCallStdio;
+use Tests\Support\BoardToolsTwoDoorSeat;
 use Tests\Support\TaggedBoardFake;
 use Tests\TestCase;
 
@@ -27,35 +25,11 @@ use Tests\TestCase;
  */
 class BoardMyCardsTagReadTest extends TestCase
 {
+    use BoardToolsTwoDoorSeat;
     use RefreshDatabase;
     use TaggedBoardFake;
 
-    private string $dir;
-
-    private string $token = 'tools-bearer-tagread';   // gitleaks:allow — test fixture
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->dir = sys_get_temp_dir().'/tools-tagread-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
-    }
-
-    protected function tearDown(): void
-    {
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
+    private const TOOL = 'board_my_cards';
 
     private function writeAgent(string $transport): void
     {
@@ -67,61 +41,13 @@ class BoardMyCardsTagReadTest extends TestCase
     }
 
     /**
+     * No `args` key at all when there are none, as a client that passes nothing sends it.
+     *
      * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
      */
-    private function http(array $args = []): array
+    private function requestBody(array $args): string
     {
-        CallingSeatSeal::forANewServingProcess();
-        $this->writeAgent('http');
-
-        $call = ['tool' => 'board_my_cards'] + ($args === [] ? [] : ['args' => $args]);
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], (string) json_encode($call));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['ok' => $response->status() === 200, 'status' => $response->status(), 'body' => $body];
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
-    private function ssh(array $args = []): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $this->writeAgent('ssh');
-
-        $call = ['tool' => 'board_my_cards'] + ($args === [] ? [] : ['args' => $args]);
-        $fake = new FakeToolsCallStdio((string) json_encode($call));
-        $this->app->instance(ToolsCallStdio::class, $fake);
-        $exit = $this->artisan('bridge:tools-call', ['--agent' => 'me'])->run();
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode($fake->capturedOut(), true);
-
-        return ['ok' => $exit === 0, 'status' => $exit, 'body' => $body];
-    }
-
-    /** @return array<string, array{string}> */
-    public static function doors(): array
-    {
-        return ['http door' => ['http'], 'ssh door' => ['ssh']];
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
-    private function through(string $door, array $args = []): array
-    {
-        return $door === 'http' ? $this->http($args) : $this->ssh($args);
+        return (string) json_encode(['tool' => self::TOOL] + ($args === [] ? [] : ['args' => $args]));
     }
 
     /** @return list<int> every card id anywhere in a response body */

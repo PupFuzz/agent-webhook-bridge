@@ -5,15 +5,13 @@ namespace Tests\Feature\AgentTools;
 use App\Bridge\Exceptions\ToolRefusalException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Tools\BoardSearchTool;
-use App\Bridge\Tools\ToolsCallStdio;
 use App\Bridge\Writeback\KanbanClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
-use Tests\Support\FakeToolsCallStdio;
+use Tests\Support\BoardToolsTwoDoorSeat;
 use Tests\Support\KanbanBoardStatus;
 use Tests\TestCase;
 
@@ -28,15 +26,14 @@ use Tests\TestCase;
  */
 class BoardSearchTest extends TestCase
 {
+    use BoardToolsTwoDoorSeat;
     use RefreshDatabase;
+
+    private const TOOL = 'board_search';
 
     private const BOARD = 10;
 
     private const MY_LANE = 4;
-
-    private string $dir;
-
-    private string $token = 'tools-bearer-search';   // gitleaks:allow — test fixture
 
     /** @var array<int, array<string, mixed>> id => row, live side */
     private array $live = [];
@@ -62,29 +59,6 @@ class BoardSearchTest extends TestCase
     /** A misbehaving kanban: it says it applied a `swimlane_id=` term and returns every lane anyway. */
     private bool $ignoresLaneTerm = false;
 
-    protected function setUp(): void
-    {
-        parent::setUp();
-        $this->dir = sys_get_temp_dir().'/tools-search-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
-        File::put($this->dir.'/me-tools-token', $this->token);
-        chmod($this->dir.'/me-tools-token', 0o600);
-
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-        ]);
-    }
-
-    protected function tearDown(): void
-    {
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
-
     private function writeAgent(string $transport): void
     {
         $auth = $transport === 'http' ? "  auth:\n    token_path: {$this->dir}/me-tools-token\n" : '';
@@ -92,62 +66,6 @@ class BoardSearchTest extends TestCase
         File::put($this->dir.'/me.yml', "identity:\n  kanban_user_id: ".crc32('me')."\nsubscriptions: []\n"
             ."board_tools:\n  enabled: true\n  transport: {$transport}\n".$auth
             .'  board_id: '.self::BOARD."\n  swimlane_id: ".self::MY_LANE."\n  create_stage_id: 50\n  description_max_bytes: 8\n");
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
-    private function http(array $args): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $this->writeAgent('http');
-
-        $response = $this->call('POST', '/agent-tools/call', [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_ACCEPT' => 'application/json',
-            'REMOTE_ADDR' => '127.0.0.1',
-            'HTTP_AUTHORIZATION' => 'Bearer '.$this->token,
-        ], (string) json_encode(['tool' => 'board_search', 'args' => $args]));
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode((string) $response->getContent(), true);
-
-        return ['ok' => $response->status() === 200, 'status' => $response->status(), 'body' => $body];
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
-    private function ssh(array $args): array
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $this->writeAgent('ssh');
-
-        $fake = new FakeToolsCallStdio((string) json_encode(['tool' => 'board_search', 'args' => $args]));
-        $this->app->instance(ToolsCallStdio::class, $fake);
-        $exit = $this->artisan('bridge:tools-call', ['--agent' => 'me'])->run();
-
-        /** @var array<string, mixed> $body */
-        $body = json_decode($fake->capturedOut(), true);
-
-        return ['ok' => $exit === 0, 'status' => $exit, 'body' => $body];
-    }
-
-    /** @return array<string, array{string}> */
-    public static function doors(): array
-    {
-        return ['http door' => ['http'], 'ssh door' => ['ssh']];
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
-    private function through(string $door, array $args): array
-    {
-        return $door === 'http' ? $this->http($args) : $this->ssh($args);
     }
 
     /**

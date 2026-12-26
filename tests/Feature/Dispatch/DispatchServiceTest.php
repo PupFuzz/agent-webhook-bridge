@@ -4,14 +4,10 @@ namespace Tests\Feature\Dispatch;
 
 use App\Bridge\Adapters\EventDto;
 use App\Bridge\Classifiers\CoordinationClassifier;
-use App\Bridge\Dispatch\DispatchService;
 use App\Bridge\Dispatch\Intent;
 use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\Support\AgentConfig;
-use App\Bridge\Support\AgentRegistry;
-use App\Bridge\Support\ClassifierResolver;
 use App\Bridge\Support\HandlerRegistry;
-use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\AgentDispatch;
 use App\Models\WebhookEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -31,33 +27,16 @@ use Tests\Fixtures\SameKeyDistinctHandlersClassifier;
 use Tests\Fixtures\ThrowingClassifier;
 use Tests\Fixtures\UnknownHandlerClassifier;
 use Tests\Support\CoordRosterFixture;
+use Tests\Support\DispatchHarness;
 use Tests\TestCase;
 
 class DispatchServiceTest extends TestCase
 {
+    use DispatchHarness;
     use RefreshDatabase;
-
-    private string $dir;
 
     /** @var array<string, int> roster seat => kanban user id, for the agents given one */
     private array $rosterSeats = [];
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        ClassifierResolver::flush();
-        HandlerRecorder::reset();
-        $this->dir = sys_get_temp_dir().'/dispatch-'.uniqid();
-        File::ensureDirectoryExists($this->dir);
-        config(['bridge.config_dir' => $this->dir]);
-    }
-
-    protected function tearDown(): void
-    {
-        ClassifierResolver::flush();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
 
     /**
      * @param  list<string>  $treatAsEchoIds
@@ -81,36 +60,12 @@ class DispatchServiceTest extends TestCase
         File::put($this->dir."/{$name}.yml", $yaml);
     }
 
-    private function dispatcher(?IntentLog $intentLog = null, ?HandlerRegistry $handlers = null): DispatchService
-    {
-        $subs = new SubscriptionRegistry($this->dir);
-
-        return new DispatchService(
-            $subs,
-            AgentRegistry::fromAgentConfigs($subs->agentConfigs(), AgentRegistry::loadSharedIdentities($this->dir)),
-            $handlers ?? new HandlerRegistry,
-            $intentLog ?? new IntentLog,
-        );
-    }
-
-    private function dto(string $deliveryId = 'evt-1', ?string $actorId = '999'): EventDto
-    {
-        return new EventDto(deliveryId: $deliveryId, scopeId: '5', eventType: 'task.created', actorId: $actorId);
-    }
-
     /**
      * @return array<mixed>
      */
     private function payload(): array
     {
         return ['subject_id' => 42, 'board_id' => 5, 'payload' => ['name' => 'Ship it']];
-    }
-
-    private function inboxCount(): int
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-
-        return File::exists($path) ? count(file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) : 0;
     }
 
     public function test_happy_path_stores_event_stages_intent_runs_handler(): void

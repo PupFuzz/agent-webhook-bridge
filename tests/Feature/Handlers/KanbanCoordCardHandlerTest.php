@@ -9,15 +9,14 @@ use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Handlers\KanbanCoordCardHandler;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\HandlerRegistry;
-use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\CoordTagSearchFake;
 use Tests\TestCase;
 
 class KanbanCoordCardHandlerTest extends TestCase
@@ -29,6 +28,7 @@ class KanbanCoordCardHandlerTest extends TestCase
     // later test in the run — `TestCase`'s isolation guard fails the class by name for
     // exactly that, and SQLite `:memory:` never reproduces it (CLAUDE_TESTING.md
     // § Isolation).
+    use CoordTagSearchFake;
     use RefreshDatabase;
 
     private string $dir;
@@ -95,45 +95,6 @@ class KanbanCoordCardHandlerTest extends TestCase
             ReactionTarget::make('kanban_coord_card', 'issue-'.$payload['issue_number'], payload: $payload),
             AgentConfig::fromArray('me', ['identity' => ['kanban_user_id' => 1], 'subscriptions' => []]),
         );
-    }
-
-    /**
-     * A ONE-callback fake for the tests that need the tag search answered DIFFERENTLY per
-     * call, because a URL-pattern map cannot express it: Laravel invokes every stub for
-     * every request and keeps the first non-null answer, so a `search.json*` stub still
-     * runs (and a `Http::sequence()` still POPS) for a request another stub answered.
-     * With two tag reads sharing that path since DL-296 — the live pre-check and the
-     * `archived=1` twin read — a sequence hands the post-create re-read the archived
-     * read's element.
-     *
-     * `$live` is one `data` payload per LIVE tag search in call order (an extra call
-     * fails the test rather than silently repeating the last answer); `$archived` answers
-     * every `archived=1` tag search; `$rest` is an ordinary pattern => response map for
-     * every other URL.
-     *
-     * @param  list<list<array<string, mixed>>>  $live
-     * @param  list<array<string, mixed>>  $archived
-     * @param  array<string, mixed>  $rest
-     */
-    private function searchFake(array $live, array $archived, array $rest = []): Closure
-    {
-        return function (Request $request) use (&$live, $archived, $rest) {
-            $url = $request->url();
-            if (str_contains($url, '/tasks/search.json')) {
-                if (str_contains($url, 'archived=1')) {
-                    return Http::response(['data' => $archived]);
-                }
-                $this->assertNotSame([], $live, "unexpected extra LIVE tag search: {$url}");
-
-                return Http::response(['data' => array_shift($live)]);
-            }
-            foreach ($rest as $pattern => $response) {
-                if (Str::is(Str::start($pattern, '*'), $url)) {
-                    return $response;
-                }
-            }
-            $this->fail("unstubbed request: {$url}");
-        };
     }
 
     public function test_creates_a_card_with_the_locked_tags_and_fields(): void
@@ -369,7 +330,7 @@ class KanbanCoordCardHandlerTest extends TestCase
         // every request and keeps the first non-null answer, so a `search.json*` sequence
         // is popped by the DL-296 `archived=1` read as well and the post-create re-read
         // gets the wrong element (or an exhausted sequence).
-        Http::fake($this->searchFake(
+        Http::fake($this->coordSearchFake(
             live: [[], [['id' => 100, 'board_id' => 8], ['id' => 99, 'board_id' => 8]]],   // pre-create empty → create; post-create: race surfaced
             archived: [],
             rest: [
@@ -398,7 +359,7 @@ class KanbanCoordCardHandlerTest extends TestCase
         // before the collapse now. A "fix" echoing `mapped_board` into both slots gives int 8
         // here and reds. `null` remains the primitive's honest answer for a rows-less caller;
         // no caller inside the mapped-board regime is one any more.
-        Http::fake($this->searchFake(
+        Http::fake($this->coordSearchFake(
             live: [[], [['id' => 100, 'board_id' => '8'], ['id' => 99, 'board_id' => 8]]],
             archived: [],
             rest: [
@@ -416,7 +377,7 @@ class KanbanCoordCardHandlerTest extends TestCase
 
     public function test_no_duplicate_after_create_archives_nothing(): void
     {
-        Http::fake($this->searchFake(
+        Http::fake($this->coordSearchFake(
             live: [[], [['id' => 99, 'board_id' => 8]]],
             archived: [],
             rest: ['*/tasks.json' => Http::response(['data' => ['id' => 99]], 201)],

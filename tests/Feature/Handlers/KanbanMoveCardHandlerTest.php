@@ -114,6 +114,8 @@ class KanbanMoveCardHandlerTest extends TestCase
                 ->push(['data' => ['id' => 5]]),   // PATCH
         ] + $this->fakePreload());
 
+        // No `card_token_near_miss` flag, which makes this the near-miss gate's negative
+        // control: a refusal that ignored the flag would leave no PATCH here.
         $this->handle($this->payload());
 
         Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
@@ -441,24 +443,6 @@ class KanbanMoveCardHandlerTest extends TestCase
             && $r['repo'] === 'owner/repo'
             && $r['outcome'] === 'merged'
             && $r['card_id'] === 5);
-    }
-
-    public function test_an_unflagged_target_is_unaffected_by_the_near_miss_gate(): void
-    {
-        // The gate is scoped to the flag — the negative control. Without it the
-        // refusal could be unconditional and every leg above would still pass.
-        $this->writeWriteback();
-        $this->writeToken();
-        Http::fake([
-            '*/tasks/5.json' => Http::sequence()
-                ->push(['data' => ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 49, 'block_reason' => null, 'tags' => []]])
-                ->push(['data' => ['id' => 5]]),
-        ] + $this->fakePreload());
-
-        $this->handle($this->payload());   // no card_token_near_miss flag
-
-        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
-            && $r->data() === ['workflow_stage_id' => 52]);
     }
 
     public function test_card_on_wrong_board_is_refused_no_move(): void

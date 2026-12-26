@@ -49,16 +49,4 @@ final class ScopeLookupStub
             return Http::response(['data' => $matched ? [['id' => (int) $m[1], 'board_id' => $boardId]] : []]);
         }];
     }
-
-    /**
-     * The other answer: the board-scoped lookup finds nothing. Both sides of the archive
-     * switch answer empty, and so does the `visibility()` control — which makes this the
-     * "board unreadable / empty" verdict unless the caller stubs the control ahead of it.
-     *
-     * @return array<string, mixed>
-     */
-    public static function notOnMappedBoard(): array
-    {
-        return ['*/tasks/search.json*' => Http::response(['data' => [], 'meta' => ['total' => 0]])];
-    }
 }

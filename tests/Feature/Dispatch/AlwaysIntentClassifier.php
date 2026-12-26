@@ -23,11 +23,9 @@ class AlwaysIntentClassifier implements Classifier
     public function classify(ClassifyContext $ctx): ClassifyResult
     {
         $eventType = $ctx->eventType;
-        $payload = $ctx->payload;
         $actor = $ctx->actor;
         $provider = $ctx->provider;
         $scopeId = $ctx->scopeId;
-        $agent = $ctx->agent;
         $who = $actor->name ?? $actor->id ?? '?';
 
         return new ClassifyResult(intents: [new Intent(

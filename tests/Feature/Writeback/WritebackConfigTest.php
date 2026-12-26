@@ -631,6 +631,9 @@ class WritebackConfigTest extends TestCase
         $mapping = WritebackConfig::load($this->dir)->mappingFor('o/r');
         $this->assertTrue($mapping->moveCoordCards);
         $this->assertSame(99, $mapping->coordCardTerminalStageId);
+        // The two legs are separately opt-in: the move leg does NOT ride create_coord_cards,
+        // so move-on/create-off is a coherent state.
+        $this->assertFalse($mapping->createCoordCards);
     }
 
     public function test_move_coord_cards_without_terminal_stage_throws(): void
@@ -743,20 +746,6 @@ class WritebackConfigTest extends TestCase
         ]]));
 
         $this->assertFalse(WritebackConfig::load($this->dir)->mappingFor('o/r')->moveCoordCards);
-    }
-
-    public function test_move_coord_cards_is_independent_of_create_coord_cards(): void
-    {
-        // The two legs are separately opt-in (the ruling's "OPT-IN FIRST": the move leg
-        // does NOT ride create_coord_cards). Move-on/create-off is a coherent state.
-        $this->write(json_encode(['mappings' => [
-            'o/r' => ['board_id' => 8, 'stages' => ['opened' => 50], 'move_coord_cards' => true,
-                'coord_card_stage_id' => 21, 'coord_card_terminal_stage_id' => 99],
-        ]]));
-
-        $mapping = WritebackConfig::load($this->dir)->mappingFor('o/r');
-        $this->assertTrue($mapping->moveCoordCards);
-        $this->assertFalse($mapping->createCoordCards);
     }
 
     // ---- #75 / card-4485: card_id_tag_template ----

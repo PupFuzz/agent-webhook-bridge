@@ -183,21 +183,6 @@ class UntrustedPathContentsTest extends TestCase
         $this->assertSame('', UntrustedPathContents::read($this->dir.'/empty', 'authorized_keys'));
     }
 
-    public function test_a_directory_at_the_path_is_refused_as_a_directory(): void
-    {
-        // Distinguished from the arm above because the DIAGNOSIS differs: without the type
-        // guard this path still fails, but as an unexplained "permissions fault" — which
-        // sends the operator to chmod a directory that is not the problem.
-        mkdir($this->dir.'/subdir', 0o700);
-
-        try {
-            UntrustedPathContents::read($this->dir.'/subdir', 'authorized_keys');
-            $this->fail('a directory was not refused');
-        } catch (UnreadableFileException $e) {
-            $this->assertStringContainsString('directory', $e->getMessage());
-        }
-    }
-
     // ---- guard 3: the read is BOUNDED --------------------------------------------------
 
     public function test_a_file_past_the_bound_is_refused_rather_than_read(): void
@@ -249,6 +234,9 @@ class UntrustedPathContentsTest extends TestCase
 
     public function test_a_directory_establishes_that_no_bytes_are_at_the_path(): void
     {
+        // The message must say `directory`: without the type guard this path still fails, but as
+        // an unexplained "permissions fault", which sends the operator to chmod a directory that
+        // is not the problem.
         mkdir($this->dir.'/subdir', 0o700);
 
         try {

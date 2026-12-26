@@ -598,7 +598,9 @@ class AgentToolsCallTest extends TestCase
     }
 
     #[DataProvider('reservedTagCases')]
-    public function test_reserved_caller_tag_is_refused_and_creates_nothing(string $tag): void
+    #[DataProvider('caseVariantReservedTagCases')]
+    #[DataProvider('outOfCharsetTagCases')]
+    public function test_unusable_caller_tag_is_refused_and_creates_nothing(string $tag): void
     {
         Http::fake(['*/tasks.json' => Http::response(['data' => ['id' => 1]], 201)]);
 
@@ -646,16 +648,6 @@ class AgentToolsCallTest extends TestCase
         ];
     }
 
-    #[DataProvider('caseVariantReservedTagCases')]
-    public function test_case_variant_reserved_caller_tag_is_refused_and_creates_nothing(string $tag): void
-    {
-        Http::fake(['*/tasks.json' => Http::response(['data' => ['id' => 1]], 201)]);
-
-        $this->callTool(['tool' => 'board_create_card', 'args' => ['title' => 't', 'description' => PlainCardText::DESCRIPTION, 'tags' => [$tag]]])
-            ->assertStatus(422);
-        Http::assertNothingSent();
-    }
-
     /**
      * The tag-search metacharacters (" * _ %) and any non-ASCII byte are refused:
      * a non-ASCII byte folds differently under the guard's ASCII casefold than
@@ -667,16 +659,6 @@ class AgentToolsCallTest extends TestCase
     public static function outOfCharsetTagCases(): array
     {
         return [['bad"quote'], ['star*tag'], ['under_score'], ['per%cent'], ['café']];
-    }
-
-    #[DataProvider('outOfCharsetTagCases')]
-    public function test_out_of_charset_caller_tag_is_refused_and_creates_nothing(string $tag): void
-    {
-        Http::fake(['*/tasks.json' => Http::response(['data' => ['id' => 1]], 201)]);
-
-        $this->callTool(['tool' => 'board_create_card', 'args' => ['title' => 't', 'description' => PlainCardText::DESCRIPTION, 'tags' => [$tag]]])
-            ->assertStatus(422);
-        Http::assertNothingSent();
     }
 
     /**
@@ -2442,6 +2424,7 @@ class AgentToolsCallTest extends TestCase
     }
 
     #[DataProvider('unusableStages')]
+    #[DataProvider('emptyStageArguments')]
     public function test_my_cards_refuses_an_unusable_stage_and_searches_nothing(mixed $value): void
     {
         $this->fakeLaneOf(3);
@@ -2544,17 +2527,6 @@ class AgentToolsCallTest extends TestCase
         $this->assertFalse($result['coord_board_observed']);
     }
 
-    /** @return array<string, array{0: mixed}> */
-    public static function emptyStageArguments(): array
-    {
-        return [
-            'an empty string' => [''],
-            'whitespace only' => ['   '],
-            'a non-breaking space only' => ["\u{00A0}"],
-            'an explicit null' => [null],
-        ];
-    }
-
     /**
      * ⛔ THE TWO DOORS MUST AGREE, and the HTTP door is the one that constrains the design:
      * Laravel's global `TrimStrings` + `ConvertEmptyStringsToNull` rewrite the argument
@@ -2566,15 +2538,17 @@ class AgentToolsCallTest extends TestCase
      *
      * The ssh half of this pair lives in `ToolsCallCommandTest`; neither door's test can
      * stand for the other, because the divergence IS the middleware only one of them has.
+     *
+     * @return array<string, array{0: mixed}>
      */
-    #[DataProvider('emptyStageArguments')]
-    public function test_my_cards_refuses_an_empty_stage_on_the_http_door(mixed $value): void
+    public static function emptyStageArguments(): array
     {
-        $this->fakeLaneOf(3);
-
-        $this->callTool(['tool' => 'board_my_cards', 'args' => ['stage' => $value]])
-            ->assertStatus(422);
-        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'tasks/search.json'));
+        return [
+            'an empty string' => [''],
+            'whitespace only' => ['   '],
+            'a non-breaking space only' => ["\u{00A0}"],
+            'an explicit null' => [null],
+        ];
     }
 
     public function test_my_cards_resolves_a_stage_name_carrying_invisible_padding_on_the_http_door(): void
