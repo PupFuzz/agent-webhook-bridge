@@ -39,6 +39,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - Run `composer install --no-dev` on deploy as usual. The `nesbot/carbon` security fix takes effect only once it has run.
 - **If a log alert or script matches the board tools' `the board refused …` lines, check it.** When the board answers `board_create_card` or `board_correct_card` with a status that is not a refusal, such as 429 or 500, the log no longer has a `board_create_card: the board refused the create` or `board_correct_card: the board refused the correction write` line for it. Match `agent-tools: upstream kanban error` to see those. When a card is created but its assignment fails that way, the line now reads `… the board answered its assignment to the creating seat with an error — it may be left unassigned`.
+- **Already on 0.116.2? The 0.116.2 warning below has been corrected.** Since 0.116.2, `bridge:reconcile --fix` no longer moves a card out of a finished column. This matters only on a board where Released sits left of Shipped, where In Review sits right of either, or where another column shares Shipped's position. On such a board, look through those columns and move by hand any card whose pull request state calls for another column.
 - No migration, no config key.
 
 ## [0.116.2] - 2026-12-25
