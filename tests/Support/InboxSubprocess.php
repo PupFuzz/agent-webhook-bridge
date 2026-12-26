@@ -9,10 +9,11 @@ use PHPUnit\Framework\Assert;
  *
  * ⚑ WHY A SUBPROCESS, AND WHY SHARED RATHER THAN COPIED. Everything the command decides from
  * STDIN is a property of the PROCESS: which hook event (if any) is driving the invocation, and
- * whether the invocation reads stdin at all. In-process (`Artisan::call`) stdin is the runner's,
- * so every call reads as the non-hook arm and neither question is reachable. Different classes
- * ask different things of this mount — the warning repeat floor, and whether the silent path
- * touches stdin — and they have to start the SAME process or they are measuring two commands.
+ * whether the invocation reads stdin at all. In-process (`Artisan::call`) stdin is the empty
+ * stream `Tests\TestCase` binds, so every call reads as the non-hook arm and neither question is
+ * reachable. Different classes ask different things of this mount — the warning repeat floor, and
+ * whether the silent path touches stdin — and they have to start the SAME process or they are
+ * measuring two commands.
  *
  * ⛔ THE CALLER OWNS STDIN, deliberately: closing it is a hook harness that has finished writing
  * (the documented mount), and LEAVING IT OPEN is every other shape — a wrapper, a supervisor, a
