@@ -829,7 +829,7 @@ Any other key — a `swimlane_id`, an `assignee` — is **refused** (422) before
   (`assignee_unset_reason`, with `assigned_user_id: null`): `no_kanban_user` — the roster gives
   your seat none; an `install_fault.*` code — the roster could not say who you are;
   `assign_failed` — the board answered the PATCH with an **error**: after a refusal the card is
-  unassigned, after a 5xx the PATCH may have landed (the log says which it was); `assign_unconfirmed`
+  unassigned, after any other error (a 429, a 5xx) the PATCH may have landed (the log says which it was); `assign_unconfirmed`
   — the PATCH got **no answer**, so it **may have landed** (retry with the same `idempotency_key`
   to find out: the retry reports, or completes, the assignment). Each is logged with the cause.
   After a raced-duplicate collapse, the surviving card is the one assigned. ⚠ The PATCH needs

@@ -107,7 +107,7 @@ use Illuminate\Support\Facades\Log;
  */
 final class BoardCreateCardTool implements Tool
 {
-    /** `assignee_unset_reason`: the board answered the assignee PATCH with an error: a refusal, or a fault that may clear (a 5xx). */
+    /** `assignee_unset_reason`: the board answered the assignee PATCH with an error: a refusal, or a fault that may clear (a 429, a 5xx). */
     private const ASSIGN_FAILED = 'assign_failed';
 
     /** `assignee_unset_reason`: the assignee PATCH got NO answer, so it may have landed or not. */
