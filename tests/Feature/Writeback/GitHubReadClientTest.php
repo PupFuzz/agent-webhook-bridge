@@ -69,11 +69,9 @@ class GitHubReadClientTest extends TestCase
         $this->assertSame('', $pr['merge_commit_sha']);
         // An absent head/title reads as '' — which names no card and carries no closing
         // form, so a malformed response withholds a move rather than authorizing one on a
-        // field nobody sent. The SAFE direction, asserted rather than assumed. Asked through
-        // `isEmpty()` rather than by unwrapping, because "did the answer carry a ref at all"
-        // is a question about the value and not about its bytes.
-        $this->assertTrue($pr['head_ref']->isEmpty());
-        $this->assertTrue($pr['title']->isEmpty());
+        // field nobody sent. The SAFE direction, asserted rather than assumed.
+        $this->assertSame('', $pr['head_ref']->rawForMatching());
+        $this->assertSame('', $pr['title']->rawForMatching());
     }
 
     public function test_issue_comment_prefix_read_matches_a_comment_that_starts_with_it_not_one_that_quotes_it(): void

@@ -76,9 +76,4 @@ final class AgentVerdict
         /** The seat was found by NAME, in a room other than the configured one. */
         public readonly bool $outsideRoom = false,
     ) {}
-
-    public function measured(): bool
-    {
-        return ! in_array($this->code, self::UNMEASURED, true);
-    }
 }

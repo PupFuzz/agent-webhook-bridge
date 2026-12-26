@@ -96,7 +96,7 @@ class ProvisionCommand extends BridgeCommand
                 }
 
                 try {
-                    $token = $this->readToken($agent, $sub->provider, $secretDir);
+                    $token = SecretFile::read($agent->tokenPath($secretDir, $sub->provider));
                 } catch (InsecureSecretPermsException $e) {
                     // A group/world-readable token is a hard failure, not a skip:
                     // any co-tenant can read it and write upstream (DL-010).
@@ -393,11 +393,6 @@ class ProvisionCommand extends BridgeCommand
         }
 
         return array_values(array_diff(array_unique($paths), [TokenPath::forWriteback($secretDir, 'kanban')]));
-    }
-
-    private function readToken(AgentConfig $agent, string $provider, string $secretDir): ?string
-    {
-        return SecretFile::read($agent->tokenPath($secretDir, $provider));
     }
 
     /**

@@ -295,13 +295,6 @@ final class ChannelPushHandler implements Handler
 
     private function validateSocketPath(string $path, bool $isAgentSocket = true): void
     {
-        // The absolute-path gate stays here (not in SocketEndpoint): the agent
-        // socket accepts a bare `/`-prefixed path while the classifier path is
-        // already `..`-gated upstream by assertClassifierSocketAllowed — sharing
-        // it would change what each surface accepts.
-        if (! str_starts_with($path, '/')) {
-            throw new HandlerException("channel_push: payload.socket must be an absolute path (got {$path})");
-        }
         // The uid-restore narrative only fits the operator's channel.socket — a
         // classifier-supplied socket gets the plain parent-dir message so we never
         // misattribute its missing dir to a config/uid problem (canon #10).

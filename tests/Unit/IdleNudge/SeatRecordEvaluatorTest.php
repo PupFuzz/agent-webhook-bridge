@@ -46,7 +46,7 @@ class SeatRecordEvaluatorTest extends TestCase
         $this->assertSame(1800, $v->plan->horizonS);
         $this->assertSame(3600, $v->plan->cooldownS);
         $this->assertSame('Continue working.', $v->plan->prompt);
-        $this->assertTrue($v->measured());
+        $this->assertNotContains($v->code, AgentVerdict::UNMEASURED);
     }
 
     public function test_the_lanes_carried_are_capped_and_the_total_is_the_denominator(): void
@@ -68,7 +68,6 @@ class SeatRecordEvaluatorTest extends TestCase
             $v = $this->judge($code);
             $this->assertSame($code, $v->code);
             $this->assertNull($v->plan);
-            $this->assertFalse($v->measured(), $code);
         }
     }
 
@@ -77,7 +76,7 @@ class SeatRecordEvaluatorTest extends TestCase
         $v = $this->judge($this->offer(null, null));
 
         $this->assertSame('offer_unmeasured', $v->code);
-        $this->assertFalse($v->measured());
+        $this->assertContains($v->code, AgentVerdict::UNMEASURED);
     }
 
     public function test_nothing_offered_sends_nothing_and_is_a_measurement(): void
@@ -85,7 +84,7 @@ class SeatRecordEvaluatorTest extends TestCase
         $v = $this->judge($this->offer([], null));
 
         $this->assertSame('nothing_pending', $v->code);
-        $this->assertTrue($v->measured());
+        $this->assertNotContains($v->code, AgentVerdict::UNMEASURED);
     }
 
     public function test_an_offer_inside_its_horizon_waits(): void
@@ -172,6 +171,6 @@ class SeatRecordEvaluatorTest extends TestCase
 
         $this->assertNull($e->seatTally);
         $this->assertSame(['impl' => 'fleet_unmeasured', 'quiet' => 'not_push_routed'], array_column(array_map(fn (AgentVerdict $v): array => [$v->agent, $v->code], $e->verdicts), 1, 0));
-        $this->assertFalse($e->verdicts[0]->measured());
+        $this->assertContains($e->verdicts[0]->code, AgentVerdict::UNMEASURED);
     }
 }

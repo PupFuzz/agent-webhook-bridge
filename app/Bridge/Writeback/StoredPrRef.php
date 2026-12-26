@@ -26,7 +26,7 @@ use App\Bridge\Support\ExternalReferenceNormalizer;
  * Classified with the writeback's existing primitives, never re-derived: {@see TrackedCardRef}
  * for whether the `pr_url` names a pull request, {@see PrUrlRef} for the placeholder's repo,
  * {@see BareRefNumber::canonical} for whether the `pr_number` is a pull-request number at all,
- * and {@see CardTokenCorroboration::tracksPr} for "same number". Emptiness is the stamp's own
+ * and {@see BareRefNumber::namesSame} for "same number". Emptiness is the stamp's own
  * test (`($value ?? '') === ''`), so a state here and an arm of the stamp can never disagree.
  */
 final class StoredPrRef
@@ -72,7 +72,7 @@ final class StoredPrRef
         $number = match (true) {
             ($storedPr ?? '') === '' => StoredPrNumberKind::None,
             BareRefNumber::canonical(ExternalReferenceNormalizer::SYSTEM_GITHUB_PR, $storedPr, $refs) === null => StoredPrNumberKind::NamesNoPr,
-            CardTokenCorroboration::tracksPr($storedPr, $eventPr) => StoredPrNumberKind::SameNumber,
+            BareRefNumber::namesSame(ExternalReferenceNormalizer::SYSTEM_GITHUB_PR, $storedPr, $eventPr, $refs) => StoredPrNumberKind::SameNumber,
             default => StoredPrNumberKind::DifferentNumber,
         };
 

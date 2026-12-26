@@ -9,6 +9,7 @@ use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Scheduling\JobSpecException;
 use App\Bridge\Standup\StandupGate;
 use App\Bridge\Support\HandlerRegistry;
+use App\Models\ScheduledJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Fixtures\RecordingJobHandler;
 use Tests\TestCase;
@@ -47,6 +48,11 @@ class JobRegistryTest extends TestCase
         );
     }
 
+    private function storedJob(): ScheduledJob
+    {
+        return ScheduledJob::query()->where('name', 'a-job')->sole();
+    }
+
     public function test_an_instance_is_inserted_enumerated_and_removed_at_runtime(): void
     {
         $registry = $this->registry();
@@ -67,7 +73,7 @@ class JobRegistryTest extends TestCase
         $registry->insert($this->spec(['intervalS' => 900]));
 
         $this->assertCount(1, $registry->all(), 'a caller re-declaring its job on every boot must converge on one row');
-        $this->assertSame(900, (int) $registry->find('a-job')?->interval_s);
+        $this->assertSame(900, (int) $this->storedJob()->interval_s);
     }
 
     /**
@@ -86,12 +92,12 @@ class JobRegistryTest extends TestCase
 
         $registry->insert($this->spec(['intervalS' => 900]));
 
-        $this->assertFalse((bool) $registry->find('a-job')?->enabled, 'a boot-time re-declare reverted an operator act');
+        $this->assertFalse((bool) $this->storedJob()->enabled, 'a boot-time re-declare reverted an operator act');
 
         // The control: everything that is NOT the operator's switch still converges on the
         // re-declare, which is the whole point of the upsert. Without this leg the test above
         // would pass for an insert that had stopped updating anything at all.
-        $this->assertSame(900, (int) $registry->find('a-job')?->interval_s);
+        $this->assertSame(900, (int) $this->storedJob()->interval_s);
     }
 
     /** The other side of the carve-out: on CREATE the spec's own value is what is stored. */
@@ -100,7 +106,7 @@ class JobRegistryTest extends TestCase
         $registry = $this->registry();
         $registry->insert($this->spec(['enabled' => false]));
 
-        $this->assertFalse((bool) $registry->find('a-job')?->enabled);
+        $this->assertFalse((bool) $this->storedJob()->enabled);
     }
 
     public function test_a_disabled_instance_stays_enumerable(): void
@@ -113,7 +119,7 @@ class JobRegistryTest extends TestCase
         // The audit surface must show a job somebody switched OFF: deleting it to silence it
         // destroys the record of the decision.
         $this->assertCount(1, $registry->all());
-        $this->assertFalse((bool) $registry->find('a-job')?->enabled);
+        $this->assertFalse((bool) $this->storedJob()->enabled);
     }
 
     public function test_an_unknown_handler_is_refused_at_insert_and_names_what_does_exist(): void
@@ -138,7 +144,7 @@ class JobRegistryTest extends TestCase
         // mutating handler forever.
         $armed = $this->registry();
         $armed->insert($this->spec(['handler' => 'mutating_job']));
-        $this->assertSame('mutating_job', $armed->find('a-job')?->handler);
+        $this->assertSame('mutating_job', $this->storedJob()->handler);
     }
 
     /**
@@ -175,7 +181,7 @@ class JobRegistryTest extends TestCase
 
         $this->assertSame(
             'no arrival on this install can create or gate this work',
-            $registry->find('a-job')?->justification,
+            $this->storedJob()->justification,
             'the audit surface must answer WHY a job is periodic, not only what runs',
         );
     }

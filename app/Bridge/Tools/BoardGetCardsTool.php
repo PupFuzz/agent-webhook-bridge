@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Log;
  * door offers, and `docs/board-tools.md`'s tool table is held against it, so neither is restated here.
  *
  * ⛔ THE CONTRACT IS N IN, N OUT. Every requested id comes back as exactly one entry, in request
- * order, with one of {@see STATUSES}. An id is never omitted: a seat asking after ten cards and
+ * order, with one of the `STATUS_*` constants. An id is never omitted: a seat asking after ten cards and
  * getting nine back cannot tell a missing card from a dropped one, and that silent omission —
  * `board_my_cards` leaving out every card outside the seat's lane, column window or archive side, as
  * it did when rt#572 asked (since card#11267 it lists the seat's assigned cards in any lane; the rest
@@ -48,9 +48,6 @@ final class BoardGetCardsTool implements Tool
     public const STATUS_OTHER_BOARD = 'other_board';
 
     public const STATUS_NOT_FOUND = 'not_found';
-
-    /** @var list<string> */
-    public const STATUSES = [self::STATUS_FOUND, self::STATUS_ARCHIVED, self::STATUS_OTHER_BOARD, self::STATUS_NOT_FOUND];
 
     /**
      * The most ids one call may name. BORROWED, not chosen: {@see BoardMyCardsTool::DEFAULT_MAX_CARDS}

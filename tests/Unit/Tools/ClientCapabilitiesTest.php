@@ -45,14 +45,12 @@ class ClientCapabilitiesTest extends TestCase
         return ClientCapabilities::fromJson(self::table());
     }
 
-    public function test_since_and_removed_in_read_back_the_span(): void
+    public function test_since_and_feature_read_back_the_version(): void
     {
         $caps = self::caps();
 
         $this->assertSame('0.5.0', $caps->since('my_cards'));
         $this->assertSame('0.9.16', $caps->since('my_cards', 'limit'));
-        $this->assertNull($caps->removedIn('my_cards', 'limit'));
-        $this->assertSame('0.9.2', $caps->removedIn('my_cards', 'legacy'));
         $this->assertSame('0.9.15', $caps->feature('client_version_report'));
     }
 

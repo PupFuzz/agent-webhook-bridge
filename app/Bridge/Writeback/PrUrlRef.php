@@ -20,7 +20,7 @@ use App\Bridge\Support\ExternalReferenceNormalizer;
  * (card#10736).
  *
  * Extracted rather than copied (canon #5, and the same move `pr_number` already made onto
- * {@see CardTokenCorroboration::tracksPr}): a `pr_url` is the one correlation ref whose
+ * {@see BareRefNumber::namesSame}): a `pr_url` is the one correlation ref whose
  * value has MANY spellings for ONE pull request — the repo's case (GitHub's `owner/repo`
  * is case-insensitive, which is why `canonicalizeSource` lower-cases), a trailing
  * `/files` or `#discussion_r…`, the `.git` suffix — so comparing the BYTES calls one pull

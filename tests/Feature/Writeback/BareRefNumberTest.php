@@ -96,10 +96,15 @@ class BareRefNumberTest extends TestCase
 
         $this->assertTrue($same('085', 85));
         $this->assertTrue($same(85.0, '85'));
+        $this->assertTrue($same(85, '85'));
         $this->assertFalse($same('1.5', 1));      // the class defect: `(int)` said TRUE
+        $this->assertFalse($same(1.5, 1));
         $this->assertFalse($same('1.5', '1.5'));  // two values naming nothing are not "the same PR"
         $this->assertFalse($same(null, null));
         $this->assertFalse($same('TBD', 'TBD'));
+        $this->assertFalse($same('TBD', 85));
+        $this->assertFalse($same(85, null));
+        $this->assertFalse($same('-85', 85));
         $this->assertFalse($same(85, 86));
     }
 

@@ -18,8 +18,6 @@
  * `PrOutcome::mergeClosesCard()` no longer exists, so its conjuncts are composed here from the
  * grammars it was composed from: base is not `PrOutcome::RELEASE_BASE`, the title does not carry
  * `[no-close]`, the PR is not a revert, and `CardTokenGrammar::parse()` of the head ref is a card.
- * Where the class still has the method (a checkout from before DL-436), every PR is also asked
- * through it and any disagreement is printed and fails the run.
  *
  * A PR COUNTS when that structural term is true and the title closes neither that card
  * (`ClosureGrammar::closesCard()`) nor any DL (`ClosureGrammar::closedDls()`). A title that
@@ -49,14 +47,6 @@ function classify(string $title, string $head, string $base): array
         && $base !== PrOutcome::RELEASE_BASE
         && ! NoCloseGrammar::marks($title)
         && ! RevertGrammar::isRevert($title, $head);
-
-    if (method_exists(PrOutcome::class, 'mergeClosesCard') && $card !== null) {
-        $old = PrOutcome::mergeClosesCard(PrOutcome::forMergedBase($base), $head, $card, $title);
-        if ($old !== $structural) {
-            fwrite(STDERR, "PREDICATE DRIFT: head '{$head}' base '{$base}' — composed={$structural} mergeClosesCard={$old}\n");
-            exit(2);
-        }
-    }
 
     return match (true) {
         ! $structural => ['kind' => 'not_structural', 'card' => $card],

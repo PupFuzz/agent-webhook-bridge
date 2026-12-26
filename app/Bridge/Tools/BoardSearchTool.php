@@ -561,12 +561,8 @@ final class BoardSearchTool implements Tool
      *
      * @return list<int>
      */
-    private function boardStageOrder(?BoardStructure $structure): array
+    private function boardStageOrder(BoardStructure $structure): array
     {
-        if ($structure === null) {
-            return [];
-        }
-
         return array_values(array_unique([...array_keys($structure->stageNames), ...$structure->stageIds]));
     }
 

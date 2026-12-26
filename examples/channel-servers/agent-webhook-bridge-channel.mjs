@@ -1367,21 +1367,11 @@ if (CLEAR_CONTEXT_ENABLED) {
   );
 }
 
-// Per the channels spec, the `meta` keys we send must match this regex —
-// Claude Code silently drops any key containing other characters. Values
-// can be arbitrary strings. We hard-code the two keys we set ('kind' and
-// 'target_id', both valid identifiers), so the regex isn't load-bearing
-// here, but we keep it exported as a reference for operators adding more
-// keys downstream.
-const VALID_META_KEY = /^[A-Za-z0-9_]+$/;
+// Adding a `meta` key: use only `[A-Za-z0-9_]` in its name. Claude Code silently drops a key
+// containing any other character; values can be arbitrary strings.
 
 // `deriveMeta` (envelope → meta parsing) is pure — it lives in ./channel-lib.mjs
 // and is imported at the top of this file.
-
-// Exported for operators copying this server as a starting point — when
-// they add new meta keys, the regex says what's safe to use without being
-// silently dropped on the Claude Code side.
-export { VALID_META_KEY };
 
 // ⭐ THE DECLARE LEG (canon #7): THIS TRANSPORT CARRIES NO DELIVERY RECEIPT, AND THE 202
 // SAYS SO ON THE WIRE. `mcp.notification()` resolves once the notification has been
@@ -1574,17 +1564,10 @@ if (TRANSPORT === 'unix') {
   // Set umask BEFORE listen() so the socket file is created with the
   // restricted perms atomically — closes the chmod race window where
   // the socket would briefly be world-readable/connectable between
-  // listen() succeeding and a follow-up chmod call. Restored on both
-  // success and error paths so subsequent runtime file ops aren't
-  // affected by the temporarily-restrictive umask.
+  // listen() succeeding and a follow-up chmod call. Restored once
+  // listening, so later file ops aren't affected; a failed bind ends the
+  // process in the 'error' handler above.
   const previousUmask = process.umask(0o077);
-  server.on('error', () => {
-    // Best-effort restore on the EADDRINUSE / other-error path. The
-    // upstream 'error' handler will exit the process, but restoring
-    // here keeps the contract clean if future code branches off
-    // without exiting.
-    process.umask(previousUmask);
-  });
   server.listen(SOCKET_PATH, () => {
     // We own the channel now — clear any stale FAILED marker a previous deaf
     // session left, so the marker reflects the current holder (FR #2444).
