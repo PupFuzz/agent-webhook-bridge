@@ -74,18 +74,12 @@ jobs:
       - name: Doc-sync (the run prints each rule's own surface)
         run: php bin/check-doc-refs.php
 
-      # ParaTest gives each test file to one of several PHPUnit processes: one per CPU,
-      # fewer when the runner has less than 1 GiB of available memory for each. Every
-      # process has its own `:memory:` database. The floor of one is load-bearing:
-      # with zero processes ParaTest runs no test at all. The timeout is for a test that
-      # reads the real stdin: a process's stdin is ParaTest's open pipe, so it would wait
-      # for the job's six-hour limit.
+      # bin/paratest.sh owns how many processes run. The timeout is for a test that reads the
+      # real stdin: a process's stdin is ParaTest's open pipe, so it would wait for the job's
+      # six-hour limit.
       - name: PHPUnit (SQLite in-memory)
         timeout-minutes: 15
-        run: |
-          fit=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
-          [ "$fit" -ge 1 ] || fit=1
-          vendor/bin/paratest --max-processes="$fit" --fail-on-empty-test-suite
+        run: bin/paratest.sh
 
   phpunit-mariadb:
     name: PHPUnit (MariaDB ${{ matrix.mariadb }})
@@ -128,5 +122,17 @@ jobs:
       - name: Verify MariaDB connectivity
         run: php artisan db:show
 
+      # Each test process creates a database of its own (tests/bootstrap.php). The image gives
+      # ci_user rights on MARIADB_DATABASE alone; this adds the names made from it, no others.
+      - name: Let the test user create one database per process
+        env:
+          MARIADB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          docker exec -i "$MARIADB_CONTAINER" sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb -uroot' <<'SQL'
+          GRANT ALL PRIVILEGES ON `agent\_webhook\_bridge\_ci\_test\_%`.* TO 'ci_user'@'%';
+          SQL
+
+      # The timeout is for the reason the SQLite step gives.
       - name: PHPUnit (MariaDB)
-        run: vendor/bin/phpunit
+        timeout-minutes: 15
+        run: bin/paratest.sh
