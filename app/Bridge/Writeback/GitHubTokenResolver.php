@@ -22,7 +22,7 @@ use Throwable;
  * Precedence (per repo, most specific first — DL-456, card#11208):
  *   1. the repo's own `write_token_path` in `writeback.json` — for a repo whose store key is
  *      deliberately read-only. A PATH, never a copy. Authoritative: missing/blank fails loud, and
- *      so does a value `WritebackConfig` refused (not absolute) — for that repo only.
+ *      so does a value `WritebackConfig` refused (neither absolute nor `~/…`) — for that repo only.
  *   2. the coord credential store, read in-process ({@see CoordCredentialStore}):
  *      `[git-credential-map]` routes the repo to a key, `[github] <key>_file` names the file.
  *      A MAPPED repo whose file is missing, blank, unreadable or misdeclared fails loud — it never
@@ -35,8 +35,10 @@ use Throwable;
  *      source above applies. The receiver never asks: under PHP-FPM it is absent anyway, and a
  *      shell `bridge:replay` must resolve the token the receiver would.
  *
- * Nothing here spawns a process or reads `$HOME`/`$COORD_CREDENTIALS`, so the receiver and a shell
- * get one answer for one install. A problem names its source ({@see TokenSource}) and carries a
+ * Nothing here spawns a process or reads `$COORD_CREDENTIALS`. A `~/` path expands against the home
+ * the account database gives the process's user, with `HOME` only as the fallback
+ * ({@see PathHelper::expandUser()}), so the receiver and a shell running as that user get one answer
+ * for one install. A problem names its source ({@see TokenSource}) and carries a
  * {@see TokenFileFault}; a resolved token carries the source and the file it was read from. Never
  * throws.
  */
