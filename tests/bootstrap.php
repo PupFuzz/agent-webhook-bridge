@@ -6,7 +6,7 @@ require __DIR__.'/../vendor/autoload.php';
 // `RefreshDatabase` drops every table of the one it is given. SQLite `:memory:` is already private to
 // its process. Laravel's own per-process databases are not used: they reach only a class with a
 // database trait, so every other class would share one database with the other processes, and so
-// would every `artisan` a test starts, which reads DB_DATABASE from its environment.
+// would every `artisan` that inherits a test's environment and reads DB_DATABASE from it.
 (static function (): void {
     $token = getenv('TEST_TOKEN');
     if ($token === false || getenv('DB_CONNECTION') === 'sqlite') {
