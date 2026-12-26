@@ -250,7 +250,7 @@ final class BoardCorrectCardTool implements Tool
     {
         // EVERY argument is validated before any request is made, so a refused
         // call reads nothing and writes nothing.
-        $cardId = $this->requireCardId($args);
+        $cardId = BoardToolArgs::cardId($args, 'board_correct_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)', null);
         $fields = $this->textCorrections($args);
         $callerTags = $this->callerTags($args);
         if ($fields === [] && $callerTags === null) {
@@ -319,22 +319,6 @@ final class BoardCorrectCardTool implements Tool
         }
 
         return $result;
-    }
-
-    /**
-     * @param  array<string, mixed>  $args
-     */
-    private function requireCardId(array $args): int
-    {
-        $cardId = $args['card_id'] ?? null;
-        // is_int, not is_numeric: a float or a decorated string is a caller bug
-        // whose coercion would name a DIFFERENT card, and this id selects the row
-        // a write lands on.
-        if (! is_int($cardId) || $cardId < 1) {
-            throw new ToolRefusalException('board_correct_card: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card)');
-        }
-
-        return $cardId;
     }
 
     /**

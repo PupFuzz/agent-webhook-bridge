@@ -1,88 +1,70 @@
 # quality-ratchet.yml — red when a pull request ADDS code over the quality bar: a function over the
 # complexity or length limit, a new file over the size limit or mostly comments, or a new copy of a
-# block. Growth of EXISTING code is printed for the reviewer as a warning and never fails (card#12586,
-# operator decision opq-1794180083-3be0 option A).
+# block. Growth of EXISTING code is printed for the reviewer as a warning and never fails.
 #
-# WHY IT EXISTS. A file that grows by forty lines in each of thirty PRs is never "too long" in any one
-# of them, so a reviewer reading one diff cannot stop it. This check gives the reviewer the measures
-# (cyclomatic complexity, function length, file length, comment ratio, duplicated blocks) for every
-# unit the PR touches, and stops the next NEW over-limit function, file or copy.
+# WHY IT EXISTS. A file that grows a little in each of many PRs is never "too long" in any one of
+# them, so a reviewer reading one diff cannot stop it. This check prints the measures (cyclomatic
+# complexity, function length, file length, comment ratio, duplicated blocks) for every unit the PR
+# touches, and stops the next NEW over-limit function, file or copy.
 #
-# WHAT IS RED (exit 1 — in GATE mode, below):
-#   * a function every one of whose lines this PR adds, over RATCHET_MAX_CCN (cyclomatic complexity)
-#     or RATCHET_MAX_FUNCTION_NLOC (non-comment lines). "Every line" is read from git's hunks: a
-#     function moved or copied into another file is added code too, so an over-limit function has
-#     to be split when it is moved. The one exception: a function a second, whitespace-ignoring read
-#     shows NO line of as added was re-indented or reformatted only (a namespace-style change, a
-#     hoisted function, tabs to spaces) and is a warning instead (operator decision Q6 option C).
-#     A sweep that moves a token between lines — a brace onto its own line — is not whitespace-only.
+# WHAT IS RED (exit 1, in GATE mode):
+#   * a function every line of which this PR adds (read from git's hunks, so a moved function counts
+#     as added), over RATCHET_MAX_CCN or RATCHET_MAX_FUNCTION_NLOC. A function a whitespace-ignoring
+#     read shows NO added line of was only re-indented or reformatted, and is a warning instead; a
+#     sweep that moves a token between lines is not whitespace-only.
 #   * a NEW file over RATCHET_MAX_NEW_FILE_CODE_LINES code lines, or of at least
-#     RATCHET_COMMENT_RATIO_MIN_CODE_LINES code lines whose comment ratio
-#     comment / (comment + code) is over RATCHET_MAX_NEW_FILE_COMMENT_RATIO. A comment marker inside a
-#     string or a regex is not a comment: cloc counts a copy of the file in which the markers of those
-#     literals are hidden (Python, JavaScript, TypeScript, C#, PHP and PowerShell; bash, Blade and XAML
-#     are counted as they are). A triple-quoted Python string counts as a comment whether or not it is a
-#     docstring;
-#   * a NEW copy — a clone absent from the base tree, of at least RATCHET_COPY_MIN_LINES lines and
-#     RATCHET_COPY_MIN_TOKENS tokens, one of whose two fragments lies wholly inside lines this PR adds.
-# WHAT IS A WARNING (never fails): an over-limit function the PR touched but did not wholly add (the
-# warning prints how many of its lines the PR added); an existing file over a limit that the PR made
-# larger; every other new clone. Nothing else prints: a unit under every limit is never mentioned.
+#     RATCHET_COMMENT_RATIO_MIN_CODE_LINES code lines whose comment / (comment + code) ratio is over
+#     RATCHET_MAX_NEW_FILE_COMMENT_RATIO. Comment markers inside strings and regexes are hidden first
+#     (Python, JavaScript, TypeScript, C#, PHP, PowerShell; in bash, those of here-documents only;
+#     Blade and XAML are counted as they are); a Python triple-quoted string counts as a comment.
+#   * a NEW clone, absent from the base tree, of at least RATCHET_COPY_MIN_LINES lines and
+#     RATCHET_COPY_MIN_TOKENS tokens, one of whose fragments lies wholly inside lines this PR adds.
+# WHAT IS A WARNING: an over-limit function the PR touched but did not wholly add; an existing file
+# over a limit that the PR made larger; every other new clone. A unit under every limit prints nothing.
 #
-# WHICH PRs ARE GATED (operator decision Q3 option A). Every PR runs this job, whatever its base. A PR
-# whose base is listed in RATCHET_REPORT_BASES — the release branches your project's branch model
-# declares for this repository — runs in REPORT mode: the same findings print, every red becomes a
-# warning, the summary's first line says REPORT mode, and the job passes. A release PR carries the
-# whole cycle, which nobody can split; each change in it was gated on its own PR. EVERY OTHER BASE
-# GATES, including one nobody listed. The list is RENDERED by `/coord:update` (area 3) from
-# `coordination.config.json` → `branch_model` and re-rendered on every refresh — do not edit it by
-# hand. This file ships it EMPTY, so an unrendered copy gates every base (a release PR then reds on the
-# whole cycle until the refresh renders the line). The one stale state that is quiet: a branch REMOVED
-# from the release set stays report-only until the next refresh; the area-3 read prints
+# WHICH PRs ARE GATED. Every PR runs this job. A PR whose base is in RATCHET_REPORT_BASES (the release
+# branches of your branch model) runs in REPORT mode: same findings, every red becomes a warning, and
+# the job passes, because a release PR carries a whole cycle whose changes were each gated on their own
+# PR. EVERY OTHER BASE GATES. `/coord:update` renders the list from `coordination.config.json` →
+# `branch_model` on every refresh — do not edit it. It ships EMPTY, so an unrendered copy gates every
+# base; a branch removed from the release set stays report-only until the next refresh, which prints
 # `REPORT LIST STALE` for it.
 #
-# THESE MEASUREMENT FAILURES ARE RED IN BOTH MODES, by name: a missing tool; a tool that exits non-zero
-# or writes no report; a checkout that is not the PR's merge commit; a workspace with files git does not
-# track; a touched file git shows as binary (UTF-16 content or a `-diff` attribute — exclude it with a
-# glob, or re-encode it before you adopt); an extensionless file whose `#!` interpreter no tool here
-# reads; a non-empty touched file cloc printed no row for; a listed jscpd format that read no source;
-# a threshold that cannot be read. NOT a failure, by design: a file of a measured
-# language in which lizard finds no function (a C# file of properties, a Python file of constants) —
-# zero functions is an answer. A touched file whose extension no tool here reads (`.go`, `.vue`, …) is
-# not measured, and is listed under `skipped` in the run's `--json` report.
+# THESE MEASUREMENT FAILURES ARE RED IN BOTH MODES: a missing tool; a tool that exits non-zero or writes
+# no report; a checkout that is not the PR's merge commit; untracked files in the workspace; a touched
+# file git shows as binary (UTF-16 or a `-diff` attribute — exclude it with a glob, or re-encode it); an
+# extensionless file whose `#!` interpreter no tool here reads; a non-empty touched
+# file cloc printed no row for;
+# a listed jscpd format that read no source; an unreadable threshold. A file in which lizard finds no
+# function is NOT a failure. A file whose extension no tool reads (`.go`, `.vue`, …) is listed under
+# `skipped` in the `--json` report.
 #
 # HOW TO FIX A RED. Split the new function or file; call the existing code instead of copying it; land
-# a re-indent in its own PR, apart from the edits. There is NO override in this check (operator decision
-# Q4 option A): no marker of its own, no PR-body line, and `--allow-red` on a merge wrapper is for CI that
-# could not RUN — a red here is CI that ran and said no. Where a red truly cannot be cleared in the PR,
-# the repository admin edits the branch protection rule, merges, and restores the rule, by hand. jscpd
-# itself skips code between `jscpd:ignore-start` and `jscpd:ignore-end` comments, which takes it out of
-# the copy rule only; they are for generated copies (the framework's vendoring generator writes them),
+# a re-indent in its own PR. There is NO override: no marker, no PR-body line, and a merge wrapper's
+# `--allow-red` is for CI that could not RUN. Where a red truly cannot be cleared in the PR, the
+# repository admin lifts the branch protection rule, merges, and restores it. jscpd skips code between
+# `jscpd:ignore-start` and `jscpd:ignore-end` comments (copy rule only); they are for generated copies,
 # and nothing here refuses one written by hand — review it as you would a disabled test.
 #
-# ⚠ WHAT IT CANNOT SEE, BY NAME: growth of an existing over-limit function or file (warned, never red);
-# a brand-new function one of whose lines git aligns with a pre-existing line (warned, with its share);
-# a body rewritten under an unchanged signature line (warned); complexity in bash, PowerShell, XAML,
-# Blade or Razor, and in C# property accessors (no reader in lizard — the file rules still apply);
-# copies inside extensionless scripts (jscpd reads by extension); near-miss and semantic clones; class
-# length (the file rule is its proxy, for new files only); dead code. In the file rule, a marker inside a
-# COMMENT is still read as one (`$x = 1; # src/*` opens a block), and so is one in HTML text outside `<?php`;
-# a bash here-document line that starts with `#` counts as a comment.
+# ⚠ WHAT IT CANNOT SEE, BY NAME: growth of an existing over-limit function or file (warned); a new
+# function one of whose lines git aligns with an old line (warned, with its share); a body rewritten
+# under an unchanged signature line (warned); complexity in bash, PowerShell, XAML, Blade, Razor and C#
+# property accessors (file rules still apply); copies inside extensionless scripts; near-miss and
+# semantic clones; class length (the file rule is its proxy, new files only); dead code. In the file
+# rule, a marker inside a COMMENT or in HTML text outside `<?php` is still read as one; in
+# bash, a line starting with `#` counts as a comment inside a quoted string of several lines and in the
+# second of two here-documents opened on one line.
 #
-# ⛔ CUSTOMIZE — the ONLY lines a repository edits, and a `/coord:update` refresh keeps them: `runs-on:`,
-# the thresholds and globs in the job's `env:` block, and the install steps (if your runner forbids
-# them). RATCHET_REPORT_BASES is rendered, not edited. The predicate below is a GENERATED region — the
-# same code the framework repo runs over itself, from `plugins/coord/_vendor/quality-ratchet.py.txt` —
-# and the install and run blocks between `# ---` markers are held byte-identical to the framework's own
-# copy; do not edit either.
+# ⛔ CUSTOMIZE — the ONLY lines a repository edits, kept by a `/coord:update` refresh: `runs-on:`, the
+# thresholds and globs in the job's `env:` block, and the install steps (if your runner forbids them).
+# The predicate is a GENERATED region from `plugins/coord/_vendor/quality-ratchet.py.txt`, and the blocks
+# between `# ---` markers are byte-identical to the framework's own copy; edit neither.
 #
-# ⚠ RUNNER PREREQUISITES. Python 3 with pip, Node (jscpd ships native binaries for linux, windows and
-# darwin), Perl (cloc is a Perl program — on every Ubuntu host), and network access to PyPI and the npm
-# registry for the three pinned tools: lizard 1.25.1, jscpd 5.4.3, cloc 2.10 — every download checked
-# against the hash written below. This workflow requires an Actions runner that supports node24 (its
-# action references are SHA pins at majors that declare `runs.using: node24`).
-# None of the tools runs or compiles your code, so a Linux runner serves every language here (C# and
-# XAML included). Run it on your self-hosted runner where you have one: GitHub-hosted minutes are billed.
+# WHICH RUNNER. This copy runs on the GitHub-hosted `ubuntu-latest` runner and reads no Actions variable
+# to choose another. It needs Python 3.9 or later with pip, Node, Perl (cloc), and network access to PyPI
+# and the npm registry for the three pinned tools: lizard 1.25.1, jscpd 5.4.3, cloc 2.10, each checked
+# against the hash written below. Its action references are SHA pins at majors that declare
+# `runs.using: node24`. None of the tools runs your code, so a Linux runner serves every language.
 
 # coord-preflight: none quality-ratchet needs lizard, jscpd and cloc, which are runner prerequisites, not seat tools; it runs in CI only
 
@@ -95,7 +77,7 @@ on:
     # commit, and a retargeted base arrives as `pull_request.edited`.
     types: [opened, edited, reopened, synchronize]
 
-# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS (card#11008) — KEEP IT when you copy this
+# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS — KEEP IT when you copy this
 # file. `plugins/coord/docs/CUSTOMIZING.md § Superseded PR runs are cancelled in the shipped workflows`
 # (in your coord install) OWNS the rule.
 concurrency:
@@ -106,7 +88,7 @@ permissions:
   contents: read
 
 env:
-  # UTF-8 stdio pinned at WORKFLOW scope (card#7869) — KEEP IT when you copy this file.
+  # UTF-8 stdio pinned at WORKFLOW scope — KEEP IT when you copy this file.
   # `plugins/coord/docs/CUSTOMIZING.md § UTF-8 stdio in the shipped workflows` (in your coord
   # install) OWNS the argument.
   PYTHONUTF8: "1"
@@ -116,13 +98,12 @@ jobs:
     # The check context every merge gate reads. ONE fixed name on every base: do not compute it.
     name: quality-ratchet
     # edited-reads: base — the checkout below is the PR's MERGE commit, which a retarget moves
-    # (card#11683: a job that runs on `edited` must read something `edited` changes).
+    # (a job that runs on `edited` must read something `edited` changes).
     runs-on: ubuntu-latest
     env:
       # The interpreter the install step and the predicate run under.
       RATCHET_PYTHON: python3
-      # ⛔ CUSTOMIZE — the limits. The operator set CCN 15, NLOC 80, 800 code lines and a 10-line /
-      # 100-token copy; 0.25 at 20 or more code lines is the operator's (card#14008).
+      # ⛔ CUSTOMIZE — the limits.
       RATCHET_MAX_CCN: "15"
       RATCHET_MAX_FUNCTION_NLOC: "80"
       RATCHET_MAX_NEW_FILE_CODE_LINES: "800"
@@ -143,8 +124,8 @@ jobs:
       # to RATCHET_JSCPD_IGNORE (jscpd's markup format reads those too).
       RATCHET_JSCPD_FORMATS: "python,csharp,php,javascript,typescript,bash,powershell"
       RATCHET_JSCPD_FORMATS_EXTS: ""
-      # Blade templates are left out of the copy scan by decision (a repeated template block is a
-      # layout decision); delete the glob to gate them.
+      # Blade templates are left out of the copy scan (a repeated template block is a layout
+      # choice); delete the glob to gate them.
       RATCHET_JSCPD_IGNORE: "**/*.blade.php"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -220,7 +201,7 @@ jobs:
           sys.stdout.reconfigure(newline="\n", errors="backslashreplace")
 
           # VENDOR-BEGIN(quality-ratchet)
-          # GENERATED — do not edit; source: plugins/coord/_vendor/quality-ratchet.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 0c190d406368dbaf
+          # GENERATED — do not edit; source: plugins/coord/_vendor/quality-ratchet.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: be6720b0c8d16681
           # jscpd:ignore-start
           """THE QUALITY RATCHET (card#12586 Layer A): code a pull request ADDS must meet the bar; existing
           code is reported, never gated.
@@ -558,13 +539,14 @@ jobs:
 
           def literal_lexers(pythonpath):
               """{language: lexer} for the languages in which a glob or a URL in a string can open a comment for
-              cloc. The lexers are those of Pygments, which lizard imports (so `prerequisites` has seen it),
-              with rules put in front of its own where it misreads code that is in ordinary use.
+              cloc, or a here-document line that starts with `#` can be one. The lexers are those of Pygments, which
+              lizard imports (so `prerequisites` has seen it), with rules put in front of its own where it
+              misreads code that is in ordinary use, and a lexer of here-documents alone for bash.
 
-              The other languages are counted as they are. cloc reads bash line by line, so a string there opens
-              no block; its Blade filters know only `{{--` and `<!--`, and XML allows no `<` in an attribute."""
+              The other languages are counted as they are: cloc's Blade filters know only `{{--` and `<!--`, and
+              XML allows no `<` in an attribute."""
               sys.path[:0] = [p for p in pythonpath.split(os.pathsep) if p]
-              from pygments.lexer import include, inherit
+              from pygments.lexer import RegexLexer, include, inherit
               from pygments.lexers.dotnet import CSharpLexer
               from pygments.lexers.javascript import JavascriptLexer, TypeScriptLexer
               from pygments.lexers.php import PhpLexer
@@ -572,10 +554,12 @@ jobs:
               from pygments.lexers.shell import PowerShellLexer
               from pygments.token import Comment, Keyword, Operator, Other, Punctuation, String, Text
 
+              # A scan of workflow files for shell pipelines misreads a pipe in some of these patterns, so those
+              # write it `\x7c`, or give each alternative a rule of its own.
               class Php(PhpLexer):
                   tokens = {
                       # Outside `<?php` only a quoted attribute value is a string: `accept="image/*"`.
-                      "root": [(r"""=\s*(?:"[^"<\n]*"|'[^'<\n]*')""", String), (r"[^<=]+|=", Other), inherit],
+                      "root": [(r"""=\s*(["'])(?:(?!\1)[^<\n])*\1""", String), (r"[^<=]+", Other), (r"=", Other), inherit],
                       # A heredoc may end inside an expression (`EOT);`) and its label is case-sensitive, a line
                       # comment ends at `?>`, and `#[` opens an attribute. An operator stops where a comment or a
                       # heredoc starts. `class` is a keyword wherever it stands, so neither `Foo::class` nor
@@ -583,7 +567,7 @@ jobs:
                       "php": [(r"<<<[ \t]*(['\"]?)(\w+)\1\n(?:.*?\n)??[ \t]*(?-i:\2)\b", String),
                               (r"#\[", Punctuation),
                               (r"(?:#|//)(?:(?!\?>)[^\n])*", Comment.Single),
-                              (r"(?:(?!/[*/]|<<<)[~!%^&*+=|:.<>/@-])+", Operator),
+                              (r"(?:(?!/[*/])(?!<<<)[~!%^&*+=\x7c:.<>/@-])+", Operator),
                               (r"class\b", Keyword), inherit],
                       # A double-quoted string's `{$...}` is code that can hold braces and strings; `\{` is not.
                       "string": [(r"\\\{", String), (r"\{(?=\$)", String.Interpol, "interpolation"), inherit],
@@ -610,9 +594,22 @@ jobs:
                   tokens = {"basic": dict(CSharpLexer.tokens["basic"], root=[
                       (r"^\s*\[", Punctuation), *CSharpLexer.tokens["basic"]["root"]])}
 
+              class Bash(RegexLexer):
+                  # Pygments' own bash lexer ends a here-document at the label's first occurrence anywhere and
+                  # takes the `<<` of `(( n << 2 ))` for one, which hides the real comments that follow. Here it
+                  # ends at a line holding the label alone, and a quote is read only where it closes on its line,
+                  # so a stray one hides nothing. Of two here-documents on one line only the first is found.
+                  tokens = {"root": [
+                      (r"(?<![^\s;&|()])#.*", Comment.Single),
+                      (r"\\[\s\S]", Text), (r"'[^'\n]*'", Text), (r'"(?:\\.|[^"\\\n])*"', Text),
+                      (r"""(?<!<)<<(-)?[ \t]*\\?(['"]?)([\w.-]+)(?![\w.-])\2.*\n(?:.*\n)*?(?(1)\t*)\3$""",
+                       String.Heredoc),
+                      (r"[^\\'\"#<]+", Text), (r"[\s\S]", Text),
+                  ]}
+
               return {
                   "python": PythonLexer(), "powershell": PowerShellLexer(), "php": Php(),
-                  "javascript": Script(), "typescript": TypedScript(), "csharp": CSharp(),
+                  "javascript": Script(), "typescript": TypedScript(), "csharp": CSharp(), "bash": Bash(),
               }
 
 

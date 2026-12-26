@@ -28,7 +28,7 @@ final class TokenResolution
         public readonly ?string $source,
         public readonly ?string $problem,
         public readonly ?TokenFileFault $fileFault,
-        public readonly ?TokenSource $sourceKind,
+        public readonly TokenSource $sourceKind,
         public readonly ?string $path,
         public readonly ?string $storeKey = null,
     ) {}
@@ -38,7 +38,7 @@ final class TokenResolution
         return new self($token, $source, null, null, $kind, $path);
     }
 
-    public static function problem(string $problem, ?TokenFileFault $fileFault = null, ?TokenSource $kind = null, ?string $path = null): self
+    public static function problem(string $problem, TokenFileFault $fileFault, TokenSource $kind, ?string $path = null): self
     {
         return new self(null, null, $problem, $fileFault, $kind, $path);
     }
@@ -61,7 +61,6 @@ final class TokenResolution
             TokenSource::Store => $this->storeKey === null ? 'coord credential store' : 'store key '.PastedSecretShape::displayName($this->storeKey),
             TokenSource::TokenFile => 'single token file',
             TokenSource::Ambient => 'GH_TOKEN',
-            null => 'no token source',
         };
     }
 

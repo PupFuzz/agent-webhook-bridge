@@ -9,6 +9,7 @@ use App\Bridge\ClientUpdate\SeatClientLedger;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SubscriptionRegistry;
+use App\Bridge\Support\SystemProcessIdentity;
 use App\Bridge\Support\UntrustedText;
 use App\Models\SeatClientEvent;
 
@@ -121,13 +122,10 @@ class ClientApproveCommand extends BridgeCommand
     /** The OS user who ran this: the one identity the bridge host itself vouches for. */
     private static function actor(): string
     {
-        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
-            $pw = posix_getpwuid(posix_geteuid());
-            if (is_array($pw) && is_string($pw['name'] ?? null) && $pw['name'] !== '') {
-                return $pw['name'];
-            }
-        }
+        $identity = new SystemProcessIdentity;
+        $uid = $identity->euid();
+        $name = $uid === null ? null : $identity->accountName($uid);
 
-        return get_current_user();
+        return $name === null || $name === '' ? get_current_user() : $name;
     }
 }

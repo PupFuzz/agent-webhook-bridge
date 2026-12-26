@@ -680,7 +680,7 @@ final class BoardCreateCardTool implements Tool
      * @param  list<array<string, mixed>>  $rows
      * @return array<int, array<string, mixed>>
      */
-    private static function rowsById(array $rows): array
+    public static function rowsById(array $rows): array
     {
         $byId = [];
         foreach ($rows as $row) {

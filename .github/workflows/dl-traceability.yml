@@ -6,91 +6,48 @@
 # `docs/DL-TRACEABILITY.md`; the accept-set is owned by `docs/BRIDGE-WRITEBACK.md`
 # § The `card#<task-id>` convention, item 2 — NOT by this file.
 #
-# ── ⛔ THIS SHIPS BLOCKING. THERE IS NO `continue-on-error` KNOB, AND THAT IS THE DESIGN ──
+# ⛔ THIS SHIPS BLOCKING, WITH NO `continue-on-error` KNOB. A step under `continue-on-error` that
+# fails leaves its job `success`, so an advisory gate is indistinguishable from a working one on
+# every surface anyone reads, and nothing creates pressure to finish adopting it. A project that
+# needs a grace period OPTS OUT until it is ready: its `owner/name` in
+# `dl_traceability.declined_repos` (coordination.config.json), without which the next
+# `/coord:update` installs this file.
 #
-# Three repos adopted an ancestor of this gate with `continue-on-error: true` and a comment
-# promising promotion "once the convention is steady". Measured 2026-08-21: two of the three
-# never promoted, and the one that did needed an explicit operator ruling to do it. The
-# intermediate state is the problem, not the delay — the step `exit 1`s, emits a `::warning`,
-# and the job still concludes `success`, so it is INDISTINGUISHABLE FROM A WORKING CHECK from
-# every surface anyone reads: the PR's check list, branch protection's required-contexts
-# screen, and a status roll-up. Nothing ever creates pressure to finish. One measured cost:
-# a PR reported "8 of 8 green" with this check's meaningless green inside the denominator, and
-# the token had to be verified BY HAND against the workflow's own regex to know whether the
-# board card could move.
+# ⚠ ADOPTION NOTE — READ BEFORE YOU COMMIT THIS FILE. The day it lands, EVERY OPEN PR without a
+# token starts failing on its next event. Before you commit:
+#   1. ENUMERATE YOUR OPEN PRs: `gh pr list --state open --limit 1000 --json number,title,headRefName`
+#      lists the two surfaces this gate reads (without `--limit`, gh stops at 30 rows silently).
+#   2. FIX THEM FIRST — retitling is free and this workflow re-runs on `edited`.
+#   3. THEN make it a required status check in branch protection, a separate, deliberate act. The
+#      framework's merge wrappers can block on it before that; `docs/DL-TRACEABILITY.md` § 3 step 3
+#      owns which repos that covers.
+# Whether this check is a required context is in the repository's branch-protection settings; this
+# file cannot read them.
 #
-# ⇒ A PROJECT THAT NEEDS A GRACE PERIOD EXPRESSES THAT BY OPTING OUT UNTIL IT IS READY: its
-# `owner/name` in `dl_traceability.declined_repos` (coordination.config.json), without which the
-# next `/coord:update` installs this file. A flag in the template would be the same promise in a
-# new file. Until you are ready to enforce, run nothing and let the absence be legible.
+# WHAT IT READS. The surfaces and the grammar are BOTH the board writeback's, so a token this gate
+# accepts is one the writeback parses (a mismatch is a false green, or a false red):
+#   * SURFACES — the PR TITLE and the HEAD BRANCH, each on its own, as `kanban-prs-sync.py` reads
+#     them (`_card_id(pr["title"]) or _card_id(pr["headRefName"])`). The PR BODY is not read: the
+#     writeback never reads it.
+#   * GRAMMAR — the accept-set block below.
+# The framework repo's `.githooks/dl-traceability-accept-set.selftest.py` drives the writeback's
+# regexes and these arms over one corpus and reds on any disagreement before the template ships. It
+# protects the template, not your copy: re-copy this file on a coord version bump rather than
+# hand-patching a regex. `docs/DL-TRACEABILITY.md` § 6.3 states the residual cross-engine gap.
 #
-# ── ⚠ ADOPTION NOTE — READ BEFORE YOU COMMIT THIS FILE ────────────────────────────────────
-#
-# The day this lands, EVERY OPEN PR without a token starts failing — including PRs that were
-# green ten minutes earlier, whose authors changed nothing. That is the gate working, and it
-# is still an outage if it surprises people. Before you commit:
-#
-#   1. ENUMERATE YOUR OPEN PRs and the verdict each one will get.
-#      `gh pr list --state open --limit 1000 --json number,title,headRefName` gives you the two
-#      surfaces this gate reads; a PR whose title and branch both lack a token will red on its
-#      next event. (The ceiling is not optional: a list read with no `--limit` stops at gh's
-#      default 30 rows, answers exit 0, and says nothing about the PRs it dropped -- card#9723.)
-#   2. FIX THEM FIRST — retitling a PR is free and this workflow re-runs on `edited`, so the
-#      cheapest remedy for every affected PR is a title edit, done BEFORE the gate exists.
-#   3. THEN make it a required status check in branch protection, a separate, deliberate act:
-#      that setting is what makes GitHub itself refuse the merge. Merging this file can block
-#      before that, because the framework's merge wrappers judge every run where the base has no
-#      required check or its protection cannot be read. The coord plugin's
-#      `docs/DL-TRACEABILITY.md` § 3 step 3 owns which repos that covers.
-#
-# ⚑ THIS FILE CANNOT OBSERVE ITS OWN REQUIRED-CHECK STATUS. A workflow has no read of the
-# branch-protection API, so any claim here about being a required context would be
-# unfalsifiable from where it lives — which is exactly how such a claim goes stale. SOURCE OF
-# TRUTH: the repository's branch-protection settings. Read them there; do not trust this file.
-#
-# ── WHAT IT READS, AND WHY THOSE TWO SURFACES ────────────────────────────────────────────
-#
-# ⛔ THE COUPLING THAT MAKES THIS GATE MEAN ANYTHING: a token this gate ACCEPTS but the board
-# writeback CANNOT PARSE is a false green — the PR merges wearing a traceability pass while
-# the card silently stops tracking reality, which is the exact state the gate exists to
-# prevent. The reverse (a token the writeback parses and this gate rejects) is a false red
-# that sends an author to rename a branch that was already correct.
-#
-# So the surfaces and the grammar are BOTH taken from the writeback, not invented here:
-#   * SURFACES — the writeback reads the PR TITLE and the HEAD BRANCH, each on its own
-#     (`kanban-prs-sync.py`: `_card_id(pr["title"]) or _card_id(pr["headRefName"])`). This
-#     gate evaluates them the same way, per surface, so a token that would only match across
-#     the join of the two strings is not accepted here either. The PR BODY is deliberately not
-#     read: the writeback never reads it, so a token there correlates nothing.
-#   * GRAMMAR — see the accept-set block below.
-#
-# THE BINDING IS EXECUTABLE, NOT A PROMISE — IN THE FRAMEWORK REPO, WHICH IS NOT YOUR TREE.
-# The agent-board-framework repo runs its own CI guard, `.githooks/dl-traceability-accept-set.selftest.py`
-# there, which extracts `_CARD_RE` and `_DL_RE` from the shipped writeback and drives them, and
-# the arms below, over one corpus, asserting identical verdicts row by row. A widening or
-# narrowing on either side reds THERE, before the template ships. ⇒ WHAT THAT DOES AND DOES NOT
-# BUY YOU: it protects the template you COPY, not your copy of it. Nothing in your repo re-checks
-# these arms, so re-copy this file on a coord version bump rather than hand-patching a regex.
-# That guard is also where the RESIDUAL, one-directional cross-engine gap is measured and stated
-# (see the boundary block below, and the coord plugin's `docs/DL-TRACEABILITY.md` § 6.1).
-#
-# ── NO `branches:` FILTER, DELIBERATELY ──────────────────────────────────────────────────
-# `branches:` and `types:` are INDEPENDENT filters and the event fires only if BOTH match, so
-# a base-branch allowlist drops every event from a STACKED PR (base = another feature branch)
-# whatever its activity type. Measured on this framework repo's sibling gate (card#6738): the
-# stacked PRs it silenced were the ones carrying real titles and head refs headed for the
-# writeback, so the allowlist removed the gate exactly where it was needed. Do not add one.
-#
-# `edited` is load-bearing for the same reason it is on that gate: the title is half the
-# checked surface and is edited after the fact far more often than a branch is renamed. It is
-# also the remedy this gate's own failure message tells the author to use.
+# NO `branches:` FILTER. `branches:` and `types:` must BOTH match, so a base-branch allowlist drops
+# every event from a STACKED PR (base = another feature branch). `edited` is load-bearing: the title
+# is half the checked surface, and retitling is the remedy the failure message gives.
 name: DL traceability
 
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  # For the `selftest` job alone: a push has no title or head branch for the gate to read.
+  push:
+    branches: [main, dev]
 
-# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS (card#11008) — KEEP IT when you copy this
+# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS — KEEP IT when you copy this
 # file. A newer `pull_request` run for the same PR cancels this workflow's older run for it; every
 # other event gets a group of its own (`github.run_id`), so no push run is cancelled or evicted.
 # `plugins/coord/docs/CUSTOMIZING.md § Superseded PR runs are cancelled in the shipped workflows`
@@ -103,23 +60,18 @@ permissions: {}  # default deny; the job below takes the one scope it needs
 
 jobs:
   dl-traceability:
+    if: ${{ github.event_name == 'pull_request' }}
     # ⚠ DO NOT RENAME the workflow `name:` or this job id once adopted. Both feed the status
     # context string branch protection stores; renaming a required context leaves the old name
     # required and never reported, which freezes merges on every PR until an admin edits the
     # setting. If you must rename, change branch protection FIRST.
     #
     # RUNNER: the LINUX_RUNNER variable picks it (do not edit runs-on:) — ⛔ IT MUST NAME A LINUX/GNU RUNNER.
-    # The step body below is GNU/bash-specific and will not run on a Windows runner at all (the
-    # default shell there is `pwsh`). What it requires, named so the constraint is checkable
-    # rather than implied: `bash` (`[[ =~ ]]`, `local -a`, `<<<`, `$'\n'`), and coreutils
-    # `mktemp` and `base64 -d` (BSD spells that second flag `-D`). ⚠ Stated honestly: what a BSD
-    # `grep` would do with the arms below is UNTESTED, not measured-different — the pin rests on
-    # bash and coreutils. `shell: bash` is pinned on the step for the same reason: it makes the
-    # requirement explicit instead of inheriting whatever the runner's default happens to be.
+    # The step needs `bash` (`[[ =~ ]]`, `local -a`, `<<<`, `$'\n'`) and coreutils `mktemp` and
+    # `base64 -d` (BSD spells it `-D`); a BSD `grep` is untested. `shell: bash` is pinned on the step.
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
-    # The minimum for the changed-files read at limb 2. There is deliberately NO checkout: the
-    # file list comes from the API (see limb 2), so untrusted PR-head content never lands on
-    # the runner.
+    # The minimum for the changed-files read at limb 2. There is NO checkout: the file list comes
+    # from the API, so untrusted PR-head content never lands on the runner.
     permissions:
       pull-requests: read
     steps:
@@ -140,128 +92,80 @@ jobs:
         run: |
           set -euo pipefail
           # --- dl-traceability-config
-          # ⛔ LC_ALL=C IS REQUIRED, NOT HYGIENE. Every bracket construct below is a RANGE, and
-          # a range inside a POSIX regex is COLLATION-based — its accept-set is a function of
-          # the host's locale. Measured on glibc with the GHSA arm below:
-          #     GHSA-2v37-7h3g-55é8   matches under en_US.UTF-8, does NOT match under C
-          # One token, two answers, decided by a runner image nobody chose for that reason.
-          # A correlation token names exactly one thing, so an engine- or host-dependent
-          # accept-set is a correctness defect (the DL-231 ruling, applied here). Pinning to C
-          # makes this file ASCII-only on every host, and C is the one locale that is always
-          # present — an unavailable locale name would fall back silently and re-open the hole.
+          # ⛔ LC_ALL=C IS REQUIRED, NOT HYGIENE. Every bracket construct below is a RANGE, and a
+          # range in a POSIX regex is COLLATION-based, so its accept-set depends on the host's locale
+          # (on glibc, `GHSA-2v37-7h3g-55é8` matches the GHSA arm under en_US.UTF-8 and not under C).
+          # A correlation token names exactly one thing, so the accept-set must not depend on the
+          # host. C makes it ASCII-only everywhere, and C is the one locale always present.
           export LC_ALL=C
 
           # ── THE ACCEPT-SET — ONE ARM PER LINE, ON PURPOSE. ──────────────────────────────
           #
           # ⛔ THE BOUNDARY RULE IS ASYMMETRIC ACROSS THE ARMS, AND THE ASYMMETRY IS THE
-          # SPECIFICATION. ⇒ ITS OWNER IS the coord plugin's `docs/DL-TRACEABILITY.md` § 6.1 — read
-          # the rule and its measured history there; what follows is the local half a reader of this
-          # file needs to edit an arm without re-deriving it:
-          #     CARD arm  — trailing boundary DELIBERATELY ABSENT (`card-3054_fix` correlates).
+          # SPECIFICATION (owner: the coord plugin's `docs/DL-TRACEABILITY.md` § 6.1):
+          #     CARD arm  — trailing boundary ABSENT (`card-3054_fix` correlates).
           #     DL / CVE / GHSA arms — trailing boundary REQUIRED.
-          # Do NOT normalise these to one rule in either direction. Measured 2026-08-21 on a
-          # live PR in an adopting repo: a comment justifying the CARD arm's deliberate
-          # unboundedness was over-applied to the DL arm, and the gate then accepted
-          # `DL-99x`, `DL-231abc` and `DL-7_wip` — tokens the writeback CANNOT parse. That PR
-          # would have merged GREEN on a merge-blocking required context while its card stopped
-          # tracking reality: the failure the gate exists to detect, moved from "cannot fire" to
-          # "fires on the wrong set", which is worse because it now carries authority.
+          # Do NOT normalise these to one rule: without its trailing boundary the DL arm accepts
+          # `DL-99x`, `DL-231abc` and `DL-7_wip`, which the writeback CANNOT parse — a false green.
+          # One arm per line keeps a missing boundary visible; keep it that way.
           #
-          # THE ARMS ARE SEPARATE CONSTANTS BECAUSE THE DEFECT ABOVE SURVIVED REVIEW INSIDE A
-          # SINGLE ~300-CHARACTER LINE, where a missing `\b` is invisible. One arm per line is
-          # what makes the property readable; keep it that way when you add or edit an arm.
-          #
-          # SPELLING vs SEMANTICS — read this before you re-spell anything. These arms use
-          # RANGES (`[0-9]`), which is safe here only because `LC_ALL=C` is pinned above; a repo
-          # whose own lint forbids ranges may enumerate them (`[0123456789]`) instead — but note
-          # that `NW` below is ranges too, and enumerating THAT one by hand is how a boundary
-          # class loses a character silently; enumerate it with a test that drives all 256 bytes.
-          # THAT IS A SPELLING ACCOMMODATION AND NOTHING MORE. The semantics belong to the owner,
-          # and a spelling difference must never be offered as evidence that two accept-sets
-          # agree — that argument is exactly how the boundary defect above propagated: "the
-          # accept set is identical; the spelling is not" was asserted, and was false.
+          # SPELLING vs SEMANTICS. The ranges (`[0-9]`) are safe only because `LC_ALL=C` is pinned
+          # above. A repo whose lint forbids ranges may enumerate them, but enumerate `NW` with a
+          # test that drives all 256 bytes, and never treat a matching spelling as evidence that
+          # two accept-sets agree.
           #
           # ── THE BOUNDARY, SPELLED AS BYTES — ⛔ NOT `\b`. ────────────────────────────────
           #
-          # `\b` IS THE WRONG BOUNDARY HERE, AND IT IS WRONG IN THE SILENT DIRECTION. Under
-          # `LC_ALL=C` grep judges BYTES: every byte of every non-ASCII character is ≥ 0x80 and
-          # therefore NON-word, so `\b` finds a boundary beside one. The writeback is python
-          # `re` over a str, where those same characters are WORD characters and there is no
-          # boundary. MEASURED 2026-08-21, GNU grep 3.11 vs python 3.12 (Unicode 15.0), over
-          # EVERY Unicode code point (1,112,062) at both ends of all four arms:
-          #     `\b`  — 965,111 rows where the GATE ACCEPTS and the WRITEBACK CANNOT PARSE.
-          # `DL-231更` is one of those rows, and it is REACHABLE: a PR titled `feat/DL-231更`
-          # over a code diff is accepted by the pre-fix gate, which reports the token as
-          # CORRELATING on a merge-blocking required context, while `kanban-prs-sync.py`
-          # parses no DL number out of it and the card never moves. That is a measurement of
-          # the two engines, not a report of a live incident — no such PR is known to have been
-          # merged. Not one row went the other way, so the gap was pure false green: the
-          # failure mode this gate exists to prevent, wearing the gate's own authority.
+          # `\b` IS THE WRONG BOUNDARY HERE, IN THE SILENT DIRECTION. Under `LC_ALL=C` grep judges
+          # BYTES, and every byte of a non-ASCII character is non-word, so `\b` finds a boundary
+          # beside one; the writeback's python `re` reads the same character as a WORD character.
+          # So `feat/DL-231更` would pass here while the writeback parses no DL number from it.
+          # `docs/DL-TRACEABILITY.md` § 6.3 owns the measurement over every code point.
           #
-          # ⇒ THE BOUNDARY IS AN EXPLICIT ASCII NON-WORD CLASS, so a non-ASCII byte can never
-          # supply one. `NW` below matches EXACTLY the ASCII characters that are not word
-          # characters — `[:punct:]` minus `_`, plus space and the control characters — and
-          # nothing at or above 0x80. Same measurement, same population: 0 false greens.
+          # ⇒ THE BOUNDARY IS AN EXPLICIT ASCII NON-WORD CLASS. `NW` matches exactly the ASCII
+          # characters that are not word characters (`[:punct:]` minus `_`, space, the control
+          # characters) and nothing at or above 0x80.
           #
-          # ⚠ WHAT IT COSTS, STATED PLAINLY: where the neighbouring character is non-ASCII and
-          # NOT a word character (an em dash, a full-width colon, an emoji, a combining mark),
-          # python sees a boundary and this gate does not — the gate is STRICTER than the
-          # writeback there, a FALSE RED. That direction is loud, the author fixes it from the
-          # PR title in seconds, and the failure message says so. It is the trade taken
-          # deliberately: under byte semantics one of the two errors is unavoidable, and only
-          # the false green is silent. ⛔ Do NOT "fix" the false red by restoring `\b`.
+          # ⚠ WHAT IT COSTS: beside a non-ASCII NON-word character (an em dash, an emoji) python
+          # sees a boundary and this gate does not, a FALSE RED. That error is loud and fixed from
+          # the title; under byte semantics one of the two errors is unavoidable, and only the false
+          # green is silent. ⛔ Do NOT restore `\b` to fix it.
           #
-          # ⛔ AND DO NOT REACH FOR `grep -P '(*UTF)(*UCP)'` INSTEAD. It was measured on the
-          # same population: it agrees with python far better (0 false reds) but still leaves
-          # 30,716 FALSE GREENS, because PCRE2's Unicode tables and the writeback interpreter's
-          # are different versions of Unicode — the residue is every code point assigned in one
-          # and not the other (`U+11F02 KAWI SIGN REPHA` was in the measured set). That makes
-          # the accept-set a function of the RUNNER IMAGE's PCRE2 build, which is the same
-          # host-dependence `LC_ALL=C` is pinned to remove, restored in a silent direction.
+          # ⛔ NOR `grep -P '(*UTF)(*UCP)'`: PCRE2's Unicode tables and the writeback's are different
+          # Unicode versions, which makes the accept-set depend on the runner image's PCRE2 build
+          # and leaves false greens on code points assigned in one version and not the other.
           NW='[[:cntrl:][:space:]!-/:-@[-^`{-~]'
           LB="(^|$NW)"     # leading boundary: start of surface, or an ASCII non-word character
           TB="($NW|\$)"    # trailing boundary: an ASCII non-word character, or end of surface
           #
           # ── Arm 1 + 2: CORRELATING — tokens the BOARD WRITEBACK PARSES. ─────────────────
-          # OWNERS, both of which this template must be re-checked against whenever the coord
-          # plugin version moves: its `docs/BRIDGE-WRITEBACK.md` § The `card#<task-id>` convention,
-          # item 2 (prose + the published POSIX-ERE form, quoted below with its `\b` replaced by
-          # `$LB` and nothing else) and its machine-readable copy
-          # `templates/kanban/examples/kanban-prs-sync.py` (`_CARD_RE`, `_DL_RE`). That re-check
-          # is mechanical, not a reminder: the framework repo's own CI guard
-          # (`.githooks/dl-traceability-accept-set.selftest.py`, in THAT repo, not this one)
-          # drives the owners and these arms over one corpus every run and reds on any
-          # disagreement before the template ships.
+          # OWNERS: the coord plugin's `docs/BRIDGE-WRITEBACK.md` § The `card#<task-id>` convention,
+          # item 2 (the published POSIX-ERE form, quoted below with `\b` replaced by `$LB` and
+          # nothing else), and `templates/kanban/examples/kanban-prs-sync.py` (`_CARD_RE`,
+          # `_DL_RE`). The framework repo's `.githooks/dl-traceability-accept-set.selftest.py`
+          # checks these arms against both on every run.
           #
-          # CARD arm — the owner's published lookahead-free translation, character for
-          # character APART FROM THE BOUNDARY SUBSTITUTION ABOVE, which the guard re-applies to
-          # the owner's own string rather than trusting this copy. Left-anchored only, NO
-          # trailing boundary. The glued form correlates at TWO OR MORE digits only, which is
-          # what keeps an ordinary word (`card2go`) from naming a card while `card-3` does.
+          # CARD arm — the owner's published form with the boundary substitution above.
+          # Left-anchored only, NO trailing boundary. The glued form needs TWO OR MORE digits, so
+          # `card2go` names no card while `card-3` does.
           CARD_RE="${LB}card([-#][0-9]+|[0-9]{2,})"
-          # DL arm — the owner's `_DL_RE` with its capture group dropped (this is a presence
-          # test; nothing here reads a group). BOTH boundaries, and the trailing one is the half
-          # that gets lost: `DL-233_fix` and `DL-99x` do NOT correlate.
+          # DL arm — the owner's `_DL_RE` without its capture group (a presence test). BOTH
+          # boundaries: `DL-233_fix` and `DL-99x` do NOT correlate.
           DL_RE="${LB}DL-0*[0-9]+${TB}"
           #
           # ── Arm 3 + 4: ADVISORY — tokens the writeback CANNOT parse. ────────────────────
-          # Accepted anyway, and reported DIFFERENTLY. A hand-written fix for a published
-          # advisory is code work, it is traceable, and the advisory id is the thing that traces
-          # it — but no board card moves on it, so calling it "correlating" would be the false
-          # green this gate exists to prevent. It is an exemption wearing token clothing, and
-          # the run says so out loud. ⛔ DO NOT push these arms up into the owner constant: that
-          # would hand the writeback ids it cannot act on.
+          # Accepted, and reported DIFFERENTLY. A hand-written fix for a published advisory is
+          # code work that the advisory id traces, but no board card moves on it, so the run says
+          # it is an advisory exemption, not a correlating token. ⛔ DO NOT move these arms into the
+          # owner constant: that would hand the writeback ids it cannot act on.
           #
-          # GHSA arm — exactly THREE 4-character groups, trailing boundary REQUIRED. The bound
-          # has a measured cause and a prior incident behind it: an unbounded tail let a PACKAGE
-          # NAME supply a group by accident (`ghsa-2v37-nanoid` matched on `-nano`), so a branch
-          # naming a different package for the same advisory silently stopped matching. Measured
-          # on a shipped unbounded copy, `fix/ghsa-abcd-efgh-ijklmnop` is accepted as an advisory
-          # id it does not contain. Do not re-open this.
+          # GHSA arm — exactly THREE 4-character groups, trailing boundary REQUIRED: an unbounded
+          # tail lets a package name supply a group (`ghsa-2v37-nanoid` matches on `-nano`) and
+          # accepts `fix/ghsa-abcd-efgh-ijklmnop` as an id it does not contain.
           GHSA_RE="${LB}GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}${TB}"
           # CVE arm — the sequence part is 4+ digits per the CVE syntax, so `CVE-2026-1` is not
-          # an id. Trailing boundary REQUIRED: measured on the same unbounded copy,
-          # `fix/cve-2026-1214abcd` is accepted as a CVE id it does not contain.
+          # an id. Trailing boundary REQUIRED: without it `fix/cve-2026-1214abcd` is accepted as a
+          # CVE id it does not contain.
           CVE_RE="${LB}CVE-[0-9]{4}-[0-9]{4,}${TB}"
           #
           # `-i` at the grep is load-bearing, not stylistic: real advisory branches are lowercase
@@ -280,14 +184,11 @@ jobs:
           # bot's card arrives by a route a hand-made fix has no access to.
           #
           # ⚠ KNOWN, ACCEPTED WEAKNESS — READ IT BEFORE YOU EXTEND THE PREFIX LIST. The AUTHOR
-          # arm is not spoofable; the BRANCH-PREFIX arm is. Any human can name a branch
-          # `sync/whatever` and skip this gate entirely, and promoting the gate to blocking is
-          # the moment that stops being theoretical. It ships anyway because release and
-          # integration-sync PRs are cut by human-driven agents under ordinary identities, so
-          # an author-only test would gate the very flows the exemption exists for. If your repo
-          # wants it closed, the remedy is OUTSIDE this file: a repository ruleset restricting
-          # who may create those branch prefixes. Shortening this list costs nothing if you do
-          # not use a prefix — it is the one edit here that only ever tightens.
+          # arm is not spoofable; the BRANCH-PREFIX arm is: anyone can name a branch
+          # `sync/whatever` and skip this gate. It ships because release and sync PRs are cut under
+          # ordinary identities, so an author-only test would gate the flows the exemption is for.
+          # To close it, add a repository ruleset restricting who may create those branch
+          # prefixes. Removing a prefix you do not use only ever tightens.
           AUTOMATION_AUTHORS='dependabot[bot]'
           AUTOMATION_BRANCH_RE='^(dependabot/|sync/|release/)'
 
@@ -296,14 +197,11 @@ jobs:
           # CODE WORK — sources, lockfiles, workflows, `bin/*`, dotfiles, and any extension not
           # named here. The PR is exempt only if EVERY changed path is documentation.
           #
-          # ⛔ THE ENUMERATION IS DELIBERATE AND ITS DIRECTION IS THE POINT. It is permanently
-          # one term behind — the day someone commits a `.webp` diagram, a genuinely docs-only
-          # PR gets gated. That is the CHEAP failure: the author adds a token to the title and
-          # moves on. The inversion (enumerate what is CODE, exempt the rest) fails the other
-          # way, exempting every unknown extension — including the next language the repo picks
-          # up — and a false EXEMPTION is the only failure mode of a traceability gate that
-          # actually costs anything, because it is silent. Widen the list when a real docs asset
-          # is missing from it; do not invert it.
+          # ⛔ THE ENUMERATION'S DIRECTION IS THE POINT. A docs asset missing from the list (a
+          # `.webp` diagram) gets gated, and the author adds a token: a cheap, loud failure. The
+          # inversion (enumerate CODE, exempt the rest) would exempt every unknown extension, and a
+          # false exemption is silent. Widen the list when a real docs asset is missing; do not
+          # invert it.
           #
           # Case-sensitive by design: an `.MD` file is not assumed to be documentation.
           DOC_RE='(\.md$|^docs/.*\.(txt|ya?ml|pdf|png|jpe?g|svg|gif)$)'
@@ -317,53 +215,29 @@ jobs:
           SURFACE_FILE="$(mktemp)"
           trap 'rm -f "$SURFACE_FILE"' EXIT
 
-          # `printf '%s'` with no trailing newline is deliberate: grep still reads a final
-          # incomplete line, and adding one would let a pattern anchored at `$`… there are none
-          # here, but the shape matters for anyone adding an arm. Each surface is tested ON ITS
-          # OWN — never concatenated — so nothing can match across the join of title and branch.
+          # `printf '%s'` writes no trailing newline; grep still reads a final incomplete line.
+          # Each surface is tested ON ITS OWN, so nothing can match across title and branch.
           #
-          # ⛔ THE SURFACE REACHES grep THROUGH A FILE, NOT A PIPE, AND THAT IS NOT STYLE.
-          # `grep -q` exits ZERO ON ITS FIRST MATCH. That closes the read end, so the writer's
-          # next `write(2)` takes SIGPIPE and dies 141, and under the `set -o pipefail` this step
-          # opens with, the PIPELINE's status is then 141 — not 0. The predicate answers "no
-          # token" about a surface that HAS one, silently: there is no message, and nothing trips
-          # `set -e`, because the pipeline IS the condition. It is gated on payload size (the
-          # writer only reaches a second `write(2)` past the pipe buffer, 64 KiB on Linux), so it
-          # is correct on every hand-written test and wrong on the large real input. "A PR title
-          # is short" is therefore NOT why this is safe — it is safe because there is no writer.
+          # ⛔ THE SURFACE REACHES grep THROUGH A FILE, NOT A PIPE. `grep -q` exits on its first
+          # match, the writer's next `write(2)` takes SIGPIPE, and under `pipefail` the pipeline is
+          # 141: "no token" about a surface that HAS one, silently, and only on input larger than
+          # the pipe buffer (64 KiB on Linux), so every short hand-written test passes.
           #
-          # ⛔ AND NOT `[[ =~ ]]`, WHICH IS THE OBVIOUS-LOOKING REWRITE. Two measured reasons:
-          #   1. IT IS A DIFFERENT ENGINE. The framework guard that proves these arms and the
-          #      board writeback accept the same tokens drives the arms through `grep -E` under
-          #      `LC_ALL=C` — the engine and the locale this file pins. Match them with bash's
-          #      `regexec` instead and that proof measures an engine this file no longer runs,
-          #      which is a false green about the accept-set, on the gate whose whole job is to
-          #      not hand out false greens.
-          #   2. IT DOES NOT SPLIT LINES, SO ON A MULTI-LINE SURFACE THE TWO ENGINES CAN
-          #      DISAGREE. File-fed `grep` judges each LINE; `[[ =~ ]]` judges the whole
-          #      STRING, so `^`/`$` there bind to the string. Measured on bash 5.2.21 /
-          #      glibc 2.39: over a bare `\.md$`, a subject `a.md<newline>src/evil.php`
-          #      MATCHES under `grep` and does NOT match under `[[ =~ ]]`. Today's arms agree
-          #      across both engines (measured, every arm × a multi-line corpus) — but for two
-          #      DIFFERENT reasons, which is why this is a hazard and not a coincidence: `grep`
-          #      never sees the newline, it splits there; bash sees it and `$NW` happens to
-          #      match it as a boundary. An arm added later with a bare `^` or `$` has no such
-          #      luck, and would mean one thing in this gate and another in the `grep -E` guard
-          #      that proves the accept-set. `$LB`/`$TB` are built out of anchors.
-          # The other sanctioned pipe-free form is a `case` glob, which cannot express an ERE.
-          # ⛔ NEVER a herestring (`grep -q… <<<`): it trades this SIGPIPE for a HANG on a Windows
-          # shell (card#12619; `_ci_py` in ci-verdict.sh owns the measurement).
+          # ⛔ AND NOT `[[ =~ ]]`:
+          #   1. IT IS A DIFFERENT ENGINE. The framework guard that proves the accept-set drives
+          #      these arms through `grep -E` under `LC_ALL=C`; matching with bash's `regexec` would
+          #      leave that proof measuring an engine this file does not run.
+          #   2. IT DOES NOT SPLIT LINES. File-fed `grep` judges each LINE; `[[ =~ ]]` judges the
+          #      whole STRING, so a bare `^` or `$` in an arm would mean different things in the
+          #      two. `$LB`/`$TB` contain anchors, so this applies to every arm using them.
+          # The other pipe-free form, a `case` glob, cannot express an ERE.
+          # ⛔ NEVER a herestring (`grep -q… <<<`): it can HANG a Windows shell (`_ci_py` in
+          # ci-verdict.sh owns the measurement).
           #
-          # ⛔ THE WRITE IS CHECKED, AND THAT IS THE FAIL-CLOSED HALF. One file is reused by
-          # every surface, and both callers are invoked as an `if` CONDITION, which suppresses
-          # `set -e` inside the function body. MEASURED: a failed redirection prints to stderr,
-          # yields status 1, LEAVES THE PREVIOUS SURFACE'S BYTES IN THE FILE (the open fails, so
-          # nothing truncates), and execution simply continues to the next line — so an
-          # unchecked write makes `grep` answer about the WRONG surface, silently. `|| return 1`
-          # is the whole fix: in BOTH callers `return 1` is the refusing answer (no token found /
-          # not an automation PR), so a write failure gates instead of exempting, which is the
-          # direction the pipe form used to fail in. A file PER CALLER would not help — it is
-          # the unchecked write, not the sharing, that answers about stale bytes.
+          # ⛔ THE WRITE IS CHECKED. Both callers run as an `if` CONDITION, which suppresses
+          # `set -e` in the body, and a failed redirection leaves the PREVIOUS surface's bytes in
+          # the file, so an unchecked write makes `grep` answer about the wrong surface.
+          # `|| return 1` is the refusing answer in both callers, so a write failure gates.
           surface_matches() {  # $1=regex; $2.. = surfaces
             local re="$1"; shift
             local s
@@ -402,26 +276,18 @@ jobs:
           }
 
           # CUSTOMIZE-BEGIN traceability-seams
-          # The two API reads, isolated so the framework's selftest can replace them with
-          # fixtures and run everything else in this file verbatim, with no network. Replacing
-          # them in an ADOPTING repo is not expected — if you do, keep the contracts: a
-          # non-zero exit on any failure, and stdout that carries nothing else.
+          # The two API reads, isolated so the selftest can replace them with fixtures and run the
+          # rest verbatim with no network. If you replace them, keep the contracts: a non-zero exit
+          # on any failure, and stdout that carries nothing else.
           pr_head_sha_now() { gh api "repos/$REPO/pulls/$PR_NUM" --jq '.head.sha'; }
           changed_paths_b64() {
-            # ⛔ ONE PATH PER LINE, BASE64-ENCODED, and that is not decoration. A git path may
-            # contain a NEWLINE; emitted raw, one such path becomes two lines and each fragment
-            # is judged separately, so a crafted name can present two documentation-looking
-            # fragments and win an exemption the real path never earned. Encoding is what makes
-            # such a path VISIBLE to the loop below, which then declines outright — the class is
-            # removed rather than argued about.
+            # ⛔ ONE PATH PER LINE, BASE64-ENCODED. A git path may contain a NEWLINE; emitted raw,
+            # it becomes two documentation-looking fragments and wins an exemption. Encoded, the
+            # loop below sees the newline and declines.
             #
-            # BOTH IMAGES OF A RENAME ARE EMITTED, and this is the load-bearing one. `.filename`
-            # is the POST-image only, so a rename `app/Evil.php` → `docs/Evil.md` presents a
-            # single documentation path and would EXEMPT a PR that is carrying code — a false
-            # exemption, the one failure mode of this gate that is both silent and consequential.
-            # `.previous_filename` (populated by the API on renames) puts the PRE-image back into
-            # the predicate's input; `// empty` emits nothing for a non-rename, so an ordinary
-            # entry still contributes exactly one line and the count stays a true path count.
+            # BOTH IMAGES OF A RENAME ARE EMITTED. `.filename` is the post-image only, so a rename
+            # `app/Evil.php` → `docs/Evil.md` would look docs-only and EXEMPT a code PR.
+            # `.previous_filename` adds the pre-image; `// empty` adds nothing for a non-rename.
             gh api --paginate "repos/$REPO/pulls/$PR_NUM/files" \
               --jq '.[] | .filename, (.previous_filename // empty) | @base64'
           }
@@ -434,13 +300,9 @@ jobs:
             local sha_now files line p n=0
             local NL=$'\n'
 
-            # ⛔ THE FILE LIST MUST DESCRIBE THE SHA THIS RUN CERTIFIES. A check's verdict is
-            # recorded against the head SHA of the event that triggered it, but the API answers
-            # for the PR as it is NOW. If the PR moved between the event and this call, the two
-            # disagree and the exemption would be computed from a diff that is not the one this
-            # run is speaking about. The push that moved it has already queued a newer run whose
-            # verdict is the one that governs the merge, so refusing here costs nothing and is
-            # self-healing.
+            # ⛔ THE FILE LIST MUST DESCRIBE THE SHA THIS RUN CERTIFIES. The verdict is recorded
+            # against the event's head SHA, but the API answers for the PR as it is NOW. If the PR
+            # moved, refuse: the push that moved it has queued a newer run, whose verdict governs.
             sha_now="$(pr_head_sha_now)" || {
               echo "limb 2 declined: could not read the PR's current head SHA."; return 1; }
             if [ -z "$sha_now" ] || [ "$sha_now" != "$PR_HEAD_SHA" ]; then
@@ -460,23 +322,17 @@ jobs:
               [ -n "$line" ] || continue
               n=$((n + 1))
               # GitHub's list-files endpoint caps at 3000 files; a truncated list cannot prove
-              # docs-only. `n` counts PATHS, not entries, so a rename-heavy PR reaches the cap
-              # sooner — the correct direction, since the cap exists to refuse a list we cannot
-              # trust and erring toward GATING is the fail-closed side.
+              # docs-only. `n` counts PATHS, so a rename-heavy PR reaches the cap sooner, which
+              # errs toward gating.
               if [ "$n" -ge 3000 ]; then
                 echo "limb 2 declined: at GitHub's 3000-file list cap, the file list cannot be trusted to be complete."
                 return 1
               fi
               p="$(printf '%s' "$line" | base64 -d)" || {
                 echo "limb 2 declined: a changed path did not decode."; return 1; }
-              # ⛔ A PATH CONTAINING A NEWLINE IS DECLINED, NOT MATCHED — and this is not
-              # belt-and-braces over the anchors, it is the load-bearing half. `[[ =~ ]]` judges
-              # the decoded path as ONE STRING, so `$` is END-OF-STRING and sees nothing inside
-              # it. MEASURED on bash 5.2.21 / glibc 2.39 with the DOC_RE above:
-              # `src/evil.php<newline>a.md` MATCHES `\.md$` — the crafted path's LAST line is
-              # documentation and every line before it is code, and one anchored predicate over
-              # the whole string cannot tell those apart. Do not "fix" this by trusting the
-              # anchor; the anchor is answering about the string, not about the lines.
+              # ⛔ A PATH CONTAINING A NEWLINE IS DECLINED, NOT MATCHED. `[[ =~ ]]` judges the
+              # decoded path as ONE STRING, so `src/evil.php<newline>a.md` MATCHES `\.md$`; the
+              # anchor cannot see the code line before the newline.
               case "$p" in
                 *"$NL"*)
                   echo "limb 2 declined: a changed path contains a newline, which no documentation predicate can judge."
@@ -486,13 +342,9 @@ jobs:
               # line-splitting step between the API and the predicate. `LC_ALL=C` above is what
               # keeps DOC_RE's bracket ranges ASCII here as well.
               if ! [[ "$p" =~ $DOC_RE ]]; then
-                # ⛔ THE OFFENDING PATH IS DELIBERATELY NOT ECHOED. A changed FILENAME is
-                # attacker-controlled text, and GitHub parses `::`-prefixed lines on stdout as
-                # WORKFLOW COMMANDS — a file named to look like one would forge an annotation
-                # (or a `::notice` claiming the gate passed) from inside this step's own log.
-                # The count is safe to print and the author already knows their own diff, so the
-                # useful half survives and the injection surface does not. If you want the path
-                # named, encode it; do not `echo` it.
+                # ⛔ THE OFFENDING PATH IS NOT ECHOED. A FILENAME is attacker-controlled, and GitHub
+                # parses `::`-prefixed stdout lines as WORKFLOW COMMANDS, so a crafted name could
+                # forge an annotation. Print the count; to name the path, encode it.
                 echo "limb 2 declined: path $n of the changed-file list is not documentation."
                 return 1
               fi
@@ -506,9 +358,8 @@ jobs:
           # --- end dl-traceability-lib
 
           # --- dl-traceability-main
-          # ORDER IS DELIBERATE: limb 1, then the token, then limb 2. The token test is free and
-          # the limb-2 test costs two API calls, so limb 2 runs only for a PR that would
-          # otherwise fail — which is also the only PR whose answer it can change.
+          # ORDER: limb 1, then the token, then limb 2. Limb 2 costs two API calls, so it runs only
+          # for a PR that would otherwise fail, the only PR whose answer it can change.
           if is_automation_pr; then
             echo "Exempt (limb 1 — automated / sync / release PR; traced by the writeback's PR-number path, and must NOT carry a token)."
             exit 0
@@ -533,3 +384,55 @@ jobs:
           echo "::error title=Board traceability::This PR changes code and carries no board-correlating token in its TITLE or HEAD BRANCH, and its diff is not documentation-only. Accepted spellings, one grammar on both surfaces: card#<id>, card-<id>, and glued card<id> at TWO OR MORE digits (single-digit glued 'card4' does NOT correlate, which is what stops an ordinary word like 'card2go' naming a card); DL-<n> also correlates. Prefer card-<id> in a branch name — '#' is hostile in shell and URL contexts. The accept-set's single owner is the coord plugin's docs/BRIDGE-WRITEBACK.md, section 'The card#<task-id> convention', item 2. CHEAPEST FIX: edit the PR TITLE to include the token — this check re-runs on an edit, so nothing needs pushing. For a card#<id> the title is not the whole job: a title-only card citation the HEAD BRANCH does not back is flagged uncorroborated by the writeback and can be refused, so put card-<id> in the head branch too — same section, the corroboration bullet. IF YOUR TITLE ALREADY CARRIES A TOKEN, check what is IMMEDIATELY BESIDE IT: the token must start and (except for card tokens) end at an ASCII non-word character or at the very start/end of the title or branch, so a non-ASCII character touching it (a full-width colon, an em dash, an emoji, CJK text with no space) is not read as a boundary — put an ASCII space or '-' next to the token. If no card exists for this work, ask for one rather than inventing an id: a token naming a card the board does not carry correlates to nothing. A hand-written fix for a published advisory may instead carry its CVE-YYYY-NNNN or GHSA-xxxx-xxxx-xxxx id. Exempt WITHOUT a token: automated / sync / release PRs, and a diff in which EVERY changed path is documentation — judged on the pre-image path too, so a rename out of code is code work, and declined outright when the file list could not be read, came back empty, hit the 3000-file API cap, or describes a head this run is not speaking about."
           exit 1
           # --- end dl-traceability-main
+
+  # Runs `dl-traceability.selftest.sh` against THIS file whenever a PR changes either of them, and on
+  # every push to `main` or `dev` (no PR number, so the file list is unreadable and it runs), so
+  # a CUSTOMIZE edit that stops the gate matching reds here instead of shipping green. Owned by the
+  # coord plugin's `docs/DL-TRACEABILITY.md` § 8. A separate job, so the gate above keeps its
+  # no-checkout rule; it is its own status context, so make it required too if a red selftest
+  # should block the merge. This job requires an Actions runner that supports node24: its
+  # `actions/checkout` is a SHA pin at a major that declares `runs.using: node24`.
+  selftest:
+    # edited-reads: base — the changed-file list and the checked-out merge commit are both taken against the base, which a retarget moves
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # Where § 9 of that doc copies the two files. Keep the selftest elsewhere? Change it here.
+      WORKFLOW: .github/workflows/dl-traceability.yml
+      SELFTEST: .github/dl-traceability/dl-traceability.selftest.sh
+    steps:
+      - name: Does this PR change the gate or its selftest?
+        id: changed
+        env:
+          PR_NUM:   ${{ github.event.pull_request.number }}
+          REPO:     ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # --- dl-traceability-selftest-filter
+          # Any doubt runs the selftest: an unreadable file list, or one long enough to have hit
+          # the API's 3000-file cap, which drops paths silently. A rename's old path counts.
+          run=true
+          if files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUM/files" \
+                        --jq '.[] | .filename, (.previous_filename // empty)')" \
+             && [ "$(grep -c '' <<< "$files")" -lt 3000 ]; then
+            run=false
+            while IFS= read -r f; do
+              if [ "$f" = "$WORKFLOW" ] || [ "$f" = "$SELFTEST" ]; then run=true; fi
+            done <<< "$files"
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          [ "$run" = true ] || echo "Neither $WORKFLOW nor $SELFTEST changed; the selftest is skipped."
+          # --- end dl-traceability-selftest-filter
+      - if: steps.changed.outputs.run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false   # nothing here pushes or calls the API
+      - name: Run the gate's selftest against this copy
+        if: steps.changed.outputs.run == 'true'
+        shell: bash
+        run: bash "$SELFTEST" "$WORKFLOW"

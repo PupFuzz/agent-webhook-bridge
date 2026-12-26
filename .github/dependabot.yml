@@ -36,11 +36,10 @@
 # PRECONDITION, stated so a later reader can RE-CHECK it instead of trusting it:
 # this is safe only while the alert channel on the default branch is
 # non-vacuous — i.e. `main` actually carries the manifests being scanned.
-# Verified 2026-08-09 on `origin/main`: 5 dependency manifests (`composer.json`,
-# `composer.lock`, `package.json`, plus the reference channel server's
-# `examples/channel-servers/package.json` and `package-lock.json`) and 9 workflow
-# files. If a manifest later moves off `main`, alerts go quiet for it and this
-# decision must be re-derived on that evidence rather than assumed to still hold.
+# The manifests are `composer.json`, `composer.lock`, and the reference channel
+# server's `examples/channel-servers/package.json` and `package-lock.json`. If a
+# manifest later moves off `main`, alerts go quiet for it and this decision must be
+# re-derived on that evidence rather than assumed to still hold.
 #
 # Dependabot config for agent-webhook-bridge.
 #
@@ -49,23 +48,12 @@
 #   * github-actions — pinned actions in .github/workflows/*.yml AND in
 #     composite actions under .github/actions/<name>/action.yml
 #   * composer       — Laravel + bridge PHP deps (composer.json)
-#   * npm            — the root build toolchain (package.json) AND the reference
-#     channel server (examples/channel-servers/), which has its own manifest pair
+#   * npm            — the reference channel server (examples/channel-servers/),
+#     the only npm manifest pair in the repo
 #
-# npm scanning covers TWO directories, and the second is the load-bearing one:
-# every npm alert this repo has ever had (17/17) came from
-# `examples/channel-servers/package-lock.json`, not the root. A single
-# `directory: "/"` would cover the root manifest, report healthy, and silently
-# miss the nested pair where the entire real alert surface lives — the
-# guard-reads-a-proper-subset shape (card#5910's class), one directory down.
-# Both entries are enumerated from a full recursive tree read of `main`
-# (`truncated=false`, 649 entries), not from recall.
-#   ⚠ OPEN, stated rather than assumed: the root `package.json` has NO lockfile,
-#   and 0 of the 17 alerts came from it. That is consistent with either "nothing
-#   vulnerable in the root toolchain" or "the alert channel cannot resolve
-#   versions without a lockfile" — an absence of alerts cannot distinguish the
-#   two. Version updates below work on `package.json` alone regardless; the
-#   DETECTION question for the root is tracked on card#6169, not answered here.
+# npm scanning names `/examples/channel-servers` and not `/`: the repo root has no
+# npm manifest, and `/` does not descend into subdirectories, so it would miss the
+# only pair there is.
 #
 # github-actions scanning: `directory: "/"` covers only .github/workflows +
 # a ROOT action.yml — NOT composite actions in subdirectories, so a pin inside
@@ -128,9 +116,7 @@ updates:
       - php
 
   - package-ecosystem: npm
-    directories:
-      - "/"
-      - "/examples/channel-servers"
+    directory: "/examples/channel-servers"
     schedule:
       interval: weekly
       day: monday

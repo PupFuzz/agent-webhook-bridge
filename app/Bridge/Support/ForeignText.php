@@ -58,13 +58,4 @@ final class ForeignText
     {
         return $this->raw;
     }
-
-    /**
-     * Whether the foreign value is empty — asked without unwrapping it, because "did the
-     * answer carry a ref at all" is a question about the value and not about its bytes.
-     */
-    public function isEmpty(): bool
-    {
-        return $this->raw === '';
-    }
 }

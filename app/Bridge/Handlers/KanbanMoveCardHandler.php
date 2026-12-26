@@ -10,6 +10,7 @@ use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ExternalReferenceNormalizer;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\RefusalContext;
+use App\Bridge\Writeback\BareRefNumber;
 use App\Bridge\Writeback\BoardMoverScope;
 use App\Bridge\Writeback\CardNote;
 use App\Bridge\Writeback\CardTokenCorroboration;
@@ -701,10 +702,10 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
      * no pull request to preserve — unless DL-429's pairing rule below withdraws it. The
      * distinction that matters is DIFFERS, not nothing-to-write: an idempotent replay of the card's OWN pull request offers exactly
      * what the card stores and stays silent, which is why the comparison is
-     * {@see CardTokenCorroboration::tracksPr} rather than an empty-$refs test.
+     * {@see BareRefNumber::namesSame} rather than an empty-$refs test.
      *
      * DIFFERS is asked per ref through that ref's own notion of equality, never on bytes:
-     * `dl_number` on digits ({@see dlNumberOf}), `pr_number` through `tracksPr`, and
+     * `dl_number` on digits ({@see dlNumberOf}), `pr_number` through `namesSame`, and
      * `pr_url` through PR IDENTITY ({@see samePrUrl} / {@see PrUrlRef}) — one pull request
      * has many URL spellings, and the `.../pull/0` source-only qualifier is not one of them
      * but the absence of a pull request, so this PR's own repo stamps over it rather than
@@ -974,7 +975,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
      * real pull request. A stored `pr_number` carries no repo (`TrackedRefKind::BarePrNumber`,
      * DL-429), so it can never confirm which PULL REQUEST a `pr_url` is — that question is
      * repo-scoped by definition, and a bare number answers a DIFFERENT, repo-unqualified
-     * question ("does the card track ANY pull request", {@see CardTokenCorroboration::tracksPr})
+     * question ("is this the same NUMBER", {@see BareRefNumber::namesSame})
      * that a caller wanting THIS one must not reuse. The leg was already excluded for a
      * `pr_url` naming ANOTHER pull request (DL-429 r6: {@see StoredPrUrlKind::NamesOtherPr}
      * fails the canonRepo compare or, since r6, the leg's own explicit guard) and for every

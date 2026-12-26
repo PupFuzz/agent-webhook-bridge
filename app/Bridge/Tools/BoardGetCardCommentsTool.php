@@ -91,7 +91,7 @@ final class BoardGetCardCommentsTool implements Tool
     public function call(array $args, BoardToolsConfig $cfg, KanbanClient $client, string $agentName): array
     {
         // Arguments first, then the board — so a refused call reads nothing.
-        $cardId = $this->requireCardId($args);
+        $cardId = BoardToolArgs::cardId($args, 'board_get_card_comments: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card) — a decorated string or a float is refused, never coerced. Nothing was sent to the board.', 'bad_arguments');
         $limit = $this->limit($args);
         [$since, $sinceRaw] = $this->since($args);
         $after = $this->cursor($args, $cardId);
@@ -136,8 +136,8 @@ final class BoardGetCardCommentsTool implements Tool
     }
 
     /**
-     * `found` or `archived` ({@see BoardGetCardsTool::STATUSES}) for a card on this board; refuses
-     * anything else.
+     * {@see BoardGetCardsTool::STATUS_FOUND} or {@see BoardGetCardsTool::STATUS_ARCHIVED} for a card
+     * on this board; refuses anything else.
      */
     private function requireCardOnBoard(KanbanClient $client, int $boardId, int $cardId, string $agentName): string
     {
@@ -266,28 +266,7 @@ final class BoardGetCardCommentsTool implements Tool
      */
     private function readRefusal(RequestException $e, string $agentName, BoardReadRoute $route, string $what): \Throwable
     {
-        $status = BoardCallRefusal::permanentOnRead($e);
-        if ($status === null) {
-            return $e;
-        }
-
-        Log::warning('board_get_card_comments: the board refused a read', [
-            'agent' => $agentName, 'route' => $route->name, 'status' => $status,
-        ]);
-
-        return BoardCallRefusal::readRefusal($this->name(), $route, $status, $what, 'so NO comments were returned');
-    }
-
-    /** @param  array<string, mixed>  $args */
-    private function requireCardId(array $args): int
-    {
-        $cardId = $args['card_id'] ?? null;
-        // is_int, not is_numeric — the rule every card-id tool on this door states: a coerced id can name a DIFFERENT card.
-        if (! is_int($cardId) || $cardId < 1) {
-            throw new ToolRefusalException('board_get_card_comments: `card_id` is required and must be a positive integer (the id `board_my_cards` reports for the card) — a decorated string or a float is refused, never coerced. Nothing was sent to the board.', reason: 'bad_arguments');
-        }
-
-        return $cardId;
+        return BoardCallRefusal::onRead($e, $this->name(), $agentName, null, $route, $what, 'so NO comments were returned');
     }
 
     /** @param  array<string, mixed>  $args */

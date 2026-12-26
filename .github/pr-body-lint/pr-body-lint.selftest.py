@@ -10,7 +10,7 @@ ONE PAIR PER RULING, keyed in `FIXTURES`: a REAL BODY OF A REAL PR BEFORE AND AF
 negative is HAND-BUILT and says so (`pr-body-lint-fixtures/README.md` owns provenance; `FIXTURES`
 pins sha256s). A rule that reds on both is measuring length, not the standard.
   * fw#847 (commentary): the positive must red on the two rows the operator named BY NAME.
-  * fw#891 (attribution-line, `arm_f`): a body opening on `FROM: pm`, before and after; driven
+  * fw#891 (attribution-line, `arm_f`): a body opening on a `FROM:` line, before and after; driven
     through a mutant too, because the positive also reds on `heading-not-allowed`.
   * fw#873 (live-state-reading, `arm_g`): ⛔ its negative is HAND-BUILT, so `arm_g` asserts it is
     BYTE-IDENTICAL to the real positive except on exactly the lines the rule reds on.
@@ -126,20 +126,10 @@ def in_coord_plugin(here):
     except (OSError, ValueError) as exc:
         return False, "%r exists and could not be read: %s" % (path, exc)
 
-# ⛔ THE PINS ARE LOAD-BEARING, NOT DECORATION, AND THEY ARE THE ONE PLACE A FIGURE IS WRITTEN
-# DOWN IN THIS FILE. "The known positive" is a CLAIM about WHICH revision of a real PR body this
-# suite is run against — the live body at #847 is the rewritten one and passes — so the claim
-# needs a check a second reader can re-run (`sha256sum`), not a filename that could name anything.
-# Every other quantity here is derived at run time.
-# ⛔ AND THEY ARE `.md.txt`, NOT `.md`, WHICH IS A CLAIM ABOUT WHAT THEY ARE. A captured PR body
-# is DATA — another document's history, preserved verbatim — not a document of this tree, and this
-# repo's markdown guards walk `*.md` over the whole tree and grade what they find. The positive
-# fixture's own prose NAMES this repo's doc-ownership tag, in the elliptical form that repo's
-# convention does not accept — so `doc-crossref-drift` read the release body as making a
-# malformed ownership claim and reported it by name. The finding was true about a file nobody
-# may edit: fixing it would mean editing the evidence. The extension keeps the fixtures out of
-# every `*.md` population at once, and that guard's whole-tree arm carries a declared skip for
-# the one file, beside the one it already carries for itself and for the same stated reason.
+# The digests pin WHICH revision of a real PR body each fixture is, so a second reader can check it
+# with `sha256sum`: a live body may since have been rewritten.
+# The extension is `.md.txt` because a captured body is data, and this repo's markdown guards grade
+# every `*.md` in the tree; a finding in one could only be fixed by editing the evidence.
 FIXTURES = {
     "positive": ("fw847-v0.50.0-body-2026-09-08T220229Z.md.txt",
                  "31cfc5649c34f09601c76aaed5817c62d413cd5a5a1e6b8ae2456b3c751a8be4"),
@@ -161,9 +151,7 @@ FIXTURES = {
 # in BOTH spellings the audit-row grammar accepts (bold and plain), a fenced example QUOTING four
 # things the lint reds on — including the `FROM:` / `TO:` lines card#9073 leg E now refuses — and
 # an H3 inside `## Highlights`, so a green here is also a statement that none of those is a false
-# accusation. ⛔ IT OPENS ON ITS SCOPE LINE. It used to open on `FROM: impl` / `TO: pm`, which was
-# the standard then and is a finding now; a fixture kept in the old shape would have made this
-# suite's own "compliant" body red on the rule it ships.
+# accusation. It opens on its scope line, as the standard requires.
 COMPLIANT_BODY = """**`dev → main` release PR — v1.4.0.** Bundles the commits since `v1.3.0`, enumerated in `## Bundled`.
 
 **Built:** dispatched (coder ×1 / mechanic ×0)
@@ -337,9 +325,7 @@ def arm_b_each_rule(mod):
         check("B `%s` reds on %s" % (rule, why), rule in got, got)
 
     # ⛔ AND THE DECORATION ARM: `### Why` and `- **Why**` are the shapes that actually ship.
-    # `__Why__` AND `_Why_` ARE HERE BECAUSE THEY PASSED: the stripper takes the leading `__`, and
-    # a `(?![\w-])` lookahead then refused `Why__` (`_` is `\w`). The row below is the one this
-    # list could not have been written from reading the code.
+    # `__Why__` and `_Why_`: `_` is `\w`, so a `(?![\w-])` lookahead alone would let them pass.
     for lead in ("Why", "### Why", "- Why", "  - **Why**", "> Why", "1. Why", "#### **Why**",
                  "__Why__", "_Why_", "> __Why__"):
         body = COMPLIANT_BODY + "\n%s this release is MINOR.\n" % lead
@@ -369,10 +355,7 @@ def arm_b_each_rule(mod):
         check("B `%s` still reds — leg A's defect is the GENERATOR's, not a widened allowlist"
               % heading, "heading-not-allowed" in rules_on(mod, body), rules_on(mod, body))
 
-    # ⛔ `re.IGNORECASE` IS A SHIPPED PROPERTY AND NOTHING BOUND IT (fw#898 r1, m1): the reviewer
-    # dropped the flag from `_BANNED_RE` and this whole suite stayed rc 0. The row asserts the
-    # lower-case spelling reds; arm D's mutant is what makes it a control rather than a row that
-    # happens to be true.
+    # Arm D drops `re.IGNORECASE` and requires this row to flip.
     lower = COMPLIANT_BODY + "\n## why minor\n"
     check("B `banned-opener` is CASE-INSENSITIVE — `## why minor` reds on the opener, not only on "
           "the heading rule", "banned-opener" in rules_on(mod, lower), rules_on(mod, lower))
@@ -478,7 +461,7 @@ def arm_c_html_comments(mod, td):
     # The attribution rules judge what the body CARRIES, and a comment carries its text into the
     # squash message the body becomes. The context stamp IS a comment.
     for rule, line in (("ai-attribution", "<!-- CTX: 47% | 94200tok -->"),
-                       ("attribution-line", "<!--\nFROM: pm\n-->")):
+                       ("attribution-line", "<!--\nFROM: seat-a\n-->")):
         body = COMPLIANT_BODY + "\n" + line + "\n"
         check("C `%s` still reds inside an HTML comment" % rule,
               rules_on(mod, body) == [rule], rules_on(mod, body))
@@ -623,7 +606,7 @@ def arm_f_attribution(mod, td):
     # Both rows of the family, and the indent the protocol's own parser tolerates. `parse_body` /
     # the Action's `parseBody` TRIM each line before `startswith`, so an indented attribution line
     # is an attribution line to every consumer that reads one — this rule reads the same population.
-    for lead in ("FROM: pm", "TO: pm", "  FROM: pm", "\tTO: pm, impl"):
+    for lead in ("FROM: seat-a", "TO: seat-a", "  FROM: seat-a", "\tTO: seat-a, impl"):
         body = COMPLIANT_BODY + "\n%s\n" % lead
         check("F `attribution-line` reds on %r" % lead,
               "attribution-line" in rules_on(mod, body), rules_on(mod, body))
@@ -631,7 +614,7 @@ def arm_f_attribution(mod, td):
     # …and NOT on a quotation of somebody else's attribution, which is the other half of a rule
     # that discriminates (the approval-marker fragment owns that distinction and was measured on
     # it: an indented/quoted `FROM:` is what a QUOTED post looks like).
-    quoted = COMPLIANT_BODY + "\n> FROM: pm\n"
+    quoted = COMPLIANT_BODY + "\n> FROM: seat-a\n"
     check("F `attribution-line` does not fire on a BLOCK-QUOTED attribution line",
           "attribution-line" not in rules_on(quoted and mod, quoted), rules_on(mod, quoted))
 
@@ -641,7 +624,7 @@ def arm_f_attribution(mod, td):
     fenced_only = ("**`dev → main` release PR — v1.4.0.** Bundles the commits since `v1.3.0`.\n\n"
                    "Built: dispatched (coder ×1 / mechanic ×0)\n"
                    "Coordinated in: acme/coordination#412\n\n"
-                   "```\nFROM: pm\nTO: impl\n```\n")
+                   "```\nFROM: seat-a\nTO: impl\n```\n")
     check("F an attribution line that exists only INSIDE A FENCE is payload, not a finding",
           rules_on(mod, fenced_only) == [], rules_on(mod, fenced_only))
 
@@ -657,21 +640,21 @@ def arm_f_attribution(mod, td):
              "disabled one rule rather than the program",
              "attribution-line" not in got_u and "heading-not-allowed" in got_u, got_u):
         seen_red("F the attribution-line rule, driven red by an unwired copy that lets fw#891's "
-                 "own `FROM: pm` line through")
+                 "own `FROM:` line through")
 
     # ⛔ AND THE MACHINE-LINE FAMILY NO LONGER CONTAINS `FROM`/`TO`: `_MACHINE_LINE_RE` is what
     # `rule_scope_line` SKIPS, so with them in it this body reported `scope-line` instead. It now
     # reds on `attribution-line` ALONE. Pinned on the pattern as well as the behaviour, because a
     # regexp that regained the two names would restore the skip while every rule stayed green.
-    only_attr = ("FROM: pm\n\nBuilt: dispatched (coder ×1 / mechanic ×0)\n"
+    only_attr = ("FROM: seat-a\n\nBuilt: dispatched (coder ×1 / mechanic ×0)\n"
                  "Coordinated in: acme/coordination#1\n")
     check("F a body of an attribution line + the audit rows reds on `attribution-line` and nothing "
           "else — the line is CONTENT now, not a skipped machine row",
           rules_on(mod, only_attr) == ["attribution-line"], rules_on(mod, only_attr))
     check("F ...and `_MACHINE_LINE_RE` — the set `rule_scope_line` skips — no longer matches "
           "`FROM:` / `TO:`, while it still matches the audit rows it does own",
-          mod._MACHINE_LINE_RE.match("FROM: pm") is None
-          and mod._MACHINE_LINE_RE.match("TO: pm") is None
+          mod._MACHINE_LINE_RE.match("FROM: seat-a") is None
+          and mod._MACHINE_LINE_RE.match("TO: seat-a") is None
           and mod._MACHINE_LINE_RE.match("Built: x") is not None
           and mod._MACHINE_LINE_RE.match("**Coordinated in:** acme/coordination#1") is not None,
           "the machine-line family is wrong")
@@ -704,7 +687,7 @@ LIVE_ROWS = (
 # the header's list is a measured claim — and the near misses a closed table exists to leave alone,
 # a derivation (what the finding asks for) among them. Each row says which it is.
 LIVE_NOT_JUDGED = (
-    ("a base other than `dev` / `main` (pm ruling)", "- The branch is 3 commits behind `release`."),
+    ("a base other than `dev` / `main` (PM ruling)", "- The branch is 3 commits behind `release`."),
     ("emphasis between a shape's words", "- CI is **green** at `0a3536fe`."),
     ("a reading split across table cells", "| CI at `69dc899` | **CLEAN**, rc 0 |"),
     ("a derivation with its pass conditions",
@@ -843,7 +826,7 @@ def _arm_g_rows(mod):
         check("G a FALSE RED the header names — a tool description — reds on `%s` alone: %r"
               % (shape, line), _live_hits(mod, line) == [shape], _live_hits(mod, line))
 
-    # A QUOTED READING COUNTS (pm ruling): fw#873's final body quotes its first revision this way.
+    # A QUOTED READING COUNTS (PM ruling): fw#873's final body quotes its first revision this way.
     quoted = ('Revision 1 asserted "CI has not run on this head; the branch is not pushed" and '
               '"2 commits behind `dev`" — both false at the head they described.')
     check("G a QUOTED reading reds — the ruling's case, fw#873's final body",
@@ -981,7 +964,7 @@ def arm_h_bot_author(mod, td):
         # breaks two rules.
         ("heading-not-allowed", no_rows + "\n## Correlation gaps\n"),
         ("banned-opener", no_rows + "\nVerification: the suite is green at this head.\n"),
-        ("attribution-line", no_rows + "\nFROM: pm\n"),
+        ("attribution-line", no_rows + "\nFROM: seat-a\n"),
         ("live-state-reading", no_rows + "\n- CI has not run on this head.\n"),
         ("scope-line", "## Highlights\n\n- the daemon reads `/etc/acme/sync.env`.\n"),
     )
@@ -1106,6 +1089,74 @@ def _arm_h_discriminator_control(td, both, no_rows):
              (leaked, still)):
         seen_red("H the exact `== BOT_AUTHOR_TYPE` compare, driven red by an opened discriminator "
                  "that hands the waiver to `User`, `bot`, `dependabot[bot]` and `app/dependabot`")
+
+
+# The install's own GitHub App (made-up ids): a `Bot` author that is an agent.
+APP_ID, OTHER_BOT_ID, PERSON_ID = 700001, 700002, 700003
+APP_FILE = '{"bot_user_ids": [%d]}' % APP_ID
+UNUSABLE_APP_FILES = ("", "{", "[]", "{}", '{"bot_user_ids": []}', '{"bot_user_ids": %d}' % APP_ID,
+                      '{"bot_user_ids": ["%d"]}' % APP_ID, '{"bot_user_ids": [true]}',
+                      '{"bot_user_ids": [0]}')
+
+
+def arm_q_agent_app(mod, td):
+    """Q: the install's own app is not an exempt bot, by the list on the PR's BASE."""
+    ids = (APP_ID,)
+    for want, kind, author, listed, what in (
+            (None, "Bot", str(APP_ID), ids, "the install's app"),
+            ("Bot", "Bot", str(OTHER_BOT_ID), ids, "a foreign bot"),
+            ("User", "User", str(PERSON_ID), ids, "a person"),
+            ("Bot", "Bot", str(APP_ID), (), "the app's id where the repo lists no app"),
+            ("Bot", "Bot", None, (), "a bot with no id where the repo lists no app"),
+            (None, "Bot", None, ids, "a bot whose id was not given"),
+            (None, "Bot", "", ids, "a bot whose id came empty"),
+            (None, "Bot", "acme-agents[bot]", ids, "a login where the id belongs"),
+            (None, "Bot", str(OTHER_BOT_ID), None, "any bot under a list nobody could read")):
+        got = mod.judged_author_type(kind, author, listed)
+        check("Q %s is judged as %r" % (what, want), got == want, got)
+    for raw in UNUSABLE_APP_FILES + ("\xff",):
+        got = mod.parse_agent_app_ids(raw.encode("latin-1"))
+        check("Q the id file %r is unusable, which is not `no app listed`" % raw, got is None, got)
+    check("Q the id file's ids are read", mod.parse_agent_app_ids(APP_FILE.encode()) == ids)
+
+    path = os.path.join(td, "agent-app-body.md")
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write("Bumps foo from 1.0 to 1.1.\n")
+
+    def run(name, base, head, author, kind="Bot", depth=2, tool=TOOL):
+        work, _sha = _pr_checkout(td, "app-" + name, mod.AGENT_APP_FILE, base, head, depth)
+        env = {"COORD_PR_AUTHOR_TYPE": kind}
+        if author is not None:
+            env["COORD_PR_AUTHOR_ID"] = str(author)
+        return run_cli(["--body-file", path, "--author-type-env", "COORD_PR_AUTHOR_TYPE"], env=env,
+                       cwd=work, raw=True, tool=tool)
+
+    noted = "is there to say which one writes for agents"
+    for name, base, head, author, kind, depth, rc, what in (
+            ("app", APP_FILE, APP_FILE, APP_ID, "Bot", 2, 1, "the app is held to the audit rows"),
+            ("bot", APP_FILE, APP_FILE, OTHER_BOT_ID, "Bot", 2, 0, "a foreign bot keeps its waiver"),
+            ("person", APP_FILE, APP_FILE, PERSON_ID, "User", 2, 1, "a person is held to them"),
+            ("no-id", APP_FILE, APP_FILE, None, "Bot", 2, 1, "a workflow that passes no id waives nothing"),
+            ("none", None, None, APP_ID, "Bot", 2, 0, "without the file every bot keeps its waiver"),
+            ("head-removes", APP_FILE, None, APP_ID, "Bot", 2, 1, "a PR cannot delete the list it is judged by"),
+            ("head-adds", None, APP_FILE, APP_ID, "Bot", 2, 0, "a list the base lacks is not read from the PR"),
+            ("malformed", "{", "{", OTHER_BOT_ID, "Bot", 2, 1, "a malformed list waives nothing"),
+            ("shallow", APP_FILE, APP_FILE, APP_ID, "Bot", 1, 1, "a list whose base commit is missing waives nothing"),
+            ("shallow-none", None, None, APP_ID, "Bot", 1, 0, "no base commit and no list: every bot keeps its waiver")):
+        p = run(name, base, head, author, kind, depth)
+        check("Q CLI %s (exit %d)" % (what, rc), p.returncode == rc, (p.returncode, p.stdout[-500:], p.stderr[-300:]))
+        check("Q CLI ...and it says a waiver was withheld exactly when one was: %s" % name,
+              (noted in p.stdout) == (rc == 1 and kind == "Bot"), p.stdout[-500:])
+        if name == "shallow":
+            check("Q CLI ...and it names the missing base commit as a cause",
+                  "no base commit" in p.stdout and "`fetch-depth: 2`" in p.stdout, p.stdout[-500:])
+
+    blind = mutant(td, "agent-app-blind",
+                   ("return author_type if known and int(text) not in agent_app_ids else None",
+                    "return author_type"))
+    if check("Q CONTROL: with the comparison removed, the app wins a bot's waiver",
+             blind.judged_author_type("Bot", str(APP_ID), ids) == "Bot"):
+        seen_red("Q the id comparison, driven red by a copy that never makes it")
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -1238,6 +1289,12 @@ def arm_i_release_scope(mod, td):
     check("I the shipped workflow passes the PR TITLE through `env:` and names it to the lint",
           "COORD_PR_TITLE: ${{ github.event.pull_request.title }}" in wf_text
           and re.search(r"--title-env COORD_PR_TITLE\b", wf_text) is not None, wf)
+
+    # The author's id has no flag, so nothing but this row holds the workflow to passing it.
+    check("I the workflow carries the `agent-app-rule: 1` marker exactly when it passes the author's "
+          "id through `env:`",
+          bool(re.search(r"^# agent-app-rule: 1$", wf_text, re.M))
+          == ("COORD_PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}" in wf_text), wf)
 
     # (10) THE WORKFLOW JUDGES A PR WITH THE BASE'S COPY OF THE LINT (card#12387 item 5).
     workflow_judges_with_base_copy(td, wf, wf_text)
@@ -1650,6 +1707,12 @@ def _base_copy_step(td, wf, wf_text, real_lint):
     # that variable themselves, so the workflow must be shown to pass it from the event.
     check("I the workflow passes the PR head sha from the event as COORD_PR_HEAD_SHA",
           "COORD_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}" in wf_text, wf)
+    # `edited` also fires on a merged PR, whose checkout is no longer its merge commit, so that
+    # same check would exit 2 on a body that passes. The job must skip a MERGED PR and only that:
+    # `reopened` is not a trigger, so a body edited while the PR is closed is judged now or never.
+    check("I the workflow's job skips a MERGED PR, and nothing but a merged one",
+          re.search(r"^    if: \$\{\{ github\.event\.pull_request\.merged != true \}\}[ \t]*$",
+                    wf_text, re.M) is not None, wf)
     _base_copy_rows(td, run_step, lint_rel, real_lint, depth)
     _base_copy_control(td, run_step, script, lint_rel, real_lint)
 
@@ -2471,11 +2534,13 @@ def run_cli(args, env=None, cwd=None, raw=False, tool=TOOL):
                     return run_cli(args, env, cwd, raw=True, tool=tool)
                 finally:
                     os.unlink(fh.name)
-    full = dict(os.environ)
+    # `git_env`: the lint asks git about its working directory, which an inherited `GIT_DIR` outranks.
+    full = git_env()
     full.pop("COORD_PR_BODY", None)
     # ⛔ AND THE AUTHOR-TYPE VARIABLE TOO. A row here asserting that an UNSET variable is not a bot
     # would be measuring the machine it ran on if the seat happened to export this name.
     full.pop("COORD_PR_AUTHOR_TYPE", None)
+    full.pop("COORD_PR_AUTHOR_ID", None)
     # …and the title variable, for the same reason: an unset title is judged as a release body.
     full.pop("COORD_PR_TITLE", None)
     full.update(env or {})
@@ -2631,7 +2696,7 @@ def arm_l_version_classification(mod, td):
 # under `.github/workflows/` with a name of its own) and runs it with no workflow, with that
 # workflow, and with `--report-only`, reading what the copy PRINTS, not only its exit code.
 # Every arm a copy runs, which is all of them but k itself.
-ARMS_RUN_RE = r"^pr-body-lint\.selftest: arms run: a b c d f g h i j l m n o p e$"
+ARMS_RUN_RE = r"^pr-body-lint\.selftest: arms run: a b c d f g h q i j l m n o p e$"
 
 
 def _vendored_run(vend, args, env_over):
@@ -2771,6 +2836,7 @@ def main(argv=None):
                             ("f", lambda: arm_f_attribution(mod_main, td)),
                             ("g", lambda: arm_g_live_state(mod_main, td)),
                             ("h", lambda: arm_h_bot_author(mod_main, td)),
+                            ("q", lambda: arm_q_agent_app(mod_main, td)),
                             ("i", lambda: arm_i_release_scope(mod_main, td)),
                             ("j", lambda: arm_j_ai_attribution(mod_main, td)),
                             ("l", lambda: arm_l_version_classification(mod_main, td)),

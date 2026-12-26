@@ -104,13 +104,13 @@ class AgentRegistryTest extends TestCase
         $this->assertTrue($actor->isKnownAgent);
     }
 
-    public function test_actor_from_event_falls_back_to_payload_user_id_for_kanban(): void
+    public function test_a_kanban_event_with_no_actor_id_has_no_actor(): void
     {
-        $registry = $this->registry([]);
+        $registry = $this->registry([['name' => 'zero-agent', 'kanban_user_id' => 0]]);
 
-        $actor = $registry->actorFromEvent('kanban', null, ['user_id' => 55]);
+        $actor = $registry->actorFromEvent('kanban', null, []);
 
-        $this->assertSame('55', $actor->id);
+        $this->assertNull($actor->id);
         $this->assertFalse($actor->isKnownAgent);
         $this->assertNull($actor->name);
     }

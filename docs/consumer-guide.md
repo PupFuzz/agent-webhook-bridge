@@ -110,9 +110,9 @@ The issue is a notice, not an instruction: its body is the producer's text, writ
 
 Some intents are composed by the bridge itself rather than by a classifier from a webhook. They
 carry `provider: "bridge"` and a null actor. `seat_idle_nudge` and `pm_standup` reach the seat over
-`channel_push` **only** and are never staged to the inbox; `ci_settled`, `ci_await_unreadable` and `ci_await_expired` are
-**staged to the inbox first and then pushed**, because the await they answer is deleted when they
-are sent and nothing else would carry them to a seat whose channel was down (their line `id` is
+`channel_push` **only** and are never staged to the inbox; `ci_settled`, `ci_await_unreadable`, `ci_await_expired`, `ci_await_overdue` and `ci_red` are
+**staged to the inbox first and then pushed**, because each is sent once
+and nothing else would carry it to a seat whose channel was down (their line `id` is
 defined in [`board-tools.md`](board-tools.md) § *`ci_await` and `ci_await_cancel`*). The per-head
 aggregate `ci_settled` is staged to every agent it is sent to, and pushed only where its entry below says.
 
@@ -199,6 +199,21 @@ line `id` `ci_await_overdue:<uuid>`), never after the await's ending event. `sub
 | `overdue_basis` | `history`, `default` or `override` — where `overdue_at` came from |
 | `last_read_at`, `last_error`, `open_jobs` | as on `ci_await_expired` |
 | `runs_seen` | what the bridge last saw: each run its `workflow_run` deliveries reported for the head, `{workflow, status, conclusion, html_url}` — empty when none reached it, null when they could not be read; the `summary` names the runs still open |
+
+**`ci_red`** (DL-523) — a job of a run on the awaited head ended `failure`, `timed_out` or
+`startup_failure`. **An early notice, not a verdict and not terminal**: other jobs may still be running,
+a job its workflow allows to fail (`continue-on-error: true`) sends it too while its run ends `success`,
+and the await stays, so its ending event still follows. Start on the fix; do not report the head red on
+it. At most one per await (inbox at least once, line `id` `ci_red:<uuid>`): a later failure or a re-run
+sends no other. Sent only where the repo's webhook sends *Workflow jobs*, so its absence says nothing
+([`board-tools.md`](board-tools.md) § *`ci_await` and `ci_await_cancel`* owns when it is sent).
+`subject_id` as above. `payload`:
+
+| key | meaning |
+|---|---|
+| `repo`, `head_sha`, `pr` | the awaited head |
+| `workflow`, `run_id`, `run_attempt` | the job's run: its workflow's name (empty when GitHub sent none), id and attempt (null when GitHub sent none) |
+| `job`, `conclusion`, `html_url` | the failed job's name, GitHub's conclusion for it, and its page |
 
 **`ci_await_unreadable`** (card#11600) — a read of the head's runs said this bridge cannot read the
 repo's workflow runs on GitHub: GitHub answered `404` or no read token resolves for it, or GitHub

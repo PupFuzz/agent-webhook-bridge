@@ -131,7 +131,8 @@ use UnexpectedValueException;
  * ⭐ OVERDUE IS NOT TERMINAL (card#11674). Each await carries a deadline — the repo's normal CI
  * time ({@see OverdueDeadline}) or the seat's own — and an await still stored past it gets ONE
  * `ci_await_overdue` ({@see emitOverdue()}), claimed on `overdue_sent_at` rather than by deleting
- * the row: the await stays, and its terminal event still follows.
+ * the row: the await stays, and its terminal event still follows. `ci_red`, the early notice of a
+ * failed job, is claimed the same way on `red_sent_at` and decided by {@see CiRedNotice}.
  */
 final class CiAwaitService
 {
@@ -484,10 +485,7 @@ final class CiAwaitService
      * overdue deadline that were not sent one yet, deadline first. The await is KEPT: it still ends
      * in `ci_settled`, `ci_await_unreadable` or `ci_await_expired`.
      *
-     * ⭐ ONE PER AWAIT, BY CLAIM. The send stamps `overdue_sent_at` with an UPDATE that matches only
-     * a row where it is still null, in the transaction that stages the inbox line, and stages only
-     * when that update changed the row — so two concurrent passes send one, and an await settled or
-     * cancelled meanwhile (its row gone) sends none.
+     * ⭐ ONE PER AWAIT, BY CLAIM on `overdue_sent_at` ({@see claimOnce()}).
      *
      * An inbox that cannot be written rolls the stamp back and marks `emit_failed_at`, as any emit
      * does: that await is tried again after `$retryAfterSeconds`, and only after every never-failed
@@ -518,7 +516,7 @@ final class CiAwaitService
         return ['emitted' => $emitted, 'failed' => $failed];
     }
 
-    /** {@see emitOverdue()}'s claim and send for one await. Never throws. */
+    /** {@see emitOverdue()}'s send for one await, through {@see claimOnce()}. Never throws. */
     private function claimOverdue(CiAwait $await, Carbon $now): EmitResult
     {
         try {
@@ -529,52 +527,87 @@ final class CiAwaitService
             ] + RedactedErrorText::logContext($e));
             $runs = null;
         }
-        $intent = new Intent(
-            kind: self::OVERDUE,
-            subjectId: "ci:{$await->repo_name}@{$await->head_sha}",
-            provider: 'bridge',
-            actor: new Actor(id: null),
-            summary: self::overdueSummary($await, $runs),
-            payload: self::overduePayload($await, $runs),
-        );
 
+        $result = $this->claimOnce($await, self::intent($await, self::OVERDUE, self::overdueSummary($await, $runs), self::overduePayload($await, $runs)), 'overdue_sent_at', $now, ['emit_failed_at' => null]);
+        if ($result === EmitResult::Failed) {
+            self::markEmitFailed($await);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Send `$intent` for an await that STAYS stored, at most once per await: `$stamp` is set to `$at`
+     * (with `$also`) by an UPDATE that matches only a row where it is still null, in the transaction
+     * that stages the inbox line, and the line is staged only when that update changed the row. So two
+     * concurrent callers send one, an await that ended meanwhile (its row gone) sends none, and an
+     * inbox that cannot be written rolls the stamp back. A refresh never clears a stamp. The live
+     * push follows the commit and is best-effort. Never throws.
+     *
+     * @param  'overdue_sent_at'|'red_sent_at'  $stamp
+     * @param  array<string, null>  $also
+     */
+    public function claimOnce(CiAwait $await, Intent $intent, string $stamp, Carbon $at, array $also = []): EmitResult
+    {
         try {
-            $claimed = DB::transaction(function () use ($await, $intent, $now): bool {
-                if (CiAwait::query()->whereKey($await->id)->whereNull('overdue_sent_at')->update(['overdue_sent_at' => $now, 'emit_failed_at' => null]) !== 1) {
+            $claimed = DB::transaction(function () use ($await, $intent, $stamp, $at, $also): bool {
+                if (CiAwait::query()->whereKey($await->id)->whereNull($stamp)->update([$stamp => $at] + $also) !== 1) {
                     return false;
                 }
-                $this->intents->stageAuthored($await->agent, self::OVERDUE.":{$await->uuid}", microtime(true), $intent);
+                $this->intents->stageAuthored($await->agent, "{$intent->kind}:{$await->uuid}", microtime(true), $intent);
 
                 return true;
             });
         } catch (Throwable $e) {
-            Log::warning('bridge ci_await: ci_await_overdue could not be written to the seat\'s inbox — it is sent again on a later pass', [
+            Log::warning("bridge ci_await: {$intent->kind} could not be written to the seat's inbox — the await is kept and still counts as not told", [
                 'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
             ] + RedactedErrorText::logContext($e));
-            try {
-                CiAwait::query()->whereKey($await->id)->update(['emit_failed_at' => Carbon::now()]);
-            } catch (Throwable $mark) {
-                Log::warning('bridge ci_await: the failed emit could not be recorded on its await either', [
-                    'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
-                ] + RedactedErrorText::logContext($mark));
-            }
 
             return EmitResult::Failed;
         }
         if (! $claimed) {
             return EmitResult::ClaimedElsewhere;
         }
+        $this->push($await, $intent);
 
-        Log::info('bridge ci_await: ci_await_overdue emitted', ['agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha]);
+        return EmitResult::Emitted;
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    public static function intent(CiAwait $await, string $kind, string $summary, array $payload): Intent
+    {
+        return new Intent(
+            kind: $kind,
+            subjectId: "ci:{$await->repo_name}@{$await->head_sha}",
+            provider: 'bridge',
+            actor: new Actor(id: null),
+            summary: $summary,
+            payload: $payload,
+        );
+    }
+
+    /** Log an event that is staged, and push it live; the push is best-effort and never throws. */
+    private function push(CiAwait $await, Intent $intent): void
+    {
+        $context = ['agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha];
+        Log::info("bridge ci_await: {$intent->kind} emitted", $context);
         try {
             (new AuthoredIntentPush($this->handlers))->send($intent, $await->agent);
         } catch (Throwable $e) {
-            Log::warning('bridge ci_await: the live push of ci_await_overdue failed — the intent is staged in the agent\'s inbox, which bridge:inbox surfaces', [
+            Log::warning("bridge ci_await: the live push of {$intent->kind} failed — the intent is staged in the agent's inbox, which bridge:inbox surfaces", $context + RedactedErrorText::logContext($e));
+        }
+    }
+
+    /** Record that this await's event did not reach its seat's inbox, so later passes back off from it. */
+    private static function markEmitFailed(CiAwait $await): void
+    {
+        try {
+            CiAwait::query()->whereKey($await->id)->update(['emit_failed_at' => Carbon::now()]);
+        } catch (Throwable $e) {
+            Log::warning('bridge ci_await: the failed emit could not be recorded on its await either', [
                 'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
             ] + RedactedErrorText::logContext($e));
         }
-
-        return EmitResult::Emitted;
     }
 
     /**
@@ -654,7 +687,7 @@ final class CiAwaitService
      *
      * @param  ?array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $deliveredRun
      * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy  what the delivery that led here showed; null from a sweep or a registration, which have no delivery
-     * @return array{runs: ?list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>, error: ?string, all_terminal: bool, retry_not_before: ?Carbon, read: bool, emit_failed: list<int>, unreadable: ?CiRunsReadException, unconfirmed: bool}
+     * @return array{runs: ?list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>, error: ?string, retry_not_before: ?Carbon, read: bool, emit_failed: list<int>, unreadable: ?CiRunsReadException, unconfirmed: bool}
      */
     private function evaluate(string $key, string $headSha, ?array $deliveredRun, ?int $silentAwaitId = null, ?array $replacedBy = null): array
     {
@@ -718,9 +751,8 @@ final class CiAwaitService
                 'repo' => $repoName, 'head_sha' => $headSha, 'open_jobs' => $openRecord['count'], 'first_open_job' => self::describeJob($openRecord['first']),
             ]);
         }
-        $allTerminal = $head->settled() && $openJobs === [];
         $emitFailed = [];
-        if ($allTerminal) {
+        if ($head->settled() && $openJobs === []) {
             foreach ($awaits as $await) {
                 $settled = $head->settledPayload($await->repo_name, $await->head_sha, $await->pr, $measuredAt, HeadRuns::BASIS_GITHUB_READ, HeadRuns::SOURCE_WAIT, $replacedBy);
                 if ($this->claimAndEmit($await, self::SETTLED, $settled, $head->settledSummary($await->repo_name, $await->head_sha, $await->pr, HeadRuns::BASIS_GITHUB_READ, $replacedBy), $head->fingerprint()) === EmitResult::Failed) {
@@ -729,7 +761,7 @@ final class CiAwaitService
             }
         }
 
-        return ['runs' => $head->runs, 'error' => null, 'all_terminal' => $allTerminal, 'retry_not_before' => null, 'read' => true, 'emit_failed' => $emitFailed, 'unreadable' => null, 'unconfirmed' => false];
+        return ['runs' => $head->runs, 'error' => null, 'retry_not_before' => null, 'read' => true, 'emit_failed' => $emitFailed, 'unreadable' => null, 'unconfirmed' => false];
     }
 
     /**
@@ -859,10 +891,10 @@ final class CiAwaitService
         return new CiRunsReadException("the workflow-run list for {$repoName}@{$headSha} omits ".count($missing)." run(s) already known on this head ({$named}) from an earlier read of it or a workflow_run delivery — {$why} — so it is a partial list and whether every run is terminal is unknown; read again");
     }
 
-    /** @return array{runs: null, error: null, all_terminal: false, retry_not_before: null, read: false, emit_failed: list<int>, unreadable: null, unconfirmed: false} */
+    /** @return array{runs: null, error: null, retry_not_before: null, read: false, emit_failed: list<int>, unreadable: null, unconfirmed: false} */
     private static function noRead(): array
     {
-        return ['runs' => null, 'error' => null, 'all_terminal' => false, 'retry_not_before' => null, 'read' => false, 'emit_failed' => [], 'unreadable' => null, 'unconfirmed' => false];
+        return ['runs' => null, 'error' => null, 'retry_not_before' => null, 'read' => false, 'emit_failed' => [], 'unreadable' => null, 'unconfirmed' => false];
     }
 
     /**
@@ -954,14 +986,7 @@ final class CiAwaitService
      */
     private function claimAndEmit(CiAwait $await, string $kind, array $payload, string $summary, ?string $settledState = null): EmitResult
     {
-        $intent = new Intent(
-            kind: $kind,
-            subjectId: "ci:{$await->repo_name}@{$await->head_sha}",
-            provider: 'bridge',
-            actor: new Actor(id: null),
-            summary: $summary,
-            payload: $payload,
-        );
+        $intent = self::intent($await, $kind, $summary, $payload);
 
         try {
             $claimed = DB::transaction(function () use ($await, $intent, $settledState): bool {
@@ -979,13 +1004,7 @@ final class CiAwaitService
             Log::warning("bridge ci_await: {$kind} could not be written to the seat's inbox — the await is kept and emitted again on a later pass", [
                 'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
             ] + RedactedErrorText::logContext($e));
-            try {
-                CiAwait::query()->whereKey($await->id)->update(['emit_failed_at' => Carbon::now()]);
-            } catch (Throwable $mark) {
-                Log::warning('bridge ci_await: the failed emit could not be recorded on its await either', [
-                    'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
-                ] + RedactedErrorText::logContext($mark));
-            }
+            self::markEmitFailed($await);
 
             return EmitResult::Failed;
         }
@@ -993,14 +1012,7 @@ final class CiAwaitService
             return EmitResult::ClaimedElsewhere;
         }
 
-        Log::info("bridge ci_await: {$kind} emitted", ['agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha]);
-        try {
-            (new AuthoredIntentPush($this->handlers))->send($intent, $await->agent);
-        } catch (Throwable $e) {
-            Log::warning("bridge ci_await: the live push of {$kind} failed — the intent is staged in the agent's inbox, which bridge:inbox surfaces", [
-                'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
-            ] + RedactedErrorText::logContext($e));
-        }
+        $this->push($await, $intent);
 
         return EmitResult::Emitted;
     }
@@ -1070,6 +1082,16 @@ final class CiAwaitService
                 throw $e;
             }
         });
+    }
+
+    /**
+     * What started run `$runId` (`push`, `schedule`, …), read as any read an await makes.
+     *
+     * @throws CiRunsReadException
+     */
+    public static function runEvent(string $repoName, int $runId): string
+    {
+        return self::githubRead($repoName, "the read of run {$runId}", static fn (GitHubReadClient $client): string => $client->workflowRunEvent($repoName, $runId));
     }
 
     /**

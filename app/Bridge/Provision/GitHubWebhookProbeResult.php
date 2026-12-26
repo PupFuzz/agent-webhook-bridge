@@ -49,6 +49,8 @@ final class GitHubWebhookProbeResult
         public readonly ?bool $active = null,
         /** Present only (card#11283): does an active matching hook send `workflow_run` (or `*`)? Null = unread. */
         public readonly ?bool $workflowRun = null,
+        /** Present only: does an active matching hook send `workflow_job` (or `*`)? Null = unread. */
+        public readonly ?bool $workflowJob = null,
         /** Present only (card#13823): does an active matching hook send `issues` (or `*`)? Null = unread. */
         public readonly ?bool $issues = null,
         /** Present only (card#11579): does an active matching hook send `content_type` json? Null = unread. */
@@ -57,9 +59,9 @@ final class GitHubWebhookProbeResult
         public readonly ?bool $lastDelivery2xx = null,
     ) {}
 
-    public static function present(string $source, ?bool $active = null, ?bool $workflowRun = null, ?bool $issues = null, ?bool $json = null, ?bool $lastDelivery2xx = null): self
+    public static function present(string $source, ?bool $active = null, ?bool $workflowRun = null, ?bool $workflowJob = null, ?bool $issues = null, ?bool $json = null, ?bool $lastDelivery2xx = null): self
     {
-        return new self(GitHubWebhookProbeKind::Present, source: $source, active: $active, workflowRun: $workflowRun, issues: $issues, json: $json, lastDelivery2xx: $lastDelivery2xx);
+        return new self(GitHubWebhookProbeKind::Present, source: $source, active: $active, workflowRun: $workflowRun, workflowJob: $workflowJob, issues: $issues, json: $json, lastDelivery2xx: $lastDelivery2xx);
     }
 
     /**

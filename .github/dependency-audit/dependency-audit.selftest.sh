@@ -393,7 +393,7 @@ RANGE_TABLE='>= 1.3.0; <=2.10.1#2.10.1#AFFECTED#commonmark GHSA-97jj-33gv-5xf9 (
 > 1.2.3#1.2.3-RC1-dev#clean#SYNTHETIC: a tag both ecosystems order below its core still reads below it
 = 1.2.3#1.2.3#AFFECTED#SYNTHETIC: exact equality holds on its own version
 = 1.2.3#1.2.4#clean#SYNTHETIC: exact equality does not hold on another version
-1.17.0#1.19.0#RANGE-UNPARSEABLE#axios GHSA-r4gj-5m52-g5wh: a bare version is not read, since its reviewed global record reads ">= 1.17.0, < 1.20.0" (pm ruling card#11106 c-10035; §G decides it)
+1.17.0#1.19.0#RANGE-UNPARSEABLE#axios GHSA-r4gj-5m52-g5wh: a bare version is not read, since its reviewed global record reads ">= 1.17.0, < 1.20.0" (PM ruling card#11106 c-10035; §G decides it)
 1.15.2#1.15.2#AFFECTED#axios GHSA-654m-c8p4-x5fp (card 11604): a bare version holds the version equal to it in every reading (its reviewed global record reads "= 1.15.2")
 1.16.0#1.16.0#AFFECTED#follow-redirects GHSA-8r9p-f939-6h3c (card 11604): the version equal to the bare version
 1.16.0#1.16.1#RANGE-UNPARSEABLE#follow-redirects GHSA-8r9p-f939-6h3c (card 11604): with no patched version, a version above the bare version is not decided
@@ -639,7 +639,7 @@ while IFS='#' read -r got range version want src; do
 done <<< "$PATCHED_OUT"
 
 # ══ §G THE REVIEWED GLOBAL RECORD — an unread range decided by the reviewed split of it ════
-# card#11106 (pm ruling 2026-10-06). Each row puts one repository-advisory entry whose range the
+# card#11106 (PM ruling 2026-10-06). Each row puts one repository-advisory entry whose range the
 # grammar does not read through the SHIPPED matcher, with the reviewed global records handed in
 # the way the shipped caller hands them in (`--slurpfile reviewed`). Rows not marked SYNTHETIC
 # copy the entry verbatim from `gh api repos/<owner>/<repo>/security-advisories` (fetched
@@ -1584,7 +1584,7 @@ range_mutant "no shared leading number never cleared" \
 range_mutant "a version equal to one the range names read as above it" \
   's/named(\$range) | all(vcmp(\$ver; \.) == 1);$/named($range) | all(vcmp($ver; .) >= 0);/' \
   1 "SYNTHETIC: no shared leading number, at a version the read range names, so not cleared" clean patched_rows
-# r4 review / pm ruling (card#11106): a range the parser does not read is never cleared by its
+# r4 review / PM ruling (card#11106): a range the parser does not read is never cleared by its
 # patched text. The mutant re-mints the r3/r4 defect on the unread branch: the patched reading
 # consulted there, with no range to hold it to.
 range_mutant "an unread range cleared by its patched text (the r4 defect)" \
@@ -1697,7 +1697,7 @@ range_mutant "an unordered pair read as not holding any untagged version" \
 range_mutant "an unordered pair not cleared for an untagged version on a lower core (card 13874)" \
   's/ and vcmp(\$ver; \.hi\.b | core) != 0 then false/ and vcmp($ver; .hi.b | core) == 1 then false/' \
   1 "@vue/shared GHSA-4vq7-jqv7-j374 (card 13874): an untagged version on a lower core than both bounds, whose tags cannot be ordered" RANGE-UNPARSEABLE
-# THE REVIEWED GLOBAL RECORD (card#11106, pm ruling 2026-10-06), each guard removed on its own
+# THE REVIEWED GLOBAL RECORD (card#11106, PM ruling 2026-10-06), each guard removed on its own
 # against a §G row. A failed lookup and a record that was never looked up have their own branch
 # only for the reason they print: with either branch removed, the record-identity guard below
 # still refuses the entry (it carries no matching ghsa_id), so no row can flip on them, and the

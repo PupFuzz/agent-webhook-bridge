@@ -920,8 +920,7 @@ class NpmInvocation(unittest.TestCase):
         self.assertEqual(pbt._npm_argv(["ci"], os_name="posix"), ["npm", "ci"])
 
     def test_missing_npm_reported_as_invocation_not_connectivity(self):
-        with mock.patch.object(pbt, "_require_node_20", lambda: None), \
-             mock.patch.object(pbt.subprocess, "run", side_effect=FileNotFoundError()):
+        with mock.patch.object(pbt.subprocess, "run", side_effect=FileNotFoundError()):
             with self.assertRaises(SystemExit) as cm:
                 pbt._npm_ci("/tmp/does-not-matter")
         msg = str(cm.exception).lower()
@@ -932,8 +931,7 @@ class NpmInvocation(unittest.TestCase):
         self.assertNotIn("fix connectivity", msg)
 
     def test_npm_ci_nonzero_exit_reports_ci_failure(self):
-        with mock.patch.object(pbt, "_require_node_20", lambda: None), \
-             mock.patch.object(pbt.subprocess, "run",
+        with mock.patch.object(pbt.subprocess, "run",
                                side_effect=pbt.subprocess.CalledProcessError(1, "npm ci")):
             with self.assertRaises(SystemExit) as cm:
                 pbt._npm_ci("/tmp/does-not-matter")

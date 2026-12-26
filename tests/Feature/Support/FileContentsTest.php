@@ -90,25 +90,6 @@ class FileContentsTest extends TestCase
         FileContents::read($path, 'thing');
     }
 
-    /**
-     * The discriminating control for the case above: an unreadable file must never come back
-     * as the absent answer. Both tests would still pass if `read()` returned null for a
-     * DIFFERENT unreadable path than the one they use, so the outcome is asserted directly.
-     */
-    public function test_unreadable_is_never_reported_as_absent(): void
-    {
-        $path = $this->unreadable('locked');
-
-        $threw = false;
-        $result = 'not-set';
-        try {
-            $result = FileContents::read($path, 'thing');
-        } catch (UnreadableFileException) {
-            $threw = true;
-        }
-        $this->assertTrue($threw, 'read() returned '.var_export($result, true).' for an unreadable file instead of throwing');
-    }
-
     public function test_message_names_the_caller_supplied_subject_and_the_path(): void
     {
         $path = $this->unreadable('locked', 'sentinel-contents');

@@ -434,16 +434,16 @@ read first, means a value edited on the `<env>` line alone would be silently ign
 
 `.github/workflows/dependency-audit-selftest.yml` — the `Dependency-audit selftest` workflow, on every push to `main` and on pull requests to `main`/`dev` that change a file it tests (its `paths:` list):
 - Runs each suite in `.github/dependency-audit/`, each with `--workflows .github/workflows`: `dependency-audit.selftest.sh` and `dependency-audit-sources.selftest.sh` extract the shell of the scheduled dependency audit (`dependency-audit.yml`, called by `dependency-ref-matrix.yml`), and `dependency-advisory-notices.selftest.sh` and `dependency-advisory-notices-shape.selftest.sh` that of the notices workflow (`dependency-advisory-notices.yml`) and the YAML around it. Each runs the shell verbatim against the vendored fixtures beside it, with no network, and sources `dependency-selftest-lib.sh` beside it. Every step after the first runs even when an earlier one failed. It is **not a required status check** on `dev` or `main`, so a red run here does not block a merge on its own. It is a workflow of its own, not a job in `laravel-tests.yml`, because `GenClientCapabilitiesTest` holds every test job in that file to running PHPUnit with the shared setup.
-- The three dependency workflows (the caller, the callee and the notices workflow), the suites, their library and their fixtures are refreshed from the coord plugin's v0.88.0 `templates/security/`, so a refresh diffs against that template version. The plugin's `docs/DEPENDENCY-AUDIT.md` owns the audit's rules: § Accepting one advisory for the acceptance input (`ACCEPT_FILE`, `.github/dependency-audit-accept.json`), which turns one advisory's unreadable range into a printed `NOTICE[ACCEPTED]` at the versions it lists, and § Advisory notices for the issue the notices workflow keeps per advisory, labelled `dependency-advisory` (DL-510). The differences a refresh must keep:
+- The three dependency workflows (the caller, the callee and the notices workflow), the suites, their library and their fixtures are refreshed from the coord plugin's v0.89.0 `templates/security/`, so a refresh diffs against that template version. The plugin's `docs/DEPENDENCY-AUDIT.md` owns the audit's rules: § Accepting one advisory for the acceptance input (`ACCEPT_FILE`, `.github/dependency-audit-accept.json`), which turns one advisory's unreadable range into a printed `NOTICE[ACCEPTED]` at the versions it lists, and § Advisory notices for the issue the notices workflow keeps per advisory, labelled `dependency-advisory` (DL-510). The differences a refresh must keep:
   - **The CUSTOMIZE values:** the pinned osv-scanner install (version and SHA-256), `OSV_SCANNER_BIN` required from that step rather than defaulted, the callee job's `timeout-minutes: 30`, the caller's cron (`41 6 * * *`), its `uses:` slug and the report job's `timeout-minutes: 5`.
   - The callee's comment naming its selftest gives this repo's path, `.github/dependency-audit/dependency-audit.selftest.sh`.
   - The fixtures leave out the template's `shipped-imports/` trees, and their README drops its rows: they belong to `npm-shipped-imports.selftest.sh`, which this repo does not vendor.
   - The selftest workflow passes `--workflows .github/workflows`, since the suites here sit in `.github/dependency-audit/` rather than beside a `workflows/` directory.
 - `.github/dependency-audit-accept.json` has no code owner, because this repo has no CODEOWNERS file. An entry there reaches `dev` only through PR review.
 
-`.github/workflows/quality-ratchet.yml` and `.github/workflows/storage-cost-guard.yml` are the coord plugin's workflow templates, adopted as shipped (card#12616). Each file's header owns what it reds and how to fix a red; this section does not restate them. The ratchet measures only the code a PR adds. On a PR to `main` its rule findings become warnings; measurement failures still fail. This repo's edits are `RATCHET_EXCLUDE` (the C# globs dropped, since `bin/` here is source) and `RATCHET_REPORT_BASES`, which `/coord:update` renders. The `WHICH RUNNER` paragraph in the headers of `storage-cost-guard.yml` and `.github/workflows/continue-on-error-guard.yml` and their jobs' `runs-on: ubuntu-latest` line are this repo's too: the templates' own `runs-on:` reads a runner variable, and these copies read none. Keep all of these on a refresh.
+`.github/workflows/quality-ratchet.yml` and `.github/workflows/storage-cost-guard.yml` are the coord plugin's workflow templates, adopted as shipped (card#12616). Each file's header owns what it reds and how to fix a red; this section does not restate them. The ratchet measures only the code a PR adds. On a PR to `main` its rule findings become warnings; measurement failures still fail. This repo's edits are `RATCHET_EXCLUDE` (the C# globs dropped, since `bin/` here is source) and `RATCHET_REPORT_BASES`, which `/coord:update` renders. The `WHICH RUNNER` paragraph in the headers of these two files and `.github/workflows/continue-on-error-guard.yml` and their jobs' `runs-on: ubuntu-latest` line are this repo's too: the templates' own `runs-on:` reads a runner variable, and these copies read none. Keep all of these on a refresh.
 
-`.github/workflows/dl-traceability.yml` is the coord plugin's DL-traceability gate, copied unchanged from v0.88.0 `templates/traceability/` (card#14170); its exemption lists were reviewed and kept as shipped. The plugin's `docs/DL-TRACEABILITY.md` owns what it reds, its exemptions and how a copy is refreshed (re-copy, never hand-patch an arm). Its selftest sits unedited at `.github/dl-traceability/dl-traceability.selftest.sh` and `.github/workflows/dl-traceability-selftest.yml` runs it on every PR and on pushes to `main`/`dev`, passing the gate's path, since the suite's default looks for `workflows/` beside itself. Run it locally the same way: `bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml`. On a refresh, re-copy both files and keep that path argument.
+`.github/workflows/dl-traceability.yml` is the coord plugin's DL-traceability gate, from v0.89.0 `templates/traceability/` (card#14170); its exemption lists were reviewed and kept as shipped. The plugin's `docs/DL-TRACEABILITY.md` owns what it reds, its exemptions and how a copy is refreshed (re-copy, never hand-patch an arm). Its selftest sits unedited at `.github/dl-traceability/dl-traceability.selftest.sh` and the workflow's own `selftest` job runs it on a PR that changes the gate or the suite, and on every push to `main`/`dev`. Run it locally the same way, with the gate's path, since the suite's default looks for `workflows/` beside itself: `bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml`. On a refresh, re-copy both files and keep this repo's edits to the workflow: the `push:` trigger, the gate job's `if:` that skips it on a push, and the `selftest` job's `SELFTEST` path, `runs-on: ubuntu-latest` and `timeout-minutes: 10`.
 
 The wait-for-CI discipline before self-merge is owned by [`CLAUDE.md`](CLAUDE.md) standing rule 5 (card#5575; deliberately not restated here). What this section owns is the driver lesson from the Python-era `test_db_mariadb.py` incident: a local SQLite-only `vendor/bin/phpunit` run passing does not guarantee CI green when a MariaDB job exists. Driver-specific behavior (transaction semantics, `UNIQUE` constraint timing, `JSON_VALID` enforcement, timestamp precision) only surfaces under the real engine.
 
@@ -618,7 +618,7 @@ population THROUGH the shared primitive. ⛔
 before you conclude that a class you are reading is out of scope for the rule.
 
 **Read the source through `Tests\Support\SourceScan`, never through a walk of your own.** That
-class owns the two shapes:
+class owns the shapes:
 
 - **`codeLines($source)`** — the LINE walk, for a regex-per-line census. It skips lines that open
   or continue a comment; its bound (a trailing comment on a code line is not skipped) is in its
@@ -629,6 +629,8 @@ class owns the two shapes:
   excluded by construction rather than by a regex the next spelling walks past, and the key never
   carries a LINE NUMBER — an offset pin reds on an unrelated docblock edit, and its only
   remediation ("re-derive the offsets") is the same action that absorbs a real new site.
+- **`withoutComments($source)`** — the source with each comment replaced by a space, for a census that
+  counts a literal spelling with `substr_count` or a regex.
 - **`phpFilesUnder($dir)`** — the FILE walk `appFiles()` is spelled through, for a census whose
   population spans trees other than `app/` (`ConfigDefaultsDefinedOnceTest`'s `SCANNED_DIRS` names
   its trees, and it feeds each file to `sites()`).
@@ -676,16 +678,12 @@ answer is known — real sites found, prose and near-miss spellings skipped.
 
 ### The un-migrated remainder
 
-⛔ **The rule above is the STANDARD, not a description of this tree.** Census instruments over
-`app/` still carry their own copy of the walk and do not go through `SourceScan` — one of them
-(`BoardScopedReadConstructionTest`'s private `appPhpFiles()`) is a duplicate of
-`SourceScan::appFiles()`, sitting in `tests/Feature/Writeback/` beside the two classes this rule
-was minted for and censusing the same tenant boundary. They are neither exempt nor minuted
-narrower populations: they predate the primitive, and migrating them was out of scope for the card
-that minted it (card#8530 — one change does one thing). **bridge card#8575 owns that
-consolidation.** ⚠ Do not read their existence as licence. Copying the nearest neighbour is exactly
-how the N+1th copy gets minted, which is the failure this § exists to stop — and an un-migrated
-walk is where the next silently-narrow population comes from.
+⛔ **The rule above is the STANDARD, not a description of this tree.** For example,
+`ExemptCallerSendersTest` and `SeatClientEventsNoWriterTest` (both `tests/Unit/ClientUpdate/`) still
+walk `app/` themselves: they extend `PHPUnit\Framework\TestCase`, where `SourceScan`'s
+`base_path()` has no application to ask, and the first also reads `.py` and `.sh` files under
+`bin/`. ⚠ Do not read their existence as licence: an un-migrated walk is where the next
+silently-narrow population comes from.
 
 ⚠ **The FILE WALK is not the only un-hoisted half. The call-site PREDICATE is the other**, and
 `SourceScan::methodCallAt()` is where it is now spelled — with only card#10063's own copy bound to
@@ -714,9 +712,7 @@ by construction. **The stage-2 alternation is in there because that blind spot w
 hypothetical:** keyed on `'app/'` alone this recipe missed a classifier census that spells the tree
 `app_path(`, while the sentence above it told the reader an empty result meant the remainder was
 gone. Reading a recipe's silence as coverage is the same defect as reading a stated bound as a
-check — the one this whole § exists to stop, re-minted by the § itself. **The enumeration belongs
-to bridge card#8575, not to this recipe and not to this page:** take what this prints to that card,
-and let the card own what the population is and when it is empty.
+check — the one this whole § exists to stop, re-minted by the § itself.
 
 ## Anti-patterns to avoid
 

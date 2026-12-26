@@ -145,9 +145,6 @@ class ProvisionToolsCommand extends BridgeCommand
 
                 continue;
             }
-            if ($bt->tokenPath === null) {
-                continue;   // defensive: an enabled HTTP agent ⇒ tokenPath non-null by construction (ssh agents handled above)
-            }
             if ($bt->bearerFromChannel) {
                 // Default path: the tools bearer reuses the agent's channel token —
                 // there is no dedicated board_tools.auth.token_path to mint here (the

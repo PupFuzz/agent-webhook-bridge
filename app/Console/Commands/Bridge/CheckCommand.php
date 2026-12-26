@@ -568,7 +568,7 @@ class CheckCommand extends BridgeCommand
         // deriving its own would re-run the per-scope query behind the other renderer's
         // back and could disagree with it (card#5229).
         //
-        // DL-460: `CiAwaitGate` is an install-wide consumer of `workflow_run.completed` once any
+        // DL-460: `CiAwaitGate` is an install-wide consumer (`CONSUMED_EVENT_TYPES`) once any
         // agent can call `ci_await` — an ENABLED board_tools block — so that set is derived
         // here, before the reconciliation that reads it, rather than in the board-tools plane
         // below that also reads it.

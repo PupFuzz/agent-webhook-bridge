@@ -551,6 +551,9 @@ class KanbanBlockReasonHandlerTest extends TestCase
         // writes the marker. Without this, "no PATCH was sent" could be true because the
         // set was an add-if-missing no-op rather than because the gate stopped it — a
         // suppression test needs real work to suppress.
+        // It is also a rule of its own: a corroborated card# (or a DL overlay) on a card that
+        // already tracks another PR is a NORMAL second PR on one card and must keep overlaying,
+        // so the gate must not widen into it.
         $this->writeWriteback();
         $this->writeToken();
         Http::fake([
@@ -680,25 +683,6 @@ class KanbanBlockReasonHandlerTest extends TestCase
         ]);
 
         $this->handle('set', 5, 'owner/repo', ['card_token_uncorroborated' => true, 'pr_number' => 148]);
-
-        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
-            && $r['block_reason'] === KanbanBlockReasonHandler::MARKER);
-    }
-
-    public function test_a_corroborated_set_lands_on_a_card_that_tracks_another_pr(): void
-    {
-        // The gate is scoped to the flag. A branch-corroborated card# (or a DL overlay)
-        // on a card that already tracks another PR is a NORMAL second PR against one
-        // card and must keep overlaying — the gate must not widen into it.
-        $this->writeWriteback();
-        $this->writeToken();
-        Http::fake([
-            '*/tasks/5.json' => Http::sequence()
-                ->push(['data' => ['id' => 5, 'board_id' => 8, 'block_reason' => null, 'payload' => ['pr_number' => 900]]])
-                ->push(['data' => ['id' => 5]]),
-        ]);
-
-        $this->handle('set', 5, 'owner/repo', ['pr_number' => 148]);   // no flag
 
         Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
             && $r['block_reason'] === KanbanBlockReasonHandler::MARKER);

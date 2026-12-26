@@ -37,14 +37,10 @@ final class SystemSshProbeEnvironment implements SshProbeEnvironment
 
     public function runUser(): string
     {
-        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
-            $pw = posix_getpwuid(posix_geteuid());
-            if (is_array($pw)) {
-                return $pw['name'];
-            }
-        }
+        $uid = $this->euid();
+        $name = $uid === null ? null : (new SystemProcessIdentity)->accountName($uid);
 
-        return (string) (getenv('USER') ?: 'unknown');
+        return $name ?? (string) (getenv('USER') ?: 'unknown');
     }
 
     public function runUserHome(): string
@@ -53,14 +49,9 @@ final class SystemSshProbeEnvironment implements SshProbeEnvironment
         if (is_string($home) && $home !== '') {
             return $home;
         }
-        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
-            $pw = posix_getpwuid(posix_geteuid());
-            if (is_array($pw)) {
-                return $pw['dir'];
-            }
-        }
+        $uid = $this->euid();
 
-        return '';
+        return ($uid === null ? null : (new SystemProcessIdentity)->homeOf($uid)) ?? '';
     }
 
     public function homeForUser(string $user): ?string

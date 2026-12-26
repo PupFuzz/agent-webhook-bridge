@@ -35,27 +35,7 @@ use Illuminate\Support\Facades\Log;
 final class WritebackAlertNotifier
 {
     /**
-     * $issueNumber carries the GitHub issue OR pull-request number a refusal is keyed by
-     * on the three issue/PR-keyed handlers, whose refusals happen while *creating* or
-     * *finding* a card (DL-285). One field, because GitHub numbers issues and PRs in a
-     * single space. It is CONTEXT, deliberately NOT part of the dedup tuple: keying on it
-     * would grow the marker set by one entry per issue, forever, which is the cost that
-     * ruled out putting it in `reason`.
-     *
-     * The two ids are NOT mutually exclusive, and reading them that way is the error this
-     * wording exists to stop: `kanban_coord_card_move`'s two per-card arms run inside a
-     * loop over cards the correlation read ALREADY returned, so they pass both a
-     * $cardId and an $issueNumber. What holds for every arm is only that both fields are
-     * always SENT — populated where the arm has them, null where it does not.
-     * `docs/writeback.md`'s `issue_number` paragraph is the per-arm authority.
-     */
-    public function notify(string $repo, string $outcome, ?int $cardId, string $reason, ?int $issueNumber = null): void
-    {
-        $this->emitMoveFailed($repo, $outcome, $reason, $cardId, $issueNumber, withheld: false);
-    }
-
-    /**
-     * The {@see notify} variant for a refusal whose card id the bridge NEVER VERIFIED as
+     * The {@see warnAndNotify} variant for a refusal whose card id the bridge NEVER VERIFIED as
      * its own — DL-314, card#7846. `card_id` reaches this handler as a literal integer
      * parsed out of AUTHOR-CONTROLLED text (a `card#NNNN` token in a PR title or branch
      * ref, `CardTokenGrammar`), and kanban's card id space is GLOBAL across every board
@@ -72,7 +52,7 @@ final class WritebackAlertNotifier
      * `Log::warning` context carries it verbatim, and the log is the local operator's
      * own surface — the channel is the one that can reach a party the id is not about.
      *
-     * ⛔ This is NOT the arm for "the id is null": pass `notify`/`warnAndNotify` a null
+     * ⛔ This is NOT the arm for "the id is null": pass {@see warnAndNotify} a null
      * $cardId for that. This one asserts an id EXISTED and was withheld.
      *
      * $catalogId: as {@see warnAndNotify}.
@@ -107,8 +87,8 @@ final class WritebackAlertNotifier
     }
 
     /**
-     * The PAIRED form of {@see notify}: the durable `Log::warning` FIRST (the record
-     * that survives an undeliverable channel), then the additive live push. Every
+     * The durable `Log::warning` FIRST (the record that survives an undeliverable
+     * channel), then the additive live push. Every
      * permanent-refusal arm that signals goes through this method or its withheld-id
      * twin {@see warnAndNotifyCardIdWithheld} (DL-314) — pairing is the property, and
      * both have it — so an arm cannot log a refusal without alerting on it; the
@@ -120,12 +100,25 @@ final class WritebackAlertNotifier
      * prose. It is not $reason: that is the ALERT's dedup key, shared across arms and handlers
      * and varying with the response status, so it cannot name one arm.
      *
+     * $issueNumber carries the GitHub issue OR pull-request number a refusal is keyed by
+     * on the three issue/PR-keyed handlers, whose refusals happen while *creating* or
+     * *finding* a card (DL-285). One field, because GitHub numbers issues and PRs in a
+     * single space. It is CONTEXT, deliberately NOT part of the dedup tuple: keying on it
+     * would grow the marker set by one entry per issue, forever, which is the cost that
+     * ruled out putting it in `reason`.
+     *
+     * The two ids are NOT mutually exclusive: `kanban_coord_card_move`'s two per-card arms
+     * run inside a loop over cards the correlation read ALREADY returned, so they pass both
+     * a $cardId and an $issueNumber. What holds for every arm is only that both fields are
+     * always SENT — populated where the arm has them, null where it does not.
+     * `docs/writeback.md`'s `issue_number` paragraph is the per-arm authority.
+     *
      * @param  array<string, mixed>  $logContext
      */
     public function warnAndNotify(string $catalogId, string $message, array $logContext, string $repo, string $outcome, ?int $cardId, string $reason, ?int $issueNumber = null): void
     {
         Log::warning($message, ['catalog_id' => $catalogId] + $logContext);
-        $this->notify($repo, $outcome, $cardId, $reason, $issueNumber);
+        $this->emitMoveFailed($repo, $outcome, $reason, $cardId, $issueNumber, withheld: false);
     }
 
     /**
@@ -284,7 +277,7 @@ final class WritebackAlertNotifier
             if ($marker !== null) {
                 @unlink($marker);
             }
-            // Context is drawn from $body (present on BOTH the notify and notifyUnpark
+            // Context is drawn from $body (present on BOTH the move-failed and unpark
             // paths), never from a caller's locals — the unpark path has no
             // $outcome/$reason locals to reference.
             Log::warning('writeback alert push failed', ['catalog_id' => 'alert_notifier.push_failed', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => BoardMoverScope::op()] + $body + ['error' => RedactedErrorText::of($e)]);

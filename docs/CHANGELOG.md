@@ -8,6 +8,51 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.117.0] - 2026-12-26
+
+### Added
+
+- **card#15652 / DL-523** — **A seat waiting with `ci_await` is told as soon as the first job on its commit fails.** Until now it heard nothing before the last job had finished. The new event `ci_red` is sent once per wait when a job of a run the commit started (`push` or `pull_request`) ends `failure`, `timed_out` or `startup_failure`. It names the repo, commit, pull request (when the wait named one), workflow, run, job, conclusion and job page. It is an early notice and not a verdict: other jobs may still be running, and a job allowed to fail (`continue-on-error: true`) sends it too although its run can pass. The wait stays registered, and `ci_settled`, `ci_await_overdue`, `ci_await_expired` and `ci_await_unreadable` are sent as before. A second failure, a re-run or a refreshed wait sends no second `ci_red`; a job that failed before the wait was registered sends none. It is driven by GitHub's `workflow_job` webhook, with no polling: a commit nobody waits on and a job that did not fail cost no GitHub request, and a failed job costs at most one, only when no `workflow_run` delivery said what started its run. `bridge:check` warns (exit code unchanged) when a repo's webhook does not send *Workflow jobs* while an agent is served `ci_await`, except for a repo in `BRIDGE_CI_AWAIT_NO_CI_REPOS`, and no longer reports `workflow_job` as an event nothing consumes on such an install. In this release's channel-server snapshot, 0.9.99, the `ci_await` and `ci_await_cancel` descriptions name the event. One migration; no config key.
+
+### Changed
+
+- **card#12616** — **CI only: the pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.**
+  - `continue-on-error-guard` now accepts one use of `continue-on-error`: a step's own key, written on one line as `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a card, a repository issue or a URL. It lists each one it accepts and still refuses every other use.
+  - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
+  - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
+  - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
+- **card#15748** — **Several functions that existed in two or more copies now exist once.** Nothing the bridge accepts, answers, logs or prints changes.
+  - The board tools share one check of `card_id`, and `board_search`, `board_get_cards` and `board_get_card_comments` share one refusal for a read the board refused.
+  - `KanbanClient` has one degraded-read fallback, one string-list read and one count read. `KanbanClient::readBoardCards()` now returns a `BoardRead` object instead of an array.
+  - The reason a periodic job does not run is worked out in one place, `JobClockGap`, for the `ci_await` sweep and the owed-write retry.
+  - The lookup of an account's name or home directory, the error stream of `bridge:sign` and `bridge:jobs`, and the seat updater's version comparison each have one implementation.
+- **card#15752** — **Tests only: several helpers and tests that existed in two or more copies now exist once.** Nothing an install runs changes. A test that repeated another is gone; what only it checked moved to the other one.
+
+### Removed
+
+- **card#15751** — **Code that nothing used is gone.** These are methods, constants and stored values with no reader, checks for states that cannot occur, and one-line wrappers around another function. Status codes, exit codes and the wording of messages do not change.
+  - Removed names that code of your own could have used: `AgentRegistry::byName()`, `JobRegistry::find()`, `WritebackAlertNotifier::notify()`, `ForeignText::isEmpty()`, `CardTokenCorroboration::tracksPr()`, `AgentVerdict::measured()`, `ClientCapabilities::removedIn()` and `features()`, `CallerReport::isExempt()`, the `webhookEvent()` relation of `AgentDispatch`, the constant `BoardGetCardsTool::STATUSES`, and three fields of `ClientPackManifest` (`mintedFromCommit`, `nodeEngines`, `packFile`). The manifest is still refused when one of those three values is wrong.
+  - The channel server no longer exports `VALID_META_KEY`. Its rule stays as a comment: Claude Code silently drops a `meta` key with a character outside `[A-Za-z0-9_]`.
+  - `bin/provision-board-tools.py` checks the Node version once per snapshot deploy instead of twice.
+  - `bin/measure-branch-only-closures.php` no longer compares itself with a method that DL-436 removed.
+- **card#15746** — **The Laravel start files the bridge never used are gone, and `GET /` now answers 404.** It used to answer 200 with Laravel's welcome page. `GET /up`, `/webhooks/*` and `/agent-tools/*` answer as before.
+  - The front-end build at the repo root: `package.json`, `vite.config.js`, `.npmrc`, `resources/js/app.js`, `resources/css/app.css`, and the root entry in Dependabot's npm block. `composer dev` is gone, and `composer setup` no longer runs npm. The channel server in `examples/channel-servers/` keeps its own `package.json`.
+  - The `php artisan inspire` command, the empty base `Controller` class, and Composer's plugin permission for two plugins that are not installed.
+  - `config/auth.php`, `config/mail.php`, `config/services.php` and `config/filesystems.php`. Laravel supplies its own copy of each, and nothing in the bridge reads the few values that differ.
+  - In `.env.example`: `APP_FAKER_LOCALE`, `BROADCAST_CONNECTION`, `MEMCACHED_HOST`, and every `REDIS_*`, `MAIL_*`, `AWS_*` and `VITE_APP_NAME` line. An existing `.env` may keep them.
+
+### Upgrade warnings
+
+- ⚠ **If a monitor or load balancer requests `/` on the bridge, point it at `/up` before you upgrade** (card#15746). `/` answers 404 from this release on, so a check that wants 200 there reports the bridge as down. `/up` answers 200 on the old release too.
+- ⚠ **If you or a script run `composer dev`, or run npm at the repo root, stop before you upgrade** (card#15746): the script and the root `package.json` are gone. `composer dev` and `npm run` now fail there, and `npm install` has nothing to install. Run `php artisan serve` to serve a checkout locally. Keep running `npm ci` in `examples/channel-servers/` where you do so today.
+- **If you wrote your own classifier, handler or job, search it for the names under card#15751 above.** A call to a removed one fails with an error. Of these, a classifier is most likely to have used `$ctx->agents->byName($name)`; `$ctx->agents->names()` and `$ctx->agents->kanbanUserIdOf($name)` are still there. In place of the removed `JobRegistry::find($name)`, use `->all()->firstWhere('name', $name)`.
+- **If you added a provider adapter of your own, make sure it returns the actor's id** (card#15751). When it returned none, the bridge used to read `user_id` from the payload; now such an event has no known actor. The kanban and GitHub adapters are unaffected.
+- **If code of your own calls `KanbanClient::readBoardCards()`** (card#15748), read `$read->cards` and `$read->truncated` in place of `$read['cards']` and `$read['truncated']`. The array form now fails with an error.
+- **If you run a changed copy of the channel server that imports or uses `VALID_META_KEY`, define it yourself:** `/^[A-Za-z0-9_]+$/`.
+- **To get `ci_red`, switch on *Workflow jobs* on the webhook of every GitHub repo with CI** (card#15652 / DL-523): repo Settings → Webhooks → the hook that delivers here → *Let me select individual events* → tick **Workflow jobs** → *Update webhook*. A webhook set to *Send me everything* already sends it; leave that one as it is. It needs admin on the repo. Until then `ci_await` works as before, and `bridge:check` warns for that repo while an agent is served `ci_await` and the repo's token can list its webhooks; the exit code does not change. GitHub sends one delivery when a job is queued, one when it starts and one when it completes, so a run of 88 jobs stores 264 `webhook_events` rows plus one `agent_dispatches` row per subscribed agent for each, which retention clears like any other event (`CLAUDE_DEPLOYMENT.md` § *Retention config*).
+- Run `php artisan migrate --force` (card#15652): one migration adds the nullable `ci_awaits.red_sent_at`. Waits already registered can get a `ci_red` too.
+- Run `php artisan bridge:client-pack:install` as the receiver's user to publish client snapshot 0.9.99 (card#15652, card#15751, card#15748). Until you do, seats keep the tool descriptions they have, and `bridge:check` fails its `board_tools.client_pack_source` leg, naming that command. No config key; run `composer install` on deploy as usual.
+
 ## [0.116.3] - 2026-12-26
 
 ### Security
@@ -2266,7 +2311,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   value name" with a bare `(int)` now ask the normalizer, and the question has ONE implementation.**
   DL-309 closed the two sites its investigation named; it did not close the shape. A card storing
   `'1.5'` still read as PR **1** — a real, unrelated pull request — in:
-  **(1) `CardTokenCorroboration::tracksPr`**, the predicate gating an **uncorroborated title-only
+  **(1) `CardTokenCorroboration::tracksPr`** *[Annotation, 2026-12-26 (card#15751) — `CardTokenCorroboration::tracksPr` was removed; its one caller asks `BareRefNumber::namesSame`, which it wrapped.]*, the predicate gating an **uncorroborated title-only
   `card#` write**. ⚠ This one is **permissive, not fail-closed**: the gate refuses when the card does
   NOT track the event's PR, so a false "same PR" **allowed** a title-only move/`block_reason` write
   onto a card the pull request had nothing to do with. Reachable on the default configuration; the
@@ -3518,7 +3563,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **The predicate is DIFFERS, not nothing-to-write.** `$refs === []` is also exactly what an
   **idempotent replay of the card's own PR** looks like, so keying the record on it would mint a
   comment for every webhook redelivery. The condition is *a ref was offered whose value differs from
-  the stored one*, per ref: `pr_number` through the shared `CardTokenCorroboration::tracksPr`
+  the stored one*, per ref: `pr_number` through the shared `CardTokenCorroboration::tracksPr` *[Annotation, 2026-12-26 (card#15751) — `CardTokenCorroboration::tracksPr` was removed; its one caller asks `BareRefNumber::namesSame`, which it wrapped.]*
   (hoisted out of `refuses()`, so "same PR" has one definition), `dl_number` on digits, `pr_url`
   through **pull-request IDENTITY**. A same-PR replay stays **silent**, pinned by a test with the
   naive predicate mutated in and watched go red.
@@ -4575,8 +4620,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **#323** — **consolidate `KanbanClient::idList` (×3) + `preloadStages` (×2) within-file** (card #4503, F10). One `idList` numeric-`id` projection shared by `findCardsByRef`/`cardsByTag`/`boardSwimlaneIds`, and one `preloadStages` fetch+descent shared by `boardStageOrder`/`boardStageIdsByName`; each caller keeps its own fetch/field-guard. The `correlate*` scan loops are left inline (different predicate). No behavior change.
 - **#324** — **consolidate the tolerant string-list coercion into `StringList::coerce`** (card #4501, F8). The *non-array → `[]`; scalar → `(string)`, else `''`; never-throws* idiom collapses three copies (`EchoSuppressionConfig`, `SubscriptionConfig`, `AgentRegistry`) into one primitive; the strict `ClassifierConfig` string-list family stays separate by design. No behavior change.
 - **#326** — **reuse `SecretFile::permsMessage` for the reconcile insecure-secret refusal** (card #4506, F13). `WebhookProvisioner`'s reconcile-refusal carried the most-drifted copy of the file-perms message (no `mode`); it now reuses the canonical mode-bearing form. Operator-facing diagnostic enrichment only — no accept/reject or control-flow change.
-- **#327** — **collapse three plain-text `Response` constructions into `PlainTextResponse::make`** (card #4504, F11). `WebhookController::plain()`, `VerifyHmacSignature::fail()`, and `EnvelopeSizeLimit::tooLarge()` shared a byte-identical `text/plain; charset=utf-8` Response build; one static primitive reproduces it exactly (status, content-type, body all byte-identical). No behavior change.
-- **#328** — **consolidate the strict require-mapping config helper into `ConfigMapping::require`** (card #4505, F12). `AgentConfig::requireMapping` and `ClassifierConfig::section` differed only by their `ConfigException` label; one label-parameterized primitive folds both. The deliberately-tolerant `AgentConfig::section` twin is left as-is (a guard test proves it isn't routed through the strict helper). Byte-identical messages and accept/reject.
+- **#327** — **collapse three plain-text `Response` constructions into `PlainTextResponse::make`** (card #4504, F11). `WebhookController::plain()`, `VerifyHmacSignature::fail()`, and `EnvelopeSizeLimit::tooLarge()` shared a byte-identical `text/plain; charset=utf-8` Response build; one static primitive reproduces it exactly (status, content-type, body all byte-identical). No behavior change. *[Annotation, 2026-12-26 (card#15751) — the wrappers `WebhookController::plain()` and `VerifyHmacSignature::fail()` were removed; their callers use `PlainTextResponse::make`.]*
+- **#328** — **consolidate the strict require-mapping config helper into `ConfigMapping::require`** (card #4505, F12). `AgentConfig::requireMapping` and `ClassifierConfig::section` differed only by their `ConfigException` label; one label-parameterized primitive folds both. The deliberately-tolerant `AgentConfig::section` twin is left as-is (a guard test proves it isn't routed through the strict helper). Byte-identical messages and accept/reject. *[Annotation, 2026-12-26 (card#15751) — the wrapper `AgentConfig::requireMapping` was removed; its callers use `ConfigMapping::require`.]*
 - **#329** — **fold three same-behavior dedups from the F14 grab-bag** (card #4507). Per-item judgment: 3 of 9 items confirmed clean and folded — `AgentRegistry::numericUid()` (the non-numeric-id-must-not-`(int)`-coerce guard, 4 copies), `CsvEnv::parse()` (the comma-separated `BRIDGE_*` env idiom), and `DispatchService::exceptionNote()` (the `class: message` no-trace note format). The remaining items were left inline as genuinely-different behavior; the `256*1024` body-cap default (item 6) touches the receiver accept/reject gate and was surfaced for human decision, not changed. No behavior change. ⚑ **ANNOTATION (DL-389, card#9486): `DispatchService::exceptionNote()` was removed** — its `class: message` note is now `App\Bridge\Support\RedactedErrorText::note()`, whose message half is redacted.
 - **#322** — **ci:** align the `setup-app` composite's `shivammathur/setup-php` pin to `2.37.2` (`f3e473d`) (card #4502), matching the pin `security.yml` already runs — an already-trusted SHA. Dependabot PR #145 bumped setup-php in `security.yml` but left the composite `action.yml` behind because dependabot's github-actions ecosystem doesn't scan composite actions.
 - **#325** — **ci:** switch the github-actions dependabot entry to a `directories` glob (`/` + `/.github/actions/*`) so composite-action pins are maintained too (card #4651) — the recurring-drift root cause behind #4502. Scoped disjointly so no duplicate PRs. No code change.
@@ -5111,7 +5156,7 @@ The tracked `CoordinationClassifier` with its **default families `[coord-message
 
 - **Receiver rejects an over-length envelope field with a deterministic 400, not a 5xx (DL-037).** Only `delivery_id` length was asserted; an over-length `scope_id`/`event_type`/`actor_id` hit the DB column as a `QueryException` → 5xx → an upstream retry-storm of a deterministically-bad body. `assertFieldLengths` now guards every field written to `webhook_events` (fix the primitive). **The one receiver accept/reject change in this release** — realistic kanban/GitHub values are well under the column limits.
 - **Same-event target coalescing keys on `(handler, debounceKey)`, not `debounceKey` alone (DL-037).** Two targets for one subject routed to different handlers (default `debounceKey` is the `targetId`) no longer collide last-wins and silently drop one. No shipped classifier triggers it; a custom-classifier footgun.
-- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple.
+- **`KanbanClient::readBoard` scan stops on `links.next === null` per the documented board-read contract (DL-037).** Was a short-page heuristic while the contract specified `links.next`; the in-house consumer is now consistent with the rule the bridge wrote down (short-page fallback retained for a pre-DL-146 kanban that serves no `links`). Not a data-loss fix — contract alignment + no wasted extra request at an exact page multiple. *(Annotation, card#15748: `KanbanClient::readBoard` was removed; `KanbanClient::readBoardCards` replaces it.)*
 
 ### Fixed
 

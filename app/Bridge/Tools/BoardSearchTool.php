@@ -561,12 +561,8 @@ final class BoardSearchTool implements Tool
      *
      * @return list<int>
      */
-    private function boardStageOrder(?BoardStructure $structure): array
+    private function boardStageOrder(BoardStructure $structure): array
     {
-        if ($structure === null) {
-            return [];
-        }
-
         return array_values(array_unique([...array_keys($structure->stageNames), ...$structure->stageIds]));
     }
 
@@ -939,15 +935,6 @@ final class BoardSearchTool implements Tool
      */
     private function readRefusal(RequestException $e, string $agentName, BoardReadRoute $route, string $what): \Throwable
     {
-        $status = BoardCallRefusal::permanentOnRead($e);
-        if ($status === null) {
-            return $e;
-        }
-
-        Log::warning('board_search: the board refused a read', [
-            'agent' => $agentName, 'route' => $route->name, 'status' => $status,
-        ]);
-
-        return BoardCallRefusal::readRefusal($this->name(), $route, $status, $what, 'so NO cards were returned');
+        return BoardCallRefusal::onRead($e, $this->name(), $agentName, null, $route, $what, 'so NO cards were returned');
     }
 }

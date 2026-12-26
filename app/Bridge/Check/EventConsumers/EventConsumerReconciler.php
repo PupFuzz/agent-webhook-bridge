@@ -51,9 +51,9 @@ final class EventConsumerReconciler
      * `CiAwaitGate` counts only where some agent is SERVED `ci_await` — an ENABLED `board_tools`
      * block, scoped or scope-less, that has not opted out (DL-461): that is the population that
      * can call it, so with none the gate has no await to settle
-     * and the event really is dropped. Qualified on purpose — the gate acts on the
-     * `completed` action only, so the other `workflow_run` actions stay in the INFO
-     * action inventory rather than reading as consumed.
+     * and the events really are dropped. Qualified on purpose — the gate acts on the
+     * `completed` action only, so the other `workflow_run` and `workflow_job` actions stay in the
+     * INFO action inventory rather than reading as consumed.
      *
      * @param  list<AgentConfig>  $boardToolsEnabled  the agents whose `board_tools` block is enabled
      * @return list<string>
@@ -64,7 +64,7 @@ final class EventConsumerReconciler
         // block, scoped or scope-less, except one that opted out (`board_tools.ci_tools`).
         foreach ($boardToolsEnabled as $agent) {
             if (ServedToolsRule::servesCiTools($agent->boardTools)) {
-                return [CiAwaitGate::CONSUMED_EVENT_TYPE];
+                return CiAwaitGate::CONSUMED_EVENT_TYPES;
             }
         }
 

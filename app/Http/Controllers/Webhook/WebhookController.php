@@ -12,7 +12,6 @@ use App\Bridge\Retention\RetentionGate;
 use App\Bridge\Scheduling\JobSchedulerGate;
 use App\Bridge\Standup\StandupGate;
 use App\Bridge\Support\WebhookOutageRecord;
-use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -46,7 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
  * (DL-306's documented dead end). Both ingresses share one bounded, non-blocking,
  * after-response pass, so nothing here reaches the client's request.
  */
-class WebhookController extends Controller
+class WebhookController
 {
     public function __construct(
         private DispatchService $dispatcher,
@@ -68,7 +67,7 @@ class WebhookController extends Controller
         try {
             $event = $adapter->parse($request, $body);
         } catch (InvalidEnvelopeException) {
-            return $this->plain('invalid_envelope', 400);
+            return PlainTextResponse::make('invalid_envelope', 400);
         }
 
         if ($adapter->isPing($event)) {
@@ -76,14 +75,14 @@ class WebhookController extends Controller
             // has ended — an operator pinging a dead-DB install must not be told it recovered.
             $request->attributes->set(WebhookOutageRecord::NEUTRAL_ATTRIBUTE, true);
 
-            return $this->plain('pong', 200);
+            return PlainTextResponse::make('pong', 200);
         }
 
         // Defense against a holder of one scope's secret posting events
         // claiming a different scope: the URL scope (used to find the secret)
         // must match the payload's claimed scope.
         if ($event->scopeId !== $scopeId) {
-            return $this->plain('scope_mismatch', 401);
+            return PlainTextResponse::make('scope_mismatch', 401);
         }
 
         // NO `is_array(...) ? ... : []` FALLBACK (DL-315): `$adapter->parse($request, $body)` above
@@ -109,7 +108,8 @@ class WebhookController extends Controller
         $this->dispatcher->dispatch($provider, $scopeId, $event, $payload);
 
         // A seat awaiting CI on this run's head is told once CI there is finished — CiAwaitService
-        // owns what that means (card#11200 / DL-452). Install-wide, after the response, and only
+        // owns what that means (card#11200 / DL-452) — and once, early, when a job there has
+        // failed (CiRedNotice, DL-523). Install-wide, after the response, and only
         // for an awaited head.
         $this->ciAwaitGate->schedule($provider, $event->eventType, $scopeId, $payload);
 
@@ -125,11 +125,6 @@ class WebhookController extends Controller
         // nothing else, which is what makes adopting the tick opt-in rather than required.
         $this->jobGate->schedule();
 
-        return $this->plain('ok', 200);
-    }
-
-    private function plain(string $body, int $code): Response
-    {
-        return PlainTextResponse::make($body, $code);
+        return PlainTextResponse::make('ok', 200);
     }
 }

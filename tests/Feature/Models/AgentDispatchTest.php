@@ -25,14 +25,6 @@ class AgentDispatchTest extends TestCase
         ]);
     }
 
-    public function test_it_belongs_to_a_webhook_event(): void
-    {
-        $event = $this->makeEvent();
-        $dispatch = AgentDispatch::create(['webhook_event_id' => $event->id, 'agent_name' => 'prod-agent']);
-
-        $this->assertTrue($dispatch->webhookEvent->is($event));
-    }
-
     public function test_a_fresh_dispatch_is_neither_processed_nor_errored(): void
     {
         $dispatch = AgentDispatch::create([

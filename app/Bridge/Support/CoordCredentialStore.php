@@ -299,12 +299,7 @@ final class CoordCredentialStore
 
     private function ownerHome(): ?string
     {
-        if ($this->owner === null || ! function_exists('posix_getpwuid')) {
-            return null;
-        }
-        $pw = posix_getpwuid($this->owner);
-
-        return is_array($pw) && $pw['dir'] !== '' ? $pw['dir'] : null;
+        return $this->owner === null ? null : app(ProcessIdentity::class)->homeOf($this->owner);
     }
 
     private function assertReadable(): void

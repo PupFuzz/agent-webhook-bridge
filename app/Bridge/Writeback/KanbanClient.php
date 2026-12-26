@@ -399,7 +399,7 @@ final class KanbanClient
      */
     public function findCardsByRef(int $boardId, string $system, string $ref, ?string $source = null): array
     {
-        return self::correlationIds(self::idList($this->byRefData($boardId, $system, $ref, $source)), "by-ref {$system}", $boardId);
+        return self::correlationList(self::idList($this->byRefData($boardId, $system, $ref, $source)), "by-ref {$system}", $boardId);
     }
 
     /**
@@ -475,7 +475,7 @@ final class KanbanClient
     {
         $data = $this->http()->get('/tasks/search.json', ['q' => "board_id={$boardId} tags:\"{$tag}\"", 'limit' => self::SEARCH_LIMIT])->throw()->json('data');
 
-        return self::correlationIds(self::idList($data), "tag-search {$tag}", $boardId);
+        return self::correlationList(self::idList($data), "tag-search {$tag}", $boardId);
     }
 
     /**
@@ -488,7 +488,7 @@ final class KanbanClient
      * defense-in-depth row filter that drops+logs any row whose own `swimlane_id`
      * field does not match — the bridge-enforced read-isolation boundary, since
      * kanban scopes reads by the token user's BOARD membership, never by swimlane.
-     * Paged to completion like {@see readBoard} (a busy swimlane can exceed one
+     * Paged to completion like {@see readBoardCards} (a busy swimlane can exceed one
      * page). Distinct from {@see cardsByTag}/{@see idList}, which project to ids
      * only — board_my_cards needs each row's name/stage/tags/payload.
      *
@@ -528,7 +528,7 @@ final class KanbanClient
 
     /**
      * Every row a board-scoped search answers, and whether the walk stopped at the MAX_PAGES ceiling
-     * instead — the ONE page walk behind {@see readBoard}, {@see swimlaneCards} and {@see tagRowsRead}
+     * instead — the ONE page walk behind {@see readBoardCards}, {@see swimlaneCards} and {@see tagRowsRead}
      * (DL-028). `$terms` are the `q` terms after the board scope, which this method writes itself, each
      * led by a space as {@see stageTerm} spells one; `''` sends the bare scope.
      *
@@ -583,7 +583,7 @@ final class KanbanClient
      *
      * ⚠ A NULL `$read` IS A PURE WALK: a page whose body carries no card collection adds no rows and logs
      * nothing, and the signal is the caller's ({@see correlationCards}). A named `$read` reports each
-     * such page through {@see correlationRows}, labelled `<read> page <n>` — which page went unreadable
+     * such page through {@see correlationList}, labelled `<read> page <n>` — which page went unreadable
      * is the difference between a read nobody can make and one cut short mid-walk. A refusal is logged
      * whatever `$read` is: it is not a degraded answer, it is no answer.
      */
@@ -640,7 +640,7 @@ final class KanbanClient
             }
 
             $rows = self::rowList($batch);
-            foreach ($read === null ? $rows ?? [] : self::correlationRows($rows, "{$read} page {$page}", $boardId) as $row) {
+            foreach ($read === null ? $rows ?? [] : self::correlationList($rows, "{$read} page {$page}", $boardId) as $row) {
                 $cards[] = $row;
             }
             foreach ($ids as $id) {
@@ -764,9 +764,7 @@ final class KanbanClient
      */
     public function tagTotal(int $boardId, string $tag, bool $archivedOnly = false): SearchTotal
     {
-        $page = $this->searchPage($boardId, "tags:\"{$tag}\"", 1, $archivedOnly);
-
-        return new SearchTotal($page->total, $page->freeTextRan);
+        return $this->searchTotal($boardId, "tags:\"{$tag}\"", $archivedOnly);
     }
 
     /**
@@ -841,11 +839,11 @@ final class KanbanClient
     /**
      * A one-row board-scoped search read for its `meta`: the total kanban counted, null when the body carried
      * none (a kanban predating DL-146 pagination, or something other than kanban answering), and
-     * whether any `q` token fell through to free text.
+     * whether any `q` token fell through to free text. `$archivedOnly` is {@see searchPage}'s.
      */
-    private function searchTotal(int $boardId, string $terms): SearchTotal
+    private function searchTotal(int $boardId, string $terms, bool $archivedOnly = false): SearchTotal
     {
-        $page = $this->searchPage($boardId, $terms, 1);
+        $page = $this->searchPage($boardId, $terms, 1, $archivedOnly);
 
         return new SearchTotal($page->total, $page->freeTextRan);
     }
@@ -1049,18 +1047,7 @@ final class KanbanClient
      */
     public function boardPermissions(int $boardId): ?array
     {
-        $permissions = $this->http()->get("/boards/{$boardId}/preload.json")->throw()->json('data.permissions');
-        if (! is_array($permissions) || ! array_is_list($permissions)) {
-            return null;
-        }
-        foreach ($permissions as $permission) {
-            if (! is_string($permission)) {
-                return null;
-            }
-        }
-
-        /** @var list<string> $permissions */
-        return $permissions;
+        return self::stringList($this->http()->get("/boards/{$boardId}/preload.json")->throw()->json('data.permissions'));
     }
 
     /**
@@ -1158,7 +1145,7 @@ final class KanbanClient
      */
     private function correlationCards(int $boardId): array
     {
-        $read = $this->readBoard($boardId);
+        $read = $this->pagedSearch($boardId, '', false, null);
         if ($read->cards === []) {
             Log::warning('writeback correlation: board read returned 0 cards — every card-move correlation will silently no-op until this is resolved; if the board is not genuinely empty, verify the writeback token user\'s board membership and that board_id/instance are correct', ['catalog_id' => 'kanban_client.correlation_board_empty', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => BoardMoverScope::op(), 'board_id' => $boardId]);
         } elseif ($read->truncated) {
@@ -1169,29 +1156,14 @@ final class KanbanClient
     }
 
     /**
-     * Diagnostic board read for bridge:check (#3399): every card on the board plus
-     * whether the page-walk was truncated at the MAX_PAGES ceiling (so the caller
-     * doesn't give a false "all clear" on an incomplete read). Public twin of the
-     * private correlation read, without the correlation-path logging.
-     *
-     * @return array{cards: list<array<string, mixed>>, truncated: bool}
+     * Every card on a board, and whether the walk stopped at the MAX_PAGES ceiling, so a caller gives
+     * no all-clear on an incomplete read: the task-search endpoint (server-side board_id filter), paged
+     * to completion by {@see pagedSearch}, which owns the stop condition and the ceiling flag (DL-028).
+     * No degraded-read logging here: {@see correlationCards} owns that signal on the correlation path,
+     * and every other caller reports the flag itself. {@see pagedSearch} still logs a re-walk and a
+     * refusal.
      */
-    public function readBoardCards(int $boardId): array
-    {
-        $read = $this->readBoard($boardId);
-
-        return ['cards' => $read->cards, 'truncated' => $read->truncated];
-    }
-
-    /**
-     * Read a board's cards via the task-search endpoint (server-side board_id filter), paged to
-     * completion by {@see pagedSearch}, which owns the stop condition and the ceiling flag (DL-028).
-     * (The default correlation path is `ref`, DL-031 — this scan read is the fallback.) No
-     * degraded-read logging here — {@see correlationCards} owns that signal on the correlation path,
-     * and {@see readBoardCards} passes the flag out for its callers to report. {@see pagedSearch}
-     * itself still logs a re-walk and a refusal (card#10653).
-     */
-    private function readBoard(int $boardId): BoardRead
+    public function readBoardCards(int $boardId): BoardRead
     {
         return $this->pagedSearch($boardId, '', false, null);
     }
@@ -1396,29 +1368,30 @@ final class KanbanClient
     }
 
     /**
-     * The ids from a RUNTIME correlation read, degrading an unreadable collection
-     * ({@see idList}'s null) to "no match" — but never silently.
+     * The ids or rows of a RUNTIME correlation read, degrading an unreadable collection
+     * ({@see idList}'s or {@see rowList}'s null) to "no match" — but never silently.
      *
-     * The degradation itself is settled policy and is not reopened here: a
-     * correlation that cannot read must no-op rather than throw, because a 5xx on a
-     * deterministic body would retry-storm an unfixable event for ~11 days (the
-     * DL-020 anti-pattern), and both callers' contracts already make an empty list a
-     * graceful no-op. What was wrong is that it happened SILENTLY — "the endpoint
-     * answered a body carrying no card collection" and "no card matched" are
-     * different facts, and only the first is a bug to chase. So this is the
-     * {@see correlationCards} treatment (DL-026: make the non-erroring degradation
-     * LOUD at the single read that shares it) applied to the two reads that reach
-     * kanban through a projection rather than through the board scan.
+     * The degradation itself is settled policy: a correlation that cannot read must no-op
+     * rather than throw, because a 5xx on a deterministic body would retry-storm an unfixable
+     * event for ~11 days (the DL-020 anti-pattern), and every caller's contract already makes an
+     * empty list a graceful no-op. It must not be SILENT, because "the endpoint answered a body
+     * carrying no card collection" and "no card matched" are different facts, and only the first
+     * is a bug to chase: an unreadable body otherwise reads as an EMPTY LANE to a seat, or as
+     * "no duplicates" to the create collapse. So this is the {@see correlationCards} treatment
+     * (DL-026) applied to the reads that reach kanban through a projection rather than through the
+     * board scan.
      *
-     * @param  list<int>|null  $ids
+     * @template T
+     *
+     * @param  list<T>|null  $items
      * @param  string  $read  the read to NAME in the log — a caller-side label, since
      *                        this sees only the projection's result, not the endpoint.
-     * @return list<int>
+     * @return list<T>
      */
-    private static function correlationIds(?array $ids, string $read, int $boardId): array
+    private static function correlationList(?array $items, string $read, int $boardId): array
     {
-        if ($ids !== null) {
-            return $ids;
+        if ($items !== null) {
+            return $items;
         }
         self::warnUnreadableCollection($read, $boardId);
 
@@ -1431,20 +1404,11 @@ final class KanbanClient
      * bound (a skipped row is not signalled; the question is *"did the response carry a
      * collection"*, never *"was it complete"*); only the projection differs.
      *
-     * ⭐ IT IS SPLIT FROM {@see correlationRows} BECAUSE THE EXTRACTION AND THE POLICY HAVE
-     * DIFFERENT POPULATIONS, which is the same reason `idList` is split from
-     * {@see correlationIds}. Before card#8586 this loop existed in FOUR copies — hand-rolled
-     * inside {@see cardRowsOnBoard}, {@see swimlaneCards} and {@see readBoard}, and a fourth
-     * time inside `correlationRows` itself, which was the only copy carrying the DL-026
-     * warning and reached only by {@see cardRowsByTag}. So a fix to the shape (the warning
-     * being exactly such a fix, at card#8523) landed on that one copy and missed the other
-     * three with nothing red. The DIAGNOSTIC postures then differ legitimately and stay where
-     * they belong: `swimlaneCards` and `cardRowsByTag` warn through `correlationRows`;
-     * `readBoard` stays deliberately pure (its own docblock owns why), so the signal is the
-     * caller's — {@see correlationCards} carries it on the correlation path (DL-028), and the
-     * public twin {@see readBoardCards} passes the read out unlogged for its callers to
-     * report; and every caller of `cardRowsOnBoard` refuses loudly on a result that does not
-     * name the card.
+     * ⭐ IT IS SPLIT FROM {@see correlationList} BECAUSE THE EXTRACTION AND THE POLICY HAVE
+     * DIFFERENT POPULATIONS, as `idList` is. The diagnostic postures differ legitimately and stay
+     * where they belong: `swimlaneCards` and `cardRowsByTag` warn through `correlationList`;
+     * `readBoardCards` stays deliberately pure, so the signal is the caller's; and every caller of
+     * `cardRowsOnBoard` refuses loudly on a result that does not name the card.
      *
      * @return list<array<string, mixed>>|null
      */
@@ -1461,32 +1425,6 @@ final class KanbanClient
         }
 
         return $rows;
-    }
-
-    /**
-     * {@see correlationIds}'s treatment for the ROW-returning reads, and it exists because
-     * card#8523 walked a caller off the ids-only read and lost the warning with it:
-     * `BoardCreateCardTool`'s post-create collapse moved from {@see cardsByTag} (loud on an
-     * unreadable body) to {@see cardRowsByTag} (silent), and that is the one read the DL-340
-     * pin consult now rides on — an unreadable body there reads as "no duplicates" and the
-     * collapse no-ops, which is safe, but a body kanban stopped serving is a bug to chase and
-     * a genuine no-match is not. card#8586 then added {@see swimlaneCards}, whose empty answer
-     * is a whole EMPTY LANE reported to a seat. Same policy, same words, one emitter: the
-     * degradation still returns an empty list rather than throwing (DL-020), it just stops
-     * being silent.
-     *
-     * @param  list<array<string, mixed>>|null  $rows  {@see rowList}'s verdict — NULL is
-     *                                                 "the body carried no collection"
-     * @return list<array<string, mixed>>
-     */
-    private static function correlationRows(?array $rows, string $read, int $boardId): array
-    {
-        if ($rows !== null) {
-            return $rows;
-        }
-        self::warnUnreadableCollection($read, $boardId);
-
-        return [];
     }
 
     /**

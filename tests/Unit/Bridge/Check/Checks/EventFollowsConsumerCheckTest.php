@@ -7,11 +7,11 @@ use App\Bridge\Check\Checks\EventFollowsConsumerCheck;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciler;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
-use App\Models\WebhookEvent;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Tests\Support\EventConsumerFixture;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -53,6 +53,7 @@ use Tests\TestCase;
  */
 class EventFollowsConsumerCheckTest extends TestCase
 {
+    use EventConsumerFixture;
     use MaterializesChecks;
     use RefreshDatabase;
 
@@ -575,35 +576,6 @@ class EventFollowsConsumerCheckTest extends TestCase
         $ctx->githubScopeConsumers = [self::SCOPE => $consumers];
 
         return $ctx;
-    }
-
-    /**
-     * @param  list<string>  $consumed
-     * @return array{agent: string, class: string, consumed: list<string>, declared: ?bool}
-     */
-    private function consumer(string $agent, array $consumed, ?bool $declared = true): array
-    {
-        return [
-            'agent' => $agent,
-            'class' => 'App\Bridge\Classifiers\Custom',
-            'consumed' => $consumed,
-            'declared' => $declared,
-        ];
-    }
-
-    private function arrived(string $eventType, string $scope = self::SCOPE): void
-    {
-        $event = WebhookEvent::create([
-            'delivery_id' => uniqid('d-', true),
-            'provider' => 'github',
-            'scope_id' => $scope,
-            'event_type' => $eventType,
-            'payload' => ['x' => 1],
-        ]);
-        // `received_at` is not fillable (DB-defaulted to the insert clock) and it is
-        // RENDERED, so leaving it at the clock would make every message assertion here
-        // depend on the minute the suite ran in.
-        $event->forceFill(['received_at' => self::PINNED])->save();
     }
 
     /**

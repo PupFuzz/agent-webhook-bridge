@@ -36,8 +36,9 @@ use Throwable;
  * 2026-06-05 writeback-drift RCA). GitHub delivers each webhook ONCE with no
  * auto-retry, so a bridge outage during a PR event leaves the card silently
  * un-moved; nothing but the manual board-session-close catches it. This command
- * recomputes every tracked card's EXPECTED stage from the live PR state and, with
- * --fix, applies the forward moves.
+ * recomputes each unfinished tracked card's EXPECTED stage from the live PR state and,
+ * with --fix, applies the forward moves. A card at or past Shipped is counted as
+ * terminal and left alone without reading its PR.
  *
  * Default is REPORT-ONLY (exit 0 + a line per drifted card + summary counts).
  * Safety posture, all reusing the event-path guards rather than reinventing them:
@@ -183,7 +184,7 @@ class ReconcileCommand extends BridgeCommand
         // (DL-186) so an auth failure points at WHICH credential source won; never the
         // token, only the source.
         foreach ($mappings as $repo => $mapping) {
-            $canon = $refs->canonicalizeSource((string) $repo) ?? (string) $repo;
+            $canon = $refs->canonicalizeSource((string) $repo);
             $result = $probe->probe((string) $repo);
             $from = $result->source !== null ? " (token from {$result->source})" : '';
 
@@ -253,7 +254,7 @@ class ReconcileCommand extends BridgeCommand
 
             return;
         }
-        if ($read['truncated']) {
+        if ($read->truncated) {
             $this->error("board {$boardId} ({$repoList}): read hit the page ceiling — ABORTING this board (never reconcile a partial view). Cards beyond the ceiling were not read.");
             $this->hadError = true;
 
@@ -273,13 +274,10 @@ class ReconcileCommand extends BridgeCommand
         // canonical owner/repo → mapping, for pr_url attribution on this board.
         $byCanonRepo = [];
         foreach ($boardMappings as $repo => $mapping) {
-            $canon = $refs->canonicalizeSource((string) $repo);
-            if ($canon !== null) {
-                $byCanonRepo[$canon] = ['repo' => $repo, 'mapping' => $mapping];
-            }
+            $byCanonRepo[$refs->canonicalizeSource((string) $repo)] = ['repo' => $repo, 'mapping' => $mapping];
         }
 
-        foreach ($read['cards'] as $card) {
+        foreach ($read->cards as $card) {
             $this->reconcileCard(is_array($card) ? $card : [], $byCanonRepo, $order, $refs);
         }
     }
@@ -298,7 +296,7 @@ class ReconcileCommand extends BridgeCommand
         $payload = is_array($card['payload'] ?? null) ? $card['payload'] : [];
 
         // Resolve the (repo, PR) this card tracks + which mapping owns it.
-        [$repo, $mapping, $cardRepo, $prNumber, $prUrl] = $this->resolveTracked($card, $payload, $byCanonRepo, $refs);
+        [$repo, $mapping, $cardRepo, $prNumber, $prUrl] = $this->resolveTracked($cardId, $payload, $byCanonRepo, $refs);
         if ($mapping === null) {
             // resolveTracked already emitted the actionable info line (dl-only,
             // bare pr_number, unmapped repo) or determined it is simply not a tracked card.
@@ -529,15 +527,13 @@ class ReconcileCommand extends BridgeCommand
      * [repo, mapping, cardRepo, prNumber, prUrl] with mapping null (and an info line
      * already emitted where actionable) when the card is not reconcilable.
      *
-     * @param  array<string, mixed>  $card
      * @param  array<string, mixed>  $payload
      * @param  array<string, array{repo: string, mapping: WritebackMapping}>  $byCanonRepo
      * @return array{0: ?string, 1: ?WritebackMapping, 2: string, 3: int, 4: ?string}
      */
-    private function resolveTracked(array $card, array $payload, array $byCanonRepo, ExternalReferenceNormalizer $refs): array
+    private function resolveTracked(int $cardId, array $payload, array $byCanonRepo, ExternalReferenceNormalizer $refs): array
     {
         $none = [null, null, '', 0, null];
-        $cardId = is_numeric($card['id'] ?? null) ? (int) $card['id'] : 0;
 
         // The PR-reference precedence (pr_url → bare pr_number → dl-only) is the shared
         // TrackedCardRef authority (canon #5) — kept single-sourced with the DL-207

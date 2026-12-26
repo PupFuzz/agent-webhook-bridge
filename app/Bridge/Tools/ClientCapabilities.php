@@ -31,7 +31,7 @@ final class ClientCapabilities
 
     /**
      * @param  array<string, array{since: string, removed_in: ?string, arguments: array<string, array{since: string, removed_in: ?string}>}>  $tools
-     * @param  array<string, string>  $features
+     * @param  array<string, string>  $features  feature name => the client version that first carries it
      */
     public function __construct(
         public readonly string $currentClientVersion,
@@ -109,22 +109,9 @@ final class ClientCapabilities
         return isset($this->tools[$tool]['arguments'][$argument]);
     }
 
-    public function removedIn(string $tool, ?string $argument = null): ?string
-    {
-        return $this->spanOf($tool, $argument)['removed_in'];
-    }
-
     public function feature(string $name): string
     {
         return $this->features[$name] ?? throw new InvalidArgumentException("client capability table: no feature named {$name}");
-    }
-
-    /**
-     * @return array<string, string> feature name => the client version that first carries it
-     */
-    public function features(): array
-    {
-        return $this->features;
     }
 
     public function declares(?string $version, string $tool, ?string $argument = null): ClientDeclaration

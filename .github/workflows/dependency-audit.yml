@@ -17,45 +17,29 @@
 #             dependency, over the FULL production population resolved from the lockfiles at
 #             run time.
 #   SOURCE 3  Packagist's advisory API, for every locked production Composer package.
-# Source 2 exists because source 1 has a measured blind spot: on 2026-08-20 two repos
-# carried `league/commonmark 2.9.0`/`2.9.1`, four HIGH advisories (one XSS) applied, and the
-# global feed returned ZERO — the advisories were published only on the dependency's own
-# repository and never syndicated. OSV dependency-review and Dependabot alerts read that one
-# feed too, so they are one source wearing two badges. A gate built on source 1 alone would
-# report clean over exactly the class it was installed to catch.
-# Source 3 exists because source 2 has a measured blind spot: it asks the repository a lockfile
-# entry names, and a split Composer package names a read-only copy with no advisories, while
-# they are published on the project it is copied from (web-auth/webauthn-lib, symfony/*).
-# Packagist merges GitHub's global feed with the FriendsOfPHP advisory database, and is what
-# `composer audit` reads.
+# Source 2 exists because source 1 cannot see an advisory published only on the dependency's own
+# repository and never syndicated to the global feed. OSV dependency-review and Dependabot alerts
+# read that same feed, so a gate built on source 1 alone would report such a dependency clean.
+# Source 3 exists because source 2 asks the repository a lockfile entry names, and a split Composer
+# package names a read-only copy with no advisories, while they are published on the project it is
+# copied from (web-auth/webauthn-lib, symfony/*). Packagist merges GitHub's global feed with the
+# FriendsOfPHP advisory database, and is what `composer audit` reads.
 #
 # EVERY FAILURE IS RED, WITH A NAMED REASON RECORDED — not merely printed. An unreadable source
 # is never a pass: "we saw nothing" and "there is nothing" are the two states this whole gate
-# exists to keep apart. ⛔ THE LIST OF REASONS IS NOT REPEATED HERE. The coord plugin's
-# `docs/DEPENDENCY-AUDIT.md` § "Failure semantics" owns it, per code; a copy in this header
-# would be one more thing to keep in step with the `err`/`fatal` calls below, and the copies
-# are what went false the last time this guarantee stopped being true.
+# exists to keep apart. The coord plugin's `docs/DEPENDENCY-AUDIT.md` § "Failure semantics" owns
+# the list of reasons, which is not repeated here.
 #
 # THE POPULATION STATEMENT IS EMITTED BEFORE ANY VERDICT and is exported as an OUTPUT, not
 # only logged. A caller's reporting job asserts on it, so a green over an empty population is
-# impossible to confuse with a green over audited lockfiles. (Anchor: a release's committed
-# `.vulns.json` read `0` and was taken as a statement about the shipped bundle; it was a
-# statement about the lockfile graph. An artifact that does not name its population lets the
-# reader supply one from expectation.)
+# impossible to confuse with a green over audited lockfiles.
 #
-# ⚠ RUNNER PREREQUISITE, AND IT CHANGED WITH THE PINS. This workflow requires an Actions runner
-#   that supports node24. Its action references are SHA pins taken at majors that declare
-#   `runs.using: node24`, where the v4/v5 majors this template shipped before declared node20 —
-#   so the pin that made these references immutable also moved the action runtime. Do NOT unpin
-#   to get node20 back: a tag can be repointed at any commit by whoever owns it and a SHA
-#   cannot, which is the whole reason for the pin. If your runner is too old for node24, pin
-#   instead to a SHA you have READ as node20 — read the object id itself, never infer the
-#   runtime from the major:
-#       curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
-#   "the newest v4/v5 major" is NOT a rule, and this line said it was until it was measured:
-#   on 2026-09-21 `actions/checkout`'s newest v4 declares node20 but its newest v5 ALREADY
-#   declares node24, while `actions/setup-python`'s newest v5 still declares node20. The
-#   major does not answer the question; the object id does.
+# ⚠ RUNNER PREREQUISITE. This workflow requires an Actions runner that supports node24: its action
+# references are SHA pins at majors that declare `runs.using: node24`. Do NOT unpin an action to
+# get node20 back: a tag can be repointed at any commit by whoever owns it and a SHA cannot. If
+# your runner is too old for node24, pin instead to a SHA you have READ as node20 — read the object
+# id itself, never infer the runtime from the major, which does not settle it:
+#     curl -sS https://raw.githubusercontent.com/<owner>/<action>/<sha>/action.yml | grep using
 name: Dependency advisory audit (callable)
 
 on:
@@ -86,8 +70,8 @@ on:
           before reading them (then `status` is `error`); EMPTY means the audit never exported it.
         value: ${{ jobs.audit.outputs.affected }}
 
-# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level (card#11434), as in the caller;
-# the selftest reds if a top-level `permissions:` comes back.
+# PERMISSIONS ARE GRANTED PER JOB, never once at workflow level, as in the caller;
+# dependency-audit.selftest.sh reds if a top-level `permissions:` appears.
 jobs:
   audit:
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
@@ -154,19 +138,16 @@ jobs:
           # by name over the checked-out tree at RUN TIME; there is deliberately no configured
           # list of PATHS, so a lockfile added in a new directory is audited the day it lands.
           LOCKFILE_NAMES="composer.lock package-lock.json"
-          # EXCLUDE_DIRS — path fragments pruned from discovery. `sboms` is not optional
-          # housekeeping: committed CycloneDX files ARE lockfile-shaped, the scanner reads them,
-          # and they describe historical releases that were characterised at the time. Measured
-          # on an adopting repo: scanning from the root produced 18 findings, ALL of them from
-          # committed SBOMs — a permanently red gate, which gets muted within a week. `vendor`
-          # and `node_modules` are installed trees, not this repo's declared dependencies.
+          # EXCLUDE_DIRS — path fragments pruned from discovery. Keep `sboms`: committed CycloneDX
+          # files are lockfile-shaped, so the scanner reads them, and they describe past releases, not
+          # this ref. Their findings would hold the gate red permanently. `vendor` and `node_modules`
+          # are installed trees, not this repo's declared dependencies.
           EXCLUDE_DIRS="sboms vendor node_modules .git"
           # ADVISORY_CONTROL_REPO — a PUBLIC repo, in an org that is not yours, KNOWN to carry
           # at least one repository-level advisory. Source 2 probes it on every run: if the
           # probe comes back empty, the token cannot read another org's advisories and every
           # per-dependency query would return a silent, information-free empty. Fail there, not
-          # at the verdict. (Default: the package whose repo-level advisories motivated this
-          # gate; replace it if it ever stops carrying any.)
+          # at the verdict. Replace the default if it ever stops carrying any.
           ADVISORY_CONTROL_REPO="thephpleague/commonmark"
           # ACCEPT_FILE — this repo's REVIEWED per-advisory acceptance input, read from the audited
           # ref's checkout. It accepts one advisory BY ID whose range this audit cannot read, at the
@@ -224,8 +205,8 @@ jobs:
           AUDIT_ERRORS=0; FINDINGS=0; FATAL=0
           ERROR_LINES=""; FINDING_LINES=""; ERROR_CODES=""
           # NOTICES are neither findings nor errors and move no counter: a withdrawn advisory, and an
-          # advisory the acceptance input accepts (card#11434). Printed at the verdict and exported
-          # by ID (`withdrawn`, `accepted`), so a reader of the run sees every one of them.
+          # advisory the acceptance input accepts. Printed at the verdict and exported by ID (`withdrawn`,
+          # `accepted`), so a reader of the run sees every one of them.
           NOTICE_LINES=""; WITHDRAWN_IDS=""; ACCEPTED_IDS=""; ACCEPT_LINES=""
           N_MANIFESTS=0; N_PACKAGES=0; N_RESOLVED=0; N_UNRESOLVED=0; N_REPOS=0; N_SUPPORTED=0
           # ONE representation of each manifest list — newline-separated, the machine form.
@@ -248,15 +229,14 @@ jobs:
             printf 'AUDIT-ERROR[%s] %s\n' "$1" "$2" >&2
           }
           fatal() { err "$1" "$2"; FATAL=1; }   # cannot continue; the statement is still emitted
-          # ONE LINE PER RECORD (card#11434 r1). Free text — an acceptance entry's reason, an upstream
-          # advisory's range or patched text, a reviewed record's reason — is rendered into lines that
-          # are later split on newlines and tabs. `oneline` turns CR, LF and TAB into a space. The
-          # programs that start with "$ONELINE_JQ": the population statement's acceptance lines, the
-          # notices' `kind<TAB>id<TAB>line` records, the SOURCE2-RANGE-UNPARSEABLE detail, and the
-          # finding lines of every source. At the first three, free text cannot forge a line
-          # (or, through the notice records, an ID into an exported list): a selftest mutant
-          # removes `oneline` from each and requires its forging leg to see the forgery. The two
-          # finding-line sites use the helper too, but no mutant pins them.
+          # ONE LINE PER RECORD. Free text (an acceptance entry's reason, an upstream advisory's range or
+          # patched text, a reviewed record's reason) is rendered into lines that are later split on
+          # newlines and tabs. `oneline` turns CR, LF and TAB into a space, so that text cannot forge a
+          # line or put an ID into an exported list. A program that uses it starts with "$ONELINE_JQ".
+          # dependency-audit.selftest.sh removes `oneline` from the population statement's
+          # acceptance lines, from the notices' `kind<TAB>id<TAB>line` records and from the
+          # SOURCE2-RANGE-UNPARSEABLE detail, and requires the forgery to show; the finding lines of every
+          # source use it too, but no mutant pins them.
           ONELINE_JQ='def oneline: tostring | gsub("[\\r\\n\\t]"; " ");'
           # Version comparison and range matching, as one jq program reused by every leg.
           # A version it cannot parse, a range form it does not recognise, and a comparison it
@@ -265,12 +245,11 @@ jobs:
           #   typed by the maintainer. GitHub documents one shape ("Best practices for writing
           #   repository security advisories", github/docs content/code-security/tutorials/
           #   fix-reported-vulnerabilities/write-security-advisories.md): one bound, `= v`, or
-          #   `<lower>, <upper>`. It says that several ranges may NOT share one field. Live
-          #   advisories break that rule and use their own ecosystem's syntax instead. The
-          #   CONNECTIVES below are taken from npm node-semver (README "Ranges": space = AND,
-          #   `||` = OR, `a - b` inclusive) and Composer (doc/articles/versions.md "Version
-          #   Range": space or comma = AND, `||` = OR, AND binds tighter). So the grammar read
-          #   here is:
+          #   `<lower>, <upper>`, and never several ranges in one field. Live advisories break that
+          #   rule and use their own ecosystem's syntax instead. The CONNECTIVES below are taken from
+          #   npm node-semver (README "Ranges": space = AND, `||` = OR, `a - b` inclusive) and
+          #   Composer (doc/articles/versions.md "Version Range": space or comma = AND, `||` = OR,
+          #   AND binds tighter). So the grammar read here is:
           #     range       := alternative ( "||" alternative )*          any alternative holds
           #     alternative := V ("-" | "through") V                      inclusive span
           #                  | piece ( "," piece )*
@@ -281,34 +260,23 @@ jobs:
           #     every piece is a single term     -> comma = AND  (GitHub, Composer, PEP 440)
           #     otherwise, where no two
           #       pieces share a version          -> comma = OR  (websockets/ws GHSA-37g9-w4hg-h9qr:
-          #                                         "< 5.2.8, >= 6.0.0 < 6.2.7, ...": of every two
-          #                                         pieces, the lower bound of one is above the upper
-          #                                         bound of the other; and GHSA-96hv-2xvq-fx4p,
-          #                                         ">= 1.1.0 < 5.2.5, >= 6.0.0 < 6.2.4, ...", whose
-          #                                         reviewed global advisory lists each piece as its
-          #                                         own range)
+          #                                         "< 5.2.8, >= 6.0.0 < 6.2.7, ...")
           #     otherwise                        -> RANGE-UNPARSEABLE
-          #   GitHub's format gives the comma one meaning, AND between the two bounds of ONE range;
-          #   a field holding several ranges is outside it, so the format does not say what such a
-          #   comma means. A reading of the commas puts the pieces in groups, ANDs each group and
-          #   ORs the groups. An advisory never means "no version" (the empty-interval rule below),
-          #   so a reading with a group that describes no version is a misread. Where no two pieces
-          #   share a version, every group of two or more describes none, so OR, each piece its own
-          #   group, is the one reading left. Where two pieces share a version, ANDing them is a
-          #   second reading, and the range is not read: "< 2.0, >= 1.0 < 3.0", bounded pieces
-          #   that overlap (">= 1.0 < 3.0, >= 2.0 < 4.0", AND reads 1.5 clean), or the lone
-          #   ">= 2.0.0" and "< 2.0.5" of ">= 1.0.0 < 1.5.3, >= 2.0.0, < 2.0.5", which GitHub's
-          #   comma form pairs into one range. Every two pieces are tested, not only neighbours: no
-          #   source this grammar follows groups pieces that are not neighbours, but a range not
-          #   read is still decided by agreed and the reviewed record, and the acceptance input can
-          #   accept it, while a range that is read skips agreed and the record, and an AFFECTED it
-          #   reads cannot be accepted. An `=` of a full version ("= 1.2.3") is never apart from
-          #   another piece (apart), so a field holding one is not read by this rule.
+          #   A reading of the commas puts the pieces in groups, ANDs each group and ORs the groups. An
+          #   advisory never means "no version" (the empty-interval rule below), so a reading with a
+          #   group that describes no version is a misread. Where no two pieces share a version, every
+          #   group of two or more describes none, so OR is the one reading left. Where two pieces share
+          #   a version, ANDing them is a second reading, and the range is not read: "< 2.0, >= 1.0 <
+          #   3.0", or the lone ">= 2.0.0" and "< 2.0.5" of ">= 1.0.0 < 1.5.3, >= 2.0.0, < 2.0.5". Every
+          #   two pieces are tested, not only neighbours: a range not read can still be decided by agreed,
+          #   the reviewed record or the acceptance input, while an AFFECTED from a range that is read
+          #   skips all three. An `=` of a full version ("= 1.2.3") is never apart from another piece
+          #   (apart), so a field holding one is not read by this rule.
           #   A conjunction must describe ONE non-empty interval: at most one lower and one upper
           #   bound, and `=` only alone. ANDing GitHub's own invalid example "> 2.0, < 2.3, > 3.0,
           #   < 3.2" gives an empty set, which would read 2.1 as clean; this block refuses it
-          #   instead. `^`, `~`, `*`, `x`, `!=`, `~=`, `==` and a single `|` are NOT read. They
-          #   stay RANGE-UNPARSEABLE until a measured advisory needs one.
+          #   instead. `^`, `~`, `*`, `x`, `!=`, `~=`, `==` and a single `|` are NOT read: they
+          #   are RANGE-UNPARSEABLE.
           #   THE VERSION V is NOT read with npm's or Composer's version semantics, which differ
           #   from each other. It is a list of numbers compared zero-padded ("2.3" = "2.3.0"),
           #   plus an optional pre-release tag. Where the two ecosystems read a bound differently,
@@ -319,22 +287,20 @@ jobs:
           #     `>= X`, X untagged, admits the pre-releases of X, as Composer reads it (`>= X-dev`).
           #     two DIFFERENT pre-release tags on one core are not ordered (npm and Composer order
           #       tags differently). Against its own core untagged, a tag is ordered BELOW that core
-          #       only if it is on the list both ecosystems put there: `alpha`/`a`, `beta`/`b` or
-          #       `rc`, each with optional numbers and an optional trailing `dev`, or a bare `dev`
-          #       (any case; `belowtag`, checked against npm semver 7.6.2 `compare` and
-          #       composer/semver 3.4.4 `VersionParser::normalize` + `Comparator`). Every other tag
-          #       is not ordered against its core: Composer reads `-stable` as EQUAL to it, and its
-          #       patch tags (`-p1`, `-pl1`, `-patch1`, also with `-dev`) as ABOVE it, where npm
-          #       reads all of them below. So an unknown tag fails closed, never open.
+          #       only if it is on the list both ecosystems put there (`belowtag`): `alpha`/`a`,
+          #       `beta`/`b` or `rc`, each with optional numbers and an optional trailing `dev`, or a
+          #       bare `dev` (any case). Every other tag is not ordered against its core: Composer reads
+          #       `-stable` as EQUAL to it, and its patch tags (`-p1`, `-pl1`, `-patch1`, also with
+          #       `-dev`) as ABOVE it, where npm reads all of them below. So an unknown tag fails
+          #       closed, never open.
           #       Such a comparison is UNDECIDABLE. It reads RANGE-UNPARSEABLE unless the answer
           #       does not depend on it (another bound of its interval is false, or another
           #       alternative holds). A lower/upper pair whose order is undecidable is refused
-          #       outright, because the empty-interval rule cannot be applied to it (the range is not
-          #       read; agreed (3) below clears a version above or below both bounds).
-          #   Each connective and each reading of V stated above has a row in the §V range table
+          #       outright, because the empty-interval rule cannot be applied to it (agreed (3) below
+          #       clears a version above or below both bounds).
+          #   Each connective and each reading of V stated above has a row in the range-grammar table
           #   of dependency-audit.selftest.sh, and each guard behind a reading of V has a mutant
           #   there that removes it. Of the forms NOT read, `^`, `x` and a single `|` have rows.
-          #   That is the extent of what is checked.
           #   KNOWN LIMITS, each one over-flags or refuses. Two different tags on one core always
           #   red, even where both ecosystems agree (`-p1` < `-p2`). A tag off the `belowtag`
           #   list refuses against its own core even where only npm can read it (`< 1.2.3` at
@@ -342,16 +308,14 @@ jobs:
           #   flags more than Composer does (`<= 2.3` flags 2.3.5). `< X` admits the pre-releases
           #   of X, and `> 1.2` admits 1.2.x (npm reads it as `>= 1.3.0`). npm excludes a
           #   pre-release from a range that names no pre-release on its core; that rule is not
-          #   applied. The comma-OR rule refuses wherever any two pieces share a version,
-          #   neighbours or not, and wherever a piece is an `=` of a full version. A field it reads is
-          #   decided by its own text and patched text alone, so where the maintainer's text is
-          #   itself wrong, neither the reviewed record nor the acceptance input clears the
-          #   AFFECTED it reads.
-          #   A BARE version ("1.17.0") is NOT read (pm ruling on card#11106, comment 10035): the
-          #   same text means one version in axios GHSA-654m-c8p4-x5fp (reviewed record "= 1.15.2")
-          #   and a lower bound in axios GHSA-r4gj-5m52-g5wh (reviewed record ">= 1.17.0, < 1.20.0").
-          #   Like any unread range, what every reading agrees on decides it first (agreed, below;
-          #   card#11604), then the reviewed global record (reviewed_hit).
+          #   applied. A field the comma-OR rule reads is decided by its own text and patched text
+          #   alone, so where the maintainer's text is itself wrong, neither the reviewed record nor the
+          #   acceptance input clears the AFFECTED it reads.
+          #   A BARE version ("1.17.0") is NOT read: the same text means one version in axios
+          #   GHSA-654m-c8p4-x5fp (reviewed record "= 1.15.2") and a lower bound in axios
+          #   GHSA-r4gj-5m52-g5wh (reviewed record ">= 1.17.0, < 1.20.0").
+          #   Like any unread range, what every reading agrees on decides it first (agreed, below),
+          #   then the reviewed global record (reviewed_hit).
           VMATCH_JQ='
             # A lockfile entry with no version reaches here as "" (or null): that is no version,
             # so it takes the VERSION-UNPARSEABLE verdict like any other unreadable one. Without
@@ -456,30 +420,24 @@ jobs:
               # tags take.
               elif .unordered then (if ($ver.pre | not) and vcmp($ver; .hi.b | core) != 0 then false else null end)
               else [ (.lo, .hi) | select(. != null) | satisfies($ver; .op; .b) ] | all3 end;
-            # AN = AFTER A VERSION (card#11642 r3). An `=` written after a version can close the
-            # operator before that version (`< 1.5 =` is `<= 1.5`), so where another operator follows
-            # the `=` (`< 1.5 =< 1.4`, `< 1.5 => 1.0`) it has two live readings, `<= 1.5 < 1.4` and
-            # `< 1.5 <= 1.4`, and no rewrite may pick one. Such text is not read as one range
-            # (ranges_of) and not cleared by its fix (fix_above); agreed decides it only where every
-            # reading of it (readings) agrees at the version. The test is on the text as written,
-            # before any rewrite: an `=` whose nearest non-space character before it is anything but
-            # an operator or a connective (a version, or a word, which is refused anyway), and whose
-            # nearest non-space character after it is `<`, `>` or `=`. An `=<` or `=>` that no
-            # version precedes (`=< 1.5`, `>= 1.0, =< 1.5`) has one reading and is still given its
-            # one spelling. This is the one test of it; every reader of range text calls it.
+            # AN `=` AFTER A VERSION can close the operator before that version (`< 1.5 =` is `<= 1.5`), so
+            # where another operator follows the `=` (`< 1.5 =< 1.4`, `< 1.5 => 1.0`) it has two live
+            # readings, `<= 1.5 < 1.4` and `< 1.5 <= 1.4`, and no rewrite may pick one. Such text is not
+            # read as one range (ranges_of) and not cleared by its fix (fix_above); agreed decides it only
+            # where every reading of it (readings) agrees at the version. The test is on the text as
+            # written, before any rewrite, and every reader of range text calls it. An `=<` or `=>` that no
+            # version precedes (`=< 1.5`, `>= 1.0, =< 1.5`) has one reading and is given its one spelling.
             def eq_after_version:  # true when an = follows a version and another operator follows the =
               test("[^\\s<>=,;|&]\\s*=\\s*[<>=]");
             # The two readings of the first such `=`: joined to the operator after it (`< 1.5 >= 1.0`),
             # or closing the operator before the version (`<= 1.5 > 1.0`; after `>=`, `<=` or `=` it
             # adds nothing and is dropped). Where no operator precedes the version, neither reading is
             # read: a version with no operator is not a range term. Neither reading is split again,
-            # so a range text with N such `=` costs two readings, not 2^N. Every other such `=` keeps
-            # what is nearest before it and after it, so a reading of text with more than one still
-            # has one, and ranges_of refuses it: agreed decides only text with one. Text with more,
-            # and an `=` after a version that another `=` follows (`< 2.0 ==1.2`, whose first
-            # reading is the text itself), is decided by the reviewed record, as any text ranges_of
-            # refuses. The §V row with an `=` after every version pins the bound under the per-row
-            # timeout of the selftest; the §M mutant that splits each reading again times it out.
+            # so a range text with N such `=` costs two readings, not 2^N: a reading of text with more than
+            # one still has one, and ranges_of refuses it. That text, and an `=` after a version that
+            # another `=` follows (`< 2.0 ==1.2`, whose first reading is the text itself), is left to the
+            # reviewed record. The range-grammar row of dependency-audit.selftest.sh with an `=` after
+            # every version pins this bound: the mutant that splits each reading again times it out.
             def readings:  # range text -> [text]: the text itself, or the two readings of its first such `=`
               if eq_after_version | not then [.]
               else capture("^(?<p>.*?)(?<o>>=|<=|<|>|=)?(?<s>\\s*)(?<v>[^\\s<>=,;|&]+)\\s*=\\s*(?<n>[<>=])(?<r>.*)$") as $m
@@ -516,10 +474,10 @@ jobs:
             # pre-release of X) begins no interval holding it below X, so it does not refuse.
             def starts_below($ver; $range; $fix):  # THE INVARIANT: true when no interval that may hold $ver can begin at or above $fix
               [ may_hold($ver; $range)[] | .lo.b ] | all(room_below($ver; $fix));
-            # THE PATCHED VERSIONS (card#11106). Each `vulnerabilities[]` entry pairs a range with
-            # its own `patched_versions`, also free text. Maintainers often write an OPEN range
-            # (axios ">=1.13.0") and put the fix only there (">=1.20.0"), so a version at or above
-            # the fix is NOT affected, whatever the open range says.
+            # THE PATCHED VERSIONS. Each `vulnerabilities[]` entry pairs a range with its own
+            # `patched_versions`, also free text. Maintainers often write an OPEN range (axios ">=1.13.0")
+            # and put the fix only there (">=1.20.0"), so a version at or above the fix is NOT affected,
+            # whatever the open range says.
             #   WHEN IT IS CONSULTED. A readable range is the specific evidence and the patched
             #     text is the guess, so the patched text may clear a version only INSIDE A READ
             #     RANGE, and only where that range leaves room for the fix patched_state chose:
@@ -532,16 +490,13 @@ jobs:
             #     at 2.0.1 stays AFFECTED).
             #     A range that is read but cannot be compared at this version (a pre-release such
             #     as 1.5.0-p1 against ">=1.0.0 <1.5.0") stays RANGE-UNPARSEABLE, never cleared
-            #     ("undecided"). A range that is NOT READ is not cleared by patched_state either
-            #     (pm ruling on card#11106, 2026-10-06): an unread range cannot tell a lower bound
-            #     from an upper one. Its patched text clears it only through agreed (2), where no
-            #     reading of the text can disagree (card#11604), and otherwise the reviewed global
-            #     record decides it (THE REVIEWED GLOBAL RECORD, below). An entry with no patched
-            #     value, or one not read, is decided by its range alone.
+            #     ("undecided"). A range that is NOT READ cannot tell a lower bound from an upper one, so
+            #     patched_state never clears it: its patched text clears it only through agreed (2). An
+            #     entry with no patched value, or one not read, is decided by its range alone.
             #   READ: one or more versions, each optionally prefixed `>=` or `=>`, separated by `,`,
             #     `;` or `||` ("1.20.0", ">= v5.8.0", "6.20.45,7.30.7,8.83.28", "7.18.2; 6.23.0").
             #     Anything else (a patched RANGE such as ">=5.4.19, <6.0.0", prose, a `:` typo) is
-            #     NOT read, so it never clears ("vite GHSA-859w-5945-r5v3" row in §P).
+            #     NOT read, so it never clears.
             #   The comparison is vcmp, strict: a pre-release of a fix is BELOW it (no Composer
             #     `>= X-dev` widening here, which would fail open), and an undecidable comparison
             #     does not clear.
@@ -552,30 +507,21 @@ jobs:
             #   (1) OWN LINE. The version shares at least one leading number with a listed fix. Its
             #     own line is the listed fix sharing the longest run of leading numbers with it (the
             #     highest of them on a tie, so a tie fails closed), and it clears at or above that
-            #     fix. A list of one fix per major, "1.5.3, 2.1.0", reads the line of 1.6.0 as 1.5.3
-            #     and clears it, and reads the line of 2.0.5 as 2.1.0 and does not.
+            #     fix. "1.5.3, 2.1.0" clears 1.6.0 (line 1.5.3) and not 2.0.5 (line 2.1.0).
             #     FAILS OPEN on a minor line with no listed fix, above a fix on an earlier minor of
-            #     the same major (2.4.0 against "2.3.5, 3.0.4" under ">= 1.0.0" reads as patched):
-            #     neither the field nor that range shows whether 2.4.0 shipped before the fix, since
-            #     the interval holding 2.4.0 begins below it. Where the range does show it (it names
-            #     the start of the 2.4 line, "<2.3.5 || >=2.4.0"), starts_below refuses.
-            #     §P rows: "a later minor of a line whose fix shipped"; "KNOWN LIMIT (1)".
+            #     the same major (2.4.0 against "2.3.5, 3.0.4" under ">= 1.0.0" reads as patched).
+            #     Where the range names the start of the 2.4 line ("<2.3.5 || >=2.4.0"), starts_below
+            #     refuses.
             #   (2) ABOVE EVERY LINE. The version shares no leading number with any listed fix. It
             #     clears only when it is at or above the HIGHEST fix AND strictly above every version
-            #     the range names (named_above; a name it cannot compare refuses). That keeps
-            #     a later major such as 3.0.0 against "1.5.3, 2.1.0" under ">= 1.0.0" clean, and
-            #     refuses that 3.0.0 under ">=1.0.0 || >=4.0.0 <4.2.0" (the range names 4.0.0),
-            #     where it stays AFFECTED.
-            #     FAILS OPEN on a later major the advisory did not list (that same 3.0.0 row):
-            #     neither the field nor that range shows whether 3.0.0 carries the fix. Where the
-            #     range does show it (it names the start of a line above the highest fix,
-            #     ">=1.0.0 <1.5.3 || >=2.0.0"), starts_below refuses. Without the reading every
-            #     advisory reds once a package ships a major above all of its fixes.
-            #     §P rows: "KNOWN LIMIT (2)" (cleared); "no shared leading number, and the read
-            #     range names versions above it" (refused).
-            #   Each reading and each refusal stated here has a row in the §P table of
-            #   dependency-audit.selftest.sh. The guards with a mutant are the ones the §M
-            #   patched-version mutants name; that list is the extent of what is controlled.
+            #     the range names (named_above; a name it cannot compare refuses): 3.0.0 against
+            #     "1.5.3, 2.1.0" is clean under ">= 1.0.0" and AFFECTED under ">=1.0.0 || >=4.0.0 <4.2.0".
+            #     FAILS OPEN on a later major the advisory did not list (that same 3.0.0). Where the
+            #     range names the start of a line above the highest fix (">=1.0.0 <1.5.3 || >=2.0.0"),
+            #     starts_below refuses. Without this reading every advisory reds once a package ships a
+            #     major above all of its fixes.
+            #   Each reading and each refusal stated here has a row in the patched-versions table of
+            #   dependency-audit.selftest.sh; its patched-version mutants name the guards they control.
             def plist:        # patched_versions text -> [version], or null when not read
               [ splits("\\s*(?:,|;|\\|\\|)\\s*")
                 | (capture("^(?:>=|=>)?\\s*(?<v>[^\\s<>=,;|&]+)$") // null)
@@ -613,12 +559,12 @@ jobs:
             # advisories write more than one name: a trailing "/" (axios GHSA-4hjh-wcwx-xvwj,
             # "axios/") or several packages in one field (laravel GHSA-4mg9-vhxq-vm7j,
             # "laravel/framework, illuminate/database"). A field equal to the package (any case)
-            # names it. Otherwise it is split on ",", each piece trimmed and one trailing "/"
-            # dropped, and it names the package when a piece equals it. A field whose pieces are
-            # not all package names of the audited ecosystem (name_re), or that is empty, is NOT
-            # READ: its entry is NAME-UNPARSEABLE, never skipped, since it may name the package. A
-            # field equal to the package names it even where the name has other characters. Rows:
-            # §N of dependency-audit.selftest.sh, and each guard has a §M mutant.
+            # names it, whatever characters it has. Otherwise it is split on ",", each piece trimmed and
+            # one trailing "/" dropped, and it names the package when a piece equals it. A field whose
+            # pieces are not all package names of the audited ecosystem (name_re), or that is empty, is NOT
+            # READ: its entry is NAME-UNPARSEABLE, never skipped, since it may name the package. The
+            # package-field table of dependency-audit.selftest.sh holds the rows, and each guard has a
+            # mutant there.
             def is_eco:  # one vulnerabilities[] entry -> itself when it is of the audited ecosystem, else nothing
               select((.package.ecosystem // "" | ascii_downcase) == ($ecosystem | ascii_downcase));
             def same_name:  # one vulnerabilities[] entry -> true when its package field is the audited package, in any case
@@ -637,9 +583,9 @@ jobs:
                 end;
             def is_pkg:  # one vulnerabilities[] entry -> itself when it names the audited package, else nothing
               is_eco | select(names_pkg == true);
-            # WHAT EVERY READING OF AN UNREAD RANGE AGREES ON (card#11604, operator ruling). A range
-            # this grammar does not read is decided here first, only where no reading of its text
-            # could disagree; anything else goes to the reviewed global record below. In order:
+            # WHAT EVERY READING OF AN UNREAD RANGE AGREES ON. A range this grammar does not read is
+            # decided here first, only where no reading of its text could disagree; anything else goes to
+            # the reviewed global record below. In order:
             #   (1) a BARE version ("1.16.0") the installed version equals -> AFFECTED. Whatever the
             #     bare text means (one version, or a lower bound as in axios GHSA-r4gj-5m52-g5wh),
             #     it holds that version. Any other version is NOT decided by it.
@@ -648,44 +594,35 @@ jobs:
             #     can name a bound with no version), names at least one version, and every version it
             #     names is below that fix, or equal to it as an exclusive upper bound written `<` with
             #     no `=` on either side (@hono/node-server GHSA-rmxm-3fg6-px4f "> = 1.19.10, < 2.1.3",
-            #     patched 2.1.3). A named version carrying `+`, or a tag off the belowtag list, refuses:
-            #     a span written without spaces ("1.0.0-2.5.0") or a word joined by a hyphen reads as
-            #     one version with a tag. So does a tag with a `-`-joined segment that starts with a
-            #     digit, which is a span hidden in a tag ("1.0.0-beta.1-3" can mean ">=1.0.0-beta.1
-            #     <=3"; card#11642 r1). A named version with fewer than three core numbers is compared
-            #     at its reach, the version upto gives it (`<= 1` is read as `< 2.0.0`), unless its
-            #     operator is exactly `<` with no `=` after it. Text where an `=` follows a version and
-            #     another operator follows that `=` is refused (eq_after_version: `< 1.5 =< 1.4` can
-            #     be `<= 1.5 < 1.4` or `< 1.5 <= 1.4`). Then each operator is given one spelling
-            #     (opcanon: no whitespace inside it, `=<` as `<=`, `=>` as `>=`, which can now only
-            #     be an `=<`/`=>` that no version precedes), and the text is refused unless every
-            #     operator is one of `>= <= > < =` and each is attached to exactly one version
-            #     (before it, or a trailing `=` after it), so no `=` is left that could be read as
-            #     part of the operator on either side of it. Then every bounded interval
-            #     of any reading ends below the fix, or at it exclusively, so a version at or above
-            #     the fix is outside it; and an
-            #     open interval ("> = 1.0.0") begins below the fix, which is the one shape of
-            #     interval patched_state also clears by its patched text in a read range.
-            #     A patched list of several versions is not read here (which line the version is on
-            #     is a guess: readings (1) and (2) of patched_state).
+            #     patched 2.1.3). Then every bounded interval of any reading ends below the fix, or at it
+            #     exclusively, and an open interval ("> = 1.0.0") begins below the fix, the one shape
+            #     patched_state also clears in a read range. Each refusal below keeps that true:
+            #       a named version carrying `+`, or a tag off the belowtag list: a span written without
+            #         spaces ("1.0.0-2.5.0") or a word joined by a hyphen reads as one version with a tag;
+            #       a tag with a `-`-joined segment that starts with a digit: it can hide a span
+            #         ("1.0.0-beta.1-3" can mean ">=1.0.0-beta.1 <=3");
+            #       text where an `=` follows a version and another operator follows that `=`
+            #         (eq_after_version);
+            #       after each operator is given one spelling (opcanon), any operator that is not one of
+            #         `>= <= > < =`, or is not attached to exactly one version (before it, or a trailing
+            #         `=` after it): no `=` may be left that could belong to the operator on either side.
+            #     A named version with fewer than three core numbers is compared at its reach, the version
+            #     upto gives it (`<= 1` is read as `< 2.0.0`), unless its operator is exactly `<` with no
+            #     `=` after it. A patched list of several versions is not read here: which line the version
+            #     is on is a guess.
             #   (3) an untagged version on a higher or lower core than a lower/upper pair whose tags
             #     cannot be ordered -> clean, through ranges_of with $keep (express
             #     GHSA-rv95-896h-c2vc ">=5.0.0-alpha.1, <5.0.0-beta.3" at 5.2.1 and at 4.21.0): above
             #     both bounds, or below both, in either order. A version on their core is not decided.
-            #     It also applies to such a pair that is one alternative of an `||` composite when every
-            #     other alternative excludes the version (">=1.0.0-a.1 <1.0.0-b.2 || >=3.0.0" at 2.0.0).
-            #   (4) text where an `=` follows a version and another operator follows that `=`
-            #     (eq_after_version), once -> AFFECTED when both readings of it (readings) hold the
-            #     version, clean when neither does. ("< 1.5.0 => 1.0.0" holds 1.2.0 read as
-            #     "< 1.5.0 >= 1.0.0" and as "<= 1.5.0 > 1.0.0"; at 1.0.0 the readings disagree.)
-            #     Text with more than one such `=`, or with an `=` that another `=` follows
-            #     ("< 2.0.0 ==1.2.0"), is not decided here: the reviewed record decides it.
-            #     (3) and (4) are one test, the last branch of agreed: every reading, read with $keep,
-            #     holds the version (AFFECTED) or none does (clean). So (3) also reads AFFECTED where
-            #     another alternative of the composite holds the version
-            #     (">=1.0.0-a.1 <1.0.0-b.2 || >=3.0.0" at 3.1.0).
-            #   Rows: the card#11604 and card#13874 rows of §V, §P and §G in
-            #   dependency-audit.selftest.sh; each guard has a §M mutant.
+            #   (4) text with one `=` that eq_after_version names -> AFFECTED when both readings of it
+            #     (readings) hold the version, clean when neither does. ("< 1.5.0 => 1.0.0" holds 1.2.0
+            #     read as "< 1.5.0 >= 1.0.0" and as "<= 1.5.0 > 1.0.0"; at 1.0.0 the readings disagree.)
+            #   (3) and (4) are one test, the last branch of agreed: every reading, read with $keep, holds
+            #   the version (AFFECTED) or none does (clean). So in an `||` composite such as
+            #   ">=1.0.0-a.1 <1.0.0-b.2 || >=3.0.0" the unordered pair clears 2.0.0, which the other
+            #   alternative excludes, and 3.1.0, which it holds, is AFFECTED.
+            #   The range-grammar, patched-versions and reviewed-record tables of
+            #   dependency-audit.selftest.sh hold the rows, and each guard has a mutant there.
             def bare($ver; $range):  # (1): true when $range is one bare version equal to $ver
               ($range | gsub("^\\s+|\\s+$"; "")) as $r
               | ($r | test("^[vV]?[0-9][^\\s<>=,;|&]*$"))
@@ -725,28 +662,24 @@ jobs:
                      | if . == null then null else map(holds($ver)) | any3 end ] | unique
                 | if . == [true] then "AFFECTED" elif . == [false] then "clean" else null end
               end;
-            # THE REVIEWED GLOBAL RECORD (card#11106, pm ruling 2026-10-06). A range of a repository
-            # advisory that this grammar does not read, and that agreed leaves undecided, is not
-            # guessed at: the REVIEWED global record
-            # GitHub keeps of the same advisory (`/advisories/<GHSA>`, type "reviewed") lists the
-            # ranges of the package one per `vulnerabilities[]` entry, and each entry goes through
-            # in_range on its own. No other grammar is read. The caller looks the record up (the
-            # `reviewed_advisory_fetch` seam) and hands it in as $reviewed, a map from GHSA ID to the
-            # record, or to {lookup_failed: why}.
+            # THE REVIEWED GLOBAL RECORD. A range this grammar does not read, and that agreed leaves
+            # undecided, is not guessed at: the REVIEWED global record GitHub keeps of the same advisory
+            # (`/advisories/<GHSA>`, type "reviewed") lists the ranges of the package one per
+            # `vulnerabilities[]` entry, and each entry goes through in_range on its own. No other grammar
+            # is read. The caller looks the record up (the `reviewed_advisory_fetch` seam) and hands it in
+            # as $reviewed, a map from GHSA ID to the record, or to {lookup_failed: why}.
             #   AFFECTED when any entry holds the version. CLEAN only when every entry is read and
             #   none holds it. RANGE-UNPARSEABLE (fail closed, as for any unread range) when an entry
             #   is not read or cannot be compared and none holds, when the lookup was not made or
             #   failed, when the record is not reviewed or names another advisory, and when it lists
             #   no entry for this package. An entry is for this package only when its package field
-            #   equals the package (same_name). The list reading of names_pkg is not used here, so an
-            #   entry whose field only lists the package decides nothing, and the record leaves no
-            #   version clean that the exact match left unread (card#13225). WITHDRAWN (card#11434)
-            #   when the record is withdrawn: its ranges are not used, and the entry is a printed
-            #   NOTICE naming the advisory, neither a finding nor an error. The patched text is not
-            #   read on this path.
-            #   Each case has a §G row in dependency-audit.selftest.sh, and each guard that decides a
-            #   verdict has a §M mutant. The not-looked-up and lookup-failed branches only name their
-            #   reason (the identity guard refuses those entries too), so their reasons are asserted.
+            #   equals the package (same_name), never by the list reading of names_pkg, so an entry that
+            #   only lists the package cannot clear a version. WITHDRAWN when the record is withdrawn: its
+            #   ranges are not used, and the entry is a printed NOTICE naming the advisory, neither a
+            #   finding nor an error. The patched text is not read on this path.
+            #   Each case has a row in the reviewed-record table of dependency-audit.selftest.sh, and each
+            #   guard that decides a verdict has a mutant there. The not-looked-up and lookup-failed
+            #   branches only name their reason (the identity guard refuses those entries too).
             def reviewed_hit($ver; $id; $rec):  # {hit: true | false | null, why}; null = RANGE-UNPARSEABLE
               if $rec == null then {hit: null, why: "its global record was not looked up"}
               elif $rec.lookup_failed != null then {hit: null, why: "the lookup of its global record failed: \($rec.lookup_failed)"}
@@ -887,15 +820,14 @@ jobs:
               end'
           # --- end dep-audit-lib
           # --- dep-audit-accept
-          # THE ACCEPTANCE INPUT (card#11434). A source-2 or source-3 entry whose range this audit does
-          # not read, and that neither what every reading agrees on (agreed, card#11604) nor a reviewed
-          # global record decides, is SOURCE2- or SOURCE3-RANGE-UNPARSEABLE at that version until the
-          # dependency moves to a version one of them decides or GitHub reviews the advisory. The one
-          # reviewed way out at the version held is an entry in the adopting repo's ACCEPT_FILE
-          # accepting THAT advisory:
+          # THE ACCEPTANCE INPUT. A source-2 or source-3 entry whose range this audit does not read, and
+          # that neither what every reading agrees on (agreed) nor a reviewed global record decides, stays
+          # SOURCE2- or SOURCE3-RANGE-UNPARSEABLE at that version until the dependency moves or GitHub
+          # reviews the advisory. The one reviewed way out at the version held is an entry in the adopting
+          # repo's ACCEPT_FILE accepting THAT advisory:
           #   {"accepted": [{"advisory": "GHSA-xxxx-xxxx-xxxx", "versions": ["1.2.3"], "reason": "...",
           #                  "reviewer": "...", "date": "YYYY-MM-DD", "expires": "YYYY-MM-DD"}]}
-          # THE RULES, each with a §A leg in dependency-audit.selftest.sh:
+          # THE RULES, each with an acceptance-input leg in dependency-audit.selftest.sh:
           #   ACCEPTS: only an entry that would otherwise be SOURCE2- or SOURCE3-RANGE-UNPARSEABLE, of
           #     the advisory the entry names, at a resolved version the entry's `versions` lists (exact
           #     string match). Any other version of the package stays RANGE-UNPARSEABLE: an
@@ -995,8 +927,7 @@ jobs:
           # repo root. That is what keeps committed SBOM directories out of it, independently of
           # whichever exclusion flag the current scanner version spells.
           #
-          # One `affected` row per (package, vulnerability) of the scanner's results — a global-
-          # database advisory reaches `affected` exactly as a repository advisory does. `patched`
+          # One `affected` row per (package, vulnerability) of the scanner's results. `patched`
           # lists every `fixed` event of the OSV record's SEMVER and ECOSYSTEM ranges for this
           # package (a GIT range's events are commit hashes, not versions). `range` is display
           # text only.
@@ -1054,10 +985,8 @@ jobs:
           # --- end dep-audit-source1
           # --- dep-audit-source2
           # The population is the FULL production dependency set, transitive included, re-derived
-          # from the lockfiles every run. It is deliberately NOT scoped to direct dependencies:
-          # measured on two repos, the package carrying the four HIGH repo-level advisories was
-          # TRANSITIVE in both, so a direct-only scope would have excluded this gate's own
-          # known-positive control. Cost was measured before the scope was dropped, not assumed.
+          # from the lockfiles every run. Do not scope it to direct dependencies: an advisory applies to
+          # a transitive package just the same, and a direct-only scope would miss it.
           read_rows() {   # $1=manifest $2=jq program -> appends TSV rows; 1 = fatal, already recorded
             local rc=0
             jq -er "$2" "$1" >> "$PKG_TSV" || rc=$?
@@ -1134,14 +1063,12 @@ jobs:
                 [ -n "$repo" ] && npm_ok=$((npm_ok + 1))
               fi
               # ONE validation point for every candidate repo token, whichever source produced
-              # it — a lockfile field, or an adopter-replaced registry seam. It is deliberately
-              # NOT done by tightening the extracting regexes: a stricter capture makes a
-              # crafted token simply fail to match, and the package then joins the UNRESOLVED
-              # pile indistinguishably from one that never declared a repository — silently
-              # shrinking source 2's population, which is the exact class this gate exists to
-              # prevent. A token that does not conform is NAMED and RED here, and only then
-              # dropped from the resolved set. (Nothing eval's this string — checked — so this
-              # is a population-integrity check, not an injection fix.)
+              # it — a lockfile field, or an adopter-replaced registry seam. Do NOT move it into
+              # the extracting regexes: a crafted token would then fail to match and join the
+              # UNRESOLVED pile like a package that never declared a repository, silently
+              # shrinking source 2's population. A token that does not conform is NAMED and RED
+              # here, and only then dropped from the resolved set. (Nothing evals this string, so
+              # this is a population-integrity check, not an injection fix.)
               if [ -n "$repo" ] && ! [[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
                 err SOURCE2-REPO-TOKEN-INVALID "$eco:$name@$version resolved to '$repo', which is not a <owner>/<repo> of [A-Za-z0-9._-]+ — refusing to build an advisory API path from it"
                 repo=""
@@ -1163,13 +1090,9 @@ jobs:
           }
           # ⛔ FETCHES, RECORDS NOTHING, AND IS NEVER COMMAND-SUBSTITUTED. It reports its outcome
           # through ADV_CACHE / ADV_FAIL_CODE / ADV_FAIL_DETAIL and its exit status; the CALLER
-          # raises the error, in the parent shell. The previous shape returned the payload on
-          # STDOUT and called `err` itself, which forced every call site into `$(...)` — so the
-          # AUDIT_ERRORS increment happened in a SUBSHELL and died with it, while the printf
-          # still reached the log. One call site was covered by a parent-side `fatal`; the other
-          # was not, and a failed per-dependency advisory read exported `"errors":0` and exited
-          # 0 with VERDICT: GREEN. Keeping the payload in a FILE is what removes the reason to
-          # command-substitute this at all: there is no output to capture.
+          # raises the error, in the parent shell. An `err` called inside `$(...)` increments
+          # AUDIT_ERRORS in a SUBSHELL, so the error prints but the verdict stays GREEN. The payload
+          # is kept in a FILE so that there is no output to capture.
           ADV_CACHE=""; ADV_FAIL_CODE=""; ADV_FAIL_DETAIL=""
           fetch_advisories() {   # $1=<owner>/<repo>; caches per run. 0 => ADV_CACHE is the payload.
             local repo="$1" cache="$WORK/adv/$(printf '%s' "$1" | tr '/' '@').json"
@@ -1207,9 +1130,9 @@ jobs:
                 if ! reviewed_advisory_fetch "$id" > "$rec.part" 2> "$WORK/rev.err" < /dev/null; then
                   # A 404 and a 403 call for different actions, so each is named. The status is read
                   # from the shipped seam's `gh api` error line, which ends "(HTTP <code>)"; a seam
-                  # that reports otherwise gets the generic line. GITHUB_TOKEN has been measured
-                  # getting 403 where an anonymous read of the same unreviewed advisory got 404, so
-                  # the 403 line does not claim access is the cause.
+                  # that reports otherwise gets the generic line. GITHUB_TOKEN can get 403 where an
+                  # anonymous read of the same unreviewed advisory gets 404, so the 403 line does not
+                  # claim access is the cause.
                   why="$(tr '\n' ' ' < "$WORK/rev.err" | cut -c1-200)"
                   case "$why" in
                     *"(HTTP 404)"*) why="HTTP 404, GitHub has no global record of $id: it is missing or not yet reviewed, and no token or permission change makes a lookup decide it: $why" ;;
@@ -1284,7 +1207,8 @@ jobs:
                         else empty end
                       | map(oneline) | join("\t")')" \
               || { judge_err "$src" MATCH-FAILED "could not read the notices for $name@$version ($label)"; return 0; }
-            # Tab is IFS whitespace (collapses an empty field): kind is W/A and id a GHSA the matcher already matched; the tab-IFS read cannot shift them.
+            # Tab is IFS whitespace (collapses an empty field), but kind is W/A and id a GHSA the matcher
+            # already matched, so neither field is ever empty here.
             while IFS=$'\t' read -r kind id line; do
               case "$kind" in
                 W) WITHDRAWN_IDS="${WITHDRAWN_IDS}$id"$'\n' ;;
@@ -1312,8 +1236,8 @@ jobs:
             esac
             n="$(printf '%s' "$hits" | jq '[.[] | select(.verdict == "AFFECTED")] | length' 2>/dev/null || true)"
             if ! [[ $n =~ ^[0-9]+$ ]]; then
-              # Same swallow class: a non-number here would drop REAL findings, because
-              # `[ "" -gt 0 ]` exits 2 and `if` is exempt from `set -e`.
+              # A non-number here would drop REAL findings: `[ "" -gt 0 ]` exits 2 and `if` is exempt
+              # from `set -e`.
               judge_err "$src" UNCOUNTABLE "could not count the AFFECTED verdicts for $name@$version ($label) (got '$n')"
             elif [ "$n" -gt 0 ]; then
               FINDINGS=$((FINDINGS + n))
@@ -1324,17 +1248,15 @@ jobs:
           }
           run_source2() {
             local control_n
-            # Called bare, in the PARENT shell — never inside `$(...)`, so the err() below is the
-            # one that counts, in both senses.
+            # Called bare, in the PARENT shell, never inside `$(...)`, so the err() below is counted.
             if ! fetch_advisories "$ADVISORY_CONTROL_REPO"; then
               fatal SOURCE2-CONTROL-FAILED "the control read of '$ADVISORY_CONTROL_REPO' failed [$ADV_FAIL_CODE]: $ADV_FAIL_DETAIL — source 2 cannot be trusted this run"
               return 0
             fi
             control_n="$(jq 'length' "$ADV_CACHE" 2>/dev/null || true)"
             if ! [[ $control_n =~ ^[0-9]+$ ]]; then
-              # Not padding: an uncountable control is an UNKNOWN, and the test below would read
-              # `[ "" -lt 1 ]` as a shell ERROR that `if` swallows — a green on a source nobody
-              # could count.
+              # An uncountable control is an UNKNOWN: the test below would read `[ "" -lt 1 ]` as a
+              # shell ERROR that `if` swallows — a green on a source nobody could count.
               fatal SOURCE2-CONTROL-UNCOUNTABLE "the control read of '$ADVISORY_CONTROL_REPO' could not be counted (got '$control_n') — source 2 cannot be trusted this run"
               return 0
             fi
@@ -1359,14 +1281,10 @@ jobs:
           # --- end dep-audit-source2
           # --- dep-audit-source3
           # SOURCE 3 is Packagist's advisory API, asked for every locked production Composer package
-          # whether or not source 2 resolved a repository for it. It exists because source 2 asks the
-          # repository a lockfile entry names, and a SPLIT package (symfony/*, web-auth/webauthn-lib)
-          # names a read-only copy that carries no advisory, while the advisories are published on
-          # the project it is copied from; Packagist lists many of them under the split package's
-          # own name. It joins source 2 and does not replace it: Packagist misses some advisories a
-          # package's own repository carries. What it still cannot see is in the population
-          # statement. The names asked are lower-cased, because Packagist answers a name in another
-          # case with an empty list.
+          # whether or not source 2 resolved a repository for it (the header says why it exists). It joins
+          # source 2 and does not replace it: Packagist misses some advisories a package's own repository
+          # carries. What it still cannot see is in the population statement. The names asked are
+          # lower-cased, because Packagist answers a name in another case with an empty list.
           PKS_STATE=not-run; PKS_ASKED=0; PKS_UNLISTED=""
           run_source3() {
             local names fault why chunk=0 i per=$((PACKAGIST_CHUNK - 1)) eco name version repo pkg
@@ -1490,9 +1408,8 @@ jobs:
             withdrawn="$(list_json "$(printf '%s' "$WITHDRAWN_IDS" | sort -u)")"
             accepted="$(list_json "$(printf '%s' "$ACCEPTED_IDS" | sort -u)")"
             # `error_codes` carries the NAMED reasons alongside the count, so a consumer can
-            # assert on the exported population rather than on log text — a log line is
-            # written by a printf that no counter has to agree with, which is exactly how a
-            # swallowed error once read as a clean run.
+            # assert on the exported population rather than on log text, which no counter has to
+            # agree with.
             # `supported_manifests`/`unsupported_manifests` are exported rather than only
             # printed: an ecosystem source 2 has no resolver for is a real coverage gap, and
             # whether it is RED or merely logged is the ADOPTER's policy to set from the

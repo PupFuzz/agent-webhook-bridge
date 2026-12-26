@@ -2,9 +2,7 @@
 
 namespace Tests\Feature\Console;
 
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
-use SplFileInfo;
+use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
@@ -320,17 +318,12 @@ class ForeignRelayAdoptionTest extends TestCase
     {
         $root = base_path('app/Console/Commands');
         $found = [];
-        /** @var SplFileInfo $file */
-        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root)) as $file) {
-            if (! $file->isFile() || $file->getExtension() !== 'php') {
-                continue;
-            }
-            $counts = $this->countIn((string) file_get_contents($file->getPathname()));
+        foreach (SourceScan::phpFilesUnder('app/Console/Commands') as $path) {
+            $counts = $this->countIn((string) file_get_contents($path));
             if ($counts['relays'] > 0 || $counts['escaped'] > 0) {
-                $found[str_replace($root.'/', '', $file->getPathname())] = $counts;
+                $found[str_replace($root.'/', '', $path)] = $counts;
             }
         }
-        ksort($found);
 
         return $found;
     }
@@ -344,12 +337,7 @@ class ForeignRelayAdoptionTest extends TestCase
      */
     private function countIn(string $source): array
     {
-        $code = '';
-        foreach (token_get_all($source) as $token) {
-            $code .= is_array($token)
-                ? (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true) ? ' ' : $token[1])
-                : $token;
-        }
+        $code = SourceScan::withoutComments($source);
 
         return [
             'relays' => substr_count($code, 'getMessage()') + substr_count($code, 'RedactedErrorText::of('),

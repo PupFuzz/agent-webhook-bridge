@@ -11,6 +11,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use Tests\Support\EventConsumerFixture;
 use Tests\TestCase;
 
 /**
@@ -27,6 +28,7 @@ use Tests\TestCase;
  */
 class EventConsumerReconcilerTest extends TestCase
 {
+    use EventConsumerFixture;
     use RefreshDatabase;
 
     private const SCOPE = 'owner/repo';
@@ -199,30 +201,33 @@ class EventConsumerReconcilerTest extends TestCase
 
     public function test_an_install_wide_consumer_joins_every_scopes_declarations_but_not_its_agents(): void
     {
-        // DL-460: `CiAwaitGate` consumes `workflow_run.completed` on every scope the install
+        // DL-460: `CiAwaitGate` consumes `workflow_run.completed` and `workflow_job.completed` on every scope the install
         // receives once an agent can call `ci_await`. It is a consumer, not a subscriber, so
         // it covers the arrival without being named among the scope's agents.
         $this->arrived('workflow_run.completed');
         $this->arrived('workflow_run.requested');
+        $this->arrived('workflow_job.completed');
+        $this->arrived('workflow_job.queued');
 
         $scope = (new EventConsumerReconciler)->reconcile(
             [self::SCOPE => [$this->consumer('wb', consumed: ['pull_request'])]],
-            [CiAwaitGate::CONSUMED_EVENT_TYPE],
+            CiAwaitGate::CONSUMED_EVENT_TYPES,
         )->scopes[0];
 
         $this->assertSame([], $scope->unconsumed());
-        $this->assertSame(['pull_request', 'workflow_run'], $scope->consumed);
-        $this->assertSame(['workflow_run' => ['completed']], $scope->qualified);
+        $this->assertSame(['pull_request', 'workflow_run', 'workflow_job'], $scope->consumed);
+        $this->assertSame(['workflow_run' => ['completed'], 'workflow_job' => ['completed']], $scope->qualified);
         $this->assertSame(['wb'], $scope->agents);
-        // Qualified, so the action the gate ignores stays in the INFO inventory.
+        // Qualified, so the actions the gate ignores stay in the INFO inventory.
         $this->assertSame(['requested'], array_keys($scope->unlistedActions()['workflow_run']));
+        $this->assertSame(['queued'], array_keys($scope->unlistedActions()['workflow_job']));
     }
 
     public function test_ci_await_is_declared_install_wide_exactly_when_the_enabled_board_tools_set_is_non_empty(): void
     {
         $this->assertSame([], EventConsumerReconciler::installWideConsumed([]));
         $this->assertSame(
-            [CiAwaitGate::CONSUMED_EVENT_TYPE],
+            CiAwaitGate::CONSUMED_EVENT_TYPES,
             EventConsumerReconciler::installWideConsumed([AgentConfig::fromArray('pm', ['board_tools' => ['enabled' => true, 'transport' => 'ssh', 'board_id' => 10, 'swimlane_id' => 4, 'create_stage_id' => 55]])]),
         );
     }
@@ -231,7 +236,7 @@ class EventConsumerReconcilerTest extends TestCase
     public function test_a_scope_less_agent_counts_as_a_ci_await_caller_and_an_opted_out_one_does_not(): void
     {
         $this->assertSame(
-            [CiAwaitGate::CONSUMED_EVENT_TYPE],
+            CiAwaitGate::CONSUMED_EVENT_TYPES,
             EventConsumerReconciler::installWideConsumed([AgentConfig::fromArray('impl', ['board_tools' => ['enabled' => true, 'transport' => 'ssh']])]),
         );
         $this->assertSame(
@@ -246,34 +251,5 @@ class EventConsumerReconcilerTest extends TestCase
     private function reconcile(array $consumers): EventConsumerReconciliation
     {
         return (new EventConsumerReconciler)->reconcile([self::SCOPE => $consumers], []);
-    }
-
-    /**
-     * @param  list<string>  $consumed
-     * @return array{agent: string, class: string, consumed: list<string>, declared: ?bool}
-     */
-    private function consumer(string $agent, array $consumed, ?bool $declared = true): array
-    {
-        return [
-            'agent' => $agent,
-            'class' => 'App\Bridge\Classifiers\Custom',
-            'consumed' => $consumed,
-            'declared' => $declared,
-        ];
-    }
-
-    private function arrived(string $eventType, string $scope = self::SCOPE): void
-    {
-        $event = WebhookEvent::create([
-            'delivery_id' => uniqid('d-', true),
-            'provider' => 'github',
-            'scope_id' => $scope,
-            'event_type' => $eventType,
-            'payload' => ['x' => 1],
-        ]);
-        // `received_at` is not fillable (DB-defaulted to the insert clock) and it is part
-        // of the data under assertion, so leaving it at the clock would make these
-        // assertions depend on the minute the suite ran in.
-        $event->forceFill(['received_at' => self::PINNED])->save();
     }
 }

@@ -7,13 +7,14 @@ use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use PDOException;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 use Throwable;
 
 /**
  * Base for the bridge:* commands. Holds small shared helpers so each command
  * doesn't re-implement them: the "non-empty string option or null" coercion
- * (e.g. --agent) and the DB-failure guard.
+ * (e.g. --agent), the error stream and the DB-failure guard.
  */
 abstract class BridgeCommand extends Command
 {
@@ -86,6 +87,19 @@ abstract class BridgeCommand extends Command
         $value = $this->option($name);
 
         return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The stream a message that is NOT the answer goes to, for a command whose stdout is a machine
+     * channel: `$this->error()` writes to STDOUT, where the message would land inside the document or
+     * the `$(…)` capture the caller reads. `Artisan::call()` and the suite pass a plain buffer with no
+     * separate error stream, and the message then goes to that one output.
+     */
+    protected function errorStream(): OutputInterface
+    {
+        $output = $this->output->getOutput();
+
+        return $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
     }
 
     /**

@@ -12,6 +12,7 @@ use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
+use Tests\Support\FixedChecks;
 use Tests\TestCase;
 
 /**
@@ -40,24 +41,7 @@ use Tests\TestCase;
  */
 class CheckInventoryTest extends TestCase
 {
-    private function check(string $id, Finding ...$findings): Check
-    {
-        return new class($id, $findings) implements Check
-        {
-            /** @param list<Finding> $findings */
-            public function __construct(private string $id, private array $findings) {}
-
-            public function id(): string
-            {
-                return $this->id;
-            }
-
-            public function run(CheckContext $ctx): iterable
-            {
-                return $this->findings;
-            }
-        };
-    }
+    use FixedChecks;
 
     private function optIn(string $id, bool $requested, Finding ...$findings): OptInCheck
     {
@@ -103,14 +87,6 @@ class CheckInventoryTest extends TestCase
         };
     }
 
-    private function agent(string $name): AgentConfig
-    {
-        return AgentConfig::fromArray($name, [
-            'identity' => ['kanban_user_id' => 1],
-            'subscriptions' => [],
-        ]);
-    }
-
     // ---- the two positive controls ----
 
     public function test_a_registered_check_that_emits_nothing_is_recorded_not_lost(): void
@@ -119,7 +95,7 @@ class CheckInventoryTest extends TestCase
         // Before stage 8 this check contributed nothing to any report and nothing named
         // it, so dropping it from the registration list changed no output at all.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('emits.nothing'));
+            ->register(CheckSlot::Install, $this->fixedCheck('emits.nothing'));
         $runner->run(CheckSlot::Install, new CheckContext);
 
         $inventory = $runner->inventory();
@@ -136,8 +112,8 @@ class CheckInventoryTest extends TestCase
         // SLOT THAT IS NEVER RUN IS THE SAME HOLE ONE LEVEL DOWN". The slot is registered
         // and deliberately never invoked.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('ran.here', Finding::ok('hi')))
-            ->register(CheckSlot::Writeback, $this->check('never.invoked', Finding::ok('unreachable')));
+            ->register(CheckSlot::Install, $this->fixedCheck('ran.here', Finding::ok('hi')))
+            ->register(CheckSlot::Writeback, $this->fixedCheck('never.invoked', Finding::ok('unreachable')));
         $runner->run(CheckSlot::Install, new CheckContext);
 
         $inventory = $runner->inventory();
@@ -156,9 +132,9 @@ class CheckInventoryTest extends TestCase
         // The conservation property. It is what lets the operator-facing line be read as
         // an inventory rather than a selection: no disposition can absorb a check.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('spoke', Finding::warn('w')), $this->check('quiet'))
+            ->register(CheckSlot::Install, $this->fixedCheck('spoke', Finding::warn('w')), $this->fixedCheck('quiet'))
             ->register(CheckSlot::ProbeTools, $this->optIn('optin', requested: false))
-            ->register(CheckSlot::Writeback, $this->check('skipped'));
+            ->register(CheckSlot::Writeback, $this->fixedCheck('skipped'));
         $runner->run(CheckSlot::Install, new CheckContext);
         $runner->run(CheckSlot::ProbeTools, new CheckContext);
 
@@ -181,9 +157,9 @@ class CheckInventoryTest extends TestCase
         // install. Mutation-proven at the golden corpus (a wrong `ran()` moves the line
         // across it); asserted here because this is where the contract is stated.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('spoke', Finding::warn('w')), $this->check('quiet'))
+            ->register(CheckSlot::Install, $this->fixedCheck('spoke', Finding::warn('w')), $this->fixedCheck('quiet'))
             ->register(CheckSlot::ProbeTools, $this->optIn('optin', requested: false))
-            ->register(CheckSlot::Writeback, $this->check('skipped'));
+            ->register(CheckSlot::Writeback, $this->fixedCheck('skipped'));
         $runner->run(CheckSlot::Install, new CheckContext);
         $runner->run(CheckSlot::ProbeTools, new CheckContext);
 
@@ -279,7 +255,7 @@ class CheckInventoryTest extends TestCase
     public function test_a_noted_reason_explains_a_not_run_check_and_leaves_it_counted(): void
     {
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Writeback, $this->check('wb.one'), $this->check('wb.two'));
+            ->register(CheckSlot::Writeback, $this->fixedCheck('wb.one'), $this->fixedCheck('wb.two'));
         $runner->noteNotRun(CheckSlot::Writeback, 'no writeback.json');
 
         $inventory = $runner->inventory();
@@ -296,7 +272,7 @@ class CheckInventoryTest extends TestCase
         // The first envelope to close is the true cause; a narrower one evaluated later
         // must not overwrite it.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::WritebackProbe, $this->check('wb.probe'));
+            ->register(CheckSlot::WritebackProbe, $this->fixedCheck('wb.probe'));
         $runner->noteNotRun(CheckSlot::WritebackProbe, 'no writeback.json');
         $runner->noteNotRun(CheckSlot::WritebackProbe, 'no mappings');
 
@@ -309,7 +285,7 @@ class CheckInventoryTest extends TestCase
         // unconditionally, precisely because this is inert. If a stray reason could
         // manufacture a not-run row, that call site would be reporting fiction.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('did.run', Finding::ok('fine')));
+            ->register(CheckSlot::Install, $this->fixedCheck('did.run', Finding::ok('fine')));
         $runner->run(CheckSlot::Install, new CheckContext);
         $runner->noteNotRun(CheckSlot::Install, 'this reason must not appear');
 
@@ -324,9 +300,9 @@ class CheckInventoryTest extends TestCase
     {
         // The order the operator-facing inventory and stage 9's json both walk.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('one'))
+            ->register(CheckSlot::Install, $this->fixedCheck('one'))
             ->registerPerAgent(CheckSlot::AgentConfig, $this->perAgent('two', []))
-            ->register(CheckSlot::Writeback, $this->check('three'));
+            ->register(CheckSlot::Writeback, $this->fixedCheck('three'));
 
         $this->assertSame(['one', 'two', 'three'], $runner->registeredIds());
         $this->assertSame(['one', 'two', 'three'], array_keys($runner->inventory()->dispositions));
@@ -355,7 +331,7 @@ class CheckInventoryTest extends TestCase
     public function test_a_silent_check_that_declared_nothing_is_recorded_as_undeclared(): void
     {
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('undeclared.quiet'));
+            ->register(CheckSlot::Install, $this->fixedCheck('undeclared.quiet'));
         $runner->run(CheckSlot::Install, new CheckContext);
 
         $inventory = $runner->inventory();
@@ -433,7 +409,7 @@ class CheckInventoryTest extends TestCase
         // Same walk as `dispositions` — the list is rendered inline in one operator-facing
         // sentence, and a set-ordered one would churn that line between runs.
         $runner = (new CheckRunner)
-            ->register(CheckSlot::Install, $this->check('first.quiet'), $this->declaredSilent('middle.declared'), $this->check('last.quiet'));
+            ->register(CheckSlot::Install, $this->fixedCheck('first.quiet'), $this->declaredSilent('middle.declared'), $this->fixedCheck('last.quiet'));
         $runner->run(CheckSlot::Install, new CheckContext);
 
         $this->assertSame(['first.quiet', 'last.quiet'], $runner->inventory()->undeclaredSilent());

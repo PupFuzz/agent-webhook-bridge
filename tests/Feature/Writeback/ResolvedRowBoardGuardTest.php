@@ -8,12 +8,11 @@ use App\Bridge\Handlers\KanbanDependabotCardHandler;
 use App\Bridge\Handlers\KanbanPromoteReleasedHandler;
 use App\Bridge\Support\AgentConfig;
 use App\Models\WritebackBoardDivergence;
-use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
+use Tests\Support\CoordTagSearchFake;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
@@ -70,6 +69,7 @@ use Tests\TestCase;
  */
 class ResolvedRowBoardGuardTest extends TestCase
 {
+    use CoordTagSearchFake;
     use RefreshDatabase;
 
     private const MAPPED_BOARD = 8;
@@ -436,41 +436,5 @@ class ResolvedRowBoardGuardTest extends TestCase
             ReactionTarget::make('kanban_coord_card', 'issue-4', payload: $payload),
             AgentConfig::fromArray('me', ['identity' => ['kanban_user_id' => 1], 'subscriptions' => []]),
         );
-    }
-
-    /**
-     * ⛔ ONE CALLBACK, never a URL map with an `Http::sequence()` in it. Laravel invokes
-     * EVERY stub for EVERY request and keeps the first non-null answer, so a
-     * `search.json*` sequence is popped by the DL-296 `archived=1` read as well and the
-     * post-create re-read is handed the wrong element (or an exhausted sequence). This is
-     * the coord handler test's own harness, carried here rather than re-derived.
-     *
-     * `$live` is one `data` payload per LIVE tag search in call order (an extra call fails
-     * rather than silently repeating the last answer); `$archived` answers every
-     * `archived=1` search; `$rest` is an ordinary pattern => response map.
-     *
-     * @param  list<list<array<string, mixed>>>  $live
-     * @param  list<array<string, mixed>>  $archived
-     * @param  array<string, mixed>  $rest
-     */
-    private function coordSearchFake(array $live, array $archived, array $rest = []): Closure
-    {
-        return function (Request $request) use (&$live, $archived, $rest) {
-            $url = $request->url();
-            if (str_contains($url, '/tasks/search.json')) {
-                if (str_contains($url, 'archived=1')) {
-                    return Http::response(['data' => $archived]);
-                }
-                $this->assertNotSame([], $live, "unexpected extra LIVE tag search: {$url}");
-
-                return Http::response(['data' => array_shift($live)]);
-            }
-            foreach ($rest as $pattern => $response) {
-                if (Str::is(Str::start($pattern, '*'), $url)) {
-                    return $response;
-                }
-            }
-            $this->fail("unstubbed request: {$url}");
-        };
     }
 }

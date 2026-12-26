@@ -133,6 +133,8 @@ class CoordinationClassifierTest extends TestCase
 
     public function test_coord_message_to_me_surfaces_and_reattributes(): void
     {
+        // `route_intents` is false here, so this is also the baseline of the wakePush pair: the
+        // family emits its own channel_push.
         $r = $this->classify('issues.opened', $this->issue(4, ['to:me', 'from:other'], 'FROM: other'), 'org/coord');
 
         $this->assertCount(1, $r->intents);
@@ -143,6 +145,7 @@ class CoordinationClassifierTest extends TestCase
 
     public function test_coord_message_not_addressed_to_me_is_dropped(): void
     {
+        // No disposition is configured, so this is the DEFAULT, `drop`.
         $r = $this->classify('issues.opened', $this->issue(4, ['to:someone-else', 'from:other']), 'org/coord');
 
         $this->assertSame([], $r->intents);
@@ -253,16 +256,6 @@ class CoordinationClassifierTest extends TestCase
             'org/coord');
 
         $this->assertCount(1, $r->intents);
-    }
-
-    public function test_coord_non_addressed_default_drops(): void
-    {
-        // DEFAULT `drop`: a non-addressed coord event yields no intent — byte-identical
-        // to pre-seam behavior (the existing not-addressed-is-dropped path, no config).
-        $r = $this->classify('issues.opened', $this->issue(4, ['to:someone-else', 'from:other']), 'org/coord');
-
-        $this->assertSame([], $r->intents);
-        $this->assertSame([], $r->targets);
     }
 
     public function test_coord_non_addressed_inbox_stage_stages_without_wake(): void
@@ -1155,16 +1148,6 @@ class CoordinationClassifierTest extends TestCase
     }
 
     // ---- wakePush: route_intents suppresses every family's hand-emit (DL-191) ----
-
-    public function test_coord_message_hand_emits_on_route_intents_false(): void
-    {
-        // Baseline: a route_intents:false channel keeps the surgical hand-emit (the
-        // aimla/kanban-solo model) — byte-identical to pre-DL-191.
-        $r = $this->classify('issues.opened', $this->issue(4, ['to:me', 'from:other'], 'FROM: other'), 'org/coord');
-
-        $this->assertCount(1, $r->intents);
-        $this->assertCount(1, $r->targets);
-    }
 
     public function test_coord_message_suppresses_hand_emit_on_route_intents_true(): void
     {

@@ -105,38 +105,6 @@ final class CardTokenCorroboration
     }
 
     /**
-     * Does this card's stored `pr_number` name the SAME NUMBER as $eventPr? ⛔ A number, not a
-     * pull request: two repos' PRs share numbers (DL-429), so this is never the answer to
-     * "is this the card's PR" — {@see TrackedCardRef::namesPr} is. It remains the one
-     * definition of "same pr_number VALUE": a numeric string compares equal to its int
-     * (kanban's payload and the durable inbox JSON round-trip each produce either), and a
-     * value naming no pull request on either side compares equal to nothing — fail-closed,
-     * so a caller can never read "unknown" as "same".
-     *
-     * WHICH pull request each side names is {@see BareRefNumber}'s answer, never a local
-     * cast (DL-311). The comparison ran its own `(int)`, and the fail-closed claim above
-     * was true only of NON-numeric values: `'1.5'` IS numeric, so it truncated to PR 1 —
-     * and since {@see refuses} returns `! tracksPr(...)`, a false "same PR" here does not
-     * refuse a write, it ALLOWS one. A card storing `'1.5'` corroborated an event for PR 1
-     * and took the title's word for it, which is the one thing this gate exists to stop.
-     *
-     * Its consumers ask whether an offered `pr_number` VALUE differs from the one the card
-     * stores: {@see StoredPrRef}'s number axis, which the move handler's stamp decides its
-     * drop from, and `KanbanMoveCardHandler::samePrUrl` — a question about one key's value,
-     * which is why the number alone answers it. The pr_url half of that stamp compares repos
-     * itself (`samePrUrl`).
-     */
-    public static function tracksPr(mixed $cardPr, mixed $eventPr): bool
-    {
-        return BareRefNumber::namesSame(
-            ExternalReferenceNormalizer::SYSTEM_GITHUB_PR,
-            $cardPr,
-            $eventPr,
-            new ExternalReferenceNormalizer,
-        );
-    }
-
-    /**
      * The card's tracked `pr_number` as kanban returned it, or null when absent — the
      * boundary-safe read (a kanban card is a system boundary; `payload` may be
      * non-array). Untyped on purpose: the value is numeric-string OR int depending on

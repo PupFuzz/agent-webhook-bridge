@@ -54,9 +54,4 @@ final class CallerReport
     {
         return new self(null, null, null);
     }
-
-    public function isExempt(): bool
-    {
-        return $this->caller !== null;
-    }
 }

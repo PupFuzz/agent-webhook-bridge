@@ -7,7 +7,6 @@ use App\Bridge\Classifiers\KanbanTriageClassifier;
 use App\Bridge\Dispatch\DispatchService;
 use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\Support\AgentRegistry;
-use App\Bridge\Support\ClassifierResolver;
 use App\Bridge\Support\HandlerRegistry;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\AgentDispatch;
@@ -23,6 +22,7 @@ use Tests\Fixtures\RecordingDurableHandler;
 use Tests\Fixtures\RecordingHandler;
 use Tests\Fixtures\ThrowingClassifier;
 use Tests\Fixtures\WritebackEmittingClassifier;
+use Tests\Support\DispatchHarness;
 use Tests\TestCase;
 
 /**
@@ -34,26 +34,8 @@ use Tests\TestCase;
  */
 class EchoExemptWritebackTest extends TestCase
 {
+    use DispatchHarness;
     use RefreshDatabase;
-
-    private string $dir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-        ClassifierResolver::flush();
-        HandlerRecorder::reset();
-        $this->dir = sys_get_temp_dir().'/dispatch-'.uniqid();
-        File::ensureDirectoryExists($this->dir);
-        config(['bridge.config_dir' => $this->dir]);
-    }
-
-    protected function tearDown(): void
-    {
-        ClassifierResolver::flush();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
-    }
 
     /**
      * @param  list<string>  $treatAsEchoIds
@@ -137,13 +119,6 @@ class EchoExemptWritebackTest extends TestCase
         }
 
         return $registry;
-    }
-
-    private function inboxCount(): int
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-
-        return File::exists($path) ? count(file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) : 0;
     }
 
     public function test_echo_strips_agent_surface_and_delivers_machine_targets(): void

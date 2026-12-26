@@ -14,6 +14,7 @@ use App\Bridge\Support\ClassifierResolver;
 use App\Bridge\Support\HandlerRegistry;
 use App\Bridge\Writeback\OwedWriteQueue;
 use App\Models\AgentDispatch;
+use App\Models\WebhookEvent;
 use App\Models\WritebackOwedWrite;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -147,7 +148,7 @@ class OwedWriteDispatchTest extends TestCase
         $this->assertSame(0, WritebackOwedWrite::query()->count(), 'both rows were applied by the second delivery');
         $this->assertSame(52, $stub->cards[5]['workflow_stage_id']);
         $this->assertSame([['workflow_stage_id' => 52]], $stub->appliedPatchesTo(5), 'the owed move landed once; the second event found the card already there');
-        $second = AgentDispatch::query()->whereHas('webhookEvent', fn ($q) => $q->where('delivery_id', 'k-owed-2'))->sole();
+        $second = AgentDispatch::query()->where('webhook_event_id', WebhookEvent::query()->where('delivery_id', 'k-owed-2')->sole()->id)->sole();
         $this->assertNull($second->error_message);
     }
 

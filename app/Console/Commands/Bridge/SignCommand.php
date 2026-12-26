@@ -11,7 +11,6 @@ use App\Bridge\Support\WebhookSecretFailure;
 use App\Bridge\Support\WebhookSecretResolver;
 use App\Bridge\Validation\ProviderName;
 use App\Bridge\Validation\ScopeId;
-use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -172,18 +171,5 @@ class SignCommand extends BridgeCommand
         $this->errorStream()->writeln("bridge:sign: {$message}", OutputInterface::VERBOSITY_QUIET);
 
         return self::FAILURE;
-    }
-
-    /**
-     * ⛔ NOT `$this->error()`: that writes to STDOUT, which here is the machine-readable
-     * channel a caller captures with `$(…)`. A diagnostic printed there is substituted
-     * into the signature header instead of being seen. Under a buffered/test output there
-     * is no separate error stream, so it falls back to the one output there is.
-     */
-    private function errorStream(): OutputInterface
-    {
-        $output = $this->output->getOutput();
-
-        return $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $this->output;
     }
 }

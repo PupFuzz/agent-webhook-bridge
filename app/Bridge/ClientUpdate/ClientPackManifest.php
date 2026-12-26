@@ -27,10 +27,7 @@ final class ClientPackManifest
 
     private function __construct(
         public readonly string $bridgeRelease,
-        public readonly string $mintedFromCommit,
         public readonly string $clientVersion,
-        public readonly string $nodeEngines,
-        public readonly string $packFile,
         public readonly string $packSha256,
         public readonly int $packSize,
         public readonly string $filesJsonSha256,
@@ -80,13 +77,11 @@ final class ClientPackManifest
         if (! is_string($engines) || trim($engines) === '') {
             throw new ClientPackRefused('the client pack manifest\'s `node_engines` is not a non-empty string');
         }
+        self::matching($m, 'minted_from_commit', self::COMMIT, 'a 40-hex commit id');
 
         return new self(
             $release,
-            self::matching($m, 'minted_from_commit', self::COMMIT, 'a 40-hex commit id'),
             self::matching($m, 'client_version', self::STRICT_VERSION, 'bare X.Y.Z'),
-            $engines,
-            $file,
             self::matching($pack, 'sha256', self::SHA256, '64 lower-case hex', 'pack.sha256'),
             $size,
             self::matching($m, 'files_json_sha256', self::SHA256, '64 lower-case hex'),

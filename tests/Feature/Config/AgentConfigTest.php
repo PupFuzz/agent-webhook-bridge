@@ -614,7 +614,7 @@ class AgentConfigTest extends TestCase
     {
         // Guards the DELIBERATELY tolerant twin (AgentConfig::section): a scalar
         // `api` block is coerced to [] silently — it must NOT be routed through the
-        // strict requireMapping helper (which would throw here).
+        // strict ConfigMapping::require (which would throw here).
         $cfg = AgentConfig::fromArray('a', $this->raw(['api' => 'not-a-mapping']));
 
         $this->assertSame([], $cfg->tokenPathOverrides);

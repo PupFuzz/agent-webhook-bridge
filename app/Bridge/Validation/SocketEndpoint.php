@@ -8,9 +8,9 @@ namespace App\Bridge\Validation;
  * (the live-wake push) and WritebackAlertNotifier (the FR-4 alert push) so the
  * stat sequence — and the uid-mismatch diagnostic — can't drift between them.
  *
- * The FORMAT precheck (absolute / no-`..`) stays with each caller: the handler's
- * agent-socket gate and the notifier's {@see SocketPath} gate accept different
- * sets, so unifying it here would change what each surface accepts/rejects.
+ * The FORMAT precheck ({@see SocketPath}) is not repeated here: config load applies it
+ * to an agent's `channel.socket`, the handler to a classifier-supplied socket, and the
+ * notifier to the alert socket, each with its own message.
  *
  * Distinguishes a missing PARENT dir (a uid mismatch after a host restore — the
  * path pins /run/user/<uid>) from a missing socket (the channel server isn't

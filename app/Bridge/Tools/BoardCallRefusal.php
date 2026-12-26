@@ -155,9 +155,9 @@ final class BoardCallRefusal
     /**
      * What a tool throws when one of its reads failed: {@see readRefusal}, logged, for a permanent
      * 4xx; the exception itself otherwise, so the dispatcher answers its retryable 502. `$leg` names
-     * the read in the log line.
+     * the read in the log line, for a tool that tells its reads apart there.
      */
-    public static function onRead(RequestException $e, string $tool, string $agentName, string $leg, BoardReadRoute $route, string $what, string $consequence): \Throwable
+    public static function onRead(RequestException $e, string $tool, string $agentName, ?string $leg, BoardReadRoute $route, string $what, string $consequence): \Throwable
     {
         $status = self::permanentOnRead($e);
         if ($status === null) {
@@ -165,7 +165,7 @@ final class BoardCallRefusal
         }
 
         Log::warning("{$tool}: the board refused a read", [
-            'agent' => $agentName, 'leg' => $leg, 'route' => $route->name, 'status' => $status,
+            'agent' => $agentName, ...($leg === null ? [] : ['leg' => $leg]), 'route' => $route->name, 'status' => $status,
         ]);
 
         return self::readRefusal($tool, $route, $status, $what, $consequence);

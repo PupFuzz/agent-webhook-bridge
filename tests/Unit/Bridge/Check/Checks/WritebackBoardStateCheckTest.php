@@ -230,6 +230,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Ok, $findings[1]['severity']);
         $this->assertStringContainsString('create_dependabot_cards custom fields ok on board 8', $findings[1]['message']);
+        // A constant in a `string` field is accepted, whatever its value.
         $this->assertSame(Severity::Ok, $findings[2]['severity']);
         $this->assertStringContainsString("origin='dependabot' is accepted by board 8 (owner/repo)", $findings[2]['message']);
     }
@@ -294,20 +295,6 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[2]['severity']);
         $this->assertStringContainsString("does not accept origin='dependabot'", $findings[2]['message']);
         $this->assertStringContainsString("its origin field is of type {$type}", $findings[2]['message']);
-    }
-
-    public function test_a_constant_in_a_string_field_is_reported_ok(): void
-    {
-        $this->fakeBoard(customFieldRecords: [
-            ['key' => 'pr_number', 'type' => 'number'],
-            ['key' => 'pr_url', 'type' => 'url'],
-            ['key' => 'origin', 'type' => 'string'],
-        ]);
-
-        $findings = $this->findings($this->mapping(createDependabotCards: true));
-
-        $this->assertSame(Severity::Ok, $findings[2]['severity']);
-        $this->assertStringContainsString("origin='dependabot' is accepted by board 8 (owner/repo)", $findings[2]['message']);
     }
 
     /** A record whose `type` cannot be read is not verifiable: warn and say so, never `ok`, never "of type ". */

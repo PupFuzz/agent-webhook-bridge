@@ -80,11 +80,11 @@ STANDARD USED TO REQUIRE. A PR body carries no `FROM:` / `TO:` attribution line,
 (operator, 2026-09-11, card#9229 → card#9073 leg E). Those lines are the COORDINATION channel's —
 an issue body and a comment still carry them, unchanged, and the coord plugin's
 `docs/protocol-spec.md` § Addressing owns the rule for all three surfaces. A PR is attributed by
-the ROSTER'S REPO BINDING instead (the coordination repo → pm; an impl repo → the seat whose roster
+the ROSTER'S REPO BINDING instead (the coordination repo → the PM seat; an impl repo → the seat whose roster
 entry owns it), which is what `templates/bin/handoff-check.py`'s `attribute_pr` now reads and what
 the coordination repo's protocol-integrity Action now enforces on `pull_request_target`. The pair
 that discriminates this rule is one PR again: fw#891's body as it stood at `2026-09-10T14:08:53Z`
-(it opened on `FROM: pm`) against the same body after the operator's ruling.
+(it opened on a `FROM:` line) against the same body after the operator's ruling.
 
 ⛔ A BOT-AUTHORED PR IS EXEMPT FROM THE TWO AUDIT ROWS — AND FROM `origin-missing` AND
 `design-approved-missing`, FOR THE SAME REASON (card#11037) — AND FROM NOTHING ELSE (card#9927). A
@@ -114,6 +114,16 @@ add when an adopter installs a bot this repo has never heard of. The coordinatio
 (`commentSkipReason`, "this predicate never reads the author LOGIN — type is the discriminator"),
 and it states the fleet fact that makes the exemption safe here too: agents post through a SHARED
 PAT and come back `user.type: "User"`, so no agent-authored PR is exempted by this.
+
+⛔ THE INSTALL'S OWN GITHUB APP IS NOT AN EXEMPT BOT. Agents that write through it open PRs whose
+author is of type `Bot`. A repo they write to lists the app's bot user id in
+`.github/coord-agent-app.json`, `{"bot_user_ids": [<n>]}`. `judged_author_type` is where the author's
+id (CI passes it in `COORD_PR_AUTHOR_ID`) is compared with that list, and `read_agent_app_ids` reads
+the file from the BASE of the PR's merge commit, so a PR cannot edit itself into the exemption. A
+repo without the file is judged as this block describes above. With the file, every doubt withholds
+the exemption: no author id, a file that cannot be read as that object, or a checkout that has the
+file and no base commit to read it from (`fetch-depth: 1`). One case escapes: in such a checkout, a PR
+that deletes the file is judged as in a repo without it, because no trace of the list is left there.
 
 AND IT FAILS CLOSED, WHICH IS THE ONLY DIRECTION AVAILABLE TO A PROVENANCE CHECK. Nothing but the
 exact string `Bot` is a bot: no author at all (a `--body-file` run from a terminal, and every
@@ -177,12 +187,12 @@ the CI of every repo that has adopted `templates/workflows/pr-body-lint.yml`, on
 / synchronize, and as the same command in `coord-preflight`; (2) inside the review path, where
 `hooks/bin/review-prep.py` loads it as a module and transports its answer into the digest
 `coord-review prepare` builds — the same delegation, for the same reason, that `review-prep`
-already applies to `ci-read`; and (3) in `coord-post`'s PR-body pre-flight, through
-`coord_protocol.pr_body_findings`. A second implementation of one verdict is the divergence canon
-#5 forbids, and it would be the divergence that matters here (two answers to "does this body meet
+already applies to `ci-read`; (3) in `coord-post`'s PR-body pre-flight, through
+`coord_protocol.pr_body_findings`; and (4) in `coord-build finish`, before it opens a PR. A second
+implementation of one verdict is the divergence canon #5 forbids, and it would be the divergence that matters here (two answers to "does this body meet
 the standard", one of them green). ONE INPUT BESIDES THE BODY AND TITLE CAN MOVE THE VERDICT: the
-repo's declared release headings (`RELEASE_HEADINGS_FILE`). Consumers (1) and (2) both read that
-file and both parse it with `parse_release_headings`; `findings()`'s docstring names what each
+repo's declared release headings (`RELEASE_HEADINGS_FILE`). Consumers (1), (2) and (4) read that
+file and parse it with `parse_release_headings`; `findings()`'s docstring names what each
 caller passes for it.
 
 ⛔ SO IT IS A SINGLE SELF-CONTAINED FILE, IMPORTING NOTHING BUT THE STDLIB, AND THE FENCE TRACKER
@@ -242,7 +252,7 @@ also the merge gate's reader, and the two must not disagree.
   * **`live-state-reading` judges its CLOSED shape table and nothing else.** A CI / push / base
     claim in words no shape matches PASSES here, so a green says only that no line matched one
     of those shapes. Named residues, each pinned by a driven row in the selftest: a base other
-    than `dev` or `main` (`3 commits behind release`) is NOT judged — pm ruling on card#9073 leg
+    than `dev` or `main` (`3 commits behind release`) is NOT judged — PM ruling on card#9073 leg
     B-2, and the table is not to be widened with a pattern; markdown emphasis BETWEEN a shape's
     words (`CI is **green** at <sha>`) is not judged, because no decoration is stripped inside a
     line; a reading split across table cells is not judged, because no shape crosses a `|`. And,
@@ -283,6 +293,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import traceback
 
@@ -566,8 +578,8 @@ _MACHINE_LINE_RE = re.compile(r"^(?:\*\*(?:Built|Coordinated in|Origin|Design-ap
 # The attribution rows the coordination protocol puts on an ISSUE body and a COMMENT, and which a
 # PR body must not carry. Indent-TOLERANT, `>`-INTOLERANT, and both halves are deliberate: the
 # protocol's own parser (`templates/bin/coord_attribution.py` / the Action's `parseBody`) TRIMS
-# each line before its `startswith`, so `  FROM: pm` is an attribution line to every consumer that
-# matters and refusing it here is reading the same population they read; a `> FROM: pm` is a
+# each line before its `startswith`, so `  FROM: <PM>` is an attribution line to every consumer that
+# matters and refusing it here is reading the same population they read; a `> FROM: <PM>` is a
 # QUOTATION of somebody else's attribution (the approval-marker fragment owns that distinction and
 # was measured on it), and a body quoting a coordination post is not making the claim itself.
 # `[ \t]`, never `\s`, for the mask doctrine's reason — see `_DECORATION_RE` below.
@@ -611,7 +623,7 @@ _H2_RE = re.compile(r"^##[ \t]+(?P<name>.+?)[ \t]*$")
 # marker block by the same drift check that holds `ALLOWED_H2` / `BANNED_OPENERS` above, and every
 # entry there cites the `Readings` row. A shape added here with no entry there reds.
 #
-# ⛔ IT REFUSES THE SHAPE; IT DOES NOT COMPARE THE CLAIM WITH THE HEAD — pm ruling on the leg B-2
+# ⛔ IT REFUSES THE SHAPE; IT DOES NOT COMPARE THE CLAIM WITH THE HEAD — PM ruling on the leg B-2
 # fork, and the reason is the consumer that gates. In CI this program runs on `pull_request`
 # opened / edited / synchronize with a depth-1 checkout and no API read: it is ITSELF one of the
 # runs on the head, so "every run terminal" is never true while it runs, and nothing re-runs it
@@ -620,7 +632,7 @@ _H2_RE = re.compile(r"^##[ \t]+(?P<name>.+?)[ \t]*$")
 # product question (a reading lives only in a sha-bound artefact; the body carries its
 # derivation), so no head facts are read and there is no not-checked path.
 #
-# ⛔ A QUOTED CLAIM COUNTS — pm ruling, deliberately. fw#873's final body quotes its own first
+# ⛔ A QUOTED CLAIM COUNTS — PM ruling, deliberately. fw#873's final body quotes its own first
 # revision (`Revision 1 asserted "CI has not run on this head; the branch is not pushed"`), and a
 # line like that reds here. `banned-opener` does not separate quoted from asserted text either, and
 # a body quoting a stale reading is narration the OUT table moves out of the body anyway. A FENCED
@@ -632,7 +644,7 @@ _H2_RE = re.compile(r"^##[ \t]+(?P<name>.+?)[ \t]*$")
 # the mask doctrine's reason (see `_DECORATION_RE` above), and no shape crosses a `|`. A sha is 7–40
 # hex characters with at least one digit AND at least one letter, so neither an all-letter word
 # (`defaced`) nor a decimal number (`2026091`) is a sha. Bases are `dev` and `main` BY NAME and only
-# by name (pm ruling; the header names the residue): `(?![\w/-]|\.\w)` ends the name, so a base that
+# by name (PM ruling; the header names the residue): `(?![\w/-]|\.\w)` ends the name, so a base that
 # merely BEGINS with one (`dev-next`, `main-v2`, `origin/main-lts`, `dev/feature`) is another base,
 # while a sentence's closing `.` still ends `main`.
 #
@@ -694,7 +706,7 @@ MERGE_INSTRUCTIONS = (
      r"|(?<!\w )\bmerge[ -](?:button|method)(?: intent)?:)"),
     ("merger-named",
      r"(?:\bis the merger\b"
-     r"|(?<!\w )\b(?:the )?(?:user|operator|pm|maintainer|merger) (?:merges|will merge|must merge)"
+     r"|(?<!\w )\b(?:the )?(?:user|operator|PM|maintainer|merger) (?:merges|will merge|must merge)"
      r" (?:this|it|the PR|the release PR)\b)"),
     ("merge-gate-wait",
      r"(?:(?<!\w )\bwait (?:for|until)\b[^.\n|]{0,30}\bmergeStateStatus\b)"),
@@ -1077,6 +1089,28 @@ def author_is_bot(author_type):
     return (author_type or "").strip() == BOT_AUTHOR_TYPE
 
 
+# The install's own app, as the header's ⛔ block on it says. The author's id has no flag: the lint
+# that runs is the base's, and one that predates a flag exits 2 on it, which would red the very PR
+# that brings the workflow and the lint up to date together.
+AGENT_APP_FILE = ".github/coord-agent-app.json"
+AUTHOR_ID_ENV = "COORD_PR_AUTHOR_ID"
+
+
+# agent-app-rule: 1
+def judged_author_type(author_type, author_id, agent_app_ids):
+    """The account type a body is judged under: `author_type`, or `None` (not a bot) for a `Bot`
+    that is, or may be, the install's own app.
+
+    `agent_app_ids` is what `read_agent_app_ids` answers: `()` when the repo lists no app, `None`
+    when it has a list nobody could read. `author_id` is text from the environment or GitHub's
+    number; anything but a whole number leaves the author unknown."""
+    if not author_is_bot(author_type) or agent_app_ids == ():
+        return author_type
+    text = str(author_id).strip()
+    known = agent_app_ids is not None and text.isascii() and text.isdigit()
+    return author_type if known and int(text) not in agent_app_ids else None
+
+
 # ── The release scope — ONE PREDICATE, AND THE TITLE IS ITS WHOLE INPUT (card#10493) ────────────
 # The prefix the release flow gives every release PR's title — `release-pr` SKILL.md's checklist,
 # criterion 5 (`release: vX.Y.Z`). Written once here and compared to, for the reason
@@ -1122,7 +1156,7 @@ def rule_scope_line(rows):
     skipped, so this rule fell through to its no-scope-line finding. Now the attribution line is
     ORDINARY CONTENT: such a body reds on `attribution-line` ALONE, and deleting the line is what
     re-exposes the scope-line question. This rule still checks POSITION and nothing else, so a
-    body opening on `FROM: pm` satisfies it — `rule_attribution_line` is what reds that body, not
+    body opening on a `FROM:` line satisfies it — `rule_attribution_line` is what reds that body, not
     this one. `pr-body-lint.selftest.py`'s `only_attr` row is where that is pinned.
     """
     for lineno, text in _content_rows(rows):
@@ -1203,7 +1237,7 @@ def rule_attribution_line(rows):
                            "the body carries a `%s:` attribution line. A PR body carries none, on "
                            "ANY repo — the coordination channel's `FROM:` / `TO:` lines belong to "
                            "issue bodies and comments, and a PR is attributed by the roster's repo "
-                           "binding (the coordination repo → pm; an impl repo → the seat that owns "
+                           "binding (the coordination repo → the PM seat; an impl repo → the seat that owns "
                            "it). Delete the line; the coord plugin's `docs/protocol-spec.md` "
                            "§ Addressing owns the rule and `skills/release-pr/SKILL.md § PR "
                            "body`'s OUT table carries the row." % match.group("name")))
@@ -1285,6 +1319,8 @@ def rule_merge_instruction(rows):
     return out
 
 
+# A finding on a machine-read line belongs in `rule_audit_rows` or `rule_declarations`:
+# `coord-build finish` refuses exactly the ids those two emit in every repository.
 def rule_audit_rows(body, author_type=None):
     """The IN table's machine-read row, for the two fields it names by name.
 
@@ -1536,10 +1572,10 @@ def findings(body, author_type=None, title=None, release_headings=()):
     consumer of that calls this. (`review-prep.py`'s per-field audit-trail verdicts read
     `rule_audit_rows` alone, the rule that owns those two rows.)
 
-    `author_type` is the PR author's ACCOUNT TYPE as the event payload reports it, or `None` when
+    `author_type` is the PR author's ACCOUNT TYPE as `judged_author_type` leaves it, or `None` when
     the caller has none to give — a terminal run over a file, or `coord_protocol.pr_body_findings`
     pre-flighting a body a seat is about to post. `review-prep.py` passes the reviewed PR's
-    `user.type`. `None` is not a bot.
+    `user.type`, less the install's own app. `None` is not a bot.
 
     `title` is the PR's title, or `None` when the caller has none. It decides which rules run —
     `judged_as_release` is the predicate and the header's ⛔ RELEASE-SCOPE block owns the split.
@@ -1549,8 +1585,8 @@ def findings(body, author_type=None, title=None, release_headings=()):
     `release_headings` is the repo's declared extra release H2s (`parse_release_headings`), empty
     when the caller passes none — the closed set exactly. Only a release PR's section rule reads it.
     WHAT EACH CALLER PASSES: this file's CLI reads the working tree's `RELEASE_HEADINGS_FILE`;
-    `review-prep.py` reads that file at the reviewed PR's head; `coord_protocol.pr_body_findings`
-    passes none. The PRs that last caller judges are `coord-post`'s, and `coord-post` creates and
+    `review-prep.py` reads that file at the reviewed PR's head; `coord-build` reads it in the build
+    worktree; `coord_protocol.pr_body_findings` passes none. The PRs that last caller judges are `coord-post`'s, and `coord-post` creates and
     edits PRs only on the coordination repo (or, for `--cross edit`, the channel repo), so an
     implementation repo's declaration never applies there. The RESIDUE, named: a coordination repo
     that itself declares release headings would have them ignored by that pre-flight.
@@ -1585,6 +1621,105 @@ def read_author_type(args):
     if not args.author_type_env:
         return None
     return os.environ.get(args.author_type_env)
+
+
+def _resolve_tool(name):
+    """ANCHORED path to `name` on PATH, or None — the `resolve-tool-kernel` region."""
+    # VENDOR-BEGIN(resolve-tool-kernel)
+    # GENERATED — do not edit; source: plugins/coord/_vendor/resolve-tool-kernel.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: 86258f8dfee32210
+    # jscpd:ignore-start
+    w = None
+    if sys.platform == "win32" and not os.path.dirname(name):
+        tries = [os.path.join(d, name)
+                 for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+        w = (next(filter(None, map(shutil.which, tries)), None)
+             or next(filter(os.path.isfile, tries), None))
+    else:
+        w = shutil.which(name)
+    if not w:
+        return None
+    if os.path.isabs(w) and (os.name != "nt" or os.path.splitdrive(w)[0]):
+        return w
+    return os.path.abspath(w)
+    # jscpd:ignore-end
+    # VENDOR-END(resolve-tool-kernel)
+
+
+# VENDOR-BEGIN(git-env)
+# GENERATED — do not edit; source: plugins/coord/_vendor/git-env.py.txt; regenerate (framework repo only): python3 tools/gen-vendored.py; fragment-sha256: a3509fc83e7de9ea
+# jscpd:ignore-start
+def git_env(base=None, **overrides):
+    """An environment for a git aimed at a repository OTHER than the ambient one: every
+    inherited `GIT_*` variable dropped, then `overrides` layered on top.
+
+    `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` and their siblings OUTRANK both the child's
+    working directory and `git -C <dir>`. Git exports them to its hooks, and from a LINKED
+    WORKTREE an absolute `GIT_DIR`, so a nested git call from a worktree hook lands in the
+    HOOK'S repository. A main checkout exports none, which is why it stays invisible there.
+
+    THE WHOLE `GIT_` PREFIX, NEVER AN ENUMERATED LIST: a list is always one variable behind.
+
+    NOTHING INHERITED SURVIVES — the keep-list is EMPTY, measured on git 2.53: dropping
+    `GIT_CEILING_DIRECTORIES` can only add a true answer below the repo root; dropping
+    `GIT_CONFIG_GLOBAL` can only turn a `safe.directory` exception into an honest rc 128;
+    `GIT_EXEC_PATH` was probed and is not load-bearing. Add a survivor only with a measurement
+    showing that dropping it answers WRONGLY, never merely less often.
+
+    SCRUB THEN LAYER: `overrides` (`GIT_TERMINAL_PROMPT=0`, a fixture's `GIT_AUTHOR_DATE`) are
+    applied AFTER the drop; the inverse order deletes exactly the value the caller set. `base`
+    defaults to `os.environ`; pass an already-built child environment here rather than
+    scrubbing afterwards. The result is a COPY, so the caller's own ambient git calls keep
+    their environment. Windows is reasoned, not measured: its `os.environ` keys are upper-case.
+    """
+    src = os.environ if base is None else base
+    env = {k: v for k, v in src.items() if not k.startswith("GIT_")}
+    env.update(overrides)
+    return env
+# jscpd:ignore-end
+# VENDOR-END(git-env)
+
+
+def _git(*args):
+    """`git <args>` on the checkout in the working directory: its stdout as bytes, or `None` when it
+    did not run or did not exit 0."""
+    tool = _resolve_tool("git")
+    if tool is None:
+        return None
+    try:
+        done = subprocess.run([tool, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=30, env=git_env())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def parse_agent_app_ids(raw):
+    """The ids in `raw`, the bytes of an `AGENT_APP_FILE`, or `None` unless it is an object whose
+    `bot_user_ids` is a non-empty list of positive whole numbers."""
+    try:
+        ids = json.loads(raw.decode("utf-8-sig"))["bot_user_ids"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(ids, list) or not ids or any(type(i) is not int or i < 1 for i in ids):
+        return None
+    return tuple(ids)
+
+
+def read_agent_app_ids():
+    """`AGENT_APP_FILE` as the PR's base has it: its ids, `()` when the base has no such file,
+    `None` when the file could not be read.
+
+    With no base to read (`HEAD` has no first parent here, or this is not a git checkout) the answer
+    is `None` when the file is in `HEAD` or in the working directory: the repo lists an app, and the
+    list to judge by is out of reach. It is `()` when the file is in neither."""
+    if _git("rev-parse", "-q", "--verify", "HEAD~1") is None:
+        in_head = _git("ls-tree", "--full-tree", "HEAD", "--", AGENT_APP_FILE)
+        return None if in_head or os.path.lexists(AGENT_APP_FILE) else ()
+    listed = _git("ls-tree", "--full-tree", "HEAD~1", "--", AGENT_APP_FILE)
+    if listed == b"":
+        return ()
+    raw = _git("cat-file", "blob", "HEAD~1:" + AGENT_APP_FILE) if listed else None
+    return None if raw is None else parse_agent_app_ids(raw)
 
 
 def read_title(args):
@@ -1662,7 +1797,8 @@ def read_release_headings(path=RELEASE_HEADINGS_FILE):
 
 def _write_json(label, body, author_type, title, release_headings, found):
     """The `--json` result on stdout — the review path's transport."""
-    # `author_type` is emitted RAW — the value as read, `null` when none was given — and the
+    # `author_type` is the type the body was JUDGED under: the value as read, `null` when none was
+    # given or when the author is, or may be, the install's own app (`judged_author_type`). The
     # exemption itself is NOT emitted beside it. A consumer that wants to know whether the
     # audit rows were waived reads this field against the one rule (`author_is_bot`); a second
     # boolean here would be that rule restated in the output, free to disagree with it. The
@@ -1676,8 +1812,16 @@ def _write_json(label, body, author_type, title, release_headings, found):
     sys.stdout.write("\n")
 
 
-def _write_scope_notes(author_type, title, release, release_headings):
-    """The text run's statements of how this body was scoped — printed on pass and fail alike."""
+def _write_scope_notes(author_type, title, release, release_headings, withheld=False):
+    """The text run's statements of how this body was scoped — printed on pass and fail alike.
+    `withheld`: the author is a `Bot` that `judged_author_type` did not let through as one."""
+    if withheld:
+        sys.stdout.write("pr-body-lint: the PR's author is a `%s`, and `%s` is there to say "
+                         "which one writes for agents. This author is listed in it, or its id was "
+                         "not given (`%s`), or the checkout has no base commit to read the file "
+                         "from (`fetch-depth: 2` gives it one), or the file is not "
+                         "`{\"bot_user_ids\": [<n>]}`. So no line is waived.\n"
+                         % (BOT_AUTHOR_TYPE, AGENT_APP_FILE, AUTHOR_ID_ENV))
     # ⛔ AN EXEMPTION THAT FIRES SILENTLY IS THE ONE A LATER READER MIS-READS AS A CLEAN BODY. When
     # the two audit rows were waived, the run SAYS SO — on the pass path and the fail path alike,
     # because a bot PR that reds on some other rule must not look like a bot PR that was never
@@ -1770,7 +1914,10 @@ def _parser():
                          "agent-originated origin needs), and from NOTHING else: a `Built:` line "
                          "it does carry is still held to the canonical set. Every other value "
                          "— including an unset variable — is not a bot and those rows are required, "
-                         "which is also what happens when this flag is absent")
+                         "which is also what happens when this flag is absent. Where the base "
+                         "branch has `" + AGENT_APP_FILE + "`, the author's numeric id is read from "
+                         + AUTHOR_ID_ENV + ", and a `Bot` listed there, or with no id, is not "
+                         "exempt")
     ttl = ap.add_mutually_exclusive_group()
     ttl.add_argument("--title",
                      help="the PR's TITLE, literally — what an author passes before `gh pr "
@@ -1796,7 +1943,11 @@ def main(argv):
         sys.stderr.write("pr-body-lint: %s\n" % exc)
         return 2
 
-    author_type = read_author_type(args)
+    given_type = read_author_type(args)
+    author_type = given_type
+    if author_is_bot(given_type):
+        author_type = judged_author_type(given_type, os.environ.get(AUTHOR_ID_ENV),
+                                         read_agent_app_ids())
     title = read_title(args)
     release = judged_as_release(title)
     # Read only for a release PR — the one run whose verdict it can change — so a non-release PR's
@@ -1811,7 +1962,8 @@ def main(argv):
         _write_json(args.label, body, author_type, title, release_headings, found)
         return 1 if found else 0
 
-    _write_scope_notes(author_type, title, release, release_headings)
+    _write_scope_notes(author_type, title, release, release_headings,
+                       withheld=author_type != given_type)
     return _write_verdict(args.label, release, found)
 
 

@@ -16,6 +16,7 @@ namespace App\Bridge\Writeback;
  *  - `workflowRun`: does at least one ACTIVE matching hook send `workflow_run` — subscribed to it
  *    by name, or to every event (`*`)? That event is what settles a seat's `ci_await` without a
  *    poll.
+ *  - `workflowJob`: the same for `workflow_job`, which is what sends a waiting seat `ci_red` (DL-523).
  *  - `issues`: does at least one ACTIVE matching hook send `issues` (by name or `*`)? A repo whose
  *    hook does not sends no dependency-advisory notice, nor any coordination issue (DL-506).
  *  - `json`: does at least one ACTIVE matching hook send `config.content_type` `json`? The receiver
@@ -38,6 +39,7 @@ final class HookDeliverySettings
     private function __construct(
         public readonly ?bool $active,
         public readonly ?bool $workflowRun,
+        public readonly ?bool $workflowJob,
         public readonly ?bool $issues,
         public readonly ?bool $json,
         public readonly ?bool $lastDelivery2xx,
@@ -65,6 +67,7 @@ final class HookDeliverySettings
         return new self(
             self::any($seen?->active, $active, $had),
             self::any($seen?->workflowRun, $ifActive($sends('workflow_run')), $had),
+            self::any($seen?->workflowJob, $ifActive($sends('workflow_job')), $had),
             self::any($seen?->issues, $ifActive($sends('issues')), $had),
             self::any($seen?->json, $ifActive($sendsJson), $had),
             self::any($seen?->lastDelivery2xx, $ifActive($delivered2xx), $had),

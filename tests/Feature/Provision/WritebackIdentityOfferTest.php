@@ -241,6 +241,8 @@ class WritebackIdentityOfferTest extends TestCase
         // The COMPOSED line, not a bare '6': that digit occurs in a URL, a stage id and a
         // path in this very output, so it is nearly unfalsifiable on its own.
         $this->assertStringContainsString('resolves to kanban user 6 ("'.self::NAME.'")', $output);
+        // The escape's control: a plain ASCII name passes through it byte for byte.
+        $this->assertStringNotContainsString('\\x', $output);
         $this->assertNull($this->identityInFile(), 'nothing may be written without an affirmative answer');
     }
 
@@ -426,18 +428,6 @@ class WritebackIdentityOfferTest extends TestCase
         $this->assertStringContainsString("\u{202E}", self::FORMAT_CHAR_NAME);
         $this->assertStringContainsString("\u{200B}", self::FORMAT_CHAR_NAME);
         $this->assertSame(1, preg_match('/\p{Cf}/u', self::FORMAT_CHAR_NAME));
-    }
-
-    /** The control: a plain ASCII name passes through the escape byte for byte. */
-    public function test_a_plain_display_name_is_rendered_unchanged_by_the_escape(): void
-    {
-        $this->seedWritebackWithoutIdentity();
-        $this->fakeResolvedUser();
-
-        $output = $this->runConsole(false);
-
-        $this->assertStringContainsString('resolves to kanban user 6 ("'.self::NAME.'")', $output);
-        $this->assertStringNotContainsString('\\x', $output);
     }
 
     public function test_an_already_declared_identity_id_is_left_alone_and_asks_nothing(): void

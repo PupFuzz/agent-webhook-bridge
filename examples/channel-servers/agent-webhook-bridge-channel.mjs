@@ -832,7 +832,10 @@ const TOOL_DEFINITIONS = [
       'instead of waiting for the expiry. If CI has not finished by the repo\'s normal CI time ' +
       '(overdue_at in the answer — derived from the repo\'s recent heads, or set with ' +
       'overdue_after_seconds), you get ONE ci_await_overdue event and the wait stays: that event, ' +
-      'not polling, is your cue to run ci-read once. Until an event arrives, wait. A workflow that only starts ' +
+      'not polling, is your cue to run ci-read once. When a job of one of those runs fails first, you ' +
+      'may get ONE ci_red event naming it and the wait stays: an early notice to start on the fix, NOT a verdict ' +
+      '(other jobs may still be running, and a job allowed to fail sends it too). No ci_red does not ' +
+      'mean nothing failed. Until an event arrives, wait. A workflow that only starts ' +
       'after the others finish (on: workflow_run) is not counted, so ci_settled does not wait for ' +
       'it; ci-read then reports it.',
     inputSchema: {
@@ -870,7 +873,7 @@ const TOOL_DEFINITIONS = [
     name: 'ci_await_cancel',
     description:
       'Stop waiting for CI on one commit: removes YOUR OWN ci_await on that head, so no ci_settled, ' +
-      'ci_await_unreadable, ci_await_expired or ci_await_overdue is sent for it. cancelled: true also stops the ' +
+      'ci_await_unreadable, ci_await_expired, ci_await_overdue or ci_red is sent for it. cancelled: true also stops the ' +
       'per-commit summary ci_settled for that commit: you get no further ci_settled for it from either sender, ' +
       're-runs included, until you call ci_await on it again. Answers cancelled: false when you had ' +
       'no wait there (never registered, already ended, or only another seat waits on it) — safe to ' +
@@ -1364,21 +1367,11 @@ if (CLEAR_CONTEXT_ENABLED) {
   );
 }
 
-// Per the channels spec, the `meta` keys we send must match this regex —
-// Claude Code silently drops any key containing other characters. Values
-// can be arbitrary strings. We hard-code the two keys we set ('kind' and
-// 'target_id', both valid identifiers), so the regex isn't load-bearing
-// here, but we keep it exported as a reference for operators adding more
-// keys downstream.
-const VALID_META_KEY = /^[A-Za-z0-9_]+$/;
+// Adding a `meta` key: use only `[A-Za-z0-9_]` in its name. Claude Code silently drops a key
+// containing any other character; values can be arbitrary strings.
 
 // `deriveMeta` (envelope → meta parsing) is pure — it lives in ./channel-lib.mjs
 // and is imported at the top of this file.
-
-// Exported for operators copying this server as a starting point — when
-// they add new meta keys, the regex says what's safe to use without being
-// silently dropped on the Claude Code side.
-export { VALID_META_KEY };
 
 // ⭐ THE DECLARE LEG (canon #7): THIS TRANSPORT CARRIES NO DELIVERY RECEIPT, AND THE 202
 // SAYS SO ON THE WIRE. `mcp.notification()` resolves once the notification has been
@@ -1571,17 +1564,10 @@ if (TRANSPORT === 'unix') {
   // Set umask BEFORE listen() so the socket file is created with the
   // restricted perms atomically — closes the chmod race window where
   // the socket would briefly be world-readable/connectable between
-  // listen() succeeding and a follow-up chmod call. Restored on both
-  // success and error paths so subsequent runtime file ops aren't
-  // affected by the temporarily-restrictive umask.
+  // listen() succeeding and a follow-up chmod call. Restored once
+  // listening, so later file ops aren't affected; a failed bind ends the
+  // process in the 'error' handler above.
   const previousUmask = process.umask(0o077);
-  server.on('error', () => {
-    // Best-effort restore on the EADDRINUSE / other-error path. The
-    // upstream 'error' handler will exit the process, but restoring
-    // here keeps the contract clean if future code branches off
-    // without exiting.
-    process.umask(previousUmask);
-  });
   server.listen(SOCKET_PATH, () => {
     // We own the channel now — clear any stale FAILED marker a previous deaf
     // session left, so the marker reflects the current holder (FR #2444).

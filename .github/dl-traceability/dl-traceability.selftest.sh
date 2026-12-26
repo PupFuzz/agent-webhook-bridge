@@ -7,8 +7,9 @@
 # accept-set's owner is `docs/BRIDGE-WRITEBACK.md`, the boundary asymmetry § 6.1 of the former.
 #
 # ⛔ WHY THIS EXISTS. The template ships BLOCKING, and a blocking gate never OBSERVED blocking
-# looks enforced from every surface while nothing has made it fire. So the proof is executable,
-# runs in CI on every PR, and asserts on the gate's own output.
+# looks enforced from every surface while nothing has made it fire. So the proof is executable
+# and asserts on the gate's own output. The workflow's `selftest` job runs it on every PR that
+# changes the workflow or this file (§W checks that job's filter), so it comes with the workflow.
 #
 # WHAT IT RUNS. Every leg executes the SHIPPED YAML's own shell, extracted verbatim from between
 # the `# --- <name>` markers of workflows/dl-traceability.yml; nothing here re-implements it.
@@ -72,13 +73,26 @@ extract() {  # $1=block-name -> the block body, de-indented by 10
 }
 
 # ── §E extraction controls: every leg below is worthless if these are empty ──────────────
-BLOCKS=""
+# The three § 7 lists are the adopter's to edit, so the legs that test the gate's LOGIC run with
+# these fixed lists, set right after the copy's config block. §O tests the copy's own lists. The
+# framework repo's own CI holds these equal to the ones the template ships.
+AUTOMATION_AUTHORS='dependabot[bot]'
+AUTOMATION_BRANCH_RE='^(dependabot/|sync/|release/)'
+DOC_RE='(\.md$|^docs/.*\.(txt|ya?ml|pdf|png|jpe?g|svg|gif)$)'
+SUITE_LISTS="$(printf '%s=%q\n' AUTOMATION_AUTHORS "$AUTOMATION_AUTHORS" \
+  AUTOMATION_BRANCH_RE "$AUTOMATION_BRANCH_RE" DOC_RE "$DOC_RE")"
+
+BLOCKS=""; OWN_BLOCKS=""
 for name in dl-traceability-config dl-traceability-lib dl-traceability-main; do
   body="$(extract "$name")"
   if [ -z "$body" ]; then
     fail "extraction of '$name' returned EMPTY — the yml markers moved; this selftest is testing nothing"
     finish
   fi
+  OWN_BLOCKS="$OWN_BLOCKS
+$body"
+  if [ "$name" = dl-traceability-config ]; then body="$body
+$SUITE_LISTS"; fi
   BLOCKS="$BLOCKS
 $body"
 done
@@ -452,6 +466,58 @@ if [ "$rc" -eq 0 ] && has "$out" "$CORRELATING"; then
   ok "DIRECTION 2b: the gate PASSES a tokened code PR (exit 0, correlating token)"
 else
   fail "DIRECTION 2b: the gate did NOT pass a tokened code PR (exit $rc)"
+fi
+
+echo
+echo "── §O this copy's own § 7 lists: each pattern compiles, and one sample code PR is still blocked"
+for list in AUTOMATION_BRANCH_RE DOC_RE; do
+  # Only the config block runs, then the one value is read back; `grep` exits 2 on a bad pattern.
+  value="$(bash -c "$(extract dl-traceability-config)
+printf '%s' \"\$$list\"" 2>/dev/null)" || { fail "$list: the copy's config block does not run"; continue; }
+  LC_ALL=C grep -E -- "$value" /dev/null >/dev/null 2>&1; rc=$?
+  if [ "$rc" -le 1 ]; then ok "$list: the copy's own pattern compiles"
+  else fail "$list: the copy's own pattern is not a valid extended regular expression: $value"; fi
+done
+out="$(run_gate 'Refactor the exporter' 'chore/refactor' 'a-human' "$EVENT_SHA" "$TMP/code.json" "$OWN_BLOCKS")"; rc=$?
+if [ "$rc" -eq 1 ] && has "$out" "$GATED"; then
+  ok "with the copy's own lists, a token-less code PR on an ordinary branch still BLOCKS"
+else
+  fail "with the copy's own lists, a token-less code PR (branch chore/refactor, file app/Service.php) was NOT blocked (exit $rc) — a § 7 list matches too much. Output: $out"
+fi
+
+echo
+echo "── §W the workflow runs THIS suite when a PR changes the gate or the suite. Without it a"
+echo "   CUSTOMIZE edit that stops the gate matching merges green. The filter step's own shell runs."
+FILTER="$(extract dl-traceability-selftest-filter)"
+if [ -z "$FILTER" ]; then
+  fail "the workflow has no 'dl-traceability-selftest-filter' block — nothing in CI runs this suite"
+else
+  # filter_case <name> <files-json> <want run=true|false> [gh-fails]
+  filter_case() {
+    : > "$TMP/out"; : > "$TMP/args"
+    PATH="$TMP/bin:$PATH" STUB_ARGS="$TMP/args" STUB_FILES_JSON="$2" STUB_FAIL_FILES="${4:-0}" \
+    GITHUB_OUTPUT="$TMP/out" PR_NUM=4242 REPO=fixture-org/fixture-repo GH_TOKEN=stub-token \
+    WORKFLOW=.github/workflows/dl-traceability.yml SELFTEST=.github/dl-traceability.selftest.sh \
+    bash -c "set -euo pipefail
+$FILTER" >/dev/null 2>&1 || { fail "$1 — the filter step exited non-zero"; return; }
+    if [ "$(cat "$TMP/out")" = "run=$3" ]; then ok "$1"
+    else fail "$1 — wanted run=$3, the step wrote '$(cat "$TMP/out")'"; fi
+  }
+  filter_case "filter: an unrelated diff skips the suite" "$TMP/code.json" false
+  printf '[{"filename":"app/x.php"},{"filename":".github/workflows/dl-traceability.yml"}]\n' > "$TMP/f1.json"
+  filter_case "filter: a changed workflow runs the suite" "$TMP/f1.json" true
+  printf '[{"filename":".github/dl-traceability.selftest.sh"}]\n' > "$TMP/f2.json"
+  filter_case "filter: a changed suite runs the suite" "$TMP/f2.json" true
+  printf '[{"filename":"tests/moved.sh","previous_filename":".github/dl-traceability.selftest.sh"}]\n' > "$TMP/f3.json"
+  filter_case "filter: renaming the suite away runs the suite" "$TMP/f3.json" true
+  filter_case "filter: an unreadable file list runs the suite" "$TMP/code.json" true 1
+  jq -n '[range(3000) | {filename: "app/f\(.).php"}]' > "$TMP/f4.json"
+  filter_case "filter: a file list at the API's 3000-file cap runs the suite" "$TMP/f4.json" true
+  if grep -qE '^[[:space:]]+run: bash "\$SELFTEST" "\$WORKFLOW"$' "$WF"; then
+    ok "the workflow's run step passes the suite the workflow path"
+  else
+    fail "no step runs: bash \"\$SELFTEST\" \"\$WORKFLOW\" — the filter decides, but nothing runs the suite"
+  fi
 fi
 
 finish

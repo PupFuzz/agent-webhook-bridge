@@ -378,6 +378,10 @@ class KanbanDependabotCardHandlerTest extends TestCase
 
         Http::assertSent(fn ($r) => $r->method() === 'POST' && str_contains($r->url(), '/tasks.json')
             && ! array_key_exists('swimlane_id', $r->data()));
+        // Nor has it a card_id_tag_template, so the tags are exactly these two and no id: tag
+        // is added: an install without the key keeps the cards it had.
+        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_contains($r->url(), '/tasks.json')
+            && $r['tags'] === ['dependencies', 'triaged']);
     }
 
     // ---- the create payload's CONSTANT values are sent only where the board accepts them ----
@@ -981,21 +985,6 @@ class KanbanDependabotCardHandlerTest extends TestCase
             && in_array('id:dep:Magento#166', $r['tags'], true));
         Http::assertNotSent(fn ($r) => $r->method() === 'POST' && str_contains($r->url(), '/tasks.json')
             && in_array('id:dep:magento#166', $r['tags'], true));
-    }
-
-    public function test_no_card_id_tag_template_leaves_tags_back_compat(): void
-    {
-        // setUp's mapping carries no card_id_tag_template — the tags must be
-        // exactly ['dependencies', 'triaged'], no id: tag added (back-compat).
-        Http::fake([
-            '*/tasks/search.json*' => Http::response(['data' => []]),
-            '*/tasks.json' => Http::response(['data' => ['id' => 99]], 201),
-        ]);
-
-        $this->handle('opened');
-
-        Http::assertSent(fn ($r) => $r->method() === 'POST' && str_contains($r->url(), '/tasks.json')
-            && $r['tags'] === ['dependencies', 'triaged']);
     }
 
     // --- card#5968 / DL-285: this handler's refusals are keyed by the PULL REQUEST. The

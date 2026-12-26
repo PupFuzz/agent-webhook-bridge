@@ -27,7 +27,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *
  * Built by {@see self::wrap()}, which keeps the wrapped output's `ConsoleOutputInterface`-ness:
  * code that asks `instanceof ConsoleOutputInterface` for a separate error stream
- * (`SignCommand::errorStream()`, `JobsCommand::stderr()`, Symfony's `QuestionHelper`) gets the
+ * (`BridgeCommand::errorStream()`, Symfony's `QuestionHelper`) gets the
  * same answer it got before.
  */
 class StrippingOutput implements OutputInterface

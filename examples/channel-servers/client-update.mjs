@@ -914,7 +914,8 @@ export function readPack(packBytes, manifest) {
  * three, space-joined, `||`-alternated. Anything else is REFUSED, never guessed.
  */
 export function satisfiesEngines(range, version) {
-  const have = versionTuplePadded(version);
+  // Three parts only: a prerelease suffix (`23.0.0-rc.1`) must not order above its release.
+  const have = String(version).split('.').slice(0, 3).join('.');
   const alternatives = range.split('||').map((alt) => alt.trim());
   return alternatives.some((alt) => {
     const comparators = alt.split(/\s+/).filter(Boolean);
@@ -927,8 +928,8 @@ export function satisfiesEngines(range, version) {
       if (!m || (!full && m[1] !== '>=' && m[1] !== '<')) {
         throw new Refusal(`node_engines ${JSON.stringify(range)} uses a form this updater does not evaluate (${c})`);
       }
-      const want = [Number(m[2]), Number(m[3] ?? 0), Number(m[4] ?? 0)];
-      const cmp = compareTuples(have, want);
+      const want = `${m[2]}.${m[3] ?? 0}.${m[4] ?? 0}`;
+      const cmp = compareReleases(have, want);
       switch (m[1] ?? '=') {
         case '>=': return cmp >= 0;
         case '<=': return cmp <= 0;
@@ -938,20 +939,6 @@ export function satisfiesEngines(range, version) {
       }
     });
   });
-}
-
-function versionTuplePadded(version) {
-  const parts = String(version).split('.').map((p) => Number.parseInt(p, 10) || 0);
-  return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0];
-}
-
-function compareTuples(a, b) {
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) {
-      return a[i] < b[i] ? -1 : 1;
-    }
-  }
-  return 0;
 }
 
 // ---------------------------------------------------------------------------------------------
