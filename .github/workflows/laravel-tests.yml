@@ -19,7 +19,7 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
-    # NO paths filter — deliberately. These three jobs are REQUIRED status checks
+    # NO paths filter — deliberately. The test jobs are REQUIRED status checks
     # in dev/main branch protection, so they must run and report on EVERY PR. A
     # paths-ignore (e.g. skipping docs-only PRs) makes the required check never
     # report on those PRs, which permanently BLOCKS them. The suite is fast
@@ -33,7 +33,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  already-green:
+    # After a merge to `dev`, asks whether the pull request already passed this workflow on exactly
+    # the same tree; bin/already-green.sh owns the proof. The test jobs run unless `proven` is
+    # `true`: on a pull request and on `main` this job is skipped, which leaves it empty, and so
+    # does a failure here. "Re-run all jobs" on a `dev` run skips it too, and so repeats the tests.
+    # A skipped matrix job reports under its unexpanded name, so a proven `dev` head carries no
+    # `PHPUnit (MariaDB <version>)` check. Branch protection reads those names on pull requests,
+    # where no job is skipped.
+    name: Did the pull request pass on this tree
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for the proof
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if bin/already-green.sh "$GITHUB_SHA"; then
+            echo "proven=true" >> "$GITHUB_OUTPUT"
+          fi
+
   phpunit:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     # DO NOT put a version — of PHP, MariaDB or anything else — in this job's
     # name. It is a required-status-check context pinned in BOTH dev and main
     # branch protection, so the name is an IDENTIFIER, not a description.
@@ -82,6 +116,8 @@ jobs:
         run: bin/paratest.sh
 
   phpunit-mariadb:
+    needs: already-green
+    if: ${{ !cancelled() && needs.already-green.outputs.proven != 'true' }}
     name: PHPUnit (MariaDB ${{ matrix.mariadb }})
     runs-on: ubuntu-latest
     strategy:
