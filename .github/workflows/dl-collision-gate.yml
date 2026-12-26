@@ -65,7 +65,7 @@ jobs:
       # Pin maintained by dependabot's github-actions ecosystem (see .github/dependabot.yml).
       # ⚠ The same SHA is the `ref:` in .github/actions/agent-board-toolkit/action.yml,
       # which dependabot does not bump; DlCollisionGateTest reds until the two agree.
-      - uses: PupFuzz/agent-board-toolkit/dl-collision-gate@a292d8513eee766aa2cb41f722aeb64542c2fbee  # v0.56.0
+      - uses: PupFuzz/agent-board-toolkit/dl-collision-gate@0901decb08e5af7a2e975b929647855ed084838d  # v0.57.2
         with:
           head-sha: ${{ github.event.pull_request.head.sha }}
           base-ref: ${{ github.event.pull_request.base.ref }}

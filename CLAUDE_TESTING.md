@@ -10,6 +10,7 @@ vendor/bin/phpunit --filter ProvisionTest       # one test class
 vendor/bin/phpunit --filter test_happy_path     # one test method by name
 vendor/bin/phpunit tests/Feature/Webhook/       # one directory
 php artisan test                                # same as phpunit, with pretty output
+vendor/bin/paratest --processes=2               # full suite, test files shared between 2 processes
 ```
 
 Static analysis and style:
@@ -78,6 +79,15 @@ Full Laravel application context. Routes are real, middleware runs, the database
 ⛔ **The SQLite suite cannot see a missing isolation trait, and CI's MariaDB legs can.** On SQLite `:memory:` a class with no `RefreshDatabase` gets a database with **no tables**, so a write it did not mean to make throws, and any caller that swallows the error leaves the run green. On the MariaDB matrix the same class writes into the **shared** database and every later test in the run sees the rows. That is not hypothetical: `DL-300` made `MappedBoardGuard::boardContext()` persist an audit row, six writeback test classes that had never needed a database began writing one, and the branch was green on SQLite and red on both MariaDB legs — in a test class two directories away from the cause.
 
 So the rule is not *"does my test call the DB?"* but *"can anything my test calls write?"*. A handler, a console command, or a shared writeback primitive can, and its write is not visible in the test body. **`Tests\TestCase` fails any test that leaves rows behind with no isolation trait**, naming the class that did it — but only on a driver where the table exists, so a green SQLite run is not evidence. When you add a test class that exercises a writeback path, add `use RefreshDatabase;`.
+
+#### Isolation — the SQLite CI job runs several test processes at once
+
+ParaTest gives each test file to one of several PHPUnit processes (DL-524). Every process has its own `:memory:` database and its own PHP state; the disk, the ports and the checkout are shared. So a test must not write to a path another process reads:
+
+- Put files in a directory of the test's own, with a random or per-process part in its name (`Tests\Support\TempPath::unique()`), and never clean up with a pattern that could match another class's directory.
+- Do not create, change or remove anything in the checkout: not `storage/framework/down` (it turns every other process's HTTP tests into 503s), not `bootstrap/cache`, not `.env`, not a directory under `examples/`. A test about the checkout itself builds a copy and points the app at it with `setBasePath()`, as `BridgeCommandsTest::test_check_skips_the_version_leg_for_a_repo_direct_server_path` does.
+- Bind port 0 and read the port back; never a fixed port.
+- Do not read the real stdin. In a ParaTest process it is the open pipe that brings the next test file, so a read to the end never returns. A command reads stdin through `App\Bridge\Tools\ToolsCallStdio`, which `Tests\TestCase` binds to an empty stream for every test; a test about the stdin payload binds its own `FakeToolsCallStdio` or starts a subprocess.
 
 **HTTP testing — no separate PHP server.** The old Python suite booted `php -S` in the background and posted HTTP requests from outside the process. Feature tests hit the real route in-process via `$this->postJson()` or `$this->call()`:
 
@@ -413,7 +423,7 @@ read first, means a value edited on the `<env>` line alone would be silently ign
 - Push to `main`/`dev`; pull requests to `main`/`dev`
 - Runs on the PHP and Node versions `.github/actions/setup-app` pins (Node because PHPUnit runs `bin/gen-client-capabilities.mjs`), `pdo_sqlite` + `pdo_mysql` extensions installed. The job **label** carries no version on purpose — it's a required-status-check identifier pinned in `dev`/`main` branch protection, so renaming it must be done together with a `gh api` branch-protection contexts update (see DL-040), not in a routine PR.
 - Checks out the **whole history** (`fetch-depth: 0`) and first runs `node bin/gen-client-capabilities.mjs --check` — is `resources/client-capabilities.json` what the history of `examples/channel-servers/` derives (DL-425)? It lives in this job, and not in the path-filtered channel-server workflow, so a PR touching only the table or the generator is checked too, and a red blocks the merge.
-- Pint style check, PHPStan level 7 through `bin/phpstan.sh` (its scope is `phpstan-laravel.neon`'s own `paths`, which say why each file is there), the doc-sync gate (`bin/check-doc-refs.php` — each run prints the surface every rule actually read, and that is deliberately not copied here: every rule's surface is narrower than its name, so a restatement drifts), then PHPUnit against SQLite `:memory:`
+- Pint style check, PHPStan level 7 through `bin/phpstan.sh` (its scope is `phpstan-laravel.neon`'s own `paths`, which say why each file is there), the doc-sync gate (`bin/check-doc-refs.php` — each run prints the surface every rule actually read, and that is deliberately not copied here: every rule's surface is narrower than its name, so a restatement drifts), then the PHPUnit suite against SQLite `:memory:`, in parallel processes (`vendor/bin/paratest`, DL-524): one per CPU, fewer when less than 1 GiB of memory is available for each
 
 **Job 2 — `PHPUnit (MariaDB ${{ matrix.mariadb }})` (matrix: `["10.6", "11"]`):**
 - Spins up a `mariadb:<version>` service container matching the production driver versions

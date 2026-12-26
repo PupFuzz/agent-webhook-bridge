@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Bridge\Support\GitHubRequestLog;
+use App\Bridge\Tools\ToolsCallStdio;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Log;
 use PDO;
 use Psr\Http\Message\RequestInterface;
 use Tests\Support\CallingSeatSeal;
+use Tests\Support\FakeToolsCallStdio;
 use Tests\Support\SkipsAsRoot;
 
 abstract class TestCase extends BaseTestCase
@@ -104,6 +106,11 @@ abstract class TestCase extends BaseTestCase
         // property. `Tests\Support\CallingSeatSeal` owns why it is reflection from `tests/`
         // and not a `reset()` in `app/`.
         CallingSeatSeal::forANewServingProcess();
+
+        // An empty stdin. The process's own belongs to the test runner: in a ParaTest process
+        // it is the open pipe that brings the next test file, so a command that reads it to
+        // the end never returns.
+        $this->app->instance(ToolsCallStdio::class, new FakeToolsCallStdio(''));
 
         // Hermetic intent-staging baseline. A real per-agent bridge deployment
         // exports BRIDGE_INBOX_LAYOUT=per-agent (and may export BRIDGE_STATE_DIR);

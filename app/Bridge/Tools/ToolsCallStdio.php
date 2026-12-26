@@ -6,7 +6,8 @@ namespace App\Bridge\Tools;
  * The three standard streams `bridge:tools-call` (the ssh-forced-command board-tools
  * front door, card 4952) reads and writes, behind a tiny seam so a test can capture
  * stdout WITHOUT the real fd 1 — which is exactly the channel sshd hands back to the
- * remote caller as the tool result, so its purity is load-bearing.
+ * remote caller as the tool result, so its purity is load-bearing. `bridge:inbox` reads
+ * its hook payload through `in()` too, because in a test the real stdin is the runner's.
  *
  * The default resolves the PHP CLI stream constants. A test binds a fake into the
  * container (seeded stdin, in-memory capture for stdout/stderr) and asserts stdout
