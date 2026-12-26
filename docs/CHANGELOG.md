@@ -24,7 +24,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `KanbanClient` has one degraded-read fallback, one string-list read and one count read. `KanbanClient::readBoardCards()` now returns a `BoardRead` object instead of an array.
   - The reason a periodic job does not run is worked out in one place, `JobClockGap`, for the `ci_await` sweep and the owed-write retry.
   - The lookup of an account's name or home directory, the error stream of `bridge:sign` and `bridge:jobs`, and the seat updater's version comparison each have one implementation.
-- **card#15752** — **Tests only: helpers and tests that existed in two or more copies now exist once.** Nothing an install runs changes. A test that repeated another is gone; what only it checked moved to the other one.
+- **card#15752** — **Tests only: several helpers and tests that existed in two or more copies now exist once.** Nothing an install runs changes. A test that repeated another is gone; what only it checked moved to the other one.
 
 ### Removed
 
