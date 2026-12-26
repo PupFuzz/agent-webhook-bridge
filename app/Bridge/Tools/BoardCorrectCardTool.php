@@ -813,14 +813,14 @@ final class BoardCorrectCardTool implements Tool
      */
     private function writeRefusal(RequestException $e, int $cardId, string $agentName): \Throwable
     {
-        Log::warning('board_correct_card: the board refused the correction write', [
-            'agent' => $agentName, 'card_id' => $cardId, 'status' => $e->response->status(),
-        ]);
-
         $status = BoardCallRefusal::permanentOnWrite($e);
         if ($status === null) {
             return $e;
         }
+
+        Log::warning('board_correct_card: the board refused the correction write', [
+            'agent' => $agentName, 'card_id' => $cardId, 'status' => $status,
+        ]);
 
         return new ToolRefusalException(match ($status) {
             404 => "board_correct_card: card {$cardId} no longer exists — it was removed between the ownership check and the write, so NOTHING was written. Re-read your cards with `board_my_cards`.",
