@@ -11,6 +11,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Changed
 
 - **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
+- **card#15684** — **CI only: the dependency-audit selftest runs on a pull request only when the pull request changes a file it tests.** It ran on every pull request and on every push to `dev`, at 4.3 minutes a run. It still runs on every push to `main`.
 
 ## [0.116.2] - 2026-12-25
 
