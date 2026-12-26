@@ -2895,8 +2895,6 @@ def _seed_known_hosts(host: str, port) -> None:
 
 
 def _print_scanned_fingerprints(scanned, host: str) -> None:
-    import tempfile
-
     with tempfile.NamedTemporaryFile("w", suffix=".khscan", delete=False, encoding="utf-8") as tf:
         tf.write("\n".join(scanned) + "\n")
         tmp = tf.name
@@ -2935,7 +2933,6 @@ def _deploy_snapshot(deploy_dir: str) -> bool:
     # path, nothing was there any more, and the retention message told the operator the
     # tree could be removed. The precheck cannot mutate, so running it first costs a
     # `node --version` and buys a refusal that leaves the seat exactly as it was.
-    # `_npm_ci` calls it again on both paths out of here; it is idempotent.
     _require_node_20()
 
     deployed_pkg = os.path.join(deploy_dir, "package.json")
@@ -2991,7 +2988,6 @@ def _npm_argv(args, os_name=os.name):
 
 
 def _npm_ci(deploy_dir: str) -> None:
-    _require_node_20()
     try:
         subprocess.run(_npm_argv(["ci"]), cwd=deploy_dir, check=True)
     except FileNotFoundError:

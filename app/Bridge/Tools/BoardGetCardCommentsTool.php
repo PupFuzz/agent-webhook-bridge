@@ -136,8 +136,8 @@ final class BoardGetCardCommentsTool implements Tool
     }
 
     /**
-     * `found` or `archived` ({@see BoardGetCardsTool::STATUSES}) for a card on this board; refuses
-     * anything else.
+     * {@see BoardGetCardsTool::STATUS_FOUND} or {@see BoardGetCardsTool::STATUS_ARCHIVED} for a card
+     * on this board; refuses anything else.
      */
     private function requireCardOnBoard(KanbanClient $client, int $boardId, int $cardId, string $agentName): string
     {

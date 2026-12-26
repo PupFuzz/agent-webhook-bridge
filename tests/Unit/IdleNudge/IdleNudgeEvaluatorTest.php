@@ -190,7 +190,7 @@ class IdleNudgeEvaluatorTest extends TestCase
         foreach (array_diff(IdleNudgeEvaluator::RENDER_STATES, ['idle', 'retired']) as $state) {
             $v = $this->only($this->evaluate([$this->seat(['render_state' => $state])]));
             $this->assertSame('not_idle', $v->code, $state);
-            $this->assertTrue($v->measured(), $state);
+            $this->assertNotContains($v->code, AgentVerdict::UNMEASURED, $state);
         }
     }
 
@@ -284,7 +284,7 @@ class IdleNudgeEvaluatorTest extends TestCase
         );
 
         $this->assertSame(['seat_not_identified', 'nudge', 'not_push_routed'], array_map(fn (AgentVerdict $v): string => $v->code, $e->verdicts));
-        $this->assertFalse($e->verdicts[0]->measured());
+        $this->assertContains($e->verdicts[0]->code, AgentVerdict::UNMEASURED);
     }
 
     public function test_a_declared_seat_id_finds_the_seat_in_any_room_and_whatever_name_it_declares(): void
@@ -309,7 +309,7 @@ class IdleNudgeEvaluatorTest extends TestCase
         $e = $this->evaluate([$this->seat()], seatIds: ['pm' => 'seat-gone']);
 
         $this->assertSame('seat_not_in_snapshot', $this->only($e)->code);
-        $this->assertFalse($this->only($e)->measured());
+        $this->assertContains($this->only($e)->code, AgentVerdict::UNMEASURED);
         $this->assertSame(0, $e->seatTally['matched']);
     }
 

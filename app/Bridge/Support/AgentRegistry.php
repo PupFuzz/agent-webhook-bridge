@@ -366,11 +366,6 @@ final class AgentRegistry
         return ($uid !== null && is_numeric($uid)) ? (int) $uid : null;
     }
 
-    public function byName(string $name): ?RegisteredAgent
-    {
-        return $this->byName[$name] ?? null;
-    }
-
     /**
      * Is this a github account declared shared (shared-identities.json)? The
      * pre-classify echo gate uses this to NOT wholesale-suppress a shared
@@ -407,14 +402,9 @@ final class AgentRegistry
         }
 
         // kanban (and any same-shaped provider): immutable integer user_id.
-        $aid = $actorId;
-        if ($aid === null) {
-            $userId = $payload['user_id'] ?? null;
-            $aid = is_scalar($userId) ? (string) $userId : null;
-        }
-        $reg = $aid !== null ? $this->byKanbanUserId($aid) : null;
+        $reg = $this->byKanbanUserId($actorId);
 
-        return new Actor(id: $aid, name: $reg?->name, isKnownAgent: $reg !== null, rawEnvelope: $payload);
+        return new Actor(id: $actorId, name: $reg?->name, isKnownAgent: $reg !== null, rawEnvelope: $payload);
     }
 
     /**

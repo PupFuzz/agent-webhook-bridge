@@ -75,7 +75,7 @@ class StatsCommand extends BridgeCommand
             ['  errored (NOT replayable — event payload nulled by retention)', $erroredPayloadGone],
         ];
         if ($agent !== null) {
-            $rows[] = ["inbox lines [{$agent}]", $this->agentInboxCount($agent)];
+            $rows[] = ["inbox lines [{$agent}]", count(BridgePaths::agentInboxLines($agent))];
         }
         // card#7212 / DL-300 — ALWAYS printed, including the zero. This is the one metric
         // whose expected value is 0, and a line that appeared only when non-empty would make
@@ -192,14 +192,5 @@ class StatsCommand extends BridgeCommand
             ? sprintf('writeback board divergences — the %d most recently seen of %d:', self::HISTORY_LIMIT, $total)
             : 'writeback board divergences — each distinct observation, most recently seen first:');
         $this->table(['disposition', 'card', 'card board -> mapped', 'first seen', 'last seen', 'observations'], $rows);
-    }
-
-    /**
-     * Staged inbox lines for an agent (per-agent file or shared-filtered) — the
-     * layout-fallback contract lives in BridgePaths::agentInboxLines.
-     */
-    private function agentInboxCount(string $agent): int
-    {
-        return count(BridgePaths::agentInboxLines($agent));
     }
 }

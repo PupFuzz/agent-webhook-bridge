@@ -85,7 +85,7 @@ final class GitHubTokenSourcesCheck implements Check
      */
     private static function identity(TokenResolution $resolution): string
     {
-        return json_encode([$resolution->sourceKind?->name, $resolution->storeKey, $resolution->path], JSON_THROW_ON_ERROR);
+        return json_encode([$resolution->sourceKind->name, $resolution->storeKey, $resolution->path], JSON_THROW_ON_ERROR);
     }
 
     /** @return list<string> */

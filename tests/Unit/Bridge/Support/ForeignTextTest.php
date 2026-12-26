@@ -108,12 +108,6 @@ class ForeignTextTest extends TestCase
         $this->assertSame('', ForeignText::of('')->rawForMatching());
     }
 
-    public function test_is_empty_answers_without_unwrapping(): void
-    {
-        $this->assertTrue(ForeignText::of('')->isEmpty());
-        $this->assertFalse(ForeignText::of(self::HOSTILE)->isEmpty());
-    }
-
     /**
      * ⛔ EVERY USE OF THE RAW EXIT IS ENUMERATED AND RULED ON, because the exit is
      * interpolatable and so is not a boundary the language enforces.

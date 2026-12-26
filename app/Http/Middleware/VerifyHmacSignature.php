@@ -47,15 +47,15 @@ class VerifyHmacSignature
         $provider = $request->route('provider');
         $provider = is_string($provider) ? $provider : '';
         if (! ProviderName::matches($provider)) {
-            return $this->fail('invalid_provider', 400);
+            return PlainTextResponse::make('invalid_provider', 400);
         }
         if (! WebhookAdapterFactory::supports($provider)) {
-            return $this->fail('unknown_provider', 400);
+            return PlainTextResponse::make('unknown_provider', 400);
         }
 
         $scopeId = $request->query('b');
         if (! is_string($scopeId) || ! ScopeId::matches($scopeId)) {
-            return $this->fail('invalid_scope', 400);
+            return PlainTextResponse::make('invalid_scope', 400);
         }
 
         $secret = WebhookSecretResolver::resolve($provider, $scopeId);
@@ -67,7 +67,7 @@ class VerifyHmacSignature
         $adapter = WebhookAdapterFactory::for($provider);
 
         if (! $adapter->verifySignature($request, $body, $secret)) {
-            return $this->fail('sig_mismatch', 401);
+            return PlainTextResponse::make('sig_mismatch', 401);
         }
 
         $request->attributes->set('bridge.provider', $provider);
@@ -100,14 +100,9 @@ class VerifyHmacSignature
             WebhookSecretFailure::ConfigSecretDirMissing,
             WebhookSecretFailure::ConfigSecretDirNotAbsolute,
             WebhookSecretFailure::SecretPermsInsecure,
-            WebhookSecretFailure::EmptySecretFile => $this->fail($failure->value, 500),
+            WebhookSecretFailure::EmptySecretFile => PlainTextResponse::make($failure->value, 500),
             WebhookSecretFailure::UnknownScope,
-            WebhookSecretFailure::SecretUnreadable => $this->fail(WebhookSecretFailure::UnknownScope->value, 401),
+            WebhookSecretFailure::SecretUnreadable => PlainTextResponse::make(WebhookSecretFailure::UnknownScope->value, 401),
         };
-    }
-
-    private function fail(string $reason, int $code): Response
-    {
-        return PlainTextResponse::make($reason, $code);
     }
 }

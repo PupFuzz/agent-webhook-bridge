@@ -768,7 +768,6 @@ class Segment:
     chunk: Chunk
     piped_out: bool = False        # its stdout goes to another command
     captured: bool = False         # it sits inside a command substitution
-    pipeline_head: bool = True
 
 
 def _split_segments(chunk: Chunk, captured: bool) -> list[list[Segment]]:
@@ -781,8 +780,7 @@ def _split_segments(chunk: Chunk, captured: bool) -> list[list[Segment]]:
         nonlocal start, current
         seg = chunk.slice(start, end)
         if seg.text.strip():
-            current.append(Segment(seg, piped_out=piped, captured=captured,
-                                   pipeline_head=not current))
+            current.append(Segment(seg, piped_out=piped, captured=captured))
         start = end
 
     n = len(chunk.text)

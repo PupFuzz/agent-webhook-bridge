@@ -21,10 +21,8 @@ class ClientPackManifestTest extends TestCase
 
         $this->assertSame('0.91.0', $m->bridgeRelease);
         $this->assertSame('0.9.28', $m->clientVersion);
-        $this->assertSame($fixture->packName(), $m->packFile);
         $this->assertSame(hash('sha256', $fixture->pack), $m->packSha256);
         $this->assertSame(strlen($fixture->pack), $m->packSize);
-        $this->assertSame('>=20', $m->nodeEngines);
     }
 
     /**

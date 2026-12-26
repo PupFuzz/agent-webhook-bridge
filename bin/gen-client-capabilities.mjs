@@ -89,11 +89,10 @@ function parseArgs(argv) {
   return opts;
 }
 
-function git(repo, args, input) {
+function git(repo, args) {
   try {
     return execFileSync('git', ['-C', repo, ...args], {
       encoding: 'utf8',
-      input,
       maxBuffer: 256 * 1024 * 1024,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -382,11 +381,7 @@ function derive(historical, current) {
           `tree's ${SUBJECT_DIR}/*.mjs. If the code was rewritten, add its new form to FEATURE_MARKERS and keep the old one.`,
       );
     }
-    const { since, removed_in } = span(`features.${name}`, (v) => byVersion.get(v).features[name]);
-    if (removed_in !== null) {
-      throw new CannotMeasure(`features.${name}: its marker is absent at ${removed_in} although the working tree carries it`);
-    }
-    features[name] = since;
+    features[name] = span(`features.${name}`, (v) => byVersion.get(v).features[name]).since;
   }
   return { tools, features };
 }

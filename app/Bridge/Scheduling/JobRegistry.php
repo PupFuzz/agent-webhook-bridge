@@ -178,9 +178,4 @@ final class JobRegistry
     {
         return ScheduledJob::query()->orderBy('name')->get();
     }
-
-    public function find(string $name): ?ScheduledJob
-    {
-        return ScheduledJob::query()->where('name', $name)->first();
-    }
 }

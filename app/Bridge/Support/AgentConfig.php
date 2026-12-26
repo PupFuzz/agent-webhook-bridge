@@ -129,7 +129,7 @@ final class AgentConfig
             treatAsEchoIds: array_values(array_unique([...$echoRaw->treatAsEchoIds, ...$identity->selfGithubIds()])),
         );
 
-        $surface = self::requireMapping($raw, 'surface');
+        $surface = ConfigMapping::require($raw, 'surface', 'surface');
         $silentDrop = $surface['silent_drop_warnings'] ?? true;
         if (! is_bool($silentDrop)) {
             throw new ConfigException('surface.silent_drop_warnings must be a boolean');
@@ -139,11 +139,11 @@ final class AgentConfig
             throw new ConfigException('surface.inbox_reader must be a boolean');
         }
 
-        $classifierSection = self::requireMapping($raw, 'classifier');
+        $classifierSection = ConfigMapping::require($raw, 'classifier', 'classifier');
         $classifierClass = self::resolveClassifierClass($classifierSection);
         $classifierConfig = ClassifierConfig::fromClassifierSection($classifierSection);
 
-        $channel = self::resolveChannel(self::requireMapping($raw, 'channel'));
+        $channel = self::resolveChannel(ConfigMapping::require($raw, 'channel', 'channel'));
 
         // board_tools (DL-217, default-ON per v7): absent ⇒ null (byte-identical
         // no-op); an EXPLICIT block (enabled: true) that is malformed ⇒ throws here
@@ -154,7 +154,7 @@ final class AgentConfig
         // can default to the channel token; fromArray never re-parses $raw['channel'].
         $boardTools = BoardToolsConfig::fromArray($raw, $channel);
 
-        $idleNudge = self::requireMapping($raw, 'idle_nudge');
+        $idleNudge = ConfigMapping::require($raw, 'idle_nudge', 'idle_nudge');
         $seatRecord = self::declaredIdleNudgeSeatRecord($idleNudge);
         $seatAgent = self::declaredIdleNudgeSeatAgent($idleNudge, $seatRecord, $agentName);
         $seatId = self::declaredIdleNudgeSeatId($idleNudge, $seatRecord, $agentName);
@@ -404,20 +404,6 @@ final class AgentConfig
         $value = $raw[$key] ?? [];
 
         return is_array($value) ? $value : [];
-    }
-
-    /**
-     * Read a top-level section that MUST be a mapping when present. An absent or
-     * null section defaults to empty; a present non-mapping value (e.g. a scalar
-     * `classifier: SomeName`) is malformed and throws rather than degrading. The
-     * message names the bare top-level key.
-     *
-     * @param  array<mixed>  $raw
-     * @return array<mixed>
-     */
-    private static function requireMapping(array $raw, string $key): array
-    {
-        return ConfigMapping::require($raw, $key, $key);
     }
 
     /**

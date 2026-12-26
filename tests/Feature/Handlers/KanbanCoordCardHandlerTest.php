@@ -801,7 +801,8 @@ class KanbanCoordCardHandlerTest extends TestCase
             && $r['repo'] === 'org/coord'
             && $r['outcome'] === 'coord_card_create'
             && $r['card_id'] === null
-            && $r['issue_number'] === 4);
+            && $r['issue_number'] === 4
+            && ! array_key_exists('card_id_withheld', $r->data()));
         Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $m, array $ctx) => str_contains($m, 'kanban refused (4xx)')
             && $ctx['status'] === 422);
     }

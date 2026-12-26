@@ -285,7 +285,8 @@ class KanbanMoveCardHandlerTest extends TestCase
         // `(int) '1.5' === (int) 1`, read "the card already tracks THIS PR" and let the
         // title-only token move a card the event has nothing to do with — the truncation
         // ALLOWS the write here rather than refusing it.
-        // (Restore the `(int)` compare in tracksPr ⇒ a PATCH is sent ⇒ RED.)
+        // (Have `refuses()` treat a `pr_number` naming no pull request as an untracked card
+        // ⇒ a PATCH is sent ⇒ RED.)
         $this->writeWriteback();
         $this->writeToken();
         Http::fake([
@@ -3264,7 +3265,7 @@ pull request it already names', $notes[0]);
     /**
      * DL-429 — a stored `pr_number` that merely matches this event's NUMBER is not proof it
      * is the SAME pull request: two repos can share one, and a repo moved to a new GitHub
-     * org restarts its numbers. Before this fix, `tracksPr(148, 148)` read the match as
+     * org restarts its numbers. Before this fix, a number-only compare read the match as
      * confirmed, recorded no drop, and silently added the offered `pr_url` — attributing the
      * card's pre-existing, unverifiable `pr_number` to THIS repo with no trace anywhere. The
      * card here carries no `pr_url` at all, so nothing distinguishes its stored 148 from

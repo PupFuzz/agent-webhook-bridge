@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class AgentDispatch extends Model
 {
@@ -28,12 +27,4 @@ class AgentDispatch extends Model
         // DB-written by DispatchService::stampPushAttempt(), never mass-assigned (DL-380).
         'push_attempted_at' => 'datetime',
     ];
-
-    /**
-     * @return BelongsTo<WebhookEvent, $this>
-     */
-    public function webhookEvent(): BelongsTo
-    {
-        return $this->belongsTo(WebhookEvent::class);
-    }
 }

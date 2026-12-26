@@ -67,7 +67,7 @@ class WebhookController
         try {
             $event = $adapter->parse($request, $body);
         } catch (InvalidEnvelopeException) {
-            return $this->plain('invalid_envelope', 400);
+            return PlainTextResponse::make('invalid_envelope', 400);
         }
 
         if ($adapter->isPing($event)) {
@@ -75,14 +75,14 @@ class WebhookController
             // has ended — an operator pinging a dead-DB install must not be told it recovered.
             $request->attributes->set(WebhookOutageRecord::NEUTRAL_ATTRIBUTE, true);
 
-            return $this->plain('pong', 200);
+            return PlainTextResponse::make('pong', 200);
         }
 
         // Defense against a holder of one scope's secret posting events
         // claiming a different scope: the URL scope (used to find the secret)
         // must match the payload's claimed scope.
         if ($event->scopeId !== $scopeId) {
-            return $this->plain('scope_mismatch', 401);
+            return PlainTextResponse::make('scope_mismatch', 401);
         }
 
         // NO `is_array(...) ? ... : []` FALLBACK (DL-315): `$adapter->parse($request, $body)` above
@@ -125,11 +125,6 @@ class WebhookController
         // nothing else, which is what makes adopting the tick opt-in rather than required.
         $this->jobGate->schedule();
 
-        return $this->plain('ok', 200);
-    }
-
-    private function plain(string $body, int $code): Response
-    {
-        return PlainTextResponse::make($body, $code);
+        return PlainTextResponse::make('ok', 200);
     }
 }
