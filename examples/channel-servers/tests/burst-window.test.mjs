@@ -112,7 +112,7 @@ test('an event with no subject_id, a non-JSON body, or no intent is never held',
 });
 
 test('request answers and push-only bridge intents are never held', () => {
-  for (const kind of ['ci_settled', 'ci_await_expired', 'ci_await_overdue', 'ci_await_unreadable', 'seat_idle_nudge', 'pm_standup']) {
+  for (const kind of ['ci_settled', 'ci_await_expired', 'ci_await_overdue', 'ci_await_unreadable', 'ci_red', 'seat_idle_nudge', 'pm_standup']) {
     assert.equal(burstKey(body(kind, 'ci:acme/widgets@abc')), null, kind);
   }
   // Only the request-answer prefix is excluded, not every kind that mentions CI.

@@ -224,7 +224,7 @@ Per scope:
 | `agents` | array of string | The agents subscribed to this scope, deduplicated. |
 | `observed` | **object** (map) | Top-level event type ⇒ `{count, last}` of arrivals. |
 | `observed_actions` | **object** (map) | Top-level ⇒ action ⇒ `{count, last}`. Actionless types (`push`) never appear. |
-| `consumed` | array of string | Every declaration projected to its top level, unioned across the scope's consumers. **Not every consumer is a classifier** (DL-460): while any agent has an enabled `board_tools` block, `CiAwaitGate`'s `workflow_run.completed` is declared on every scope, qualified, and it is not named in `agents` — no agent subscribed for it. |
+| `consumed` | array of string | Every declaration projected to its top level, unioned across the scope's consumers. **Not every consumer is a classifier** (DL-460): while any agent has an enabled `board_tools` block, `CiAwaitGate`'s `workflow_run.completed` and `workflow_job.completed` are declared on every scope, qualified, and it is not named in `agents` — no agent subscribed for it. |
 | `bare` | array of string | The subset of `consumed` some consumer declared **without** an action (`issues` — the type is owned, every action covered). |
 | `qualified` | **object** (map) | Top-level ⇒ the actions declared for it (`issues.opened`), unioned. |
 | `undeclared` | array of `{agent, class}` | Enabled classifiers that do not implement `DeclaresConsumedEvents` — the reconciliation cannot speak for what they consume. |

@@ -514,7 +514,7 @@ export const BURST_WINDOW_MAX_SECONDS = 30;
 
 // Never held, whatever thread they are on:
 //   - `ci_*` kinds are the answers to a seat's own ci_await (ci_settled, ci_await_expired,
-//     ci_await_overdue, ci_await_unreadable): the seat asked to be told promptly, and is often
+//     ci_await_overdue, ci_await_unreadable, ci_red): the seat asked to be told promptly, and is often
 //     blocked on the answer;
 //   - seat_idle_nudge and pm_standup are pushed live and never staged to the inbox, so a held one
 //     lost on a hard exit would have no backstop.

@@ -30,7 +30,7 @@ The tools that ship today — the table is held against the bridge's own registr
 | `board_get_cards` | read | **Read cards you already know the ids of**, in one call, whatever lane, column or archive state they are in. **Every id comes back exactly once**, in request order, with an explicit `status` — `found`, `archived`, `other_board` or `not_found` — never a silent omission. A `fields` projection selects what each card carries; `description` is opt-in per call. |
 | `board_get_card_comments` | read | **Read the comments on one card on YOUR board, newest first, a page at a time** (card#12010 / DL-490) — the way to read back results recorded with `board_comment_card`. Any card on your board, live or archived, in any lane; each comment carries its kanban author's user id, its time, its body, and `writer`: the seat the bridge's `FROM: <seat>` first line names — **only on a comment the bridge's writeback user wrote**, else `null`. `since` returns only newer comments. A read that failed is **refused with a reason**, never answered as "no comments". |
 | `board_search` | read | **Search YOUR board by filter** — tags (all / any), columns, PR number, name text, updated-since date, archived, lane (`mine` / `any` / `none` / `unrouted` — the unassigned cards in no home lane, the PM's routing queue, card#11267) — and get **the matches only**: no lane list, no column list. `summary: true` returns counts per column (and per named tag) instead of cards. Every filter is applied by the board and **confirmed applied**, or the call is refused — except `unrouted`'s unassigned test, which the board has no term for and the bridge applies to the rows it returns; the window says `total`, `truncated` and `total_is_lower_bound`. |
-| `ci_await` | write | **Tell the bridge you are waiting for CI on one commit, instead of polling GitHub** (card#11200 / DL-452). When every workflow run GitHub lists for that head SHA that a commit started (`push`, `pull_request`) is terminal — and every job of each with it (card#12072) — you get ONE `ci_settled` event on your channel — a `schedule` or `workflow_dispatch` run on the same SHA neither holds it open nor turns it red (card#11958 / DL-485); if that does not happen before the wait expires, ONE `ci_await_expired`. If it has not happened by the repo's normal CI time (`overdue_at` in the answer — derived from the repo's recent heads, or yours via `overdue_after_seconds`), you get ONE `ci_await_overdue` first and the wait stays (card#11674 / DL-471): that event, not polling, is your cue to check CI by hand. A repo the operator declared to have no CI is refused (`repo_not_ci`, card#11696). A repo this bridge's GitHub token cannot read is refused (`repo_unreadable`), and a wait whose later read finds that ends with ONE `ci_await_unreadable` (card#11600; a `401` or `403` must be confirmed by a second read first). **Not a verdict** — run `ci-read` once on the head for green/red. Reads and writes no board. Self-scoped: no argument names a seat. |
+| `ci_await` | write | **Tell the bridge you are waiting for CI on one commit, instead of polling GitHub** (card#11200 / DL-452). When every workflow run GitHub lists for that head SHA that a commit started (`push`, `pull_request`) is terminal — and every job of each with it (card#12072) — you get ONE `ci_settled` event on your channel — a `schedule` or `workflow_dispatch` run on the same SHA neither holds it open nor turns it red (card#11958 / DL-485); if that does not happen before the wait expires, ONE `ci_await_expired`. If it has not happened by the repo's normal CI time (`overdue_at` in the answer — derived from the repo's recent heads, or yours via `overdue_after_seconds`), you get ONE `ci_await_overdue` first and the wait stays (card#11674 / DL-471): that event, not polling, is your cue to check CI by hand. When a job of one of those runs fails while others still run, you get ONE `ci_red` at once and the wait stays (DL-523) — an early notice, never a verdict. A repo the operator declared to have no CI is refused (`repo_not_ci`, card#11696). A repo this bridge's GitHub token cannot read is refused (`repo_unreadable`), and a wait whose later read finds that ends with ONE `ci_await_unreadable` (card#11600; a `401` or `403` must be confirmed by a second read first). **Not a verdict** — run `ci-read` once on the head for green/red. Reads and writes no board. Self-scoped: no argument names a seat. |
 | `ci_await_cancel` | write | **Remove your own `ci_await`** on one head, so no event is sent for it, and no `ci_settled` from the per-head aggregate either until you register on that head again. Never touches another seat's. |
 
 > ⛔ **EVERY STRING YOU SEND IS TRIMMED, AND A VALUE MADE ONLY OF INVISIBLE CHARACTERS
@@ -2374,10 +2374,10 @@ not end `success` or `skipped` in `non_success_runs`, with its url.
 
 **A wait on a head its PRs have moved off is still answered (card#15169).** The `impl-ci-wake`
 family does not wake a seat for CI on a head every PR of which has moved on, but a `ci_await` is an
-explicit ask: its `ci_settled`, `ci_await_overdue` and `ci_await_expired` are sent as usual. Its
+explicit ask: its `ci_settled`, `ci_red`, `ci_await_overdue` and `ci_await_expired` are sent as usual. Its
 `ci_settled` carries `replaced_by` — each moved PR with its current head, when the delivery that
 settled the wait showed every PR moved, else null — and its summary says so
-([`consumer-guide.md`](consumer-guide.md) owns the key). `ci_await_expired` and `ci_await_overdue` do
+([`consumer-guide.md`](consumer-guide.md) owns the key). `ci_await_expired`, `ci_await_overdue` and `ci_red` do
 not carry it.
 
 **While you hold an await, the per-head aggregate sends you nothing for that head (card#11938)** —
@@ -2463,6 +2463,32 @@ is still waiting on GitHub's list. ⚠ A head timed from history can run long fo
 see in its rows — a lost `requested` delivery starts its time late, a redelivered `completed` ends it
 late — and the percentile leaves such a head out only once there are at least 20 samples.
 
+**A failed job, early: `ci_red` (DL-523).** On a `workflow_job.completed` delivery whose conclusion is
+`failure`, `timed_out` or `startup_failure`, each seat awaiting that head is sent **one** `ci_red`
+naming the job, instead of hearing nothing until the last job ends. The await is **kept**, and
+`ci_settled`, `ci_await_overdue`, `ci_await_expired` and `ci_await_unreadable` are decided and sent
+exactly as without it.
+
+- **It needs the repo's webhook to send *Workflow jobs*.** There is no switch in the bridge. Without the
+  event only `ci_red` is missing; `bridge:check` warns while an agent is served `ci_await`.
+- **It is not a verdict.** Other jobs may still be running, and a job its workflow allows to fail
+  (`continue-on-error: true`) reads `failure` too while its run ends `success`: in
+  `sparklemotion/nokogiri` run 51804620260, job 160156256204 (`memory_suite`, which sets it) reads
+  `failure` and the run `success`. The payload has no field that tells the two apart, so such a job
+  sends a `ci_red` on a head whose `ci_settled` is then green.
+- **Once per await.** The send stamps `red_sent_at` in the transaction that stages the line, only where
+  it is still null, so concurrent deliveries send one, and no later failure, re-run or refresh sends
+  another. An await that ended (settled, expired, cancelled) and is registered again is a new one.
+- **A job that failed before you registered sends nothing**: the notice comes from the delivery, and no
+  read looks for failed jobs. `ci_settled` covers it.
+- **Only a run a commit started** (`push`, `pull_request`), as for the settle. The job payload does not
+  say what started its run, so the bridge takes it from the `workflow_run` delivery it tracked for that
+  run, and only where it has none reads the run once (`GET /repos/{repo}/actions/runs/{id}`). While the
+  head's `retry_not_before` is ahead it does not read. When the answer cannot be had, nothing is sent
+  for that job, the log says so, and the await is left alone.
+- **No retry.** A notice that could not be written to your inbox is not kept for later; the next failed
+  job on the head sends it.
+
 **Expiry.** An await lives `BRIDGE_CI_AWAIT_TTL` seconds (default 21600, 6 h; 60 to 604800 accepted —
 anything else refuses every `ci_await` as `install_fault.ci_await_config_invalid` and fails `bridge:check`,
 as does a cap, cooldown or sweep read cap outside its range). `ci_await_expired` is emitted by the
@@ -2483,8 +2509,8 @@ cooldown, `retry_not_before` and the claim only make a settle sooner or cheaper.
 `bridge:tick` on a silent one. With no pass, nothing here is read or expired.
 
 **What a seat can rely on.** One terminal event per await — `ci_settled`, `ci_await_unreadable` or
-`ci_await_expired`, never two *from the await* — and before it, at most one `ci_await_overdue`, which ends nothing
-(its line id is `ci_await_overdue:<uuid>`, the same row uuid, not `ci_await:<uuid>`); and no `ci_settled` from the per-head aggregate for that head
+`ci_await_expired`, never two *from the await* — and before it, at most one `ci_await_overdue` and at most one `ci_red`, which end nothing
+(their line ids are `ci_await_overdue:<uuid>` and `ci_red:<uuid>`, the same row uuid, not `ci_await:<uuid>`); and no `ci_settled` from the per-head aggregate for that head
 while the await is held (card#11938), except for an await registered while a delivery is settling the head, which can still get one saying `basis: "delivered_runs"`; and, once you cancel it (`cancelled: true`), no `ci_settled` from either sender for that head until you register on it again (card#12430). It is written to your inbox **at least once**, idempotent by its line id
 (its line id is `ci_await:<uuid>` for EVERY terminal kind the await itself emits — the per-head aggregate's own `ci_settled` carries its own id, above — `<uuid>` is the await row's own, minted at insert, so a recreated table cannot reissue an id a seat's seen file holds, and a `ci_settled` whose append reached only part of the inbox files can never sit beside a `ci_await_expired` for the same await, because `bridge:inbox` collapses duplicate ids first-wins), and pushed live once after that line is
 written. ⚠ The live push carries **no** line id and the reference channel server forwards every push
@@ -2497,8 +2523,8 @@ and is tried again on later passes; an expiry that still cannot be written
 `CiAwaitService::EMIT_GIVE_UP_AFTER_SECONDS` past `expires_at` is dropped undelivered, logged as an
 error.
 
-**The events.** All four are bridge-authored intents (`provider: "bridge"`, null actor), **staged to the
-inbox and pushed live** — the await is gone once emitted, so the inbox line is what reaches a seat
+**The events.** All five are bridge-authored intents (`provider: "bridge"`, null actor), **staged to the
+inbox and pushed live** — the inbox line is what reaches a seat
 whose channel was down (*What a seat can rely on* above). `subject_id` is `ci:<repo>@<head_sha>`. The payloads and the inbox shape are
 [`consumer-guide.md`](consumer-guide.md) § *Bridge-authored intents*'s to state.
 
@@ -2545,7 +2571,9 @@ many seats await it, and one read within the interval is not repeated. Each read
 a read that finds the run list settled, one request per 100 jobs of each deciding run (card#12072),
 plus the same page-1 re-read for a run of more than 100 jobs (card#12088), so a head of K deciding
 runs costs at least K more requests on the read that settles it, and again on each read that finds
-the run list settled and a job still open. Nothing for heads nobody awaits.
+the run list settled and a job still open. A failed job costs one request more, only while a seat on
+the head has had no `ci_red` and only when no `workflow_run` delivery said what started its run.
+Nothing for heads nobody awaits, and nothing for a job that did not fail.
 
 ## Errors
 

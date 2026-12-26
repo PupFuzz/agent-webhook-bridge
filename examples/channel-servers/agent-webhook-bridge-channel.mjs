@@ -832,7 +832,10 @@ const TOOL_DEFINITIONS = [
       'instead of waiting for the expiry. If CI has not finished by the repo\'s normal CI time ' +
       '(overdue_at in the answer — derived from the repo\'s recent heads, or set with ' +
       'overdue_after_seconds), you get ONE ci_await_overdue event and the wait stays: that event, ' +
-      'not polling, is your cue to run ci-read once. Until an event arrives, wait. A workflow that only starts ' +
+      'not polling, is your cue to run ci-read once. When a job of one of those runs fails first, you ' +
+      'may get ONE ci_red event naming it and the wait stays: an early notice to start on the fix, NOT a verdict ' +
+      '(other jobs may still be running, and a job allowed to fail sends it too). No ci_red does not ' +
+      'mean nothing failed. Until an event arrives, wait. A workflow that only starts ' +
       'after the others finish (on: workflow_run) is not counted, so ci_settled does not wait for ' +
       'it; ci-read then reports it.',
     inputSchema: {
@@ -870,7 +873,7 @@ const TOOL_DEFINITIONS = [
     name: 'ci_await_cancel',
     description:
       'Stop waiting for CI on one commit: removes YOUR OWN ci_await on that head, so no ci_settled, ' +
-      'ci_await_unreadable, ci_await_expired or ci_await_overdue is sent for it. cancelled: true also stops the ' +
+      'ci_await_unreadable, ci_await_expired, ci_await_overdue or ci_red is sent for it. cancelled: true also stops the ' +
       'per-commit summary ci_settled for that commit: you get no further ci_settled for it from either sender, ' +
       're-runs included, until you call ci_await on it again. Answers cancelled: false when you had ' +
       'no wait there (never registered, already ended, or only another seat waits on it) — safe to ' +
