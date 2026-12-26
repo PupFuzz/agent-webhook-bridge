@@ -14,6 +14,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#12616** — **CI only: the pull-request checks and the PR-body lint copied from the coord plugin are refreshed to v0.89.0.**
+  - `continue-on-error-guard` now accepts one use of `continue-on-error`: a step's own key, written on one line as `continue-on-error: true  # report-only by ruling: <reference>`, where the reference is a card, a repository issue or a URL. It lists each one it accepts and still refuses every other use.
+  - `quality-ratchet` no longer counts a line that starts with `#` inside a bash here-document as a comment.
+  - The PR-body lint, which only reports, can hold a GitHub App that agents write through to the rules for people's pull requests, once the app is listed in `.github/coord-agent-app.json`. This repo has no such file. The lint no longer runs on a pull request that is already merged.
+  - The selftest of the `DL traceability` check is now a job of that workflow. It runs on a pull request only when the pull request changes the check or its selftest, and still on every push to `main` and `dev`. `dl-traceability-selftest.yml` is gone.
 - **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
 - **card#15654 / DL-524** — **CI only: the main test job runs its tests in several processes at once.** The tests took 190 seconds of the job (median), one at a time. The same tests now run in one process per CPU of the runner, fewer when memory is short. The other checks in the job and its name do not change. `brianium/paratest` is a new development dependency; `composer install --no-dev`, which an install runs, leaves it out.
 - **card#15678 / DL-525** — **CI only: the two MariaDB test jobs run their tests in several processes at once.** They took 4.1 and 3.8 minutes (median), one test at a time. The same tests now run as in the main test job, and each process has a database of its own. The job names do not change.
