@@ -47,10 +47,6 @@ trait BoardToolsTwoDoorSeat
         return ['ok' => $response['status'] === 200] + $response;
     }
 
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
     private function ssh(array $args = []): array
     {
         CallingSeatSeal::forANewServingProcess();
@@ -72,10 +68,6 @@ trait BoardToolsTwoDoorSeat
         return ['http door' => ['http'], 'ssh door' => ['ssh']];
     }
 
-    /**
-     * @param  array<string, mixed>  $args
-     * @return array{ok: bool, status: int, body: array<string, mixed>}
-     */
     private function through(string $door, array $args = []): array
     {
         return $door === 'http' ? $this->http($args) : $this->ssh($args);
