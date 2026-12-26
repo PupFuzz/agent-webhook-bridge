@@ -394,7 +394,8 @@ jobs:
   # `actions/checkout` is a SHA pin at a major that declares `runs.using: node24`.
   selftest:
     # edited-reads: base — the changed-file list and the checked-out merge commit are both taken against the base, which a retarget moves
-    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
