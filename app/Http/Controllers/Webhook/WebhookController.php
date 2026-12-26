@@ -12,7 +12,6 @@ use App\Bridge\Retention\RetentionGate;
 use App\Bridge\Scheduling\JobSchedulerGate;
 use App\Bridge\Standup\StandupGate;
 use App\Bridge\Support\WebhookOutageRecord;
-use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -46,7 +45,7 @@ use Symfony\Component\HttpFoundation\Response;
  * (DL-306's documented dead end). Both ingresses share one bounded, non-blocking,
  * after-response pass, so nothing here reaches the client's request.
  */
-class WebhookController extends Controller
+class WebhookController
 {
     public function __construct(
         private DispatchService $dispatcher,
