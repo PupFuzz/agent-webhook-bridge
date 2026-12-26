@@ -182,6 +182,10 @@ class AlreadyGreenTest extends TestCase
             $jobs['already-green']['if'],
         );
         $this->assertSame(['proven' => '${{ steps.proof.outputs.proven }}'], $jobs['already-green']['outputs']);
+        $this->assertSame(
+            "if bin/already-green.sh \"\$GITHUB_SHA\"; then\n  echo \"proven=true\" >> \"\$GITHUB_OUTPUT\"\nfi\n",
+            collect($jobs['already-green']['steps'])->firstWhere('id', 'proof')['run'],
+        );
         unset($jobs['already-green']);
 
         $this->assertNotSame([], $jobs);

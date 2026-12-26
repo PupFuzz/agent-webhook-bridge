@@ -8,8 +8,8 @@
 # head H already contains the `dev` commit it was merged onto, merging any earlier `dev` into H
 # changes nothing, so every run tested the tree of H. This needs a `dev` that only moves forward
 # (force-pushes blocked). The commit's subject only finds the pull request; git and GitHub's record
-# decide. A pull request that edits laravel-tests.yml to pass gains nothing: the same file is in the
-# merged tree.
+# decide. It trusts what the pull request's own laravel-tests.yml calls a pass: an edit that turns
+# tests off on pull requests alone is for the review to catch.
 set -euo pipefail
 
 SHA="$1"

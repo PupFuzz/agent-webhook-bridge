@@ -82,7 +82,7 @@ So the rule is not *"does my test call the DB?"* but *"can anything my test call
 
 #### Isolation — CI runs several test processes at once
 
-ParaTest gives each test file to one of several PHPUnit processes (DL-524, DL-525). Every process has its own PHP state and its own database: SQLite `:memory:`, or on the MariaDB jobs `<DB_DATABASE>_test_<n>`, which `tests/bootstrap.php` creates and puts in `DB_DATABASE` for the process and every program it starts. The disk, the ports, the checkout and the database **server** are shared. So a test must not write to a path another process reads:
+ParaTest gives each test file to one of several PHPUnit processes (DL-524, DL-525). Every process has its own PHP state and its own database: SQLite `:memory:`, or on the MariaDB jobs `<DB_DATABASE>_test_<n>`, which `tests/bootstrap.php` creates and puts in `DB_DATABASE` for the process and every program that inherits its environment. A helper that passes an environment of its own must add `DB_*` for that. The disk, the ports, the checkout and the database **server** are shared. So a test must not write to a path another process reads:
 
 - Put files in a directory of the test's own, with a random or per-process part in its name (`Tests\Support\TempPath::unique()`), and never clean up with a pattern that could match another class's directory.
 - Do not create, change or remove anything in the checkout: not `storage/framework/down` (it turns every other process's HTTP tests into 503s), not `bootstrap/cache`, not `.env`, not a directory under `examples/`. A test about the checkout itself builds a copy and points the app at it with `setBasePath()`, as `BridgeCommandsTest::test_check_skips_the_version_leg_for_a_repo_direct_server_path` does.
