@@ -165,16 +165,16 @@ final class BoardMyCardsTool implements ReadsCallerClientVersion, Tool
     private const CUT_BY_COLUMN = 'this list was cut by column: High-priority cards outside finished columns are all kept, each finished column shows at most its most recent card, and the other columns share the rest of `limit` from the top of each — `per_stage` says what each column holds';
 
     /**
-     * How the seat's own whole list gets the rest. Not {@see RAISE_LIMIT}'s "grows in proportion": a
-     * finished column shows at most one card until `limit` reaches `total`, so raising it below that
-     * can return nothing more ({@see SeatCardTriage}).
-     */
-    /**
      * What {@see SeatCardTriage}'s cut did to the seat's own list narrowed to one column by `stage`:
      * no top-tier or one-card rule bites there beyond `limit`, so {@see CUT_BY_COLUMN} would be false.
      */
     private const CUT_NARROWED_COLUMN = 'this column was cut to `limit` of its `total` cards — its top by position, or for a finished column its most recent, with its High-priority cards outside a finished column all kept';
 
+    /**
+     * How the seat's own whole list gets the rest. Not {@see RAISE_LIMIT}'s "grows in proportion": a
+     * finished column shows at most one card until `limit` reaches `total`, so raising it below that
+     * can return nothing more ({@see SeatCardTriage}).
+     */
     private const TRIAGE_HOW = 'narrow with `stage` (one column, up to `limit` of its cards: an id or name from `board_stages`), or raise `limit` — a finished column shows more than one card only once `limit` reaches `total`';
 
     /** The board's preload read carried no swimlane collection, so there is no lane list to count against. */

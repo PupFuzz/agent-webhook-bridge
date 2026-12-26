@@ -220,6 +220,12 @@ class PreflightHappyPath(unittest.TestCase):
 # Preflight — fail-closed modes (card 5090 hard requirement 2)
 # --------------------------------------------------------------------------- #
 class PreflightFailClosed(unittest.TestCase):
+    def test_not_root_names_only_what_the_run_writes(self):
+        with self.assertRaises(sb.PreflightError) as caught:
+            sb.preflight(_args(), FakeFs(euid=1000))
+        self.assertIn("authorized_keys", str(caught.exception))
+        self.assertNotIn("/etc/ssh", str(caught.exception))
+
     def test_not_root_fails(self):
         with self.assertRaises(sb.PreflightError) as cm:
             sb.preflight(_args(), FakeFs(euid=1000))

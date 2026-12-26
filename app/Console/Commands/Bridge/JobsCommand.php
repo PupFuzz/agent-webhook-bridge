@@ -37,6 +37,7 @@ use Symfony\Component\Process\Process;
  *   bridge:jobs add <name> --handler= --interval= --owner= --docs-ref= --justification=
  *   bridge:jobs remove|enable|disable <name>
  *   bridge:jobs run                      one pass now (an operator asking, not a clock)
+ *   bridge:jobs install-tick             add this install's `bridge:tick` line to the crontab, after a yes
  *
  * ⭐ `--assert-tick` IS ALSO THE WRITE SITE for {@see TickAssertRecord}
  * (card#8425 / DL-351): this command is where the tick horizon is READ, so it is the only
@@ -52,8 +53,11 @@ use Symfony\Component\Process\Process;
  */
 class JobsCommand extends BridgeCommand
 {
+    /** Every action {@see handleGuarded} runs — the one list `--help` and the unknown-action error print. */
+    private const ACTIONS = 'list|add|remove|enable|disable|run|install-tick';
+
     protected $signature = 'bridge:jobs '
-        .'{action=list : list|add|remove|enable|disable|run|install-tick} '
+        .'{action=list : '.self::ACTIONS.'} '
         .'{name? : the instance name, for add/remove/enable/disable} '
         .'{--handler= : the registered handler an added instance invokes} '
         .'{--interval= : seconds between passes} '
@@ -232,7 +236,7 @@ class JobsCommand extends BridgeCommand
 
     private function unknownAction(): int
     {
-        $this->error("unknown action '".(string) $this->argument('action')."' — one of: list, add, remove, enable, disable, run");
+        $this->error("unknown action '".(string) $this->argument('action')."' — one of: ".str_replace('|', ', ', self::ACTIONS));
 
         return self::FAILURE;
     }
