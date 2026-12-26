@@ -70,7 +70,7 @@ use Tests\TestCase;
  *     cheapest possible review trigger.
  *
  * ⛔ ONE POPULATION FOR EVERY LEG, AND IT IS NOT `app/` — measured, not assumed: a
- * fully-qualified call appended to `routes/console.php` left this whole class GREEN when the
+ * fully-qualified call appended to a `routes/` file left this whole class GREEN when the
  * population was `app/` alone, and an `Artisan::command` that resolves a seat id is exactly
  * where somebody writes one. The population is {@see populationFiles} — **every `*.php` file
  * this repository TRACKS, except `tests/` and `vendor/`** — derived from `git ls-files` on
@@ -796,7 +796,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
         $this->assertNotEmpty(
             $outsideApp,
             'the population holds nothing outside `app/`, so it has silently narrowed back to the root '
-            .'this round widened it from. A fully-qualified call appended to `routes/console.php` was '
+            .'this round widened it from. A fully-qualified call appended to a `routes/` file was '
             .'MEASURED green against the `app/`-only population: every leg of this class would report a '
             .'clean call graph while a second caller sat one directory away.',
         );
@@ -829,7 +829,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      *
      * ⛔ DERIVED FROM `git ls-files`, NOT FROM A LIST OF ROOTS, and that is the point rather
      * than a convenience. `app/` alone was the first cut and it left `routes/` open (measured:
-     * a fully-qualified call appended to `routes/console.php` left this whole class green); a
+     * a fully-qualified call appended to a `routes/` file left this whole class green); a
      * hand-listed set of roots would have the same shape one root further out, and its next
      * member is always the one nobody wrote down. `git ls-files` IS the exclusion of `vendor/`
      * and of every generated tree (`bootstrap/cache`, compiled views), so the population does

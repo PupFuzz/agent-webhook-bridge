@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Config;
 
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Blade;
 use Tests\Support\SourceScan;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
@@ -98,9 +100,48 @@ class ConfigDefaultsDefinedOnceTest extends TestCase
     }
 
     /**
+     * The Blade control. The app has no view of its own, so this plants one in a tree of the
+     * test's own, laid out like the app, and reads it through the same walk.
+     */
+    public function test_a_blade_template_under_a_scanned_tree_is_read(): void
+    {
+        $base = TempPath::unique('config-defaults');
+        $files = new Filesystem;
+        foreach (self::SCANNED_DIRS as $dir) {
+            $files->makeDirectory($base.'/'.$dir, 0700, true);
+        }
+        $files->makeDirectory($base.'/resources/views', 0700, true, true);
+        $files->put($base.'/resources/views/planted.blade.php', "<title>{{ config('app.name', 'Laravel') }}</title>\n");
+
+        $original = base_path();
+        $this->app->setBasePath($base);
+        try {
+            $sources = $this->scannedSources();
+        } finally {
+            $this->app->setBasePath($original);
+            $files->deleteDirectory($base);
+        }
+
+        $this->assertSame(['resources/views/planted.blade.php'], array_keys($sources));
+        $this->assertSame(["app.name => 'Laravel'"], array_values($this->fallbackSites($sources)));
+    }
+
+    /**
      * @return array<string, string> path under the repo => source
      */
     private function sources(): array
+    {
+        $sources = $this->scannedSources();
+        $this->assertArrayHasKey('app/Http/Middleware/EnvelopeSizeLimit.php', $sources, 'the scanned population came back without a known app/ file — the derivation, not the code, is what changed');
+        $this->assertArrayHasKey('routes/webhooks.php', $sources, 'the scanned population came back without a known file outside app/ — the derivation, not the code, is what changed');
+
+        return $sources;
+    }
+
+    /**
+     * @return array<string, string> path under the base path => source
+     */
+    private function scannedSources(): array
     {
         $sources = [];
         foreach (self::SCANNED_DIRS as $dir) {
@@ -112,8 +153,6 @@ class ConfigDefaultsDefinedOnceTest extends TestCase
                 $sources[$relative] = (string) file_get_contents($path);
             }
         }
-        $this->assertArrayHasKey('app/Http/Middleware/EnvelopeSizeLimit.php', $sources, 'the scanned population came back without a known app/ file — the derivation, not the code, is what changed');
-        $this->assertArrayHasKey('resources/views/welcome.blade.php', $sources, 'the scanned population came back without the Blade view — the derivation, not the code, is what changed');
 
         return $sources;
     }
