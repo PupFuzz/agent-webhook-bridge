@@ -17,7 +17,7 @@ runs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       with:
         repository: PupFuzz/agent-board-toolkit
-        ref: a292d8513eee766aa2cb41f722aeb64542c2fbee  # v0.56.0
+        ref: 0901decb08e5af7a2e975b929647855ed084838d  # v0.57.2
         path: .agent-board-toolkit
         persist-credentials: false
 

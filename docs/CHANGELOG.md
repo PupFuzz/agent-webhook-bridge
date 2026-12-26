@@ -11,6 +11,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Changed
 
 - **card#15681** — **CI only: the code style check runs in parallel.** Pint went through the files one at a time, at 46 seconds a run (median). It checks the same files with the same rules, and a badly formatted file still fails the job.
+- **card#15654** — **The agent-board-toolkit actions move from v0.56.0 to v0.57.2.** The release job that promotes cards now keeps a password in the board's API address out of its log.
 
 ## [0.116.2] - 2026-12-25
 
