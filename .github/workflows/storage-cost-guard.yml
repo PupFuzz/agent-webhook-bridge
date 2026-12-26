@@ -1,13 +1,12 @@
 # storage-cost-guard.yml — red when a workflow in this repository stores files on GitHub without a
-# short retention and a reason, or caches under a key that never changes (card#12391).
+# short retention and a reason, or caches under a key that never changes.
 #
 # WHY IT EXISTS. GitHub bills Actions artifact storage per account, by the hour, above the plan's
-# included amount (500 MB on Free, 1 GB on Pro, 2 GB on Team; it is shared with GitHub Packages),
-# and an `actions/upload-artifact` step with no `retention-days` keeps every upload for the
-# repository default, 90 days unless changed. One repository on a Pro plan held about 9 GB that
-# way: screenshots uploaded on every PR run and test results kept for 90 days, billed daily, and
-# nobody saw it until the bill. The rule: store nothing in CI you will not read; every upload has a
-# retention under 3 days and a reason, unless it is declared below as kept longer on purpose.
+# included amount (shared with GitHub Packages), and an `actions/upload-artifact` step with no
+# `retention-days` keeps every upload for the repository default, 90 days unless changed. Uploads
+# on every PR run add up unseen until the bill. The rule: store nothing in CI you will not read;
+# every upload has a retention under 3 days and a reason, unless it is declared below as kept
+# longer on purpose.
 #
 # WHAT IT REQUIRES, per step:
 #   * `actions/upload-artifact` (and `actions/upload-artifact/merge`): `retention-days` written as a
@@ -31,18 +30,13 @@
 #       artifact: sbom-vuln-scan-<as the step's `with: name:` writes it, expressions included>
 #       max-days: 5                            # the most it may keep; EXCEPTION_MAX_DAYS at most
 #       reason: the only stored record of the weekly scan of the released SBOM
-# An entry matches only the upload in that file whose `name:` is written exactly so; an upload it
-# does not match is held to the ceiling. An entry stands for one upload step: a second step in that
-# file matching it reds, and so does a matched `name:` that reads the `inputs` context (in a
-# composite action or a reusable workflow the caller sets it, so one entry would admit every name
-# passed in). One step can still store several uploads under its entry — in a matrix job, with an
-# `env.` value in the name, or in a composite called repeatedly — and that is not refused; the days
-# cap and the review of the entry bound it.
-# Every run prints each entry, and whether an upload matched it. The file reds when it does not
-# parse, or when an entry lacks one of those four keys or adds another, has an empty reason, has a
-# `max-days` that is not a whole number from 1 to `EXCEPTION_MAX_DAYS` (the operator's cap: the
-# account retention the framework sets, which `docs/CUSTOMIZING.md § GitHub storage and minutes`
-# owns), or repeats another entry's file and name.
+# An entry matches the ONE upload step in that file whose `name:` is written exactly so; a second
+# matching step reds, and so does a matched `name:` that reads the `inputs` context (the caller would
+# set it). A matrix or a repeated composite can still store several uploads under one entry; the
+# days cap and the review of the entry bound that. Every run prints each entry and whether it
+# matched. The file reds when it does not parse, or an entry lacks or adds a key, has an empty
+# reason, a `max-days` outside 1..`EXCEPTION_MAX_DAYS` (the account retention the framework sets,
+# owned by `docs/CUSTOMIZING.md § GitHub storage and minutes`), or repeats another entry.
 #
 # WHAT IT READS. Every `.yml` / `.yaml` directly in `.github/workflows/` (the files GitHub runs as
 # workflows), and every LOCAL composite action those workflows reach through a `uses: ./<dir>`
@@ -60,10 +54,9 @@
 # longer on purpose gets an entry in `.github/storage-cost-exceptions.yml`. For a cache, add
 # `hashFiles('<your lockfile>')` to the key.
 #
-# THE PREDICATE IS NOT WRITTEN HERE. The two regions below are GENERATED from
-# `plugins/coord/_vendor/` in the framework repo — the same code that repo runs over its own tree
-# — and carry a stamp naming their source and revision. Do not edit between the markers; a copy
-# of this file refreshed by `/coord:update` replaces them.
+# THE PREDICATE IS NOT WRITTEN HERE. The two regions below are GENERATED from `plugins/coord/_vendor/`
+# in the framework repo and carry a stamp naming their source. Do not edit between the markers; a
+# refresh by `/coord:update` replaces them.
 #
 # WHICH RUNNER. This copy runs on the GitHub-hosted `ubuntu-latest` runner and reads no Actions
 # variable to choose another. It installs Python with `actions/setup-python` and PyYAML from PyPI, so
@@ -78,7 +71,7 @@ on:
     # as `pull_request.edited` — without it the verdict would describe a merge into the old base.
     types: [opened, edited, reopened, synchronize]
 
-# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS (card#11008) — KEEP IT when you copy this
+# SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS — KEEP IT when you copy this
 # file. A newer `pull_request` run for the same PR cancels this workflow's older run for it; every
 # other event gets a group of its own (`github.run_id`), so no push run is cancelled or evicted.
 # `plugins/coord/docs/CUSTOMIZING.md § Superseded PR runs are cancelled in the shipped workflows`
@@ -91,7 +84,7 @@ permissions:
   contents: read
 
 env:
-  # UTF-8 stdio pinned at WORKFLOW scope (card#7869) — KEEP IT when you copy this file.
+  # UTF-8 stdio pinned at WORKFLOW scope — KEEP IT when you copy this file.
   # `plugins/coord/docs/CUSTOMIZING.md § UTF-8 stdio in the shipped workflows` (in your coord
   # install) OWNS the argument and the measurement — deliberately not restated.
   PYTHONUTF8: "1"
@@ -103,7 +96,7 @@ jobs:
   storage-cost-guard:
     name: storage-cost-guard
     # edited-reads: base — the checkout below is the PR's MERGE commit, which a retarget moves
-    # (card#11683: a job that runs on `edited` must read something `edited` changes).
+    # (a job that runs on `edited` must read something `edited` changes).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

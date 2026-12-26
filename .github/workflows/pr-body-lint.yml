@@ -25,6 +25,11 @@
 #
 # `edited` is in the trigger because the body is not part of the diff: a body or title edit fires
 # `edited`, never `synchronize`, so a PR retitled to or from a release is re-judged.
+#
+# A BOT-AUTHORED PR IS WAIVED THE AUDIT AND PROVENANCE ROWS, unless its author is listed in
+# `.github/coord-agent-app.json` (`{"bot_user_ids": [<n>]}`) on the PR's base: a GitHub App that agents
+# write through. Without that file nothing changes. The next line marks a copy that passes the id:
+# agent-app-rule: 1
 
 name: PR body lint
 
@@ -42,9 +47,15 @@ env:
 
 jobs:
   pr-body-lint:
+    # `edited` also fires on a MERGED PR, whose checkout is no longer its merge commit, so `HEAD~1`,
+    # where the lint reads `.github/coord-agent-app.json`, is not that PR's base. Only a merged PR is
+    # skipped; a body edited while the PR is closed is still judged.
+    if: ${{ github.event.pull_request.merged != true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 2  # the lint reads `.github/coord-agent-app.json` from the base, `HEAD~1`
 
       - name: vendored linter matches its pin
         working-directory: .github/pr-body-lint
@@ -78,6 +89,7 @@ jobs:
         env:
           COORD_PR_BODY: ${{ github.event.pull_request.body }}
           COORD_PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          COORD_PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           COORD_PR_TITLE: ${{ github.event.pull_request.title }}
         run: >-
           python3 .github/pr-body-lint/report.py --env COORD_PR_BODY
