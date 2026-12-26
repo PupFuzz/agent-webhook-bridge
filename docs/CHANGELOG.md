@@ -8,13 +8,15 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.116.2] - 2026-12-25
+
 ### Changed
 
 - **card#15637 / DL-522** — **`bridge:reconcile` no longer asks GitHub about cards that are already finished.** It read the pull request of every tracked card outside the `stages.merged_to_main` column, so a board with many finished cards cost hundreds of GitHub requests a run against an hourly limit that installs on one account share. A card in its repo's `stages.merged` (Shipped) column, or in any column at the same position as, or to the right of, the earlier of `stages.merged` and `stages.merged_to_main`, is now left alone with no GitHub request. The run counts these cards in the summary's `terminal` total and prints `Left alone: N cards in a finished column (at or past Shipped) — pull request not read from GitHub.` Which cards `--fix` moves does not change on a board whose mapped columns run In Review, Shipped, Released from left to right and where no other column has Shipped's position. On a board ordered otherwise, a card already at or past the earlier of Shipped and Released is no longer moved. Where another column has the same position as Shipped, a card in it whose pull request merged was moved to Shipped and now is not. A Done or Won't Do column placed left of Shipped is still read, because a merge moves a card from there to Shipped. When the board order cannot be read, every card outside `stages.merged_to_main` is read, as before.
 
 ### Upgrade warnings
 
-- **`bridge:reconcile` says less about finished cards.** A card at or past Shipped no longer gets a `SKIP-DRIFT … backward` line when its pull request is open again, a skip line, or a GitHub error line, and it moves from the summary's `in sync`, `backward/unorderable` or `skipped` count to `terminal`. The exit status can change too: a finished card used to make the run exit 1 when the stage its pull request called for was not on the board, or when GitHub answered 401 or 403 for that card mid-run; it no longer does, so a run with no other error exits 0. If a script reads those counts, lines or the exit status, check it. No migration, no config key, nothing to run.
+- **`bridge:reconcile` says less about finished cards.** A card at or past Shipped no longer gets a `SKIP-DRIFT … backward` line when its pull request is open again, a skip line, or a GitHub error line, and it moves from the summary's `in sync`, `backward/unorderable` or `skipped` count to `terminal`. A pinned card is the exception: it keeps its `pinned` line and stays in `skipped`. The exit status can change too: a finished card used to make the run exit 1 when the stage its pull request called for was not on the board, or when GitHub answered 401 or 403 for that card mid-run; it no longer does, so a run with no other error exits 0. If a script reads those counts, lines or the exit status, check it. No migration, no config key, nothing to run.
 
 ## [0.116.1] - 2026-12-23
 
