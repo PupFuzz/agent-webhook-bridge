@@ -1833,9 +1833,9 @@ if ($errors !== [] || $citeErrors !== [] || $claimErrors !== [] || $sampleErrors
  * defend against.
  *
  * ⚠ THE FIRST CLAUSE IS UNCHANGED AND STILL OVERCLAIMS. Rule 1a reads the `$docs` allow-list,
- * not every `CLAUDE_*.md` on disk — `CLAUDE_DECISIONS.md` and `CLAUDE_AGENTBOARD.md` are outside
- * it. Named by its CONSTANT rather than by a file list, so this warning cannot go stale the way a
- * copy of that scope would. It is its own decision (card#8776), not an oversight of this one.
+ * not every `CLAUDE_*.md` on disk — `CLAUDE_DECISIONS.md` is outside it. Named by
+ * its CONSTANT rather than by a file list, so this warning cannot go stale the way a copy of that
+ * scope would. It is its own decision (card#8776), not an oversight of this one.
  */
 $claimDocsInSurface = array_values(array_filter($docs, static fn (string $d): bool => preg_match($claimSurface, $d) === 1));
 $citeDocsInBareSurface = array_values(array_filter($docs, static fn (string $d): bool => preg_match($bareCiteSurface, $d) === 1));

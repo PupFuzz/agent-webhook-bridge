@@ -75,7 +75,3 @@ python3 bin/decision-log.py next                    # allocate the next DL-NNN b
 ## Critical paths
 
 The security- and schema-critical files: [`CLAUDE_ARCHITECTURE.md`](CLAUDE_ARCHITECTURE.md) § Critical paths — read it before editing the receiver, an adapter, a migration, the dispatch core or the per-agent config loader.
-
-## Agent Board Framework — solo orientation
-<!-- `CLAUDE_AGENTBOARD.md` is LOCAL-ONLY and untracked (`.gitignore`): the coord plugin's `coord:init-solo` places it in each agent machine's checkout and its orientation sync keeps it current. A fresh clone has no such file, so this import resolves to nothing there. -->
-@CLAUDE_AGENTBOARD.md
