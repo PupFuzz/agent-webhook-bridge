@@ -5,10 +5,14 @@ namespace Tests\Feature\Support;
 use App\Bridge\Exceptions\InsecureSecretPermsException;
 use App\Bridge\Exceptions\UnreadableSecretException;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
+use Tests\Support\MakesFilesUnreadable;
 use Tests\TestCase;
 
 class SecretFileTest extends TestCase
 {
+    use MakesFilesUnreadable;
+
     private string $path;
 
     protected function setUp(): void
@@ -46,6 +50,42 @@ class SecretFileTest extends TestCase
         // A missing secret is the caller's concern (unknown_scope / skip), never
         // converted into "insecure".
         $this->assertFalse(SecretFile::isInsecure('/nonexistent/'.uniqid()));
+    }
+
+    public function test_state_names_each_state_of_the_file(): void
+    {
+        $this->assertSame(SecretFileState::Missing, SecretFile::state($this->path.'-absent'));
+        $this->assertSame(SecretFileState::Usable, SecretFile::state($this->path));
+        chmod($this->path, 0o640);
+        $this->assertSame(SecretFileState::Insecure, SecretFile::state($this->path));
+        $this->makeUnreadable($this->path);
+        $this->assertSame(SecretFileState::Unreadable, SecretFile::state($this->path));
+    }
+
+    /** Insecure wins, as it does in {@see SecretFile::read()}: 0040 is both. */
+    public function test_state_of_an_insecure_file_this_user_cannot_read_is_insecure(): void
+    {
+        $this->makeUnreadable($this->path);
+        chmod($this->path, 0o040);
+
+        $this->assertSame(SecretFileState::Insecure, SecretFile::state($this->path));
+    }
+
+    public function test_state_under_an_untraversable_directory_is_not_visible(): void
+    {
+        $dir = $this->path.'-dir';
+        mkdir($dir);
+        touch($dir.'/secret');
+        chmod($dir, 0);
+
+        try {
+            $this->assertFalse(is_file($dir.'/secret'), 'this user traverses a mode 0000 directory — run the suite as a non-root user');
+            $this->assertSame(SecretFileState::NotVisible, SecretFile::state($dir.'/secret'));
+        } finally {
+            chmod($dir, 0o700);
+            unlink($dir.'/secret');
+            rmdir($dir);
+        }
     }
 
     public function test_read_returns_trimmed_for_0600(): void

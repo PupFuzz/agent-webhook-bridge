@@ -9,6 +9,7 @@ use App\Bridge\Support\Severity;
 use App\Bridge\Support\TokenPath;
 use App\Bridge\Writeback\WritebackConfig;
 use Illuminate\Support\Facades\File;
+use Tests\Support\MakesFilesUnreadable;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -24,6 +25,7 @@ use Tests\TestCase;
  */
 class WritebackTokenCheckTest extends TestCase
 {
+    use MakesFilesUnreadable;
     use MaterializesChecks;
 
     private string $dir;
@@ -88,6 +90,19 @@ class WritebackTokenCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('is group/world-readable (mode 0644) — chmod 600', $findings[0]->message);
+    }
+
+    public function test_a_token_this_user_cannot_read_warns_and_names_the_file(): void
+    {
+        File::put($this->tokenPath(), 'shhh');
+        $this->makeUnreadable($this->tokenPath());
+
+        $findings = $this->findings();
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Warn, $findings[0]->severity);
+        $this->assertStringStartsWith('writeback: secret file at '.$this->tokenPath().' exists but the user running bridge:check cannot read it', $findings[0]->message);
+        $this->assertStringNotContainsString('shhh', $findings[0]->message);
     }
 
     /**

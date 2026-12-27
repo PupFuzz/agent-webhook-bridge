@@ -43,6 +43,31 @@ final class SecretFile
     }
 
     /**
+     * The one classification for a check that reports on a secret file it does not read.
+     *
+     * Insecure is asked before readable because that is the order {@see self::read()} and
+     * the receiver apply, so a file that is both is reported as the fault they stop on.
+     * Readability is a real open: `is_readable()` answers for the real uid (see
+     * {@see FileContents}).
+     */
+    public static function state(string $path): SecretFileState
+    {
+        if (! is_file($path)) {
+            return PathVisibility::ancestorIsTraversable($path) ? SecretFileState::Missing : SecretFileState::NotVisible;
+        }
+        if (self::isInsecure($path)) {
+            return SecretFileState::Insecure;
+        }
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            return SecretFileState::Unreadable;
+        }
+        fclose($handle);
+
+        return SecretFileState::Usable;
+    }
+
+    /**
      * Perms-enforced trimmed read for the general secret/token case. THREE outcomes,
      * and the third is the one a caller forgets (card#5778):
      *  - null when the file is absent or blank (caller decides whether that is fatal);
@@ -76,6 +101,15 @@ final class SecretFile
             'secret file at %s is group/world-readable (mode %04o) — chmod 600',
             PastedSecretShape::displayPathSetting($path),
             $perms === false ? 0 : ($perms & 0o777),
+        );
+    }
+
+    /** The {@see SecretFileState::Unreadable} counterpart of {@see self::permsMessage()}. */
+    public static function unreadableMessage(string $path): string
+    {
+        return sprintf(
+            'secret file at %s exists but the user running bridge:check cannot read it — make the user the receiver runs as its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user',
+            PastedSecretShape::displayPathSetting($path),
         );
     }
 }

@@ -15,6 +15,7 @@ use App\Bridge\Support\Finding;
 use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
 use Illuminate\Support\Carbon;
@@ -100,10 +101,16 @@ final class IdleNudgePostureCheck implements Check
             // others is its own fault, whatever the OTHER keys are.
             if ($cfg->tokenPath !== null) {
                 $shown = PastedSecretShape::displayPathSetting($cfg->tokenPath);
-                if (! is_file($cfg->tokenPath)) {
-                    yield Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured.");
-                } elseif (SecretFile::isInsecure($cfg->tokenPath)) {
-                    yield Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured.");
+                $finding = match (SecretFile::state($cfg->tokenPath)) {
+                    SecretFileState::Missing,
+                    SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured."),
+                    SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured."),
+                    // Not `fail`: the nudge may run as another user, who can read the file.
+                    SecretFileState::Unreadable => Finding::warn('idle_nudge: '.SecretFile::unreadableMessage($cfg->tokenPath).'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
+                    SecretFileState::Usable => null,
+                };
+                if ($finding !== null) {
+                    yield $finding;
                 }
             }
         }

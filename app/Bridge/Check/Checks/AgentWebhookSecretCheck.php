@@ -9,18 +9,21 @@ use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
 
 /**
  * Per-subscription webhook-secret presence and perms, migrated out of
  * `CheckCommand::handle()`'s per-agent loop (DL-242 stage 5b).
  *
- * Both arms are silent-until-wrong on purpose: a provisioned install prints nothing
- * here, and the two failures are the ones that go unnoticed live. A MISSING secret
- * makes the receiver 401 the delivery (`unknown_scope`) — invisible until an operator
- * notices activity went missing — and INSECURE perms make it 500
- * (`secret_perms_insecure`) at the first delivery, so both are warned at preflight
- * where they are cheap.
+ * Silent-until-wrong on purpose: a provisioned install prints nothing here, and the
+ * failures are the ones that go unnoticed live. A MISSING or UNREADABLE secret makes the
+ * receiver 401 the delivery (`unknown_scope`) — invisible until an operator notices
+ * activity went missing — and INSECURE perms make it 500 (`secret_perms_insecure`) at the
+ * first delivery, so all are warned at preflight where they are cheap.
+ *
+ * UNREADABLE is measured as the user running the check, who may not be the receiver's
+ * user, so its message says which user has to be able to read the file.
  *
  * SEPARATE FROM THE API-TOKEN CHECK despite sharing the secret-dir gate. They iterate
  * different things (every subscription vs each distinct provider) and fail with
@@ -55,14 +58,18 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
         $name = $config->agentName;
         foreach ($config->subscriptions as $sub) {
             $secretPath = SecretPath::for($secretDir, $sub->provider, $sub->scopeId);
-            if (! is_file($secretPath)) {
-                yield PathVisibility::unverifiedUnlessVisible($secretPath, "agent {$name}: {$sub->provider}:{$sub->scopeId} secret at {$secretPath}")
-                    ?? Finding::warn("agent {$name}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath} — run bridge:provision");
-            } elseif (SecretFile::isInsecure($secretPath)) {
-                yield Finding::warn("agent {$name}: ".SecretFile::permsMessage($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed');
+            $finding = match (SecretFile::state($secretPath)) {
+                SecretFileState::Missing => Finding::warn("agent {$name}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath} — run bridge:provision"),
+                SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$sub->provider}:{$sub->scopeId} secret at {$secretPath}"),
+                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed'),
+                SecretFileState::Unreadable => Finding::warn("agent {$name}: ".SecretFile::unreadableMessage($secretPath).". A receiver that cannot read it answers every {$sub->provider}:{$sub->scopeId} delivery 401 (unknown_scope)"),
+                SecretFileState::Usable => null,
+            };
+            if ($finding !== null) {
+                yield $finding;
             }
         }
 
-        yield Silence::because('every subscription this agent declares has a present, securely-permissioned webhook secret — and an agent with no subscriptions has no secret to check');
+        yield Silence::because('every subscription this agent declares has a present, readable, securely-permissioned webhook secret — and an agent with no subscriptions has no secret to check');
     }
 }

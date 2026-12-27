@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\FixedHomeProcessIdentity;
+use Tests\Support\MakesFilesUnreadable;
 use Tests\Support\MaterializesChecks;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
@@ -32,6 +33,7 @@ use Tests\TestCase;
  */
 class IdleNudgePostureCheckTest extends TestCase
 {
+    use MakesFilesUnreadable;
     use MaterializesChecks;
     use RefreshDatabase;
 
@@ -239,6 +241,14 @@ class IdleNudgePostureCheckTest extends TestCase
 
         $this->assertOne(Severity::Fail, 'MISCONFIGURED');
         $this->assertOne(Severity::Fail, 'is group/world-readable');
+    }
+
+    /** A warn, because the user the nudge runs as may be able to read the file. */
+    public function test_a_token_file_this_user_cannot_read_warns(): void
+    {
+        $this->makeUnreadable($this->dir.'/fleet-token');
+
+        $this->assertOne(Severity::Warn, 'secret file at '.$this->dir.'/fleet-token exists but the user running bridge:check cannot read it');
     }
 
     /** card#11261 — a token pasted as BRIDGE_IDLE_NUDGE_TOKEN_PATH is printed as a fingerprint. */
