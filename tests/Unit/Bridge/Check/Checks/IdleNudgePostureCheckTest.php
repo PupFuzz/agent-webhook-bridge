@@ -11,6 +11,8 @@ use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\ProcessIdentity;
+use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\Severity;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
@@ -243,12 +245,33 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->assertOne(Severity::Fail, 'is group/world-readable');
     }
 
-    /** A warn, because the user the nudge runs as may be able to read the file. */
-    public function test_a_token_file_this_user_cannot_read_warns(): void
+    /** The user the nudge runs as may be able to read the file, so this run did not answer the question. */
+    public function test_a_token_file_this_user_cannot_read_is_unvalidated_and_names_the_nudge_user(): void
     {
         $this->makeUnreadable($this->dir.'/fleet-token');
 
-        $this->assertOne(Severity::Warn, 'secret file at '.$this->dir.'/fleet-token exists but the user running bridge:check cannot read it');
+        $this->assertOne(Severity::Unvalidated, 'secret file at '.$this->dir.'/fleet-token exists but the user running bridge:check cannot read it — make the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick) its owner');
+    }
+
+    /**
+     * The state is asserted beside the finding, because a missing file gives the same finding.
+     */
+    public function test_a_token_file_that_cannot_be_seen_fails_as_absent_or_unreachable(): void
+    {
+        $locked = $this->dir.'/locked';
+        $token = $locked.'/fleet-token';
+        File::ensureDirectoryExists($locked);
+        File::move($this->dir.'/fleet-token', $token);
+        config(['bridge.idle_nudge.token_path' => $token]);
+        chmod($locked, 0);
+
+        try {
+            $this->assertFalse(is_file($token), 'this user traverses a mode 0000 directory — run the suite as a non-root user');
+            $this->assertSame(SecretFileState::NotVisible, SecretFile::state($token));
+            $this->assertOne(Severity::Fail, "the fleet token file {$token} is absent or unreachable");
+        } finally {
+            chmod($locked, 0o700);
+        }
     }
 
     /** card#11261 — a token pasted as BRIDGE_IDLE_NUDGE_TOKEN_PATH is printed as a fingerprint. */

@@ -20,10 +20,11 @@ use App\Bridge\Support\SecretPath;
  * failures are the ones that go unnoticed live. A MISSING or UNREADABLE secret makes the
  * receiver 401 the delivery (`unknown_scope`) — invisible until an operator notices
  * activity went missing — and INSECURE perms make it 500 (`secret_perms_insecure`) at the
- * first delivery, so all are warned at preflight where they are cheap.
+ * first delivery, so all are reported at preflight where they are cheap.
  *
- * UNREADABLE is measured as the user running the check, who may not be the receiver's
- * user, so its message says which user has to be able to read the file.
+ * UNREADABLE is `unvalidated`, not `warn`: it is measured as the user running the check,
+ * who may not be the receiver's user, so whether the receiver can read the file is not
+ * answered. Its message says which user has to be able to.
  *
  * SEPARATE FROM THE API-TOKEN CHECK despite sharing the secret-dir gate. They iterate
  * different things (every subscription vs each distinct provider) and fail with
@@ -62,7 +63,7 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
                 SecretFileState::Missing => Finding::warn("agent {$name}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath} — run bridge:provision"),
                 SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$sub->provider}:{$sub->scopeId} secret at {$secretPath}"),
                 SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed'),
-                SecretFileState::Unreadable => Finding::warn("agent {$name}: ".SecretFile::unreadableMessage($secretPath).". A receiver that cannot read it answers every {$sub->provider}:{$sub->scopeId} delivery 401 (unknown_scope)"),
+                SecretFileState::Unreadable => Finding::unvalidated("agent {$name}: ".SecretFile::unreadableMessage($secretPath, 'the user the receiver runs as').". A receiver that cannot read it answers every {$sub->provider}:{$sub->scopeId} delivery 401 (unknown_scope)"),
                 SecretFileState::Usable => null,
             };
             if ($finding !== null) {

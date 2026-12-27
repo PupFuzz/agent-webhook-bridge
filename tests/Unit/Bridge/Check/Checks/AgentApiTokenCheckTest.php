@@ -47,7 +47,7 @@ class AgentApiTokenCheckTest extends TestCase
         $this->placeToken(0o600);
         $this->makeUnreadable($this->token);
 
-        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token not readable at {$this->token} — bridge:provision will SKIP kanban scopes");
+        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token at {$this->token} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL until the user running that command can read the file");
     }
 
     public function test_an_insecure_token_warns(): void

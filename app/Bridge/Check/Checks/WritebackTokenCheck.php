@@ -49,7 +49,8 @@ final class WritebackTokenCheck implements Check
             SecretFileState::Missing => Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail until you place a least-privilege token (chmod 600)"),
             SecretFileState::NotVisible => PathVisibility::notVisibleFinding("writeback: kanban writeback token at {$tokenPath}"),
             SecretFileState::Insecure => Finding::warn('writeback: '.SecretFile::permsMessage($tokenPath).' — the move will fail until fixed'),
-            SecretFileState::Unreadable => Finding::warn('writeback: '.SecretFile::unreadableMessage($tokenPath).'. A receiver that cannot read it moves no card'),
+            // The receiver may run as another user, who can read the file.
+            SecretFileState::Unreadable => Finding::unvalidated('writeback: '.SecretFile::unreadableMessage($tokenPath, 'the user the receiver runs as').'. A receiver that cannot read it moves no card'),
             SecretFileState::Usable => null,
         };
         if ($finding !== null) {

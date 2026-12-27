@@ -92,7 +92,7 @@ class WritebackTokenCheckTest extends TestCase
         $this->assertStringContainsString('is group/world-readable (mode 0644) — chmod 600', $findings[0]->message);
     }
 
-    public function test_a_token_this_user_cannot_read_warns_and_names_the_file(): void
+    public function test_a_token_this_user_cannot_read_is_unvalidated_and_names_the_file_and_the_reader(): void
     {
         File::put($this->tokenPath(), 'shhh');
         $this->makeUnreadable($this->tokenPath());
@@ -100,8 +100,8 @@ class WritebackTokenCheckTest extends TestCase
         $findings = $this->findings();
 
         $this->assertCount(1, $findings);
-        $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertStringStartsWith('writeback: secret file at '.$this->tokenPath().' exists but the user running bridge:check cannot read it', $findings[0]->message);
+        $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
+        $this->assertStringStartsWith('writeback: secret file at '.$this->tokenPath().' exists but the user running bridge:check cannot read it — make the user the receiver runs as its owner', $findings[0]->message);
         $this->assertStringNotContainsString('shhh', $findings[0]->message);
     }
 

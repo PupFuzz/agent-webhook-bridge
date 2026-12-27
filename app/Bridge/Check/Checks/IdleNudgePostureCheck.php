@@ -105,8 +105,8 @@ final class IdleNudgePostureCheck implements Check
                     SecretFileState::Missing,
                     SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured."),
                     SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured."),
-                    // Not `fail`: the nudge may run as another user, who can read the file.
-                    SecretFileState::Unreadable => Finding::warn('idle_nudge: '.SecretFile::unreadableMessage($cfg->tokenPath).'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
+                    // The nudge may run as another user, who can read the file.
+                    SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableMessage($cfg->tokenPath, 'the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick)').'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
                     SecretFileState::Usable => null,
                 };
                 if ($finding !== null) {

@@ -104,12 +104,19 @@ final class SecretFile
         );
     }
 
-    /** The {@see SecretFileState::Unreadable} counterpart of {@see self::permsMessage()}. */
-    public static function unreadableMessage(string $path): string
+    /**
+     * The {@see SecretFileState::Unreadable} counterpart of {@see self::permsMessage()}.
+     *
+     * @param  string  $reader  the user who has to be able to read the file, as a noun phrase.
+     *                          It differs per secret, and naming the wrong one would have the
+     *                          operator give the file to a user who never reads it.
+     */
+    public static function unreadableMessage(string $path, string $reader): string
     {
         return sprintf(
-            'secret file at %s exists but the user running bridge:check cannot read it — make the user the receiver runs as its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user',
+            'secret file at %s exists but the user running bridge:check cannot read it — make %s its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user',
             PastedSecretShape::displayPathSetting($path),
+            $reader,
         );
     }
 }
