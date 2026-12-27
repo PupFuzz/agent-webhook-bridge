@@ -91,15 +91,16 @@ final class CiHeadAggregate
             payload: $head->settledPayload($repoName, $headSha, $pr, Carbon::now(), HeadRuns::BASIS_DELIVERED_RUNS, HeadRuns::SOURCE_AGGREGATE, $replacedBy),
         );
 
+        $push = $agent->channel->routeIntents && $replacedBy === null;
         $awaited = false;
         $cancelled = false;
-        $emitted = DB::transaction(function () use ($agent, $key, $headSha, $fingerprint, $intent, &$awaited, &$cancelled): bool {
+        $emitted = DB::transaction(function () use ($push, $agent, $key, $headSha, $fingerprint, $intent, &$awaited, &$cancelled): bool {
             $awaited = CiAwait::query()->where('agent', $agent->agentName)->where('repo', $key)->where('head_sha', $headSha)->exists();
             $cancelled = ! $awaited && CiAwaitCancellations::holds($agent->agentName, $key, $headSha);
             if ($awaited || $cancelled || ! CiHeadSettlementLedger::claim($agent->agentName, $key, $headSha, $fingerprint)) {
                 return false;
             }
-            $this->intents->stageAuthored($agent->agentName, "ci_head:{$agent->agentName}:{$key}@{$headSha}:{$fingerprint}", microtime(true), $intent);
+            $this->intents->stageAuthored($agent->agentName, "ci_head:{$agent->agentName}:{$key}@{$headSha}:{$fingerprint}", microtime(true), $intent, pushed: $push);
 
             return true;
         });
@@ -114,7 +115,7 @@ final class CiHeadAggregate
         }
 
         Log::info('bridge ci_head: ci_settled emitted', ['agent' => $agent->agentName, 'repo' => $repoName, 'head_sha' => $headSha, 'replaced_by' => $replacedBy]);
-        if ($agent->channel->routeIntents && $replacedBy === null) {
+        if ($push) {
             try {
                 (new AuthoredIntentPush($this->handlers))->sendTo($intent, $agent);
             } catch (Throwable $e) {

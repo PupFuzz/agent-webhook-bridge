@@ -4,6 +4,7 @@ namespace App\Bridge\Scheduling\Handlers;
 
 use App\Bridge\Dispatch\Actor;
 use App\Bridge\Dispatch\Intent;
+use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\IdleNudge\Evaluation;
 use App\Bridge\IdleNudge\FleetSnapshot;
@@ -257,8 +258,8 @@ final class IdleNudgeJob implements JobHandler
     }
 
     /**
-     * Each line's last push time, from the dispatch that staged it, joined through the delivery id
-     * the line id embeds (`IntentLog`: `<delivery_id>:<agent>:<index>`). Three answers:
+     * Each webhook line's last push time, from the dispatch that staged it, joined through the
+     * delivery id the line id embeds ({@see IntentLog::deliveryIdOf()}). Three answers:
      *  - a float — `agent_dispatches.push_attempted_at`, epoch seconds on the DB clock;
      *  - `false` — no stamp AND `processed_at` is NULL: the dispatch never completed (a durable
      *    handler threw after staging, or staging failed partway), so no push reached the line and
@@ -276,11 +277,7 @@ final class IdleNudgeJob implements JobHandler
     {
         $deliveryOf = [];
         foreach ($lineIds as $id) {
-            $parts = explode(':', $id);
-            $index = array_pop($parts);
-            $owner = array_pop($parts);
-            $delivery = implode(':', $parts);
-            $deliveryOf[$id] = ($owner === $agent && $delivery !== '' && ctype_digit((string) $index)) ? $delivery : null;
+            $deliveryOf[$id] = IntentLog::deliveryIdOf($id, $agent);
         }
 
         $stamps = [];

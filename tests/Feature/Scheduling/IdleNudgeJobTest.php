@@ -2,6 +2,13 @@
 
 namespace Tests\Feature\Scheduling;
 
+use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiHeadAggregate;
+use App\Bridge\CiAwait\EmitResult;
+use App\Bridge\CiAwait\OverdueDeadline;
+use App\Bridge\Dispatch\Actor;
+use App\Bridge\Dispatch\Intent;
+use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\IdleNudge\AgentVerdict;
 use App\Bridge\IdleNudge\Evaluation;
 use App\Bridge\IdleNudge\IdleNudgePassRecord;
@@ -13,8 +20,11 @@ use App\Bridge\Scheduling\JobPassSource;
 use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobScheduler;
 use App\Bridge\Scheduling\JobSpec;
+use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\DbClock;
 use App\Models\AgentDispatch;
+use App\Models\CiAwait;
+use App\Models\CiHeadRun;
 use App\Models\ScheduledJob;
 use App\Models\WebhookEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -361,6 +371,149 @@ class IdleNudgeJobTest extends TestCase
 
         $this->assertSame([], $this->pushes());
         $this->assertSame('nothing_pending', IdleNudgePassRecord::read()['agents']['pm']);
+    }
+
+    /** @return array<string, array{string, string}> which event the bridge writes itself => how its line id starts */
+    public static function authoredEvents(): array
+    {
+        return [
+            'an await\'s ending event' => ['ci_await_expired', 'ci_await:'],
+            'ci_await_overdue' => ['ci_await_overdue', 'ci_await_overdue:'],
+            'ci_red' => ['ci_red', 'ci_red:'],
+            'the per-head ci_settled' => ['ci_settled', 'ci_head:pm:'],
+        ];
+    }
+
+    #[DataProvider('authoredEvents')]
+    public function test_an_old_unread_line_the_bridge_wrote_itself_is_nudged_with_the_other_unread_work(string $kind, string $idPrefix): void
+    {
+        $this->authorCiEvent($kind);
+        $this->assertStringStartsWith($idPrefix, $this->inbox()[0]['id']);
+        $this->ageInbox(600);
+        $this->stage('pm', 'd1:pm:0', 500);
+
+        $this->pass();
+
+        $this->assertSame('nudge', IdleNudgePassRecord::read()['agents']['pm']);
+        $this->assertSame([[$kind, 'card_moved']], $this->nudgedKinds());
+    }
+
+    #[DataProvider('authoredEvents')]
+    public function test_a_fresh_line_the_bridge_wrote_itself_is_not_nudged_inside_the_wake_grace(string $kind, string $idPrefix): void
+    {
+        $this->authorCiEvent($kind);
+        $this->assertStringStartsWith($idPrefix, $this->inbox()[0]['id']);
+        $this->ageInbox(60);
+
+        $this->pass();
+
+        $this->assertSame('nothing_pending', IdleNudgePassRecord::read()['agents']['pm']);
+        $this->assertSame([], $this->nudgedKinds());
+    }
+
+    public function test_a_ci_settled_that_was_staged_without_a_push_is_not_pending_and_hides_no_other_work(): void
+    {
+        $this->authorCiEvent('ci_settled', replacedBy: [['pr' => 17, 'head_sha' => str_repeat('b', 40)]]);
+        $this->assertSame([], $this->pushes(), 'the control: this line had no push');
+        $this->ageInbox(600);
+
+        $this->pass();
+        $this->assertSame('nothing_pending', IdleNudgePassRecord::read()['agents']['pm']);
+
+        $this->stage('pm', 'd1:pm:0', 500);
+        $this->pass();
+        $this->assertSame([['card_moved']], $this->nudgedKinds());
+    }
+
+    public function test_a_line_the_bridge_wrote_itself_is_recognised_whatever_its_id_looks_like(): void
+    {
+        $intent = new Intent('ci_settled', 'ci:octo/widgets@abc', 'bridge', new Actor(id: null), 'settled');
+        $this->app->make(IntentLog::class)->stageAuthored('pm', 'ci_head:pm:42', (float) DbClock::now()->format('U.u') - 600, $intent, pushed: true);
+
+        $this->pass();
+
+        $this->assertSame([['ci_settled']], $this->nudgedKinds());
+    }
+
+    /** @return array<string, array{string}> */
+    public static function unreadableIds(): array
+    {
+        return [
+            'no delivery id shape' => ['garbled'],
+            'the shape of an id the bridge mints, on a line that does not say so' => ['ci_await:0198c0de-0000-7000-8000-000000000001'],
+            'another agent\'s line' => ['d1:impl:0'],
+            'an index that is no number' => ['d1:pm:x'],
+            'no delivery' => [':pm:0'],
+            'a delivery the ledger does not hold' => ['gone:pm:0'],
+        ];
+    }
+
+    #[DataProvider('unreadableIds')]
+    public function test_a_line_whose_id_cannot_be_read_leaves_the_agent_unmeasured(string $id): void
+    {
+        $this->authorCiEvent('ci_red');
+        $this->ageInbox(600);
+        File::append($this->dir.'/state/inbox.jsonl', json_encode(['id' => $id, 'ts' => (float) DbClock::now()->format('U.u') - 500, 'agent' => 'pm', 'kind' => 'card_moved'])."\n");
+
+        $this->pass();
+
+        $this->assertSame('push_time_unreadable', IdleNudgePassRecord::read()['agents']['pm']);
+        $this->assertSame([], $this->nudgedKinds());
+    }
+
+    /**
+     * Write one CI event to `pm`'s inbox through the service that sends it, live push included.
+     *
+     * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
+     */
+    private function authorCiEvent(string $kind, ?array $replacedBy = null): void
+    {
+        $sha = str_repeat('a', 40);
+        if ($kind === CiAwaitService::SETTLED) {
+            CiHeadRun::query()->create([
+                'run_id' => 1, 'repo' => 'octo/widgets', 'repo_name' => 'octo/widgets', 'head_sha' => $sha, 'workflow_id' => 1, 'workflow' => 'CI',
+                'run_number' => 1, 'run_attempt' => 1, 'event' => 'push', 'status' => 'completed', 'conclusion' => 'success', 'html_url' => 'https://github.com/octo/widgets/actions/runs/1',
+            ]);
+            $this->assertTrue($this->app->make(CiHeadAggregate::class)->settleFor(AgentConfig::load('pm', $this->dir), 'octo/widgets', $sha, $replacedBy));
+
+            return;
+        }
+
+        $service = $this->app->make(CiAwaitService::class);
+        $service->store('pm', 'octo/widgets', $sha, null, 3600, OverdueDeadline::override(600));
+        $await = CiAwait::query()->sole();
+        if ($kind === 'ci_red') {
+            $this->assertSame(EmitResult::Emitted, $service->claimOnce($await, CiAwaitService::intent($await, $kind, 'a job failed', []), 'red_sent_at', Carbon::now()));
+
+            return;
+        }
+        $overdue = $kind === CiAwaitService::OVERDUE;
+        $await->forceFill([$overdue ? 'overdue_at' : 'expires_at' => Carbon::now()->subMinute()])->save();
+        $this->assertSame(1, ($overdue ? $service->emitOverdue(5, 60) : $service->expireDue(5, 60))['emitted']);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function inbox(): array
+    {
+        return array_map(fn (string $line): array => json_decode($line, true), file($this->dir.'/state/inbox.jsonl', FILE_IGNORE_NEW_LINES));
+    }
+
+    /** Move every staged line to `$ageS` ago on the DB's clock: the bridge stamps its own lines with the real time, which a test cannot set. */
+    private function ageInbox(float $ageS): void
+    {
+        $ts = (float) DbClock::now()->format('U.u') - $ageS;
+        File::put($this->dir.'/state/inbox.jsonl', implode('', array_map(fn (array $line): string => json_encode(['ts' => $ts] + $line)."\n", $this->inbox())));
+    }
+
+    /** @return list<list<string>> for each nudge pushed, the kinds it listed as pending */
+    private function nudgedKinds(): array
+    {
+        $intents = array_map(fn (Request $r): array => json_decode($r->body(), true)['intent'], $this->pushes());
+
+        return array_values(array_map(
+            fn (array $intent): array => array_column($intent['payload']['pending'], 'kind'),
+            array_filter($intents, fn (array $intent): bool => $intent['kind'] === 'seat_idle_nudge'),
+        ));
     }
 
     public function test_a_failed_push_is_recorded_for_this_pass_and_not_retried_in_the_period(): void

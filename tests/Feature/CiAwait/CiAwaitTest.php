@@ -391,6 +391,7 @@ class CiAwaitTest extends TestCase
         $this->assertCount(2, $lines);
         $a = collect($lines)->firstWhere('agent', 'seat-a');
         $this->assertEquals([
+            'authored_push' => true,
             'kind' => 'ci_settled',
             'subject_id' => 'ci:octo/widgets@'.self::SHA,
             'provider' => 'bridge',
