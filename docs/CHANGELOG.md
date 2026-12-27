@@ -10,7 +10,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Fixed
 
-- **card#15850** (#PR-NUMBER-PLACEHOLDER) — **`bridge:check` now reports a webhook secret file that exists but cannot be read.** Until now it said nothing about such a file, for example one with mode 600 that belongs to another user, while the receiver refused every delivery for that subscription with 401.
+- **card#15850** (#1262) — **`bridge:check` now reports a webhook secret file that exists but cannot be read.** Until now it said nothing about such a file, for example one with mode 600 that belongs to another user, while the receiver refused every delivery for that subscription with 401.
   - The new line is `UNVALIDATED`. It names the file and the fix: make the user the receiver runs as the owner of the file, with mode 600. The exit status of `bridge:check` does not change.
   - `bridge:check` tests whether the user who runs it can read the file. If you run it as another user than the receiver, the line can appear on an install that works: run it again as the receiver's user.
   - The kanban writeback token and the idle nudge's fleet token file had the same gap and get the same `UNVALIDATED` line. For the fleet token it names the user the idle nudge runs as.
