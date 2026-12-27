@@ -70,6 +70,7 @@ class AgentDefaultAgentCheckTest extends TestCase
     {
         $ctx = new CheckContext;
         $ctx->configDir = '/etc/bridge';
+        $ctx->configDirScanned = true;
         // What the scan saw: both YAMLs exist on disk.
         $ctx->agentNames = ['prod-agent', 'broken-agent'];
         // What parsed: only one. `broken-agent` threw on load and was reported there.
@@ -83,33 +84,44 @@ class AgentDefaultAgentCheckTest extends TestCase
         $this->assertSame([], $this->findingsOf((new AgentDefaultAgentCheck), $ctx));
     }
 
-    /**
-     * A null config dir still renders a message rather than throwing — the leg's job is
-     * to name the file the operator should look for, and an install with no config dir
-     * has a bigger problem already reported above it.
-     */
-    public function test_it_renders_without_a_config_dir(): void
+    public function test_a_config_dir_that_could_not_be_listed_is_unvalidated(): void
     {
-        $findings = $this->findingsFor('ghost-agent', [], null);
+        $findings = $this->findingsFor('prod-agent', [], '/etc/bridge', false);
 
         $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertSame(
-            "BRIDGE_DEFAULT_AGENT 'ghost-agent' has no matching config /ghost-agent.yml",
+            "config dir /etc/bridge could not be listed (this account needs read + execute on it), so NO agent config was loaded and BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked",
             $findings[0]->message,
         );
+        $this->assertSame([], $this->findingsFor(null, [], '/etc/bridge', false));
+        $this->assertSame([], $this->findingsFor('', [], '/etc/bridge', false));
+    }
+
+    /** `null` is a dir that is unset or no directory, which `install.config_dir` FAILS on. */
+    public function test_it_is_silent_when_there_was_no_config_dir_to_scan(): void
+    {
+        $this->assertSame([], $this->findingsFor('prod-agent', [], '/etc/bridge', null));
+    }
+
+    /** The neighbour of the case above: a dir that WAS scanned and holds no config at all. */
+    public function test_it_warns_when_the_scanned_dir_holds_no_config(): void
+    {
+        $this->assertCount(1, $this->findingsFor('prod-agent', [], '/etc/bridge'));
     }
 
     /**
      * @param  list<string>  $agentNames
      * @return list<Finding>
      */
-    private function findingsFor(?string $defaultAgent, array $agentNames, ?string $configDir): array
+    private function findingsFor(?string $defaultAgent, array $agentNames, ?string $configDir, ?bool $scanned = true): array
     {
         config(['bridge.default_agent' => $defaultAgent]);
 
         $ctx = new CheckContext;
         $ctx->agentNames = $agentNames;
         $ctx->configDir = $configDir;
+        $ctx->configDirScanned = $scanned;
 
         return $this->findingsOf((new AgentDefaultAgentCheck), $ctx);
     }

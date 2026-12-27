@@ -17,8 +17,12 @@ use Throwable;
  * A name with no matching agent config is fail-closed at dispatch — the classify path
  * throws and the receiver 5xxs — so an operator who fixes it at runtime discovers it as
  * an outage. Preflight is where it can still be a typo. `SignalAllowlist::default()` is
- * the code that decides; this check calls it exactly as the dispatch path will and
- * reports what it throws.
+ * the code that decides; this check calls it as the dispatch path will and reports what it
+ * throws.
+ *
+ * A NAME WHOSE CONFIG FILE EXISTS BUT DID NOT LOAD is left out of that call. The config
+ * scan has already failed the run for that file, and "add the <name>.yml" is the wrong fix
+ * for it. {@see CheckContext::$agentNames} against the roster is what tells the two apart.
  *
  * A GLOBAL CHECK THAT ITERATES AGENTS, NOT A `PerAgentCheck`. The inline code ran this
  * AFTER the per-agent loop finished, in one post-loop block, because the roster it
@@ -62,14 +66,19 @@ final class AgentTreatAsSignalCheck implements Check
             return;
         }
 
+        $presentButNotLoaded = array_diff($ctx->agentNames, $ctx->registry->names());
+
         foreach ($ctx->configs as $config) {
             try {
-                SignalAllowlist::default($config->echoSuppression->treatAsSignal, $ctx->registry);
+                SignalAllowlist::default(
+                    array_values(array_diff($config->echoSuppression->treatAsSignal, $presentButNotLoaded)),
+                    $ctx->registry,
+                );
             } catch (Throwable $e) {
                 yield Finding::fail("agent {$config->agentName}: ".RedactedErrorText::of($e));
             }
         }
 
-        yield Silence::because('every agent\'s treat_as_signal entries resolve against the roster — including the common case of no agent declaring any');
+        yield Silence::because('every agent\'s treat_as_signal entries resolve against the roster, or name a config file that did not load and is reported where it was read — including the common case of no agent declaring any');
     }
 }
