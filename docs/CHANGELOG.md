@@ -8,6 +8,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Changed
+
+- **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
+
 ### Fixed
 
 - **card#15850** (#1262) — **`bridge:check` now reports a webhook secret file that exists but cannot be read.** Until now it said nothing about such a file, for example one with mode 600 that belongs to another user, while the receiver refused every delivery for that subscription with 401.

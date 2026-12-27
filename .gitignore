@@ -98,9 +98,7 @@ _ide_helper.php
 # homes; removing either re-opens a different hole.
 _stage/
 
-# The agent-framework solo orientation doc. Placed in each checkout by the coord
-# plugin's `coord:init-solo` and re-synced by it; local to the machine that runs the agent, not
-# part of this project's published source. CLAUDE.md imports it where present.
+# An agent machine may still hold this retired local-only orientation doc in its checkout.
 /CLAUDE_AGENTBOARD.md
 
 # agent-board-toolkit, checked out inside the workspace by .github/actions/agent-board-toolkit in CI (card#12338)
