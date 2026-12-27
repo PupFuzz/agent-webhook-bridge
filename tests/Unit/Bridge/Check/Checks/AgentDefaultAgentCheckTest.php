@@ -70,6 +70,7 @@ class AgentDefaultAgentCheckTest extends TestCase
     {
         $ctx = new CheckContext;
         $ctx->configDir = '/etc/bridge';
+        $ctx->configDirScanned = true;
         // What the scan saw: both YAMLs exist on disk.
         $ctx->agentNames = ['prod-agent', 'broken-agent'];
         // What parsed: only one. `broken-agent` threw on load and was reported there.
@@ -84,32 +85,33 @@ class AgentDefaultAgentCheckTest extends TestCase
     }
 
     /**
-     * A null config dir still renders a message rather than throwing — the leg's job is
-     * to name the file the operator should look for, and an install with no config dir
-     * has a bigger problem already reported above it.
+     * `false` is a dir this account could not list, `null` one that is unset or no directory:
+     * no names were read in either, so none can be called missing.
      */
-    public function test_it_renders_without_a_config_dir(): void
+    public function test_it_is_silent_when_the_config_dir_was_not_scanned(): void
     {
-        $findings = $this->findingsFor('ghost-agent', [], null);
+        $this->assertSame([], $this->findingsFor('prod-agent', [], '/etc/bridge', false));
+        $this->assertSame([], $this->findingsFor('prod-agent', [], '/etc/bridge', null));
+    }
 
-        $this->assertCount(1, $findings);
-        $this->assertSame(
-            "BRIDGE_DEFAULT_AGENT 'ghost-agent' has no matching config /ghost-agent.yml",
-            $findings[0]->message,
-        );
+    /** The neighbour of the case above: a dir that WAS scanned and holds no config at all. */
+    public function test_it_warns_when_the_scanned_dir_holds_no_config(): void
+    {
+        $this->assertCount(1, $this->findingsFor('prod-agent', [], '/etc/bridge'));
     }
 
     /**
      * @param  list<string>  $agentNames
      * @return list<Finding>
      */
-    private function findingsFor(?string $defaultAgent, array $agentNames, ?string $configDir): array
+    private function findingsFor(?string $defaultAgent, array $agentNames, ?string $configDir, ?bool $scanned = true): array
     {
         config(['bridge.default_agent' => $defaultAgent]);
 
         $ctx = new CheckContext;
         $ctx->agentNames = $agentNames;
         $ctx->configDir = $configDir;
+        $ctx->configDirScanned = $scanned;
 
         return $this->findingsOf((new AgentDefaultAgentCheck), $ctx);
     }

@@ -371,6 +371,29 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertStringContainsString("declares identity.coord_seat 'typo'", $warns[0]->message);
     }
 
+    public function test_a_peer_id_beside_a_coord_seat_that_is_a_seat_fails_once(): void
+    {
+        $this->roster(['impl' => 7]);
+
+        $findings = $this->agentFindings($this->configs(['me' => ['coord_seat' => 'impl', 'peer_kanban_user_id' => 42]]));
+
+        $this->assertSame([Severity::Fail, Severity::Ok], $this->severities($findings));
+        $this->assertStringContainsString("declares identity.peer_kanban_user_id 42, but it IS coord roster seat 'impl' (its identity.coord_seat)", $findings[0]->message);
+        $this->assertStringContainsString('Remove identity.peer_kanban_user_id from me.yml', $findings[0]->message);
+        $this->assertStringContainsString('remove identity.coord_seat instead', $findings[0]->message);
+    }
+
+    public function test_a_peer_id_on_a_seat_and_a_differing_retired_id_are_two_findings(): void
+    {
+        $this->roster(['impl' => 7]);
+
+        $findings = $this->agentFindings($this->configs(['me' => ['coord_seat' => 'impl', 'peer_kanban_user_id' => 42, 'kanban_user_id' => 9]]));
+
+        $this->assertSame([Severity::Fail, Severity::Ok, Severity::Fail], $this->severities($findings));
+        $this->assertStringContainsString('declares identity.peer_kanban_user_id 42', $findings[0]->message);
+        $this->assertStringContainsString('identity.kanban_user_id is 9, but the bridge reads', $findings[2]->message);
+    }
+
     // ---- a seat whose id does not identify one taker (round-1 rulings 4 and 8) ----
 
     public function test_two_board_tools_agents_on_one_seat_both_fail(): void
@@ -575,6 +598,65 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertStringNotContainsString('"'.self::HOST.'": 3', $fails[0]->message, 'a non-seat is never told to write itself into the roster');
     }
 
+    /**
+     * A retired id with no id to replace it is one mistake however the roster came to give none, and
+     * whether or not the agent takes cards: one FAIL, naming that cause.
+     *
+     * @return array<string, array{string, array<string, mixed>, string, string, string}>
+     */
+    public static function retiredIdsWithNoReplacement(): array
+    {
+        return [
+            'the seat has no id' => ['noid', [], "its coord roster seat 'noid' carries no kanban user id", '`nofield`', 'install_fault.no_kanban_user'],
+            'the seat has a malformed id' => ['badid', [], "its coord roster seat 'badid' carries no kanban user id", '`bad`', 'install_fault.no_kanban_user'],
+            'the coord_seat is no seat' => ['me', ['coord_seat' => 'typo'], "the coord roster has no seat named 'typo'", 'Correct identity.coord_seat', 'install_fault.roster_seat_absent'],
+            'the agent is no seat' => ['me', [], "no seat named 'me'", 'move the id to identity.peer_kanban_user_id: 3', 'install_fault.roster_seat_absent'],
+        ];
+    }
+
+    /** @param array<string, mixed> $identity */
+    #[DataProvider('retiredIdsWithNoReplacement')]
+    public function test_a_retired_id_with_no_replacement_is_one_fail_naming_the_cause(string $name, array $identity, string $cause, string $detail, string $refusal): void
+    {
+        $this->roster(['impl' => 7, 'noid' => null, 'badid' => [self::HOST => '3']]);
+        $identity['kanban_user_id'] = 3;
+
+        foreach ([false, true] as $takes) {
+            $findings = $this->agentFindings($takes ? [$this->boardToolsAgent($name, $identity)] : $this->configs([$name => $identity]));
+
+            $this->assertSame([Severity::Fail], $this->severities($findings));
+            $this->assertStringContainsString('identity.kanban_user_id 3 is no longer read', $findings[0]->message);
+            $this->assertStringContainsString($cause, $findings[0]->message);
+            $this->assertStringContainsString($detail, $findings[0]->message);
+            $this->assertStringContainsString("Then remove identity.kanban_user_id from {$name}.yml", $findings[0]->message);
+            $this->assertSame($takes, str_contains($findings[0]->message, $refusal));
+        }
+    }
+
+    /** The peer id is wrong and the agent has no kanban user: correcting either leaves the other. */
+    public function test_a_retired_id_beside_a_peer_id_a_seat_already_has_is_two_findings(): void
+    {
+        $this->roster(['impl' => 7]);
+
+        $findings = $this->agentFindings($this->configs(['me' => ['peer_kanban_user_id' => 7, 'kanban_user_id' => 3]]));
+
+        $this->assertSame([Severity::Fail, Severity::Fail], $this->severities($findings));
+        $this->assertStringContainsString("identity.peer_kanban_user_id 7 is the kanban user the coord roster gives seat 'impl'", $findings[0]->message);
+        $this->assertStringContainsString('identity.kanban_user_id 3 is no longer read', $findings[1]->message);
+    }
+
+    /** With a peer id in use the retired key and the take's missing seat have different fixes. */
+    public function test_a_board_tools_agent_with_a_peer_id_and_a_retired_id_keeps_both_findings(): void
+    {
+        $this->roster(['impl' => 7]);
+
+        $findings = $this->agentFindings([$this->boardToolsAgent('me', ['peer_kanban_user_id' => 42, 'kanban_user_id' => 3])]);
+
+        $this->assertSame([Severity::Fail, Severity::Fail], $this->severities($findings));
+        $this->assertStringContainsString('install_fault.roster_seat_absent', $findings[0]->message);
+        $this->assertStringContainsString('the bridge reads its identity.peer_kanban_user_id', $findings[1]->message);
+    }
+
     public function test_a_retired_yaml_id_equal_to_the_peer_id_warns_remove_it(): void
     {
         $this->roster(['impl' => 7]);
@@ -597,6 +679,15 @@ class AgentKanbanUserRosterCheckTest extends TestCase
     }
 
     // ---- helpers ----
+
+    /**
+     * @param  list<Finding>  $findings
+     * @return list<Severity>
+     */
+    private function severities(array $findings): array
+    {
+        return array_map(fn (Finding $f): Severity => $f->severity, $findings);
+    }
 
     /**
      * @param  array<string, int|array<string, mixed>|null>  $seats

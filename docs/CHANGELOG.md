@@ -15,6 +15,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - `bridge:check` tests whether the user who runs it can read the file. If you run it as another user than the receiver, the line can appear on an install that works: run it again as the receiver's user.
   - The kanban writeback token and the idle nudge's fleet token file had the same gap and get the same `UNVALIDATED` line. For the fleet token it names the user the idle nudge runs as.
   - For the API token that `bridge:provision` uses, three lines change. A token file that `bridge:check` cannot read is still a `WARN`, which now says that `bridge:provision` will fail; it said that the provider is skipped. A token below a directory that `bridge:check` cannot enter is now `UNVALIDATED` instead of `WARN`. A token file that is both open to other users and unreadable is now reported with its mode and `chmod 600`, which is the fault `bridge:provision` stops on.
+- **card#15851 / DL-528** (#PR-NUMBER-PLACEHOLDER) — **`bridge:check` no longer reports these configuration mistakes twice, with a wrong cause the second time.** The exit status of `bridge:check` does not change for any of them.
+  - An agent config file that does not parse is reported once. An agent that names it in `treat_as_signal` no longer adds a `FAIL` that says the file is missing. A name that has no file is still reported.
+  - When `bridge:check` cannot list the config directory, it no longer warns that the agent in `BRIDGE_DEFAULT_AGENT` has no config file.
+  - `identity.peer_kanban_user_id` beside an `identity.coord_seat` that is a seat of the coord roster gives one `FAIL` instead of two. It says which of the two keys to remove.
+  - A retired `identity.kanban_user_id` on an agent that has no other kanban user id gives one `FAIL` instead of two lines. It says why the coord roster gives the agent no id, what to correct, and that the retired key must then be removed.
 
 ## [0.117.0] - 2026-12-26
 

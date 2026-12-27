@@ -67,6 +67,21 @@ class AgentTreatAsSignalCheckTest extends TestCase
         $this->assertStringStartsWith('agent beta: ', $findings[1]->message);
     }
 
+    /** The scan reports the file that did not load; "add the <name>.yml" would be the wrong fix. */
+    public function test_a_name_whose_config_file_exists_but_did_not_load_is_not_reported_as_missing(): void
+    {
+        $this->assertSame([], $this->findingsFor(['alpha' => ['broken']], ['alpha', 'broken']));
+    }
+
+    public function test_a_name_with_no_file_beside_one_that_did_not_load_is_the_only_one_named(): void
+    {
+        $findings = $this->findingsFor(['alpha' => ['broken', 'ghost']], ['alpha', 'broken']);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Fail, $findings[0]->severity);
+        $this->assertStringContainsString('no matching agent config: ghost —', $findings[0]->message);
+    }
+
     /** The guard — see the collisions check's equivalent for why null must not throw. */
     public function test_it_is_silent_when_no_registry_was_built(): void
     {
@@ -82,9 +97,10 @@ class AgentTreatAsSignalCheckTest extends TestCase
 
     /**
      * @param  array<string, list<string>>  $treatAsSignalByAgent
+     * @param  list<string>|null  $agentNames  every config file the scan saw; null = the ones that loaded
      * @return list<Finding>
      */
-    private function findingsFor(array $treatAsSignalByAgent): array
+    private function findingsFor(array $treatAsSignalByAgent, ?array $agentNames = null): array
     {
         $configs = [];
         $id = 1;
@@ -98,6 +114,7 @@ class AgentTreatAsSignalCheckTest extends TestCase
 
         $ctx = new CheckContext;
         $ctx->configs = $configs;
+        $ctx->agentNames = $agentNames ?? array_keys($treatAsSignalByAgent);
         $ctx->registry = AgentRegistry::fromAgentConfigs($configs);
 
         return $this->findingsOf((new AgentTreatAsSignalCheck), $ctx);

@@ -24,6 +24,9 @@ use App\Bridge\Support\Finding;
  * line has already named. No fixture pairs a malformed YAML with a default agent naming
  * it, so the golden suite is silent on that swap; `AgentDefaultAgentCheckTest` is what
  * pins it. (Named, never `{@see}`-linked: pint would turn the FQCN into a real `use`.)
+ *
+ * IT SAYS NOTHING WHEN THE CONFIG DIR WAS NOT SCANNED. `agentNames` is then empty whatever
+ * the directory holds, so every name would look as if it had no config.
  */
 final class AgentDefaultAgentCheck implements Check
 {
@@ -37,6 +40,12 @@ final class AgentDefaultAgentCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
+        if ($ctx->configDirScanned !== true) {
+            yield Silence::because('the config dir could not be scanned this run, so whether BRIDGE_DEFAULT_AGENT names a config file is unknown');
+
+            return;
+        }
+
         $defaultAgent = config('bridge.default_agent');
 
         if (is_string($defaultAgent) && $defaultAgent !== '' && ! in_array($defaultAgent, $ctx->agentNames, true)) {

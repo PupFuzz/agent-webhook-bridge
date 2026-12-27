@@ -2847,6 +2847,54 @@ class BridgeCommandsTest extends TestCase
             ->assertExitCode(1);
     }
 
+    /** One unparseable YAML is one FAIL, also when another agent and the default agent name it. */
+    public function test_check_reports_a_config_that_did_not_parse_once_and_still_fails(): void
+    {
+        File::put($this->dir.'/pm.yml', "subscriptions:\n  - provider: kanban\n    scopes: [6]\n"
+            ."echo_suppression:\n  treat_as_signal: [broken]\n");
+        File::put($this->dir.'/broken.yml', "subscriptions: [\n");
+        config(['bridge.default_agent' => 'broken']);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertSame(1, substr_count($out, 'FAIL: '), $out);
+        $this->assertStringContainsString('FAIL: agent config broken: ', $out);
+        $this->assertStringNotContainsString('no matching', $out);
+    }
+
+    public function test_check_does_not_call_the_default_agent_missing_when_the_config_dir_is_unusable(): void
+    {
+        config(['bridge.config_dir' => $this->dir.'/absent', 'bridge.default_agent' => 'prod-agent']);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('FAIL: config dir is not usable', $out);
+        $this->assertStringNotContainsString('BRIDGE_DEFAULT_AGENT', $out);
+    }
+
+    public function test_check_does_not_call_the_default_agent_missing_when_the_config_dir_cannot_be_listed(): void
+    {
+        $this->skipAsRoot();
+        $configDir = $this->dir.'/unlistable-config';
+        File::ensureDirectoryExists($configDir);
+        File::put($configDir.'/prod-agent.yml', "subscriptions: []\n");
+        config(['bridge.config_dir' => $configDir, 'bridge.default_agent' => 'prod-agent']);
+        $this->unreadableDir = $configDir;
+        chmod($configDir, 0o400);
+        clearstatcache(true, $configDir);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(0, $code);
+        $this->assertStringContainsString('the config dir could not be listed', $out);
+        $this->assertStringNotContainsString('BRIDGE_DEFAULT_AGENT', $out);
+    }
+
     public function test_check_warns_on_unknown_default_agent(): void
     {
         $this->writeAgent();
