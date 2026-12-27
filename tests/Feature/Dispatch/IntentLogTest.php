@@ -176,6 +176,26 @@ class IntentLogTest extends TestCase
         $this->assertSame($lines[0]['id'], $lines[1]['id']);
     }
 
+    public function test_only_an_authored_line_says_whether_it_was_pushed(): void
+    {
+        $log = new IntentLog;
+        $log->stage($this->agent(), $this->event(), $this->intent('42'), 0);
+        $log->stageAuthored('prod-agent', 'evt-1:prod-agent:1', 1.0, $this->intent('43'), pushed: true);
+        $log->stageAuthored('prod-agent', 'evt-1:prod-agent:2', 2.0, $this->intent('44'), pushed: false);
+
+        $this->assertSame([null, true, false], array_map(IntentLog::authoredPush(...), $this->inboxLines()));
+        $this->assertArrayNotHasKey('authored_push', $this->inboxLines()[0]);
+    }
+
+    public function test_the_delivery_id_is_read_back_from_a_staged_line_id_even_when_it_holds_colons(): void
+    {
+        $event = $this->event();
+        $event->delivery_id = 'a:b';
+        (new IntentLog)->stage($this->agent(), $event, $this->intent('42'), 3);
+
+        $this->assertSame('a:b', IntentLog::deliveryIdOf($this->inboxLines()[0]['id'], 'prod-agent'));
+    }
+
     public function test_a_malformed_file_mode_refuses_staging_and_leaves_the_existing_inbox_file_untouched(): void
     {
         config(['bridge.inbox_layout' => 'per-agent', 'bridge.inbox_file_mode' => 'abc']);

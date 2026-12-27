@@ -427,7 +427,9 @@ unseen inbox line staged after the seat's current `idle_since` and last PUSHED l
 wake grace plus the seat's own fold lag. The push time is `agent_dispatches.push_attempted_at`,
 stamped by the receiver on the database's clock, because a redelivered or replayed line keeps its
 original `ts` while being pushed again now; a line whose dispatch never completed was never pushed and
-keeps its `ts`. ⚠ **This needs `php artisan migrate`**, and the stamp is written only while the nudge is
+keeps its `ts`. A line the bridge wrote itself (the `ci_*` events) has no dispatch: its `authored_push`
+key says whether it was pushed, and its `ts` is that push's time. One staged without a push is not
+pending work. Any other line whose push time cannot be read makes the agent unmeasured. ⚠ **This needs `php artisan migrate`**, and the stamp is written only while the nudge is
 enabled: a completed delivery with no stamp (from before either) makes that agent unmeasured until
 the seat's idle period ends. The nudge is `channel_push` only (kind
 `seat_idle_nudge`, [`consumer-guide.md`](consumer-guide.md) § *Bridge-authored intents*) and is sent

@@ -2,6 +2,7 @@
 
 namespace App\Bridge\IdleNudge;
 
+use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\Support\BridgePaths;
 
 /**
@@ -31,7 +32,8 @@ use App\Bridge\Support\BridgePaths;
  *
  * ⚑ TWO CLOCKS, NEVER SUBTRACTED FROM EACH OTHER. `idleAge = server_time − idle_since` is on
  * Mezzanine's clock; `intentAge = dbNow − ts` is on the bridge DB's clock (`ts` is
- * `webhook_events.received_at`, DB-stamped). The predicates compare the two AGES, so clock
+ * `webhook_events.received_at`, DB-stamped; a line the bridge wrote itself carries the bridge
+ * host's clock, so skew between that host and its database does not cancel). The predicates compare the two AGES, so clock
  * skew between the hosts cancels. What does not cancel is the error BUDGET, spelled out where
  * each predicate applies it.
  *
@@ -74,7 +76,7 @@ final class IdleNudgeEvaluator
      * @param  array<string, string>  $seatIds  agent => its `idle_nudge.seat_id`, where declared
      * @param  array<string, int>  $nudged  agent => the `idle_since` (epoch ms) it was last nudged for
      * @param  callable(string): list<array<mixed>>  $unseenLines  throws {@see InboxUnreadable}
-     * @param  callable(string, list<string>): array<string, float|false|null>  $pushTimes  agent + line ids => each
+     * @param  callable(string, list<string>): array<string, float|false|null>  $pushTimes  agent + webhook line ids => each
      *                                                                                      line's last push time (epoch s, DB clock); false =
      *                                                                                      never pushed (age from ts); null or absent =
      *                                                                                      unreadable; throws {@see PushTimeUnreadable}
@@ -304,6 +306,10 @@ final class IdleNudgeEvaluator
             if (! is_int($ts) && ! is_float($ts)) {
                 continue;
             }
+            // Written by the bridge for the inbox only, so no wake was asked for and none was missed.
+            if (IntentLog::authoredPush($line) === false) {
+                continue;
+            }
             $intentAgeS = $dbNowS - (float) $ts;
 
             // (a) staged after the idle edge, judged on `ts`. Budget: `dbNow` is read after the
@@ -327,9 +333,11 @@ final class IdleNudgeEvaluator
         // again NOW, so (b) is re-judged from the later of `ts` and the dispatch's DB-stamped
         // push time. A line whose dispatch never COMPLETED was never pushed and keeps `ts`. A line
         // whose push time cannot be read makes the whole agent unmeasured: treating it as old
-        // would nudge inside a fresh wake, and dropping it would hide work.
+        // would nudge inside a fresh wake, and dropping it would hide work. A line the bridge wrote
+        // itself has no dispatch: it was pushed once, right after it was staged, so `ts` IS its push time.
+        $dispatched = array_filter($candidates, fn (array $line): bool => IntentLog::authoredPush($line) === null);
         try {
-            $pushedAt = $pushTimes($agent, array_map(fn (array $line): string => (string) ($line['id'] ?? ''), $candidates));
+            $pushedAt = $pushTimes($agent, array_map(fn (array $line): string => (string) ($line['id'] ?? ''), array_values($dispatched)));
         } catch (PushTimeUnreadable) {
             return $verdict('push_time_unreadable');
         }
@@ -338,7 +346,7 @@ final class IdleNudgeEvaluator
         foreach ($candidates as $line) {
             $id = (string) ($line['id'] ?? '');
             $ts = (float) $line['ts'];
-            $pushed = $pushedAt[$id] ?? null;
+            $pushed = IntentLog::authoredPush($line) === true ? $ts : ($pushedAt[$id] ?? null);
             if ($pushed === null) {
                 return $verdict('push_time_unreadable');
             }

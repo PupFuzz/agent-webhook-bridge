@@ -7,6 +7,18 @@
   "required": ["kind", "subject_id", "provider", "actor", "summary", "payload", "ts"],
   "additionalProperties": false,
   "properties": {
+    "id": {
+      "type": "string",
+      "description": "Stable per-line id, the key to collapse duplicate lines on. Treat it as opaque: its shape differs by sender."
+    },
+    "agent": {
+      "type": "string",
+      "description": "The agent the line was staged for (distinct from `actor`, who caused the event)."
+    },
+    "authored_push": {
+      "type": "boolean",
+      "description": "Present only on a line the bridge composed itself: true when the bridge also pushes the event live (best-effort), false when it only stages it."
+    },
     "kind": {
       "type": "string",
       "description": "Dotted intent name. Conventional shape: `<resource>_<lifecycle>` (e.g. `new_card`, `card_moved`). The producer's classifier owns this namespace; consumers shouldn't assume any fixed set."

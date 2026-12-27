@@ -554,7 +554,7 @@ final class CiAwaitService
                 if (CiAwait::query()->whereKey($await->id)->whereNull($stamp)->update([$stamp => $at] + $also) !== 1) {
                     return false;
                 }
-                $this->intents->stageAuthored($await->agent, "{$intent->kind}:{$await->uuid}", microtime(true), $intent);
+                $this->intents->stageAuthored($await->agent, "{$intent->kind}:{$await->uuid}", microtime(true), $intent, pushed: true);
 
                 return true;
             });
@@ -996,7 +996,7 @@ final class CiAwaitService
                 if ($settledState !== null) {
                     CiHeadSettlementLedger::claim($await->agent, $await->repo, $await->head_sha, $settledState);
                 }
-                $this->intents->stageAuthored($await->agent, "ci_await:{$await->uuid}", microtime(true), $intent);
+                $this->intents->stageAuthored($await->agent, "ci_await:{$await->uuid}", microtime(true), $intent, pushed: true);
 
                 return true;
             });

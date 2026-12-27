@@ -115,6 +115,8 @@ carry `provider: "bridge"` and a null actor. `seat_idle_nudge` and `pm_standup` 
 and nothing else would carry it to a seat whose channel was down (their line `id` is
 defined in [`board-tools.md`](board-tools.md) § *`ci_await` and `ci_await_cancel`*). The per-head
 aggregate `ci_settled` is staged to every agent it is sent to, and pushed only where its entry below says.
+Every inbox line the bridge composes carries `authored_push`: `true` when it also pushes the event
+live (best-effort, as every push is), `false` when it only stages it. A classifier's line has no such key.
 
 **`ci_settled`** (card#11200 / DL-452; card#11667 / DL-470) — a head's CI is settled: at least one
 workflow run, and the LATEST run of every workflow on it (by `workflow_id`, ranked by `run_number`
