@@ -8,7 +8,9 @@ use App\Bridge\Check\Silence;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\PastedSecretShape;
+use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 
 /**
  * Per-provider API-token presence and perms — the token `bridge:provision` authenticates
@@ -20,9 +22,8 @@ use App\Bridge\Support\SecretFile;
  * overrides it (`api.<provider>.token_path`), which is why it resolves through the config
  * rather than being composed here.
  *
- * WARN, NOT FAIL, ON BOTH ARMS — a provider may legitimately not be provisioned yet, and
- * the consequences are `bridge:provision`'s to hit: an unreadable token makes it SKIP
- * that provider's scopes, insecure perms make it FAIL outright.
+ * NEVER FAIL — a provider may legitimately not be provisioned yet, and the consequences
+ * are `bridge:provision`'s to hit.
  *
  * SEPARATE FROM THE WEBHOOK-SECRET CHECK — see that check for why the shared secret-dir
  * gate does not merge them.
@@ -49,10 +50,19 @@ final class AgentApiTokenCheck implements PerAgentCheck
         $name = $config->agentName;
         foreach (array_unique(array_map(fn ($s) => $s->provider, $config->subscriptions)) as $provider) {
             $tokenPath = $config->tokenPath($secretDir, $provider);
-            if (! is_file($tokenPath) || ! is_readable($tokenPath)) {
-                yield Finding::warn("agent {$name}: {$provider} API token not readable at ".PastedSecretShape::displayPathSetting($tokenPath)." — bridge:provision will SKIP {$provider} scopes");
-            } elseif (SecretFile::isInsecure($tokenPath)) {
-                yield Finding::warn("agent {$name}: ".SecretFile::permsMessage($tokenPath).' — bridge:provision will FAIL until fixed');
+            $shown = PastedSecretShape::displayPathSetting($tokenPath);
+            $finding = match (SecretFile::state($tokenPath)) {
+                SecretFileState::Missing => Finding::warn("agent {$name}: {$provider} API token not readable at {$shown} — bridge:provision will SKIP {$provider} scopes"),
+                // `warn`, because bridge:provision runs as the operator, who is normally the user
+                // running this check. "that uses it": provisioning reads no token for a
+                // provider it cannot provision.
+                SecretFileState::Unreadable => Finding::warn("agent {$name}: {$provider} API token at {$shown} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL until the user running that command can read the file"),
+                SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$provider} API token at {$shown}"),
+                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($tokenPath).' — bridge:provision will FAIL until fixed'),
+                SecretFileState::Usable => null,
+            };
+            if ($finding !== null) {
+                yield $finding;
             }
         }
 
