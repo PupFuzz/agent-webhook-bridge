@@ -2876,7 +2876,7 @@ class BridgeCommandsTest extends TestCase
         $this->assertStringNotContainsString('BRIDGE_DEFAULT_AGENT', $out);
     }
 
-    public function test_check_does_not_call_the_default_agent_missing_when_the_config_dir_cannot_be_listed(): void
+    public function test_check_reports_a_config_dir_that_cannot_be_listed_and_not_a_missing_default_agent(): void
     {
         $this->skipAsRoot();
         $configDir = $this->dir.'/unlistable-config';
@@ -2891,8 +2891,14 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
 
         $this->assertSame(0, $code);
-        $this->assertStringContainsString('the config dir could not be listed', $out);
-        $this->assertStringNotContainsString('BRIDGE_DEFAULT_AGENT', $out);
+        $this->assertSame(1, substr_count($out, "config dir {$configDir} could not be listed"), $out);
+        $this->assertStringContainsString("BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked", $out);
+        $this->assertStringNotContainsString('has no matching config', $out);
+
+        chmod($configDir, 0o700);
+        clearstatcache(true, $configDir);
+        Artisan::call('bridge:check');
+        $this->assertStringNotContainsString('could not be listed', Artisan::output());
     }
 
     public function test_check_warns_on_unknown_default_agent(): void

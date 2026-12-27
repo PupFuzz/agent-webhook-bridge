@@ -335,6 +335,9 @@ class UnvalidatedCallSiteTest extends TestCase
         // setting unset or relative, a file that is not JSON, a kanban API base with no host.
         // A seat with no id is a measured answer (`fail` for a board-tools agent, else `warn`).
         'app/Bridge/Check/Checks/AgentKanbanUserRosterCheck.php' => 1,
+        // The config dir could not be listed, so whether a file for the default agent exists was
+        // not measured: limb (a).
+        'app/Bridge/Check/Checks/AgentDefaultAgentCheck.php' => 1,
         // card#5698 sub-shape (2): the channel token EXISTS and this process cannot read
         // it. `bridge:check` reads that token as the operator while `channel_push` reads it
         // inside the receiver request as another OS user, so the mode that stopped US is no

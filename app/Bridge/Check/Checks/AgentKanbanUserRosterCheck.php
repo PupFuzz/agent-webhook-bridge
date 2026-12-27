@@ -59,8 +59,9 @@ use App\Bridge\Tools\ServedToolsRule;
  * reads any more: equal to the id the bridge now uses (the roster's, or a non-seat's peer id)
  * WARNS "remove it"; different FAILS, naming the id the bridge acts as; no id at all FAILS — that
  * agent lost its kanban user on upgrade — and says why the roster gives none and where to put it:
- * the roster for a seat, the peer field for an agent that is no seat. That last FAIL stands in
- * for the PER AGENT line on the missing id. Absent says nothing.
+ * the roster for a seat, the peer field for an agent that is no seat and has no board tools, and
+ * neither when the roster already gives the id to a seat. That last FAIL stands in for the PER
+ * AGENT line on the missing id. Absent says nothing.
  *
  * It runs in the roster slot, after the per-agent loop, because it compares agents with each
  * other (two agents resolving to one seat) as well as with the roster.
@@ -149,19 +150,18 @@ final class AgentKanbanUserRosterCheck implements Check
         $peer = $agent->identity->peerKanbanUserId;
 
         if ($peer !== null && $isSeat) {
-            [$through, $orElse] = $agent->identity->coordSeat !== null
-                ? [' (its identity.coord_seat)', ' If this agent is a peer whose seat another roster owns, remove identity.coord_seat instead.']
-                : ['', ''];
+            $through = $agent->identity->coordSeat !== null ? ' (its identity.coord_seat)' : '';
+            $orElse = $this->couldBePeer($agent, $users, $peer) ? ' If this agent is a peer whose seat another roster owns, remove identity.coord_seat instead.' : '';
             yield Finding::fail("agent {$name}: declares identity.peer_kanban_user_id {$peer}, but it IS coord roster seat '{$seat}'{$through} — a seat's kanban user id is the roster's alone, so this would be a second copy of it (DL-450). Remove identity.peer_kanban_user_id from {$name}.yml; the field is only for an agent that is no seat of this roster.{$orElse}");
         } elseif ($peer !== null && $agent->identity->coordSeat !== null) {
             yield Finding::fail("agent {$name}: declares both identity.coord_seat and identity.peer_kanban_user_id — a coord_seat is a claim that the agent IS a seat of this roster, whose id is the roster's alone, and the peer field is only for an agent that is NOT (DL-450). Keep one: coord_seat for a seat of this roster, peer_kanban_user_id for a peer whose seat another roster owns. The peer id is not used meanwhile.");
         } elseif ($peer !== null && ($sameId = $users->rosterSeatsWithId($peer)) !== []) {
-            yield Finding::fail("agent {$name}: identity.peer_kanban_user_id {$peer} is the kanban user the coord roster gives seat ".implode(', ', array_map(static fn (string $s): string => "'{$s}'", $sameId))." on '{$host}' — carried under another agent's name it would collide with that seat and take its attribution away (DL-450). If this agent IS that seat, set identity.coord_seat to it and remove the peer field; otherwise correct the id. The peer id is not used meanwhile.");
+            yield Finding::fail("agent {$name}: identity.peer_kanban_user_id {$peer} is the kanban user the coord roster gives seat ".self::quoted($sameId)." on '{$host}' — carried under another agent's name it would collide with that seat and take its attribution away (DL-450). If this agent IS that seat, set identity.coord_seat to it and remove the peer field; otherwise correct the id. The peer id is not used meanwhile.");
         }
 
         $retired = $agent->identity->retiredKanbanUserId;
         if ($retired !== null && $verdict->userId === null && $users->peerOf($name) === null) {
-            yield $this->retiredIdWithNoReplacement($agent, $verdict, $retired, $seat, $host);
+            yield $this->retiredIdWithNoReplacement($agent, $users, $verdict, $retired, $seat);
 
             return;
         }
@@ -169,7 +169,7 @@ final class AgentKanbanUserRosterCheck implements Check
         if ($verdict->userId !== null) {
             $otherSeats = $takes ? $users->otherSeatsWithId($verdict->userId, $seat) : [];
             if ($otherSeats !== []) {
-                yield Finding::fail("agent {$name}: has board_tools enabled, and the coord roster gives its seat '{$seat}''s kanban user {$verdict->userId} to ".(count($otherSeats) === 1 ? 'seat ' : 'seats ').implode(', ', array_map(static fn (string $s): string => "'{$s}'", $otherSeats)).' as well, which this install also serves — so the id does not say which seat holds a card, and board_take_card refuses every call from it (install_fault.shared_kanban_user). Give each seat its own kanban user in the roster.');
+                yield Finding::fail("agent {$name}: has board_tools enabled, and the coord roster gives its seat '{$seat}''s kanban user {$verdict->userId} to ".(count($otherSeats) === 1 ? 'seat ' : 'seats ').self::quoted($otherSeats).' as well, which this install also serves — so the id does not say which seat holds a card, and board_take_card refuses every call from it (install_fault.shared_kanban_user). Give each seat its own kanban user in the roster.');
             } elseif ($takes && count($takersBySeat[$seat] ?? []) > 1) {
                 yield Finding::fail("agent {$name}: has board_tools enabled, and so do ".implode(', ', array_values(array_diff($takersBySeat[$seat], [$name]))).", on the same coord roster seat '{$seat}' — so the seat's kanban user {$verdict->userId} does not say which agent holds a card, and board_take_card refuses every call from each of them (install_fault.shared_kanban_user). Keep board_tools on one agent per seat (look for a copied identity.coord_seat).");
             } else {
@@ -202,9 +202,11 @@ final class AgentKanbanUserRosterCheck implements Check
      * no id and, for a board-tools agent, the take's refusal code. A FAIL whatever that line's
      * severity would be.
      */
-    private function retiredIdWithNoReplacement(AgentConfig $agent, RosterKanbanUser $verdict, int $retired, string $seat, string $host): Finding
+    private function retiredIdWithNoReplacement(AgentConfig $agent, AgentKanbanUsers $users, RosterKanbanUser $verdict, int $retired, string $seat): Finding
     {
         $name = $agent->agentName;
+        $host = $users->host;
+        $takes = ServedToolsRule::takesCards($agent);
         $entry = "\"{$host}\": {$retired} in seat '{$seat}''s kanban_user_id";
 
         [$cause, $fix, $refusal] = match (true) {
@@ -220,16 +222,34 @@ final class AgentKanbanUserRosterCheck implements Check
             ],
             default => [
                 "this agent is no seat of the coord roster (no seat named '{$name}', and no identity.coord_seat).",
-                "If it is a peer whose seat ANOTHER roster owns, move the id to identity.peer_kanban_user_id: {$retired}; if it IS a seat of this roster, set identity.coord_seat to that seat (or add the seat to the roster) and give the seat its id in the roster.",
+                ($takes ? 'To serve board_tools it must be a seat of this roster:' : "If it is a peer whose seat ANOTHER roster owns, move the id to identity.peer_kanban_user_id: {$retired}; if it IS a seat of this roster,").' set identity.coord_seat to that seat (or add the seat to the roster) and give the seat its id in the roster.',
                 'roster_seat_absent',
             ],
         };
 
-        $lost = ServedToolsRule::takesCards($agent)
+        if (($sameId = $users->rosterSeatsWithId($retired)) !== []) {
+            $served = $users->otherSeatsWithId($retired, $seat);
+            $fix = "Kanban user {$retired} is the one the coord roster gives seat ".($served === []
+                ? self::quoted($sameId).'. If this agent is that seat, set identity.coord_seat to it. Otherwise this agent needs its own kanban user:'
+                : self::quoted($served).', which another agent of this install serves, so this agent needs its own kanban user:')
+                .' give its seat that user\'s id in the roster (add the seat if the roster has none), and set identity.coord_seat to that seat'
+                .(! $takes && $agent->identity->coordSeat === null && $verdict->why === RosterKanbanUser::ABSENT ? '; or, if its seat is in ANOTHER roster, set identity.peer_kanban_user_id to its own id.' : '.');
+        }
+
+        $lost = $takes
             ? "kanban events are not attributed to it, its own kanban writes are not suppressed as its echoes, and board_take_card refuses every call from it (install_fault.{$refusal})"
             : 'kanban events are not attributed to it, and its own kanban writes are not suppressed as its echoes';
 
         return Finding::fail("agent {$name}: identity.kanban_user_id {$retired} is no longer read (DL-450), and {$cause} So this agent has NO kanban user now: {$lost}. {$fix} Then remove identity.kanban_user_id from {$name}.yml.");
+    }
+
+    /** Whether $peer would stand as the agent's peer id, with no other FAIL, once its coord_seat is removed. */
+    private function couldBePeer(AgentConfig $agent, AgentKanbanUsers $users, int $peer): bool
+    {
+        return $agent->identity->coordSeat !== null
+            && ! ServedToolsRule::takesCards($agent)
+            && RosterKanbanUser::lookUp($users->file->config(), $agent->agentName, $users->host)->why === RosterKanbanUser::ABSENT
+            && $users->rosterSeatsWithId($peer) === [];
     }
 
     /**
@@ -281,6 +301,12 @@ final class AgentKanbanUserRosterCheck implements Check
                 yield Finding::warn('agent roster: agents '.implode(', ', $agents)." all resolve to coord roster seat '{$seat}' (kanban user {$id}), so kanban events from that user are attributed to none of them by name — a name-based treat_as_echo or treat_as_signal naming any of them does not match those events. A seat has ONE kanban user: keep one bridge agent per seat (remove identity.coord_seat '{$seat}' from the others, or give each its own seat).");
             }
         }
+    }
+
+    /** @param  list<string>  $seats */
+    private static function quoted(array $seats): string
+    {
+        return implode(', ', array_map(static fn (string $s): string => "'{$s}'", $seats));
     }
 
     private static function subscribesToKanban(AgentConfig $agent): bool

@@ -84,13 +84,23 @@ class AgentDefaultAgentCheckTest extends TestCase
         $this->assertSame([], $this->findingsOf((new AgentDefaultAgentCheck), $ctx));
     }
 
-    /**
-     * `false` is a dir this account could not list, `null` one that is unset or no directory:
-     * no names were read in either, so none can be called missing.
-     */
-    public function test_it_is_silent_when_the_config_dir_was_not_scanned(): void
+    public function test_a_config_dir_that_could_not_be_listed_is_unvalidated(): void
     {
-        $this->assertSame([], $this->findingsFor('prod-agent', [], '/etc/bridge', false));
+        $findings = $this->findingsFor('prod-agent', [], '/etc/bridge', false);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
+        $this->assertSame(
+            "config dir /etc/bridge could not be listed (this account needs read + execute on it), so NO agent config was loaded and BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked",
+            $findings[0]->message,
+        );
+        $this->assertSame([], $this->findingsFor(null, [], '/etc/bridge', false));
+        $this->assertSame([], $this->findingsFor('', [], '/etc/bridge', false));
+    }
+
+    /** `null` is a dir that is unset or no directory, which `install.config_dir` FAILS on. */
+    public function test_it_is_silent_when_there_was_no_config_dir_to_scan(): void
+    {
         $this->assertSame([], $this->findingsFor('prod-agent', [], '/etc/bridge', null));
     }
 

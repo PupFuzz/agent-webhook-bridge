@@ -25,8 +25,9 @@ use App\Bridge\Support\Finding;
  * it, so the golden suite is silent on that swap; `AgentDefaultAgentCheckTest` is what
  * pins it. (Named, never `{@see}`-linked: pint would turn the FQCN into a real `use`.)
  *
- * IT SAYS NOTHING WHEN THE CONFIG DIR WAS NOT SCANNED. `agentNames` is then empty whatever
- * the directory holds, so every name would look as if it had no config.
+ * A CONFIG DIR THAT WAS NOT SCANNED leaves `agentNames` empty whatever the directory holds, so
+ * no name can be called missing. A dir this account could not list is `unvalidated`; one that is
+ * unset or no directory is silent here, because `install.config_dir` FAILS on it.
  */
 final class AgentDefaultAgentCheck implements Check
 {
@@ -40,18 +41,32 @@ final class AgentDefaultAgentCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
-        if ($ctx->configDirScanned !== true) {
-            yield Silence::because('the config dir could not be scanned this run, so whether BRIDGE_DEFAULT_AGENT names a config file is unknown');
+        if ($ctx->configDirScanned === null) {
+            yield Silence::because('the config dir is unset or is not a directory, which install.config_dir reports');
 
             return;
         }
 
         $defaultAgent = config('bridge.default_agent');
 
-        if (is_string($defaultAgent) && $defaultAgent !== '' && ! in_array($defaultAgent, $ctx->agentNames, true)) {
-            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml");
+        if (! is_string($defaultAgent) || $defaultAgent === '') {
+            yield Silence::because('no BRIDGE_DEFAULT_AGENT is set');
+
+            return;
         }
 
-        yield Silence::because('no BRIDGE_DEFAULT_AGENT is set, or the one set names a config this scan found — the healthy case, and the overwhelmingly common one');
+        if (! $ctx->configDirScanned) {
+            yield Finding::unvalidated("config dir {$ctx->configDir} could not be listed (this account needs read + execute on it), so NO agent config was loaded and BRIDGE_DEFAULT_AGENT '{$defaultAgent}' was not checked");
+
+            return;
+        }
+
+        if (! in_array($defaultAgent, $ctx->agentNames, true)) {
+            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml");
+
+            return;
+        }
+
+        yield Silence::because('BRIDGE_DEFAULT_AGENT names a config this scan found');
     }
 }
