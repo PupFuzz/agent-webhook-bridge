@@ -176,9 +176,9 @@ final class RetentionService
      * paired to an inbox file (DL-212): under `shared` layout bridge:inbox advances
      * a per-agent cursor (inbox-seen-<agent>.json) while reading the shared
      * inbox.jsonl, so no inbox-<agent>.jsonl exists to pair with — the old
-     * file-paired sweep left that cursor unbounded. A cursor id is agent-scoped
-     * (id = delivery_id:agentName:index, IntentLog), so an id in agent A's cursor
-     * can only match an A-tagged line; intersecting each cursor against the union
+     * file-paired sweep left that cursor unbounded. A line id belongs to one
+     * agent (IntentLog), so an id in agent A's cursor can only match an A-tagged
+     * line; intersecting each cursor against the union
      * of all surviving ids is therefore exactly the per-agent bound.
      *
      * @return array{0:int,1:int} [lines removed, files trimmed]

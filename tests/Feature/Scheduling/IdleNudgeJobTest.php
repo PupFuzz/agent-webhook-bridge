@@ -453,6 +453,8 @@ class IdleNudgeJobTest extends TestCase
     {
         $this->authorCiEvent('ci_red');
         $this->ageInbox(600);
+        // The delivery the malformed ids name exists, so only their shape can make them unreadable.
+        $this->stage('pm', 'd1:pm:0', 500);
         File::append($this->dir.'/state/inbox.jsonl', json_encode(['id' => $id, 'ts' => (float) DbClock::now()->format('U.u') - 500, 'agent' => 'pm', 'kind' => 'card_moved'])."\n");
 
         $this->pass();
