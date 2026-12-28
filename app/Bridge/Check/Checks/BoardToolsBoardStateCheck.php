@@ -89,7 +89,9 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
             // 0 cards on a 200 is AMBIGUOUS — an empty board, or a token whose user
             // is not a member of it (then the create leg's correlation reads blind).
             // Present both; assert neither.
-            yield Finding::warn("board_tools: agent {$name}: the writeback token sees 0 cards on board {$boardId} — EITHER the board has no live cards OR the service user is not a member / board_id is wrong. board_my_cards tells the two apart on its own — its board-structure read (`preload.json`) refuses a non-member (403) before any search, so it answers the first with empty windows and REFUSES the second, naming membership; in the second, board_create_card's correlation also reads blind. Verify membership + board_id if you expect cards.");
+            yield Finding::warn("board_tools: agent {$name}: the writeback token sees 0 cards on board {$boardId} — EITHER the board has no live cards OR the service user is not a member / board_id is wrong")
+                ->withRemedy('if you expect cards there, '.self::verifyBoard($name))
+                ->withDetail("board_my_cards tells the two apart on its own: its board-structure read (`preload.json`) refuses a non-member (403) before any search, so it answers the first with empty windows and REFUSES the second, naming membership; in the second, board_create_card's correlation also reads blind");
         } else {
             yield Finding::ok("board_tools: agent {$name}: writeback token can see board {$boardId}");
         }
@@ -111,11 +113,15 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
             // finding, not one per configured lane: a single read failed, so there is a
             // single thing this run could not do — per-lane lines would report one fault
             // N times.
-            yield Finding::unvalidated("board_tools: agent {$name}: could NOT check swimlane_id(s) ".implode(', ', $configuredLanes)." — board {$boardId}'s preload read carried no swimlane collection at all (an empty one would have been an answer), so there was nothing to look them up in; a deleted lane would look exactly like this. Verify board_id + the service user's membership and re-run.");
+            yield Finding::unvalidated("board_tools: agent {$name}: could NOT check swimlane_id(s) ".implode(', ', $configuredLanes)." — board {$boardId}'s preload read carried no swimlane collection at all, so there was nothing to look them up in")
+                ->withRemedy(self::verifyBoard($name))
+                ->withDetail('an empty collection would have been an answer; a deleted lane would look exactly like this');
         } else {
             foreach ($configuredLanes as $swimlaneId) {
                 if (! in_array($swimlaneId, $swimlaneIds, true)) {
-                    yield Finding::warn("board_tools: agent {$name}: swimlane_id {$swimlaneId} is not on board {$boardId} — board_create_card will 422 (create) or board_my_cards will read empty until fixed.");
+                    $key = $swimlaneId === $bt->swimlaneId ? 'swimlane_id' : 'shared_swimlane_id';
+                    yield Finding::warn("board_tools: agent {$name}: swimlane_id {$swimlaneId} is not on board {$boardId} — board_create_card will 422 (create) or board_my_cards will read empty until fixed")
+                        ->withRemedy("set board_tools.{$key} in {$name}.yml to the id of ".($key === 'swimlane_id' ? 'this agent\'s own lane' : 'the shared lane')." on board {$boardId}, or correct board_id if that is the wrong one; then re-run bridge:check");
                 }
             }
         }
@@ -136,9 +142,12 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
                 // ANSWERED question; it is not fine for one that was never asked.
                 // UNVALIDATED rather than warn: the comparand is missing, so nothing
                 // here says the configured id is wrong.
-                yield Finding::unvalidated("board_tools: agent {$name}: could NOT check create_stage_id {$bt->createStageId} — board {$boardId} returned no workflow stages, so there was nothing to compare it against; a typo'd id would look exactly like this. Verify board_id + the service user's membership and re-run.");
+                yield Finding::unvalidated("board_tools: agent {$name}: could NOT check create_stage_id {$bt->createStageId} — board {$boardId} returned no workflow stages, so there was nothing to compare it against")
+                    ->withRemedy(self::verifyBoard($name))
+                    ->withDetail("a typo'd id would look exactly like this");
             } elseif (! in_array($bt->createStageId, $stageIds, true)) {
-                yield Finding::warn("board_tools: agent {$name}: create_stage_id {$bt->createStageId} is not a stage on board {$boardId} — every board_create_card will 422 until fixed.");
+                yield Finding::warn("board_tools: agent {$name}: create_stage_id {$bt->createStageId} is not a stage on board {$boardId} — every board_create_card will 422 until fixed")
+                    ->withRemedy("set board_tools.create_stage_id in {$name}.yml to the id of the column on board {$boardId} where new cards go, or correct board_id if that is the wrong one; then re-run bridge:check");
             }
         }
     }
@@ -156,9 +165,12 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
         // Silent when the role grants it, like the stage and swimlane legs above.
         $permissions = $client->boardPermissions($boardId);
         if ($permissions === null) {
-            yield Finding::unvalidated("board_tools: agent {$name}: UNMEASURED whether the writeback user may write an assignee on board {$boardId} — the board's preload read carried no list of the caller's permissions, so whether its role grants `task.update` cannot be read without making a write. board_take_card (an assignee write) and its start form (the In Progress move and the assignee in one PATCH) both need it; a role without it refuses every take that writes an assignee with a 403.");
+            yield Finding::unvalidated("board_tools: agent {$name}: UNMEASURED whether the writeback user may write an assignee on board {$boardId} — the board's preload read carried no list of the caller's permissions")
+                ->withDetail('so whether its role grants `task.update` cannot be read without making a write. board_take_card (an assignee write) and its start form (the In Progress move and the assignee in one PATCH) both need it; a role without it refuses every take that writes an assignee with a 403');
         } elseif (! in_array('task.update', $permissions, true)) {
-            yield Finding::warn("board_tools: agent {$name}: the writeback user's role on board {$boardId} does not grant `task.update` — every board_take_card that writes an assignee (a plain take of a card you do not hold, and a start's In Progress move with the assignee in one PATCH) will be refused with a 403 INSTALL fault, and so will every board_correct_card. Grant that role `task.update` on board {$boardId}.");
+            yield Finding::warn("board_tools: agent {$name}: the writeback user's role on board {$boardId} does not grant `task.update` — a board_take_card that writes an assignee, and every board_correct_card, will be refused with a 403 INSTALL fault")
+                ->withRemedy("someone who administers board {$boardId} in kanban adds `task.update` to the role the writeback user has there, and keeps the permissions it already grants; then re-run bridge:check")
+                ->withDetail("the takes it stops are a plain take of a card you do not hold, and a start's In Progress move with the assignee in one PATCH");
         }
     }
 
@@ -170,8 +182,14 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
         if ($bt->coordBoardId !== null) {
             $coordVis = $client->visibility($bt->coordBoardId);
             if ($coordVis['total'] === 0) {
-                yield Finding::warn("board_tools: agent {$name}: coord_board_id {$bt->coordBoardId} reads 0 cards — the coordination leg returns empty if the service user is not a member or the id is wrong.");
+                yield Finding::warn("board_tools: agent {$name}: coord_board_id {$bt->coordBoardId} reads 0 cards — the coordination leg returns empty if the service user is not a member or the id is wrong")
+                    ->withRemedy('if you expect cards there, '.self::verifyBoard($name, 'coord_board_id'));
             }
         }
+    }
+
+    private static function verifyBoard(string $name, string $key = 'board_id'): string
+    {
+        return "check board_tools.{$key} in {$name}.yml, and that the writeback token's user is a member of that board, then re-run bridge:check";
     }
 }

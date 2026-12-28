@@ -70,6 +70,8 @@ final class SshTransportProbe
      */
     private const KEY_ALGORITHM_ECHO_MAX = 64;
 
+    private const FORCED_COMMAND_ONLY = 'on that host, make sure that the authorized_keys line of this key forces `bridge:tools-call --agent=<name>`, and that nothing else prints before it (a shell startup file of that account, a PHP warning); then re-run this probe';
+
     /**
      * @param  ?string  $sshAccount  the OS account the SSH forced command runs as
      *                               (board_tools.ssh_account). Null ⇒ the invoking
@@ -117,7 +119,7 @@ final class SshTransportProbe
      *     `bridge:check` over a perfectly valid account on any host without the extension.
      *     That is limb (a) of {@see Severity}'s rule, so it is `unvalidated`.
      */
-    private function configuredAccountUnresolved(): ?Finding
+    private function configuredAccountUnresolved(string $agentName): ?Finding
     {
         if ($this->sshAccount === null) {
             return null;
@@ -125,10 +127,14 @@ final class SshTransportProbe
 
         $home = $this->env->homeForUser($this->sshAccount);
         if ($home === null) {
-            return Finding::unvalidated("board_tools.ssh_account '{$this->sshAccount}' could NOT be resolved: this PHP process has no posix_getpwnam, so it cannot look OS accounts up at all and never consulted the account database — whether the account exists is UNKNOWN and its absence is NOT a conclusion this run may draw. The SSH transport is left uncertified; enable the posix extension, or certify from a host that has it.");
+            return Finding::unvalidated("board_tools.ssh_account '{$this->sshAccount}' could NOT be resolved: this PHP process has no posix_getpwnam, so the SSH transport is left uncertified")
+                ->withRemedy('make posix_getpwnam available to the command-line PHP (enable its posix extension, or take the function out of disable_functions), then re-run bridge:check')
+                ->withDetail('without it this run cannot look OS accounts up at all and never consulted the account database — whether the account exists is UNKNOWN and its absence is NOT a conclusion this run may draw');
         }
         if ($home === '') {
-            return Finding::fail("board_tools.ssh_account '{$this->sshAccount}' does not resolve to an OS account on this host — the SSH transport cannot be certified");
+            return Finding::fail("board_tools.ssh_account '{$this->sshAccount}' does not resolve to an OS account on this host — the SSH transport cannot be certified")
+                ->withRemedy("set board_tools.ssh_account in {$agentName}.yml to the account the forced command runs as (the user in the seat's ssh target; `getent passwd` lists the accounts of this host), then re-run bridge:check")
+                ->withDetail('an account that has no home directory reads the same');
         }
 
         return null;
@@ -139,7 +145,7 @@ final class SshTransportProbe
      */
     public function probePinnedLine(string $agentName): array
     {
-        if (($unresolved = $this->configuredAccountUnresolved()) !== null) {
+        if (($unresolved = $this->configuredAccountUnresolved($agentName)) !== null) {
             return [$unresolved];
         }
 
@@ -179,8 +185,11 @@ final class SshTransportProbe
             // path), and `$unresolvable` is non-empty only on the root-resolved branch, so
             // the non-authoritative arm is always the one assumed default path.
             $findings[] = $authoritative
-                ? Finding::unvalidated("no authorized_keys file could be consulted for agent {$agentName}: this run ".$this->unconsulted($unreadable, $unresolvable).' — the pinned line is UNVERIFIED, and its absence is NOT a conclusion this run may draw')
-                : Finding::unvalidated('could not read '.implode(' ', $unreadable)." (assumed default; the AuthorizedKeysFile may be relocated — re-run as root to resolve it) — the pinned line for agent {$agentName} is UNVERIFIED");
+                ? Finding::unvalidated("no authorized_keys file could be consulted for agent {$agentName}: this run ".$this->unconsulted($unreadable, $unresolvable).', so the pinned line is UNVERIFIED')
+                    ->withRemedy(self::lookByHand($agentName))
+                    ->withDetail('its absence is NOT a conclusion this run may draw')
+                : Finding::unvalidated('could not read '.implode(' ', $unreadable)." (assumed default; the AuthorizedKeysFile may be relocated), so the pinned line for agent {$agentName} is UNVERIFIED")
+                    ->withRemedy($this->resolvePathsRemedy($agentName));
 
             return $findings;
         }
@@ -200,7 +209,9 @@ final class SshTransportProbe
         }
         if (count($matches) > 1) {
             $in = implode(' ', array_values(array_unique(array_map(fn (array $m) => $m['path'], $matches))));
-            $findings[] = Finding::fail("more than one authorized_keys line forces bridge:tools-call --agent={$agentName} (in {$in}) — ambiguous; leave exactly one");
+            $findings[] = Finding::fail("more than one authorized_keys line forces bridge:tools-call --agent={$agentName} (in {$in}) — ambiguous: sshd honours whichever matches first")
+                ->withRemedy('a person leaves exactly one line, the one that holds the key the seat uses: `ssh-keygen -lf <file>` prints the fingerprint of each key in an authorized_keys file, and of the seat\'s own .pub file on the seat. If two seats share this agent name, give one of them its own agent first')
+                ->withDetail('a line that is left over keeps its key authorized');
 
             return $findings;
         }
@@ -209,7 +220,9 @@ final class SshTransportProbe
         $foundIn = $matches[0]['path'];
         if (! $line->deniesShellAndForwarding()) {
             $granted = implode(', ', $line->grantedCapabilities());
-            $findings[] = Finding::fail("the pinned line for agent {$agentName} still grants: {$granted} — the forced command must deny pty + agent/X11/port-forwarding (use `restrict`, or the enumerated no-pty,no-agent-forwarding,no-X11-forwarding,no-port-forwarding form on a FIPS seat) (found in {$foundIn})");
+            $findings[] = Finding::fail("the pinned line for agent {$agentName} still grants: {$granted} (found in {$foundIn}), so its key opens more than the board tools")
+                ->withRemedy('a person adds `no-pty,no-agent-forwarding,no-X11-forwarding,no-port-forwarding` at the END of that line\'s options, before the key type, and leaves the command and the key as they are; then re-run bridge:check')
+                ->withDetail('the forced command must deny pty + agent/X11/port-forwarding. The last option that names a capability wins, and that list works on a FIPS seat too');
         } else {
             $findings[] = Finding::ok("the pinned line for agent {$agentName} forces bridge:tools-call and denies pty + all forwarding (found in {$foundIn})");
         }
@@ -224,13 +237,13 @@ final class SshTransportProbe
         // verdict (what was read WAS read, and `unvalidated` moves no exit code): it says,
         // beside it, what the verdict does not cover.
         if ($unreadable !== [] || $unresolvable !== []) {
-            $findings[] = Finding::unvalidated("the pinned line for agent {$agentName} was found in {$foundIn}, but this run "
-                .$this->unconsulted($unreadable, $unresolvable)
-                .' — sshd reads every file it names, so a second forced-command line for this agent may sit in one of those and grant what this one denies. The verdict above covers only what was read');
+            $findings[] = Finding::unvalidated("the pinned line for agent {$agentName} was found in {$foundIn}, but this run ".$this->unconsulted($unreadable, $unresolvable))
+                ->withRemedy(self::lookByHand($agentName))
+                ->withDetail('sshd reads every file it names, so a second forced-command line for this agent may sit in one of those and grant what this one denies. The other lines about this agent\'s pin cover only what was read');
         }
 
         if ($this->env->fipsEnabled()) {
-            $findings[] = $this->fipsKey($agentName, $line);
+            $findings[] = $this->fipsKey($agentName, $line, $foundIn);
         }
 
         return $findings;
@@ -255,20 +268,53 @@ final class SshTransportProbe
         // takes no keys from a file that does not exist, so that file is searched, and
         // the search over it came back empty.
         if ($unreadable !== [] || $unresolvable !== []) {
-            return Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} — this run consulted ".implode(' ', $consulted).' and did NOT consult every file sshd names for that account: it '.$this->unconsulted($unreadable, $unresolvable).'. The line may be in one of those, so this is UNVERIFIED, not absent');
+            return Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} — in the files this run consulted; it ".$this->unconsulted($unreadable, $unresolvable).', so this is UNVERIFIED, not absent')
+                ->withRemedy(self::lookByHand($agentName))
+                ->withDetail('consulted: '.implode(' ', $consulted).'. This run did NOT consult every file sshd names for that account, and the line may be in one of those');
         }
 
         return $authoritative
             ? Finding::fail("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' — the ssh transport for this agent is not wired')
-            : Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' (assumed default; may be at a relocated AuthorizedKeysFile) — UNVERIFIED, re-run as root');
+                ->withRemedy($this->sshAccount === null
+                    ? $this->nameTheAccount($agentName).'re-run bridge:check: without it a run as root looks at the files of root'
+                    : "run `php artisan bridge:provision-tools --agent={$agentName}` as the bridge's user and follow the steps it prints (a person pins the key)")
+                ->withDetail("the pin step writes to the account's ~/.ssh/authorized_keys. If sshd reads only other files for that account (the ones named above), a person moves the line there")
+            : Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' (assumed default; may be at a relocated AuthorizedKeysFile) — UNVERIFIED')
+                ->withRemedy("if this seat was never set up for ssh, follow the steps `php artisan bridge:provision-tools --agent={$agentName}` prints; if it was, ".$this->resolvePathsRemedy($agentName));
+    }
+
+    /**
+     * How to make this run's paths the ones sshd reads. ⚠ The account has to be named first: with
+     * no `ssh_account` a run as root takes root for the forced-command account and reads ITS files.
+     */
+    private function resolvePathsRemedy(string $agentName): string
+    {
+        $account = $this->sshAccount === null ? $this->nameTheAccount($agentName) : '';
+
+        return $account.($this->env->isRoot()
+            ? 'correct what makes `sshd -T` fail or name no AuthorizedKeysFile (run it as root), then re-run bridge:check as root'
+            : 'run `sudo php artisan bridge:check`, and give any file that run created in storage/ back to the receiver\'s user');
+    }
+
+    private function nameTheAccount(string $agentName): string
+    {
+        return "set board_tools.ssh_account in {$agentName}.yml to the account the forced command runs as (the user in the seat's ssh target), then ";
+    }
+
+    /** For a file or an entry that a run as root could not consult: no re-run reads it, so a person looks. */
+    private static function lookByHand(string $agentName): string
+    {
+        return "a person looks in what this run could not consult for a line that forces bridge:tools-call --agent={$agentName}: over all the files sshd reads for that account there must be exactly one, and it must deny pty and all forwarding";
     }
 
     /** Whether a FIPS sshd accepts the pinned key. */
-    private function fipsKey(string $agentName, AuthorizedKeysLine $line): Finding
+    private function fipsKey(string $agentName, AuthorizedKeysLine $line, string $foundIn): Finding
     {
         $algorithm = $this->keyAlgorithmForMessage($line->keyAlgorithm);
         if (! $line->keyAlgorithmIsFipsApproved()) {
-            return Finding::fail("FIPS mode is enabled but the pinned key for agent {$agentName} is {$algorithm} — a FIPS sshd rejects it (use an ECDSA P-256 key: ssh-keygen -t ecdsa -b 256)");
+            return Finding::fail("FIPS mode is enabled but the pinned key for agent {$agentName} is {$algorithm} — a FIPS sshd rejects it")
+                ->withRemedy("on the seat, make a key pair with `ssh-keygen -t ecdsa -b 256 -N '' -f <new key file>`; run STEP 1 of `php artisan bridge:provision-tools --agent={$agentName}` there with `--ssh-key <new key file>` added; then a person removes the old line from {$foundIn} and pins the new public key with the steps that follow")
+                ->withDetail('the private key stays on the seat. Without --ssh-key, STEP 1 keeps a key file that is already there');
         }
 
         return Finding::ok("the pinned key for agent {$agentName} ({$algorithm}) is FIPS-approved");
@@ -315,17 +361,20 @@ final class SshTransportProbe
             // echoes below crossed the wire from a REMOTE host: its stderr, its stdout, and
             // the `error` string inside its envelope are bytes THAT host chose, and each was
             // being interpolated verbatim into a line on the operator's terminal.
-            return [Finding::fail("ssh {$target} exited {$r['exit']} — unreachable or the forced command failed (stderr: ".UntrustedText::forOperator(trim($r['stderr'])).')')];
+            return [$this->roundTripFailed($target, '', $r)];
         }
 
         $decoded = json_decode($r['stdout'], true);
         if (! is_array($decoded) || ! array_key_exists('ok', $decoded)) {
-            return [Finding::fail("ssh {$target}: stdout is not a clean board-tools JSON envelope — got: ".UntrustedText::forOperator(substr(trim($r['stdout']), 0, 200)))];
+            return [Finding::fail("ssh {$target}: stdout is not a clean board-tools JSON envelope, so what answered is not the board-tools command alone")
+                ->withRemedy(self::FORCED_COMMAND_ONLY)
+                ->withDetail('got: '.UntrustedText::forOperator(substr(trim($r['stdout']), 0, 200)))];
         }
         if ($decoded['ok'] !== true) {
             $error = is_string($decoded['error'] ?? null) ? $decoded['error'] : 'unknown';
 
-            return [Finding::fail("ssh {$target}: board_my_cards did not succeed (error: ".UntrustedText::forOperator($error).')')];
+            return [Finding::fail("ssh {$target}: board_my_cards did not succeed (error: ".UntrustedText::forOperator($error).')')
+                ->withRemedy('on that host, run `php artisan bridge:check` in the bridge install that answers, and correct what it reports for this error')];
         }
 
         $result = $decoded['result'] ?? null;
@@ -338,11 +387,32 @@ final class SshTransportProbe
             }
         }
 
-        return [Finding::fail("ssh {$target}: IDENTITY MISMATCH — board_my_cards answered for board=".($gotBoard ?? 'null').' swimlane='.($gotSwimlane ?? 'null').' which matches no configured ssh agent. '.$header->boardSpelling->mismatchCause(
-            credential: 'the pinned key',
-            credentialFix: 'look for a mis-pinned key or a stale forced-command --agent',
-            routeFix: "check what {$target}'s forced command actually ran; a relay, or any JSON responder that is not board_my_cards, answers a probe exactly this way",
-        ).' It says nothing about the bridge-side lane filter, which this response has no observable for. '.$header->boardSpelling->note())];
+        return [Finding::fail("ssh {$target}: IDENTITY MISMATCH — board_my_cards answered for board=".($gotBoard ?? 'null').' swimlane='.($gotSwimlane ?? 'null').' which matches no configured ssh agent')
+            ->withRemedy($header->boardSpelling->mismatchRemedy(
+                credentialFix: 'on that host, look for a mis-pinned key or a stale forced-command --agent: the line that holds this key must name the agent you mean. If it does, compare that agent\'s board_id and swimlane_id there with the ones here, and correct the wrong one',
+                routeFix: "check what {$target}'s forced command actually ran, and make it `bridge:tools-call`",
+            ))
+            ->withDetail($header->boardSpelling->mismatchCause('the pinned key')
+                .($header->boardSpelling === ScopeHeaderSpelling::Absent ? ' A relay, or any JSON responder that is not board_my_cards, answers a probe exactly this way.' : '')
+                .' It says nothing about the bridge-side lane filter, which this response has no observable for. '.$header->boardSpelling->note())];
+    }
+
+    /**
+     * The round trip did not complete, or the command on the other side exited non-zero. Exit 255 is
+     * ssh's own failure; every other code was returned by the remote command, or by this host when it
+     * could not start ssh.
+     *
+     * @param  array{exit: int, stdout: string, stderr: string}  $r
+     */
+    private function roundTripFailed(string $target, string $probe, array $r): Finding
+    {
+        $stderr = trim($r['stderr']);
+
+        return Finding::fail("ssh {$target} exited {$r['exit']}{$probe} — ".($r['exit'] === 255 ? 'ssh could not connect or log in' : 'the forced command failed, or ssh did not run here'))
+            ->withRemedy($r['exit'] === 255
+                ? 'act on the ssh error in the detail. `Permission denied`: run this probe as the user, and on the machine, that holds the agent\'s pinned key (BRIDGE_TOOLS_SSH_KEY names the key file); do not copy the key and do not pin a second one. `Host key verification failed`: a person compares the host\'s key fingerprint with the one its administrator gives, and only then puts it in known_hosts; a changed host key can be an attack, so never switch the check off. Any other error: correct the host, the port or the network'
+                : 'if the error in the detail is about ssh on this machine (not found, timed out), correct that; if not, run `php artisan bridge:check` in the bridge install on that host and read that bridge\'s log')
+            ->withDetail('stderr: '.($stderr === '' ? '(empty)' : UntrustedText::forOperator($stderr)));
     }
 
     /**
@@ -633,15 +703,19 @@ final class SshTransportProbe
             if (is_array($refusal) && ($refusal['reason'] ?? null) === 'not_served') {
                 // The door is live and the key resolved, to an agent not served the CI tools
                 // (`ci_tools: false`, on a scope-less block or on a mis-pinned scoped one).
-                return [Finding::fail("ssh {$target}: the door answered, but ci_await_cancel was refused not_served — the agent behind the pinned key is not served the CI tools (its block sets ci_tools: false). bridge:check's ci_tools.agent lines show each agent's served set; check which agent this key is pinned to.")];
+                return [Finding::fail("ssh {$target}: the door answered, but ci_await_cancel was refused not_served — the agent behind the pinned key is not served the CI tools")
+                    ->withRemedy('on that host, check which agent this key is pinned to (`--agent=` in its authorized_keys line) and correct it if it is the wrong one; if it is the right one and should have the CI tools, remove `ci_tools: false` from its board_tools block')
+                    ->withDetail("its block sets ci_tools: false. bridge:check's `ci_tools:` lines (the ci_tools.agent check) show each agent's served set")];
             }
         }
         if ($r['exit'] !== 0) {
-            return [Finding::fail("ssh {$target} exited {$r['exit']} on the scope-less (ci_await_cancel) probe — unreachable or the forced command failed (stderr: ".UntrustedText::forOperator(trim($r['stderr'])).')')];
+            return [$this->roundTripFailed($target, ' on the scope-less (ci_await_cancel) probe', $r)];
         }
         $decoded = json_decode($r['stdout'], true);
         if (! is_array($decoded) || ($decoded['ok'] ?? null) !== true || ! is_array($decoded['result'] ?? null) || ! array_key_exists('cancelled', $decoded['result'])) {
-            return [Finding::fail("ssh {$target}: the scope-less probe's ci_await_cancel did not answer as one — got: ".UntrustedText::forOperator(substr(trim($r['stdout']), 0, 200)))];
+            return [Finding::fail("ssh {$target}: the scope-less probe's ci_await_cancel did not answer as one, so what answered is not the board-tools command alone")
+                ->withRemedy(self::FORCED_COMMAND_ONLY)
+                ->withDetail('got: '.UntrustedText::forOperator(substr(trim($r['stdout']), 0, 200)))];
         }
         $agents = implode(', ', array_map(static fn (array $s): string => $s['agent'], $scopeless));
 

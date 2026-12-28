@@ -54,9 +54,10 @@ class BoardToolsBearerCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertSame(
-            "board_tools: agent prod-agent: no token at {$this->dir}/absent-token — board tools disabled for this agent until a token (chmod 600) is placed",
-            $findings[0]->message,
+            "board_tools: agent prod-agent: no token at {$this->dir}/absent-token — board tools disabled for this agent until there is one",
+            $findings[0]->summary,
         );
+        $this->assertSame('remove the file if it is empty, run `php artisan bridge:provision-tools --agent=prod-agent` as the user the receiver runs as, and point the seat\'s channel server at that file (BRIDGE_TOOLS_TOKEN_FILE)', $findings[0]->remedy);
     }
 
     /**
@@ -117,7 +118,9 @@ class BoardToolsBearerCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertStringContainsString('board_tools: agent prod-agent: ', $findings[0]->message);
-        $this->assertStringContainsString('could not be read by this process', $findings[0]->message);
+        $this->assertStringContainsString('exists but the user running bridge:check cannot read it', $findings[0]->summary);
+        // Changing the owner first would take the file from a receiver that reads it now.
+        $this->assertSame('re-run bridge:check as the user the receiver runs as; change the owner of the file only if that run cannot read it either', $findings[0]->remedy);
         // It must not borrow either neighbour's claim: the file is neither absent nor
         // invisible, and saying so would send the operator after the wrong fix.
         $this->assertStringNotContainsString('no token at', $findings[0]->message);
@@ -147,7 +150,8 @@ class BoardToolsBearerCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('board_tools: agent prod-agent: ', $findings[0]->message);
-        $this->assertStringContainsString('board tools disabled for this agent until fixed', $findings[0]->message);
+        $this->assertStringContainsString('board tools disabled for this agent until fixed', $findings[0]->summary);
+        $this->assertSame("chmod 600 {$path}, then re-run bridge:check", $findings[0]->remedy);
     }
 
     public function test_a_shared_token_value_fails_for_every_sharer(): void
@@ -159,7 +163,32 @@ class BoardToolsBearerCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('the same auth token is shared by multiple agents (alpha, beta)', $findings[0]->message);
+        $this->assertStringContainsString('the same auth token is shared by multiple agents (alpha, beta)', $findings[0]->summary);
+        $this->assertStringContainsString('set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`', (string) $findings[0]->remedy);
+    }
+
+    /** `bridge:provision-tools` mints nothing for a reused channel token, so neither fix may name it. */
+    public function test_the_fixes_of_a_reused_channel_token_leave_its_value_to_a_person(): void
+    {
+        $token = $this->token('channel', 'same-secret');
+        $shared = $this->findingsFor([$this->channelAgent('alpha', $token), $this->channelAgent('beta', $token)]);
+        $missing = $this->findingsFor([$this->channelAgent('alpha', $this->dir.'/absent')]);
+
+        $this->assertSame('give each agent a DISTINCT channel token file (channel.auth.token_path): a person writes the new value, never an agent. Then point each seat\'s channel server at its own file, restart its session, and re-run bridge:check', $shared[0]->remedy);
+        $this->assertSame('a person puts the agent\'s channel token in the file channel.auth.token_path names (mode 600), the same value its channel server uses; never let an agent copy or print it', $missing[0]->remedy);
+    }
+
+    private function channelAgent(string $name, string $tokenPath): AgentConfig
+    {
+        $config = AgentConfig::fromArray($name, [
+            'identity' => ['kanban_user_id' => 1],
+            'subscriptions' => [],
+            'channel' => ['url' => 'http://127.0.0.1:8788/', 'auth' => ['token_path' => $tokenPath]],
+            'board_tools' => ['enabled' => true, 'transport' => 'http', 'board_id' => 10, 'swimlane_id' => 4, 'create_stage_id' => 55],
+        ]);
+        $this->assertTrue($config->boardTools?->bearerFromChannel, 'fixture precondition: the bearer is the channel token');
+
+        return $config;
     }
 
     public function test_distinct_readable_tokens_report_nothing(): void

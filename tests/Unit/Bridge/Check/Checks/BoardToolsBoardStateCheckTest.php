@@ -34,6 +34,8 @@ class BoardToolsBoardStateCheckTest extends TestCase
 {
     use MaterializesChecks;
 
+    private const VERIFY = 'check board_tools.board_id in prod-agent.yml, and that the writeback token\'s user is a member of that board, then re-run bridge:check';
+
     public function test_zero_cards_warns_with_both_readings(): void
     {
         $this->fakeBoard(total: 0);
@@ -42,7 +44,8 @@ class BoardToolsBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertSame(
-            'board_tools: agent prod-agent: the writeback token sees 0 cards on board 10 — EITHER the board has no live cards OR the service user is not a member / board_id is wrong. board_my_cards tells the two apart on its own — its board-structure read (`preload.json`) refuses a non-member (403) before any search, so it answers the first with empty windows and REFUSES the second, naming membership; in the second, board_create_card\'s correlation also reads blind. Verify membership + board_id if you expect cards.',
+            'board_tools: agent prod-agent: the writeback token sees 0 cards on board 10 — EITHER the board has no live cards OR the service user is not a member / board_id is wrong
+  fix: if you expect cards there, '.self::VERIFY."\n  detail: board_my_cards tells the two apart on its own: its board-structure read (`preload.json`) refuses a non-member (403) before any search, so it answers the first with empty windows and REFUSES the second, naming membership; in the second, board_create_card's correlation also reads blind",
             $findings[0]['message'],
         );
     }
@@ -63,7 +66,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
 
         $joined = $this->joined($this->findings($this->agent()));
 
-        $this->assertStringContainsString('board_tools: agent prod-agent: swimlane_id 4 is not on board 10 — board_create_card will 422 (create) or board_my_cards will read empty until fixed.', $joined);
+        $this->assertStringContainsString('board_tools: agent prod-agent: swimlane_id 4 is not on board 10 — board_create_card will 422 (create) or board_my_cards will read empty until fixed'."\n  fix: set board_tools.swimlane_id in prod-agent.yml to the id of this agent's own lane on board 10, or correct board_id if that is the wrong one; then re-run bridge:check", $joined);
     }
 
     public function test_the_shared_swimlane_is_checked_too(): void
@@ -106,7 +109,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
         $this->fakeBoard(total: 3, swimlaneIds: [4], stages: [['id' => 50, 'name' => 'Backlog', 'position' => 1.0]]);
 
         $this->assertStringContainsString(
-            'board_tools: agent prod-agent: create_stage_id 55 is not a stage on board 10 — every board_create_card will 422 until fixed.',
+            'board_tools: agent prod-agent: create_stage_id 55 is not a stage on board 10 — every board_create_card will 422 until fixed'."\n  fix: set board_tools.create_stage_id in prod-agent.yml to the id of the column on board 10 where new cards go, or correct board_id if that is the wrong one; then re-run bridge:check",
             $this->joined($this->findings($this->agent())),
         );
     }
@@ -146,6 +149,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $unmeasured['severity']);
         $this->assertStringContainsString('could NOT check create_stage_id 55', $unmeasured['message']);
         $this->assertStringContainsString('board 10 returned no workflow stages', $unmeasured['message']);
+        $this->assertStringContainsString('  fix: '.self::VERIFY, $unmeasured['message']);
     }
 
     /**
@@ -164,6 +168,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
         $this->assertStringContainsString("the writeback user's role on board 10 does not grant `task.update`", $lines[0]['message']);
         $this->assertStringContainsString('board_take_card', $lines[0]['message']);
         $this->assertStringContainsString("a start's In Progress move with the assignee in one PATCH", $lines[0]['message']);
+        $this->assertStringContainsString('  fix: someone who administers board 10 in kanban adds `task.update` to the role the writeback user has there, and keeps the permissions it already grants; then re-run bridge:check', $lines[0]['message']);
     }
 
     /** The control for the warn above: the same fixture whose role grants it says nothing. */
@@ -208,7 +213,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
         // a fake answering 0 to both would satisfy the coord assertion for the wrong reason.
         $this->assertStringContainsString('board_tools: agent prod-agent: writeback token can see board 10', $joined);
         $this->assertStringContainsString(
-            'board_tools: agent prod-agent: coord_board_id 12 reads 0 cards — the coordination leg returns empty if the service user is not a member or the id is wrong.',
+            'board_tools: agent prod-agent: coord_board_id 12 reads 0 cards — the coordination leg returns empty if the service user is not a member or the id is wrong'."\n  fix: if you expect cards there, ".str_replace('board_id', 'coord_board_id', self::VERIFY),
             $joined,
         );
     }

@@ -220,8 +220,9 @@ class SshTransportProbeTest extends TestCase
         $this->assertFalse($this->hasSeverity($findings, Severity::Fail));
         $unverified = $this->firstMatching($findings, 'UNVERIFIED');
         $this->assertNotNull($unverified);
-        $this->assertStringContainsString('/home/bridge/.ssh/authorized_keys ', $unverified->message);
-        $this->assertStringContainsString('/home/bridge/.ssh/authorized_keys2', $unverified->message);
+        $this->assertSame('consulted: /home/bridge/.ssh/authorized_keys. This run did NOT consult every file sshd names for that account, and the line may be in one of those', $unverified->detail);
+        $this->assertStringContainsString('/home/bridge/.ssh/authorized_keys2', $unverified->summary);
+        $this->assertStringStartsWith('a person looks in what this run could not consult', (string) $unverified->remedy);
     }
 
     public function test_an_unresolvable_entry_does_not_block_a_line_that_was_found(): void
@@ -265,7 +266,7 @@ class SshTransportProbeTest extends TestCase
         $this->assertTrue($this->hasSeverity($findings, Severity::Ok));
         $this->assertFalse($this->hasSeverity($findings, Severity::Fail));
 
-        $disclosure = $this->firstMatching($findings, 'The verdict above covers only what was read');
+        $disclosure = $this->firstMatching($findings, 'cover only what was read');
         $this->assertNotNull($disclosure, 'the ok certified over a population this run did not consult, and said nothing about it');
         $this->assertSame(Severity::Unvalidated, $disclosure->severity);
         $this->assertStringContainsString('/home/bridge/.ssh/authorized_keys2', $disclosure->message);
@@ -289,10 +290,11 @@ class SshTransportProbeTest extends TestCase
         $this->assertTrue($this->hasSeverity($findings, Severity::Ok));
         $this->assertFalse($this->hasSeverity($findings, Severity::Fail));
 
-        $disclosure = $this->firstMatching($findings, 'The verdict above covers only what was read');
+        $disclosure = $this->firstMatching($findings, 'cover only what was read');
         $this->assertNotNull($disclosure, 'the refused entry was dropped from the certifying arm rather than named');
         $this->assertSame(Severity::Unvalidated, $disclosure->severity);
         $this->assertStringContainsString('/etc/ssh/keys/%U', $disclosure->message);
+        $this->assertStringStartsWith('a person looks in what this run could not consult for a line that forces bridge:tools-call --agent=me', (string) $disclosure->remedy);
     }
 
     public function test_a_fully_consulted_population_adds_no_disclosure_to_the_ok(): void
@@ -311,7 +313,7 @@ class SshTransportProbeTest extends TestCase
 
         $this->assertTrue($this->hasSeverity($findings, Severity::Ok));
         $this->assertFalse($this->hasSeverity($findings, Severity::Unvalidated));
-        $this->assertNull($this->firstMatching($findings, 'The verdict above covers only what was read'));
+        $this->assertNull($this->firstMatching($findings, 'cover only what was read'));
     }
 
     // ─── consulted vs unread (card#8976 round 2) ──────────────────────────────
@@ -687,6 +689,7 @@ class SshTransportProbeTest extends TestCase
         $this->assertTrue($this->hasSeverity($pinned, Severity::Fail));
         $this->assertFalse($this->hasSeverity($pinned, Severity::Ok));
         $this->assertNotNull($this->firstMatching($pinned, 'does not resolve to an OS account'));
+        $this->assertStringStartsWith('set board_tools.ssh_account in me.yml to the account the forced command runs as', (string) $pinned[0]->remedy);
         // No phantom-path read attempted (the leg fails before authorizedKeysPath).
         $this->assertNotContains('/.ssh/authorized_keys', $env->readPaths);
     }
@@ -714,6 +717,7 @@ class SshTransportProbeTest extends TestCase
         $this->assertFalse($this->hasSeverity($pinned, Severity::Ok));
         // The claim names the missing capability, and never the account's existence.
         $this->assertNotNull($this->firstMatching($pinned, 'no posix_getpwnam'));
+        $this->assertStringStartsWith('make posix_getpwnam available to the command-line PHP', (string) $pinned[0]->remedy);
         $this->assertNull($this->firstMatching($pinned, 'does not resolve to an OS account'));
         // Same phantom-path guarantee as the measured arm: it stops before the read.
         $this->assertNotContains('/.ssh/authorized_keys', $env->readPaths);
@@ -778,7 +782,8 @@ class SshTransportProbeTest extends TestCase
             $this->assertStringContainsString('\x{202E}', $rendered);
             $this->assertStringContainsString('agent prod-agent: channel socket live', $rendered);
             $this->assertStringNotContainsString("\x1b", $rendered);
-            $this->assertStringNotContainsString("\n", $rendered);
+            // The parts are the only line breaks: the host's own newline adds none.
+            $this->assertStringNotContainsString("\n", $finding->summary.$finding->detail);
         }
     }
 
@@ -882,6 +887,7 @@ class SshTransportProbeTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('not served the CI tools', $findings[0]->message);
         $this->assertStringContainsString('ci_tools.agent', $findings[0]->message);
+        $this->assertStringStartsWith('on that host, check which agent this key is pinned to', (string) $findings[0]->remedy);
         $this->assertStringNotContainsString('unreachable', $findings[0]->message);
     }
 
@@ -987,6 +993,7 @@ class SshTransportProbeTest extends TestCase
         // absent branch below from being satisfied by collapsing both onto one wording.
         $this->assertStringContainsString("resolved to a DIFFERENT agent's window", $findings[0]->message);
         $this->assertStringContainsString('mis-pinned key or a stale forced-command --agent', $findings[0]->message);
+        $this->assertStringStartsWith('on that host, look for a mis-pinned key', (string) $findings[0]->remedy);
     }
 
     /**
@@ -1007,7 +1014,8 @@ class SshTransportProbeTest extends TestCase
         $this->assertTrue($this->hasSeverity($findings, Severity::Fail));
         $this->assertStringContainsString('IDENTITY MISMATCH — board_my_cards answered for board=null swimlane=null', $findings[0]->message);
         $this->assertStringContainsString('Header spelling: NEITHER', $findings[0]->message);
-        $this->assertStringContainsString("does not show which agent the pinned key reached — check what me@host's forced command actually ran", $findings[0]->message);
+        $this->assertStringContainsString('does not show which agent the pinned key reached', (string) $findings[0]->detail);
+        $this->assertSame("check what me@host's forced command actually ran, and make it `bridge:tools-call`", $findings[0]->remedy);
         $this->assertStringNotContainsString('DIFFERENT agent', $findings[0]->message);
         $this->assertStringNotContainsString('mis-pinned key', $findings[0]->message);
     }
@@ -1017,6 +1025,108 @@ class SshTransportProbeTest extends TestCase
         $env = new FakeSshProbeEnvironment(authorizedKeys: self::GOOD_LINE, sshExit: 255, sshStderr: 'Connection refused');
         $findings = (new SshTransportProbe($env))->probeLive('me@host', [['agent' => 'me', 'board_id' => 10, 'swimlane_id' => 4]]);
         $this->assertTrue($this->hasSeverity($findings, Severity::Fail));
+    }
+
+    // ─── the fix each state prints ────────────────────────────────────────────
+
+    /**
+     * Without `ssh_account`, a run as root inspects the files of root, so every fix that ends in one
+     * names the account first; with it, the re-run is all there is to do.
+     */
+    public function test_the_fix_of_an_unresolved_path_names_the_account_before_a_run_as_root(): void
+    {
+        $sudo = 'run `sudo php artisan bridge:check`, and give any file that run created in storage/ back to the receiver\'s user';
+        $sshdT = 'correct what makes `sshd -T` fail or name no AuthorizedKeysFile (run it as root), then re-run bridge:check as root';
+        $account = 'set board_tools.ssh_account in me.yml to the account the forced command runs as (the user in the seat\'s ssh target), then ';
+        $empty = static fn (bool $root): FakeSshProbeEnvironment => new FakeSshProbeEnvironment(authorizedKeys: "# empty\n", isRoot: $root, userHomes: ['device' => '/home/device']);
+        $unreadable = new FakeSshProbeEnvironment(authorizedKeys: '');
+        $neverSetUp = 'if this seat was never set up for ssh, follow the steps `php artisan bridge:provision-tools --agent=me` prints; if it was, ';
+
+        $this->assertSame($account.$sudo, $this->soleRemedy($unreadable));
+        $this->assertSame($sudo, $this->soleRemedy(new FakeSshProbeEnvironment(authorizedKeys: '', userHomes: ['device' => '/home/device']), 'device'));
+        $this->assertSame($neverSetUp.$account.$sudo, $this->soleRemedy($empty(false)));
+        $this->assertSame($neverSetUp.$sudo, $this->soleRemedy($empty(false), 'device'));
+        // A root run whose `sshd -T` answered nothing: running as root again is not the fix.
+        $this->assertSame($neverSetUp.$account.$sshdT, $this->soleRemedy($empty(true)));
+        $this->assertSame($neverSetUp.$sshdT, $this->soleRemedy($empty(true), 'device'));
+    }
+
+    public function test_the_fix_of_an_authoritative_absence_provisions_only_where_the_account_is_named(): void
+    {
+        $env = static fn (): FakeSshProbeEnvironment => new FakeSshProbeEnvironment(authorizedKeys: "# empty\n", isRoot: true, sshdConfig: "authorizedkeysfile .ssh/authorized_keys\n", userHomes: ['device' => '/home/device']);
+
+        $this->assertSame('run `php artisan bridge:provision-tools --agent=me` as the bridge\'s user and follow the steps it prints (a person pins the key)', $this->soleRemedy($env(), 'device'));
+        $this->assertSame('set board_tools.ssh_account in me.yml to the account the forced command runs as (the user in the seat\'s ssh target), then re-run bridge:check: without it a run as root looks at the files of root', $this->soleRemedy($env()));
+    }
+
+    public function test_no_file_consulted_sends_a_person_to_look(): void
+    {
+        $env = new FakeSshProbeEnvironment(isRoot: true, sshdConfig: "authorizedkeysfile .ssh/authorized_keys\n", keysByPath: ['/elsewhere' => 'x']);
+
+        $this->assertStringStartsWith('a person looks in what this run could not consult', $this->soleRemedy($env));
+    }
+
+    public function test_the_fix_of_two_lines_compares_fingerprints(): void
+    {
+        $this->assertStringStartsWith('a person leaves exactly one line, the one that holds the key the seat uses: `ssh-keygen -lf <file>`', $this->soleRemedy(new FakeSshProbeEnvironment(authorizedKeys: self::GOOD_LINE."\n".self::GOOD_LINE."\n")));
+    }
+
+    /** The options the fix prints, put where it says, clear the finding on a line that grants everything back. */
+    public function test_the_options_the_fix_of_a_permissive_line_prints_close_it(): void
+    {
+        $line = 'command="php artisan bridge:tools-call --agent=me",restrict,pty,port-forwarding,agent-forwarding,X11-forwarding%s ssh-ed25519 AAAA me';
+        $remedy = $this->soleRemedy(new FakeSshProbeEnvironment(authorizedKeys: sprintf($line, '')));
+
+        $this->assertSame(1, preg_match('/^a person adds `([^`]+)` at the END/', $remedy, $m));
+        $fixed = (new SshTransportProbe(new FakeSshProbeEnvironment(authorizedKeys: sprintf($line, ','.$m[1]))))->probePinnedLine('me');
+        $this->assertSame([Severity::Ok], array_map(static fn (Finding $f): Severity => $f->severity, $fixed));
+    }
+
+    public function test_the_fix_of_a_rejected_key_makes_a_new_one_on_the_seat(): void
+    {
+        $findings = (new SshTransportProbe(new FakeSshProbeEnvironment(authorizedKeys: self::GOOD_LINE, fips: true)))->probePinnedLine('me');
+
+        $this->assertStringStartsWith('on the seat, make a key pair with `ssh-keygen -t ecdsa -b 256 -N \'\' -f <new key file>`; run STEP 1 of `php artisan bridge:provision-tools --agent=me` there with `--ssh-key <new key file>` added', (string) $findings[1]->remedy);
+    }
+
+    /** ssh's own failure (255) and a failed remote command are different faults with different fixes, on both probes. */
+    public function test_a_failed_round_trip_is_told_apart_by_its_exit_code(): void
+    {
+        foreach ([[10, 4, ''], [null, null, ' on the scope-less (ci_await_cancel) probe']] as [$board, $lane, $probe]) {
+            $live = static fn (int $exit): Finding => (new SshTransportProbe(new FakeSshProbeEnvironment(sshExit: $exit)))->probeLive('me@host', [['agent' => 'me', 'board_id' => $board, 'swimlane_id' => $lane]])[0];
+
+            $this->assertSame("ssh me@host exited 255{$probe} — ssh could not connect or log in", $live(255)->summary);
+            $this->assertStringContainsString('never switch the check off', (string) $live(255)->remedy);
+            $this->assertStringContainsString('do not copy the key', (string) $live(255)->remedy);
+            $this->assertSame("ssh me@host exited 1{$probe} — the forced command failed, or ssh did not run here", $live(1)->summary);
+            $this->assertSame('if the error in the detail is about ssh on this machine (not found, timed out), correct that; if not, run `php artisan bridge:check` in the bridge install on that host and read that bridge\'s log', $live(1)->remedy);
+            $this->assertSame('stderr: (empty)', $live(1)->detail);
+        }
+    }
+
+    public function test_an_answer_that_is_not_the_board_tools_command_names_what_the_key_runs(): void
+    {
+        foreach ([[10, 4], [null, null]] as [$board, $lane]) {
+            $finding = (new SshTransportProbe(new FakeSshProbeEnvironment(sshStdout: 'motd')))->probeLive('me@host', [['agent' => 'me', 'board_id' => $board, 'swimlane_id' => $lane]])[0];
+
+            $this->assertStringStartsWith('on that host, make sure that the authorized_keys line of this key forces `bridge:tools-call --agent=<name>`', (string) $finding->remedy);
+            $this->assertSame('got: motd', $finding->detail);
+        }
+    }
+
+    public function test_a_refused_call_sends_the_operator_to_the_other_install(): void
+    {
+        $finding = (new SshTransportProbe(new FakeSshProbeEnvironment(sshStdout: '{"ok":false,"error":"boom"}')))->probeLive('me@host', [['agent' => 'me', 'board_id' => 10, 'swimlane_id' => 4]])[0];
+
+        $this->assertStringStartsWith('on that host, run `php artisan bridge:check` in the bridge install that answers', (string) $finding->remedy);
+    }
+
+    private function soleRemedy(FakeSshProbeEnvironment $env, ?string $account = null): string
+    {
+        $findings = (new SshTransportProbe($env, $account))->probePinnedLine('me');
+        $this->assertCount(1, $findings);
+
+        return (string) $findings[0]->remedy;
     }
 }
 

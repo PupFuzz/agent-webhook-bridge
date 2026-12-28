@@ -66,15 +66,24 @@ enum ScopeHeaderSpelling
      * spelling sentence printed beside it denies the claim in the same string.
      *
      * @param  string  $credential  what the probe presented, named as the finding names it
-     * @param  string  $credentialFix  where to look when the responder DID identify itself
-     * @param  string  $routeFix  where to look when it did NOT — nothing about the
-     *                            credential is shown by a response that echoes no identity
      */
-    public function mismatchCause(string $credential, string $credentialFix, string $routeFix): string
+    public function mismatchCause(string $credential): string
     {
         return match ($this) {
-            self::Configured, self::Legacy => "The scope header is an identity echo, so what this shows is that {$credential} resolved to a DIFFERENT agent's window — {$credentialFix}.",
-            self::Absent => "The scope header is an identity echo and this response carries none, so it does not show which agent {$credential} reached — {$routeFix}.",
+            self::Configured, self::Legacy => "The scope header is an identity echo, so what this shows is that {$credential} resolved to a DIFFERENT agent's window.",
+            self::Absent => "The scope header is an identity echo and this response carries none, so it does not show which agent {$credential} reached.",
         };
+    }
+
+    /**
+     * The fix that goes with {@see self::mismatchCause()}, chosen off the same provenance.
+     *
+     * @param  string  $credentialFix  what to do when the responder DID identify itself
+     * @param  string  $routeFix  what to do when it did NOT — nothing about the credential is
+     *                            shown by a response that echoes no identity
+     */
+    public function mismatchRemedy(string $credentialFix, string $routeFix): string
+    {
+        return $this === self::Absent ? $routeFix : $credentialFix;
     }
 }
