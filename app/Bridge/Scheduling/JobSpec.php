@@ -111,4 +111,10 @@ final class JobSpec
             );
         }
     }
+
+    /** The command that declares this instance, with every option the registry requires. */
+    public function addCommand(): string
+    {
+        return "php artisan bridge:jobs add {$this->name} --handler={$this->handler} --interval={$this->intervalS} --owner=".escapeshellarg($this->owner).' --docs-ref='.escapeshellarg($this->docsRef).' --justification='.escapeshellarg($this->justification);
+    }
 }

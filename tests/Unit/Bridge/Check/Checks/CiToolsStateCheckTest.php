@@ -64,6 +64,8 @@ class CiToolsStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $f[0]->severity);
         $this->assertStringContainsString('board_tools.ci_tools must be true or false', $f[0]->message);
+        $this->assertSame('set board_tools.ci_tools in seat.yml to true or false, or remove it (the CI tools are on by default), then re-run bridge:check', $f[0]->remedy);
+        $this->assertSame('block is scope-less (CI tools only — no board read or write); served: nothing', $f[0]->detail);
     }
 
     public function test_a_scope_less_agent_with_the_ci_tools_off_warns_it_is_served_nothing(): void
@@ -72,6 +74,7 @@ class CiToolsStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $f[0]->severity);
         $this->assertStringContainsString('served NO tool', $f[0]->message);
+        $this->assertSame('in seat.yml, remove `ci_tools: false` from board_tools to serve the CI tools, or set board_tools.enabled: false to close the door, or add a board scope (docs/board-tools.md); then re-run bridge:check', $f[0]->remedy);
     }
 
     public function test_an_agent_with_no_enabled_block_is_silent(): void

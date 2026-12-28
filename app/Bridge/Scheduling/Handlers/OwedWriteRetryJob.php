@@ -104,7 +104,7 @@ final class OwedWriteRetryJob implements JobHandler
             sweep: 'the owed-write retry sweep',
             jobsOff: 'so neither the owed-write retry sweep nor its watchdog does',
             noPass: 'so neither the owed-write retry sweep nor its watchdog does',
-        );
+        )?->sentence();
     }
 
     public static function spec(): JobSpec

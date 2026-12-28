@@ -590,8 +590,8 @@ final class CheckContext
      * re-create a hook that is already there.
      *
      * ⚑ EACH ENTRY CARRIES ITS OWN `state` SINCE card#9717, because the measured absence has two
-     * causes with opposite remedies — a repo with no hooks at all, and a repo whose hooks are
-     * all somebody else's — and the leg that COUNTED them decides which. The block renders the
+     * causes and the second needs a question answered first — a repo with no hooks at all, and a
+     * repo whose hooks are all somebody else's — and the leg that COUNTED them decides which. The block renders the
      * published state rather than re-deriving it from a number a second time.
      *
      * @var list<array{scope: string, agents: list<string>, state: NextStepState}>

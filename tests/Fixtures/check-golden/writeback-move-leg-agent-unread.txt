@@ -6,7 +6,8 @@ OK: secret dir: <INSTALL>
 UNVALIDATED: receiver post_max_size: UNMEASURED — the web PHP that serves the receiver records its limits on the first webhook it serves after this update, and has not yet (this command's own PHP is the CLI, a different ini, and does not answer it). It must be at least 1M (bridge.max_body_bytes is 1048576 B). Read it now: `php-fpm8.5 -i | grep -E '^(Loaded Configuration File|post_max_size)'` (use the php-fpmX.Y your pool runs), then `sudo grep -rn post_max_size /etc/php/*/fpm/pool.d/` — a pool's php_admin_value/php_value overrides the ini (Apache mod_php: the apache2 php.ini and the vhost's php_value). Or re-run this after the next delivery.
 OK: database: connected
 OK: install-suffix DSN check: ok
-UNVALIDATED: ci_await: the agent configs could not be read (config file <INSTALL>/prod-agent.yml is not valid YAML: Malformed inline YAML string at line 2.), so which repos ci_await accepts, and whether GitHub lets this install read their workflow runs, was NOT checked.
+UNVALIDATED: ci_await: the agent configs could not be read, so which repos ci_await accepts, and whether GitHub lets this install read their workflow runs, was NOT checked
+  detail: config file <INSTALL>/prod-agent.yml is not valid YAML: Malformed inline YAML string at line 2. (the "agent config" FAIL line for that file has the fix)
 OK: inbox surfacing config: ok (layout=shared)
 OK: retention: on (delete >30d + null payloads >7d, every 86400s, 500 rows/pass)
 OK: retention: database 1.2 GiB · webhook_events 12345 rows, 11987 still carry a payload holding 894.0 MiB (~73% of the database) · oldest row 12.4d old, inside the 30d delete window.
