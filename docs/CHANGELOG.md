@@ -31,11 +31,15 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - **card#15972** (#1274) — **Internal: the part of `bin/provision-board-tools.py` that writes a seat's launcher is now its own file, `bin/board_tools_seat_programs.py`.** The files the script writes, its output, its exit codes and its flags stay the same. A bridge checkout holds both files, so there is nothing to do. If you copied the script alone to a host, that copy no longer runs once you update it: run the script from a checkout.
 - **card#15977** (#1277) — **`bridge:check` asks GitHub about each repository once per run instead of twice.** Two of its checks read the same repository with the same token; they now share the one answer, so a run sends one GitHub request less for each repository that both checks read. For the same answer from GitHub, each check reports what it did before, and the exit status does not change. If that one request fails, both checks say so. An answer is never shared between two tokens and is not kept after the run.
+<<<<<<< HEAD
 - **card#12616** — **CI only: the pull-request checks, the scheduled dependency audit and the release tag step copied from the coord plugin are refreshed to v0.90.0.** No migration, no config key; nothing changes for a deployed bridge.
   - The nightly dependency audit is now red when the npm registry does not answer or the scanner did not finish. Before, it could be green.
   - `quality-ratchet` measures some PHP and Python functions to their real end, so it can report a function a pull request adds that it missed before. The limits are the same.
   - Editing the description of a merged pull request no longer starts a `quality-ratchet` run that must fail.
   - The release tag step accepts an annotated tag that is already on the merge commit.
+=======
+- **card#15973** (#1280) — **Docs only: the steps to install the bridge on a new host are now in one place, `docs/install.md`.** `README.md` and `CLAUDE_DEPLOYMENT.md` § Fresh install held older copies of the steps, and now point to that page. The page now also creates the database user, with rights on its own database only. It says which steps exit 1 although they worked, and which `bridge:check` warnings every new install shows. `docs/writeback.md` § 4 now says that `bridge:init` creates the GitHub webhook secret, and how a person enters it in GitHub. On an install that already runs there is nothing to do.
+>>>>>>> origin/dev
 
 ### Fixed
 

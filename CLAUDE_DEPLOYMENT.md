@@ -25,7 +25,7 @@ APP_DEBUG=false                       # on/off values: docs/config-schema.md § 
 DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_DATABASE=agent_webhook_bridge_prod
-DB_USERNAME=kanban
+DB_USERNAME=agent_webhook_bridge_prod     # a user with rights on this database only: docs/install.md step 3
 DB_PASSWORD=...
 
 # One base dir for per-agent YAMLs + shared-identities.json + HMAC secrets + API tokens.
@@ -86,100 +86,9 @@ Verify each agent's vhost has its **own PHP-FPM pool**, so recycling one pool ne
 
 ## Fresh install
 
-```bash
-cd ~/agent-webhook-bridge-<agent>
-git clone <repo> . && git checkout main          # or: git pull on an existing checkout
-composer install --no-dev --optimize-autoloader
-cp .env.example .env && php artisan key:generate
-$EDITOR .env                                      # see "Required .env"
-mysql -u kanban -p -e "CREATE DATABASE agent_webhook_bridge_<agent> CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-php artisan bridge:check                          # validate .env, dirs, DB connectivity, agent YAMLs — STOP if non-zero
-php artisan migrate --force
-php artisan optimize                              # config/route cache
-php artisan bridge:provision                      # register kanban webhook subscriptions (idempotent). Where
-                                                  # writeback.json exists and declares no identity_id, this also
-                                                  # OFFERS the value resolved from the writeback token (DL-369) —
-                                                  # confirm it against the display name it prints. It writes nothing
-                                                  # unasked, and it only ASKS where a human will SEE the question and
-                                                  # can ANSWER it — BridgeCommand::canPromptToConfirm() owns that
-                                                  # predicate and the flags are not re-spelled here. Anywhere else (a
-                                                  # pipe, a redirect, cron, a script, or a run told to skip prompts) it
-                                                  # makes NO call at all and prints the by-hand recipe instead.
-                                                  # docs/writeback.md § 2
-                                                  # It REFUSES (non-zero; nothing sent upstream, no secret written)
-                                                  # every subscription whose composed receiver URL reaches no receiver
-                                                  # route in this app — a mis-set BRIDGE_RECEIVER_BASE_URL (DL-377).
-                                                  # --allow-unreachable-receiver provisions it anyway, e.g. behind a
-                                                  # proxy that rewrites the request path, and prints that it did.
-                                                  # A BRIDGE_RECEIVER_BASE_URL bridge:check rejects as a URL (e.g.
-                                                  # ftp://…) is REFUSED for the whole run in every mode except
-                                                  # --list, and the override does not apply (card#9510).
-php artisan bridge:provision-tools --agent=<name>  # BOARD TOOLS ARE THE DEFAULT FOR A PM OR SOLO SEAT, not a
-                                                  # per-agent question. pm and solo seats: ALWAYS run this — it is
-                                                  # what gives the seat its board window and `ci_await` (wait for CI
-                                                  # without polling GitHub; docs/board-tools.md § ci_await). It prints
-                                                  # a paste-ready board_tools: block, and for an ssh-transport agent
-                                                  # the whole SETUP PACKET (five steps, three actors — one a human).
-                                                  # impl seats need no kanban token: every card write through the
-                                                  # bridge is made with the WRITEBACK token. Either block shape is
-                                                  # valid for one — a SCOPE-LESS block (enabled: true, no board
-                                                  # scope — CI tools only; docs/board-tools.md § Scope-less agents,
-                                                  # DL-461) or a scoped one (DL-465). For an agent that needs no
-                                                  # board_tools: block at all, declare `board_tools:` with
-                                                  # `enabled: false` in its YAML to silence the NEXT STEPS line; that
-                                                  # records the decision WHILE THE BLOCK IS PRESENT. Deleting that
-                                                  # YAML later is a decommission, not a decline: docs/board-tools.md
-                                                  # § Retiring a seat.
-                                                  # `bridge:check` above prints a NEXT STEPS line for every agent with
-                                                  # no `board_tools:` block at all, and that block is the entry point.
-                                                  # ⚠ ci_await's registration read settles CI that has already
-                                                  # finished; after that it settles when a `workflow_run` delivery
-                                                  # arrives, and with none only its sweep's own GitHub reads settle
-                                                  # it, and only while the sweep runs. A pm or solo seat can await
-                                                  # ANY github repo this install receives, so EVERY repo webhook on
-                                                  # this install sends *Workflow runs* beside *Pushes*,
-                                                  # and *Workflow jobs* for the early `ci_red` (DL-523)
-                                                  # (docs/writeback.md § 4. The repo webhook).
-                                                  # Roles/handoff (ssh door): docs/board-tools-enablement.md
-                                                  # HTTP-door runbook: docs/board-tools.md § Same-box enablement (Apache/FPM).
-php artisan bridge:client-pack:install            # publish this release's channel-server client pack, which board-tools
-                                                  # seats install and update from (DL-430 / DL-442) — as in § Update
-# Add each repo's webhook by hand (docs/writeback.md § 4. The repo webhook) — bridge:provision cannot.
-php artisan bridge:check                          # REQUIRED STEP, after the pack is published and every repo webhook
-                                                  # exists: STOP if non-zero. client_pack_source FAILS only when the
-                                                  # published pack is an older release's, its client is older than this
-                                                  # checkout's, and this release carries a pack (`bridge:client-pack:install`
-                                                  # records a release that shipped without one, and that is a warn
-                                                  # naming the maintainer's re-run). Read every warn, but expect some
-                                                  # here, before the reload below: a seat client_fleet lists to
-                                                  # bootstrap (with its command), github.delivery_history's no delivery
-                                                  # recorded yet, and a hook whose most recent delivery (its creation
-                                                  # ping) was not a 2xx if it arrived before this receiver was served —
-                                                  # redeliver that ping after the reload (the receiver answers a signed
-                                                  # ping 200). What github.webhook_subscription
-                                                  # checks, and the github.delivery_history warn for a repo that
-                                                  # delivers here with no agent subscribed (ci_await refuses it as
-                                                  # repo_not_received): docs/writeback.md § 4. UNVALIDATED on that leg
-                                                  # is not a pass: the leg is unmeasured for that repo — grant the token
-                                                  # admin:repo_hook to measure it (card#11579 / DL-466)
-                                                  # ci_await.awaits FAILs on a repo this install receives whose
-                                                  # workflow runs its GitHub token cannot read (a 404, or no token;
-                                                  # a single 401/403 is UNVALIDATED until a re-run a minute later
-                                                  # confirms it) — ci_await refuses it as repo_unreadable (read only
-                                                  # while some agent is served the CI tools): map the repo in the
-                                                  # coord credential store's
-                                                  # [git-credential-map] to a key that can read it, or set its
-                                                  # write_token_path in writeback.json (card#11600 / DL-468).
-                                                  # A received repo with NO CI (a coordination repo) is not read:
-                                                  # list it in BRIDGE_CI_AWAIT_NO_CI_REPOS (card#11696 / DL-472)
-sudo systemctl reload apache2 php8.5-fpm
-php artisan bridge:check                          # again, now the receiver is served: every github repo this install
-                                                  # receives should read github.webhook_subscription OK with no warn
-                                                  # beside it. A warn there leaves the exit code alone; clear it with
-                                                  # the remedy its line names
-# NOT DONE YET: configure AND verify the live-event path — § "Live-event path" right below.
-# GitHub answering 200 is not evidence that any agent will ever be woken.
-```
+[`docs/install.md`](docs/install.md) has the steps, in order.
+
+**Board tools are the default for every pm and solo seat, not a per-agent question** (DL-460): run `php artisan bridge:provision-tools --agent=<name>` for each one. An impl seat needs no kanban token, because every card write through the bridge is made with the writeback token; a scope-less block (CI tools only) and a scoped one are both valid for it (DL-465). For an agent that needs no `board_tools:` block, declare one with `enabled: false`: while that block is present, `bridge:check` prints no NEXT STEPS line for the agent. The block's keys: [`docs/config-schema.md`](docs/config-schema.md) § *`board_tools:`*. Removing a seat later: [`docs/board-tools.md`](docs/board-tools.md) § *Retiring a seat*.
 
 ## Live-event path — configure it, then SEE a wake
 
