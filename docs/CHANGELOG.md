@@ -18,7 +18,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
-- **card#15974** — **Internal only: two long functions of `bridge:check` are now split into one function per question.** They are in the checks of the `writeback.json` mappings and of the mapped boards. The output, the exit status and the requests to kanban are the same as before. There is nothing to do.
+- **card#15974** (#1282) — **Internal only: two long functions of `bridge:check` are now split into one function per question.** They are in the checks of the `writeback.json` mappings and of the mapped boards. The output, the exit status and the requests to kanban are the same as before. There is nothing to do.
 - **card#15974** (#1282) — **`bridge:check` now shows the fix on its own line for the checks of the PR-to-card writeback.** This covers `writeback.json` mappings, the state of the mapped boards, `identity_id`, the alert channel, by-ref correlation, owed writes and the source of cards on a shared board. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - When a line depends on an agent whose config did not load or whose classifier did not resolve, it now names the `FAIL` line that holds the cause and the fix.
