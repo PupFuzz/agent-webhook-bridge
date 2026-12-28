@@ -33,6 +33,9 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - A delivery over the web PHP's `post_max_size` is logged too, as `post_max_size_exceeded`.
   - The lines are rate-limited, the `413` line included, because anyone can send a request to the receiver. The next line says about how many were left out. When the cache store fails, or is `array` or `null`, one refusal per five minutes is still logged, and it says that the store failed.
   - The line does not read the secret, the signature header or the body. (card#15958)
+- **card#15988** — **`bridge:check` now says that a webhook over the web PHP's `post_max_size` is refused.** Its `receiver post_max_size` warning said that such a delivery still reaches the bridge. It does not: it is refused with 413 and the sender does not retry it.
+  - The warning appears in the same cases as before, when `post_max_size` is below `BRIDGE_MAX_BODY_BYTES`, and still does not fail the run. If you have left it standing, raise `post_max_size` as the line says.
+  - The notes for 0.108.0 below make the same false statement.
 
 ### Security
 
