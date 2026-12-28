@@ -24,7 +24,8 @@ use App\Bridge\Support\ClassifierConfig;
  *   - `kanban-triage`: {@see kanbanTriage()}
  *
  * Whatever the families, kanban events are staged by {@see InboxOnlyClassifier}, a comment on a card
- * wakes the card's assignee, and a dependency-advisory notice wakes the agent.
+ * wakes the card's assignee, and a dependency-advisory notice wakes the agent unless
+ * `advisory_wake` is false.
  *
  * Every wake goes through {@see wakePush()}, which pushes nothing on a `route_intents` channel: the
  * dispatcher delivers each staged intent there, and a push would wake the agent twice.
