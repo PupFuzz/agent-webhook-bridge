@@ -31,10 +31,10 @@ use JsonException;
  * exact defect this program exists to remove.
  *
  * WHAT IT DOES NOT PROMISE, stated because an unstated bound reads as a guarantee:
- *  - The `message` strings are OPERATOR PROSE and are NOT part of the contract. They are
- *    carried so a document is diagnosable by a human, and they have been reworded before
- *    (DL-236) and will be again. A consumer keying on message text has re-created the
- *    coupling this surface exists to break.
+ *  - The text of `message`, `summary`, `remedy` and `detail` is OPERATOR PROSE and is NOT
+ *    part of the contract. It is carried so a document is diagnosable by a human, and it
+ *    has been reworded before (DL-236) and will be again. A consumer keying on that text
+ *    has re-created the coupling this surface exists to break.
  *  - `checks[].disposition` inherits {@see CheckInventory}'s bounds verbatim — it cannot
  *    see a leg nobody wrote as a check, a `not_run_reason` is the envelope's claim about
  *    itself, and a per-agent check that ran for two of three agents is one entry.
