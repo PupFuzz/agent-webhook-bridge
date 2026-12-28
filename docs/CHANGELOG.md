@@ -28,10 +28,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - A `ci_settled` that the bridge put only in the inbox, because newer pushes had moved every pull request off that commit, causes no nudge and no longer blocks one.
   - Inbox lines that the bridge writes itself have a new key, `authored_push`. It is `true` when the bridge also pushes the event live.
   - CI messages written before this update do not have the key. An unread one still stops the nudge until the agent reads it or its current idle period ends. There is nothing to do.
-- **When the receiver refuses a webhook, it now logs why.** Until now only a `413 body_too_large` left a line, so an operator whose events had stopped found nothing in the log. Every refusal by the receiver is now one warning in `storage/logs/laravel.log`, `bridge receiver: <status> <cause>`, with the provider, the scope and what to do. What the sender gets does not change.
+- **DL-535** — **When the receiver refuses a webhook, it now logs why.** Until now only a `413 body_too_large` left a line, so an operator whose events had stopped found nothing in the log. Every refusal by the receiver is now one warning in `storage/logs/laravel.log`, `bridge receiver: <status> <cause>`, with the provider, the scope and what to do. What the sender gets does not change.
   - The line tells apart what the sender sees only as `unknown_scope`: no secret file, a secret file that the receiver's user cannot read, or a secret directory that it cannot enter.
   - A delivery over the web PHP's `post_max_size` is logged too, as `post_max_size_exceeded`.
-  - The lines are rate-limited, the `413` line included, because anyone can send a request to the receiver. The next line says about how many were left out. When the cache store cannot be written, refusals are not logged.
+  - The lines are rate-limited, the `413` line included, because anyone can send a request to the receiver. The next line says about how many were left out. When the cache store fails, or is `array` or `null`, one refusal per five minutes is still logged, and it says that the store failed.
   - The line does not read the secret, the signature header or the body. (card#15958)
 
 ### Security
