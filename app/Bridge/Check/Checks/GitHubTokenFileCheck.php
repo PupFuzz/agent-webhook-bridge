@@ -12,6 +12,7 @@ use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\ProcessIdentity;
 use App\Bridge\Support\RedactedErrorText;
+use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Writeback\GitHubReadClient;
 use App\Bridge\Writeback\GitHubTokenFileConsumer;
@@ -132,7 +133,7 @@ final class GitHubTokenFileCheck implements Check
     {
         if (config('bridge.providers.github.credential_helper') !== null) {
             yield Finding::warn('github token file: BRIDGE_GITHUB_CREDENTIAL_HELPER is set and has NO effect')
-                ->withRemedy('remove it; a repo that must not use its store key declares a write_token_path in writeback.json')
+                ->withRemedy('remove it from .env and run `php artisan config:cache` again if the config is cached; a repo that must not use its store key declares a write_token_path in writeback.json')
                 ->withDetail('nothing runs the credential helper since DL-456, and the coord credential store is read in-process for every repo it maps (an empty value no longer keeps it out)');
         }
 
@@ -212,9 +213,17 @@ final class GitHubTokenFileCheck implements Check
         $legs = self::describe($enabled);
         $path = $resolution->path;
         $shown = PastedSecretShape::displayPathSetting((string) $path);
+        $owner = self::requiredOwner($resolution->sourceKind);
         if ($resolution->fileFault === TokenFileFault::Unreadable) {
+            $remedy = match (true) {
+                $resolution->sourceKind === TokenSource::TokenFile => SecretFile::unreadableRemedy($owner),
+                $resolution->storeKey === null && $resolution->sourceKind === TokenSource::Store => 're-run bridge:check as the user the receiver runs as; if that user cannot read the store either, set '.CoordCredentialStore::SETTING.' in .env to a store that user owns and run `php artisan config:cache` again if the config is cached',
+                // The resolver has already seen that the required owner owns this file.
+                default => SecretFile::permsRemedy((string) $path).", or, if it already has that mode, re-run bridge:check as {$owner}",
+            };
+
             return Finding::unvalidated("github token file: {$resolution->problem} — THIS process could not read it, so whether {$legs} can reach GitHub was NOT determined")
-                ->withRemedy("re-run bridge:check as the receiver's user")
+                ->withRemedy($remedy)
                 ->withDetail('a read this process could not make says nothing about the user the receiver runs as');
         }
         if ($resolution->fileFault === TokenFileFault::Undetermined) {
@@ -235,15 +244,15 @@ final class GitHubTokenFileCheck implements Check
         [$why, $remedy] = match (true) {
             $resolution->sourceKind === TokenSource::TokenFile => [
                 'no write_token_path and no coord credential store entry covers these repos, so they reach GitHub with the single token file and nothing else',
-                "place a token{$scope} at {$shown} (chmod 600, owned by the user the receiver runs as), or map the repos in the coord credential store",
+                "place a token{$scope} at {$shown} (chmod 600, owned by {$owner}), or map the repos in the coord credential store",
             ],
-            $resolution->sourceKind === TokenSource::WriteTokenPath && $path === null => [
+            $resolution->sourceKind === TokenSource::WriteTokenPath && ($path === null || $resolution->fileFault === TokenFileFault::Misconfigured) => [
                 'these legs reach GitHub with no token for this repo',
-                GitHubTokenResolver::writeTokenPathRemedy('the repo', $scope),
+                GitHubTokenResolver::writeTokenPathRemedy('the repo', $scope, $owner),
             ],
             $resolution->sourceKind === TokenSource::WriteTokenPath => [
                 'these legs reach GitHub with this file and nothing else',
-                "place a token{$scope} at {$shown} (chmod 600, owned by the user the receiver runs as), or remove the repo's write_token_path from writeback.json",
+                "place a token{$scope} at {$shown} (chmod 600, owned by {$owner}), or remove the repo's write_token_path from writeback.json",
             ],
             $resolution->fileFault === TokenFileFault::Misconfigured => [
                 'the single token file does not stand in for a repo the store may map; these legs reach GitHub with no token',
@@ -251,13 +260,29 @@ final class GitHubTokenFileCheck implements Check
             ],
             default => [
                 'the single token file does not stand in for a repo the store maps; these legs reach GitHub with no token',
-                "place the token{$scope} at {$shown} (chmod 600, owned by the store's owner, who must be the user the receiver runs as), or correct the pointer in the coord credential store",
+                "place the token{$scope} at {$shown} (chmod 600, owned by {$owner}), or correct the pointer in the coord credential store, or ".self::ownTokenFile(),
             ],
         };
+        if ($resolution->fileFault === TokenFileFault::InsecurePermissions) {
+            $remedy = SecretFile::permsRemedy((string) $path);
+        }
 
         return Finding::fail("github token file: {$resolution->problem}, so these are INERT on this install: {$legs}")
             ->withRemedy($remedy.$then)
             ->withDetail("{$why}. Each GitHub request they decide is dropped and logged, and nothing retries it on its own.");
+    }
+
+    /**
+     * Who has to own a source's token file. The resolver refuses a file a `write_token_path` or a
+     * store key names unless its owner also owns the file that names it.
+     */
+    private static function requiredOwner(TokenSource $kind): string
+    {
+        return match ($kind) {
+            TokenSource::WriteTokenPath => "the config dir's owner, who must be the user the receiver runs as",
+            TokenSource::Store => "the store's owner, who must be the user the receiver runs as",
+            default => 'the user the receiver runs as',
+        };
     }
 
     /**
@@ -269,8 +294,9 @@ final class GitHubTokenFileCheck implements Check
     private function usability(TokenResolution $resolution, string $path, array $enabled): Finding
     {
         $source = (string) $resolution->source;
-        [$receiverMayRead, $evidence, $measure] = $this->receiverRead($path);
-        $reader = "{$evidence}: {$measure}.";
+        [$receiverMayRead, $evidence, $measure] = $this->receiverRead($path, $resolution->sourceKind);
+        $reader = $receiverMayRead ? "{$evidence}: {$measure}." : "{$evidence}.";
+        $then = $receiverMayRead ? '' : "; {$measure}";
         try {
             $scopes = (new GitHubReadClient((string) $resolution->token, self::TIMEOUT_SECONDS))->oauthScopes();
         } catch (RequestException $e) {
@@ -281,11 +307,11 @@ final class GitHubTokenFileCheck implements Check
             }
 
             return Finding::unvalidated("github token file: GitHub answered HTTP {$status} to a read made with the token in {$source}, so whether it can serve ".self::describe($enabled).' was NOT measured')
-                ->withRemedy('re-run bridge:check')
+                ->withRemedy('re-run bridge:check'.$then)
                 ->withDetail("this is not evidence the token is bad. {$reader}");
         } catch (Throwable $e) {
             return Finding::unvalidated("github token file: could NOT reach GitHub to try the token in {$source} (".UntrustedText::forOperator(RedactedErrorText::of($e)).'), so whether it can serve '.self::describe($enabled).' was NOT measured')
-                ->withRemedy('re-run bridge:check once api.github.com is reachable')
+                ->withRemedy('re-run bridge:check once api.github.com is reachable'.$then)
                 ->withDetail("this is not evidence the token is bad. {$reader}");
         }
 
@@ -294,6 +320,7 @@ final class GitHubTokenFileCheck implements Check
             return $this->passUnlessUnread($receiverMayRead, $evidence, $measure, "GitHub accepts the token in {$source} for ".self::describe($enabled).' — no leg here writes, so its write access is not asked.');
         }
         $writers = self::describe($writing);
+        $ownFile = $resolution->sourceKind === TokenSource::Store ? ' (if that store key must stay read-only, '.self::ownTokenFile().' instead)' : '';
         $unmeasured = match (true) {
             $scopes === null => "the token is not a classic one (GitHub's answer carries no X-OAuth-Scopes)",
             $scopes === [] && ! self::isClassic((string) $resolution->token) => "GitHub's answer names no scope and the token carries no classic-token prefix (`ghp_` or `gho_`), so that is not read as a classic token with no scope",
@@ -301,8 +328,8 @@ final class GitHubTokenFileCheck implements Check
         };
         if ($unmeasured !== null) {
             return Finding::unvalidated("github token file: write scope UNMEASURED — GitHub accepts the token in {$source}, but this run could not tell whether it has the Issues and Pull requests WRITE that {$writers} need; without it GitHub refuses every write 403")
-                ->withRemedy('check on GitHub that the token has Issues and Pull requests WRITE on those repos; `php artisan bridge:github-owed` lists what was refused')
-                ->withDetail("{$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions. {$reader}");
+                ->withRemedy('check on GitHub that the token has Issues and Pull requests WRITE on those repos; `php artisan bridge:github-owed` lists what was refused'.$then)
+                ->withDetail("{$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions, so this line stays for such a token. {$reader}");
         }
         /** @var list<string> $scopes */
         $carried = $scopes === [] ? 'no scope at all' : 'scopes: '.UntrustedText::forOperator(implode(', ', $scopes));
@@ -311,12 +338,12 @@ final class GitHubTokenFileCheck implements Check
         }
         if (in_array('public_repo', $scopes, true)) {
             return Finding::warn("github token file: the classic token in {$source} carries `public_repo` and not `repo` ({$carried}), so {$writers} can write on a PUBLIC repo only — on a private one GitHub refuses every write 403")
-                ->withRemedy('add the `repo` scope if any of those repos is private')
+                ->withRemedy('add the `repo` scope if any of those repos is private'.$ownFile.$then)
                 ->withDetail($reader);
         }
 
         return Finding::fail("github token file: the classic token in {$source} carries neither `repo` nor `public_repo` ({$carried}), so GitHub refuses every comment and label it would write — INERT on this install: {$writers}")
-            ->withRemedy('replace it with a token carrying `repo`, then run `php artisan bridge:github-owed --fix`');
+            ->withRemedy('replace it with a token carrying `repo`'.$ownFile.', then run `php artisan bridge:github-owed --fix`');
     }
 
     /**
@@ -371,7 +398,7 @@ final class GitHubTokenFileCheck implements Check
      *
      * @return array{0: bool, 1: string, 2: string}
      */
-    private function receiverRead(string $path): array
+    private function receiverRead(string $path, TokenSource $source): array
     {
         $identity = app(ProcessIdentity::class);
         $name = fn (int $uid): string => $identity->accountName($uid) ?? "uid {$uid}";
@@ -381,7 +408,7 @@ final class GitHubTokenFileCheck implements Check
         $euid = $identity->euid();
 
         if ($tokenOwner === 0) {
-            return [false, "{$shown} is owned by root, which the receiver never runs as, and a token file is readable by its owner alone — so the receiver cannot read it", "chown it to the user the receiver runs as, then {$measure}"];
+            return [false, "{$shown} is owned by root, which the receiver never runs as, and a token file is readable by its owner alone — so the receiver cannot read it", self::ownershipStep($source, 'chown it to the user the receiver runs as').", then {$measure}"];
         }
         if ($tokenOwner === null) {
             return [false, "this run could not read the owner of {$shown}, so whether the receiver's user owns it was NOT measured", $measure];
@@ -400,13 +427,32 @@ final class GitHubTokenFileCheck implements Check
         if ($kind === 'evidence' && $owner !== $tokenOwner) {
             /** @var string $file */
             /** @var int $owner */
-            return [false, "{$shown} is owned by {$name($tokenOwner)}, but {$file} — in a state dir only {$name($owner)} can write, where the receiver must write — is owned by {$name($owner)}, and a token file is readable by its owner alone, so the receiver most likely cannot read it", "chown it to {$name($owner)} if that is the user the receiver runs as, then {$measure}"];
+            return [false, "{$shown} is owned by {$name($tokenOwner)}, but {$file} — in a state dir only {$name($owner)} can write, where the receiver must write — is owned by {$name($owner)}, and a token file is readable by its owner alone, so the receiver most likely cannot read it", self::ownershipStep($source, "chown it to {$name($owner)} if that is the user the receiver runs as").", then {$measure}"];
         }
         if ($euid === 0) {
             return [false, 'this run is root, which reads any file, so its read says nothing about the user the receiver runs as', $measure];
         }
 
         return [true, "Whether the receiver's PHP-FPM pool user can read it was not measured", 'run `sudo -u <pool user> php artisan bridge:check`'];
+    }
+
+    /** The fix that leaves a store key's file, which other programs read too, as it is. */
+    private static function ownTokenFile(): string
+    {
+        return 'give each of these repos a write_token_path in writeback.json that names a token file (chmod 600) owned by '.self::requiredOwner(TokenSource::WriteTokenPath);
+    }
+
+    /**
+     * How the receiver comes to read a file its user does not own. Only the single token file may
+     * change its owner alone: the resolver would refuse the other two ({@see requiredOwner()}).
+     */
+    private static function ownershipStep(TokenSource $kind, string $chown): string
+    {
+        return match ($kind) {
+            TokenSource::WriteTokenPath => "if the config dir's owner is not the user the receiver runs as, remove the repo's write_token_path from writeback.json so that the repo uses the coord credential store or the single token file (a chown of this file alone makes the bridge refuse it)",
+            TokenSource::Store => "if the store's owner is not the user the receiver runs as, ".self::ownTokenFile().' (a chown of this file alone makes the bridge refuse it)',
+            default => $chown,
+        };
     }
 
     /**

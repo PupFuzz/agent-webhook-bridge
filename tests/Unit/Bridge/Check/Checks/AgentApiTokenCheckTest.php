@@ -6,6 +6,7 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\AgentApiTokenCheck;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
+use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\Severity;
 use Illuminate\Support\Facades\File;
 use Tests\Support\MakesFilesUnreadable;
@@ -47,7 +48,25 @@ class AgentApiTokenCheckTest extends TestCase
         $this->placeToken(0o600);
         $this->makeUnreadable($this->token);
 
-        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token at {$this->token} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL if its user cannot read the file either", 'make the user who runs bridge:provision its owner (chown) with mode 600');
+        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token at {$this->token} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL if its user cannot read the file either", SecretFile::unreadableRemedy('the user who runs bridge:provision'));
+    }
+
+    /** `bridge:provision` never reads a github token and the receiver does, so the fix must not hand it over. */
+    public function test_a_github_token_this_user_cannot_read_is_not_handed_to_the_provisioning_user(): void
+    {
+        $path = $this->dir.'/github/token';
+        File::ensureDirectoryExists(dirname($path));
+        File::put($path, 'shhh');
+        chmod($path, 0o600);
+        $this->makeUnreadable($path);
+
+        $findings = $this->findings('github', 'owner/repo');
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Warn, $findings[0]->severity);
+        $this->assertSame('re-run bridge:check as the user the receiver runs as', $findings[0]->remedy);
+        $this->assertStringNotContainsString('chown', $findings[0]->message);
+        $this->assertStringContainsString('never reads this token', (string) $findings[0]->detail);
     }
 
     public function test_an_insecure_token_warns(): void
@@ -94,11 +113,11 @@ class AgentApiTokenCheckTest extends TestCase
     }
 
     /** @return list<Finding> */
-    private function findings(): array
+    private function findings(string $provider = 'kanban', int|string $scope = 5): array
     {
         $config = AgentConfig::fromArray('prod-agent', [
             'identity' => ['kanban_user_id' => 1],
-            'subscriptions' => [['provider' => 'kanban', 'scopes' => [5]]],
+            'subscriptions' => [['provider' => $provider, 'scopes' => [$scope]]],
         ]);
         $ctx = new CheckContext;
         $ctx->secretDir = $this->dir;

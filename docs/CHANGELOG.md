@@ -10,7 +10,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
-- **card#15974** — **`bridge:check` now shows the fix on its own line for agent configs, `writeback.json`, classifiers and token files.** These findings were one long sentence. Now the first line says what is wrong and what it breaks, a `fix:` line says what to do, and a `detail:` line holds the caveats.
+- **card#15974** (#1279) — **`bridge:check` now shows the fix on its own line for agent configs, `writeback.json`, classifiers and token files.** These findings were one long sentence. Now the first line says what is wrong and what it breaks, a `fix:` line says what to do, and a `detail:` line holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - An agent config that does not load, a classifier that does not resolve and a `writeback.json` that does not load had no fix in their message. They have one now.
   - When `writeback.json` does not load, the GitHub token file line names the `writeback.json:` line and no longer repeats its fix.

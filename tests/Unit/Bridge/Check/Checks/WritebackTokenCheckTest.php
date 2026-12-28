@@ -54,7 +54,7 @@ class WritebackTokenCheckTest extends TestCase
             'writeback: no kanban writeback token at '.$this->tokenPath().' — the move will fail',
             $findings[0]->summary,
         );
-        $this->assertSame('place a least-privilege token at '.$this->tokenPath().' (chmod 600)', $findings[0]->remedy);
+        $this->assertSame('place a least-privilege token at '.$this->tokenPath().' (chmod 600, owned by the user the receiver runs as)', $findings[0]->remedy);
     }
 
     /**

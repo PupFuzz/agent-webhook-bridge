@@ -47,7 +47,7 @@ final class WritebackTokenCheck implements Check
         $tokenPath = TokenPath::forWriteback($ctx->secretDir, 'kanban');
         $finding = match (SecretFile::state($tokenPath)) {
             SecretFileState::Missing => Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail")
-                ->withRemedy("place a least-privilege token at {$tokenPath} (chmod 600)"),
+                ->withRemedy("place a least-privilege token at {$tokenPath} (chmod 600, owned by the user the receiver runs as)"),
             SecretFileState::NotVisible => PathVisibility::notVisibleFinding("writeback: kanban writeback token at {$tokenPath}"),
             SecretFileState::Insecure => Finding::warn('writeback: '.SecretFile::permsFault($tokenPath).' — the move will fail until fixed')
                 ->withRemedy(SecretFile::permsRemedy($tokenPath)),
