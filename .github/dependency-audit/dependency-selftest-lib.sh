@@ -154,7 +154,7 @@ PRELUDE
 
 OSV_CLEAN='printf %s "{\"results\":[]}";'
 ADV_FIXTURE='cat "$FIX/advisories/$(printf %s "$1" | tr / @).json";'
-REG_NONE='return 1;'
+REG_NONE='return 0;'   # the registry answered, and the package names no repository
 # The reviewed global records (fixtures/reviewed/<GHSA>.json). A GHSA with no fixture exits
 # non-zero, as `gh api` does on a 404, so a leg that needs a record nobody vendored reds.
 REV_FIXTURE='cat "$FIX/reviewed/$1.json";'

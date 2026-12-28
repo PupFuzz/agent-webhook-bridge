@@ -45,7 +45,7 @@ their reasoning (canon #16: point, do not copy). What lives here is the executab
     built-value-forms   the same row's VALUE: a present `Built:` line whose value is none of the
                         forms `docs/built-line.md` § The `Built:` line declares. `BUILT_FORMS`
                         below is that set, held equal to the doc by the framework repo's own
-                        `lint-value-sets-doc-drift` guard (not shipped). It applies to every
+                        `pr-body-lint-doc-drift` guard (not shipped). It applies to every
                         author, a bot included: the exemption covers an ABSENT line, not a wrong
                         one. `review-prep.py` renders its `Built:` verdict from this rule.
     coordinated-missing the IN table's machine-read row.
@@ -864,7 +864,7 @@ def audit_fields(body):
 # `docs/built-line.md` § The `Built:` line owns the set and what each value means. This file
 # deploys as ONE file into an adopting repo's CI, where that doc does not exist, so the set is
 # restated here: a declared restatement with a guard. The framework repo's own
-# `lint-value-sets-doc-drift` guard (not shipped) reds unless this tuple equals the doc's
+# `pr-body-lint-doc-drift` guard (not shipped) reds unless this tuple equals the doc's
 # `- `Built: …`` bullets, in order. `review-prep.py` judges
 # a `Built:` value through `rule_audit_rows` and holds no copy of the set or the matcher.
 #

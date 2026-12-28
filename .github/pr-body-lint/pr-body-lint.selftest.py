@@ -31,9 +31,9 @@ and after the last, and a difference is a FAILURE.
 
 HERMETIC: no network, no `$HOME`, no coordination config. Beyond this directory it reads the CI
 workflow (step (9) checks it passes the PR title; step (10) runs its lint step in throwaway PR
-checkouts, to check a PR is judged by its BASE's copy) and, in a copy with no
-`coord-ask-operator`, `../../.claude-plugin/plugin.json`. Every CLI row runs in an empty
-directory of its own except `arm_n`'s: the lint reads declared release headings from it.
+checkouts, to check a PR is judged by its BASE's copy), `../../.claude-plugin/plugin.json` and, in
+the plugin's own tree, the workflows step (11) names. Every CLI row runs in an empty directory of
+its own except `arm_n`'s: the lint reads declared release headings from it.
 
 WHERE THAT WORKFLOW IS, IS AN INPUT. The default is `templates/workflows/pr-body-lint.yml`; a repo
 that vendors the lint and this selftest into its own `bin/` names its copy:
@@ -53,7 +53,8 @@ workflow with an uncommented `HEAD^1:` (or alias). Without it, a lint step that 
 fails arm i, naming both remedies.
 
 A SKIP IS NAMED AND COUNTED: each prints `SKIPPED:` and the verdict line counts them. Step (10)
-under `--report-only` and M's id-pattern guard in a vendored copy are the rows that can skip.
+under `--report-only`, and step (11) and M's id-pattern guard in a vendored copy, are the rows that
+can skip.
 """
 from __future__ import annotations
 
@@ -1299,6 +1300,9 @@ def arm_i_release_scope(mod, td):
     # (10) THE WORKFLOW JUDGES A PR WITH THE BASE'S COPY OF THE LINT (card#12387 item 5).
     workflow_judges_with_base_copy(td, wf, wf_text)
 
+    # (11) THE PLUGIN'S OTHER WORKFLOWS THAT NEED THE PR'S COMMITS SKIP A MERGED PR TOO.
+    merged_skip_rows()
+
 
 def _arm_i_title_predicate(mod):
     """I's rows on `judged_as_release` alone: its prefix, its case and its transport."""
@@ -1690,6 +1694,36 @@ def workflow_judges_with_base_copy(td, wf, wf_text):
     _base_copy_relocated(td, real_lint)
 
 
+def skips_merged_only(wf_text):
+    """Whether a workflow carries the job-level `if:` that skips a merged PR and no other."""
+    return re.search(r"^    if: \$\{\{ github\.event\.pull_request\.merged != true \}\}[ \t]*$",
+                     wf_text, re.M) is not None
+
+
+# The plugin's other workflows that run on `edited` and need the PR's merge commit or head commit in
+# the checkout, relative to `templates/`; `quality-ratchet.selftest.py` holds its own workflow. The framework repo's own copies are held to these by its
+# `workflows-parity.selftest.py` (the `merged-pr-skip` block).
+MERGED_SKIP_WORKFLOWS = ("workflows/test-loss-guard.yml",
+                         "release/workflows/release-consistency.yml")
+
+
+def merged_skip_rows():
+    """(11) The same `if:` in the plugin's other workflows with that need. A vendored copy of this
+    suite does not have them beside it, and says so."""
+    in_plugin, fault = in_coord_plugin(HERE)
+    if not in_plugin and not fault:
+        skipped("I (11) the merged-PR skip of the plugin's other workflows: they are not beside "
+                "this vendored copy")
+        return
+    for rel in MERGED_SKIP_WORKFLOWS:
+        try:
+            with open(os.path.join(HERE, "..", *rel.split("/")), encoding="utf-8") as fh:
+                ok, detail = skips_merged_only(fh.read()), rel
+        except OSError as exc:
+            ok, detail = False, "%s: %s" % (rel, exc.strerror or exc)
+        check("I the job of `%s` skips a MERGED PR, and nothing but a merged one" % rel, ok, detail)
+
+
 def _base_copy_step(td, wf, wf_text, real_lint):
     """Step (10) on one workflow."""
     judge = base_copy_judge(td, wf_text)
@@ -1711,8 +1745,7 @@ def _base_copy_step(td, wf, wf_text, real_lint):
     # same check would exit 2 on a body that passes. The job must skip a MERGED PR and only that:
     # `reopened` is not a trigger, so a body edited while the PR is closed is judged now or never.
     check("I the workflow's job skips a MERGED PR, and nothing but a merged one",
-          re.search(r"^    if: \$\{\{ github\.event\.pull_request\.merged != true \}\}[ \t]*$",
-                    wf_text, re.M) is not None, wf)
+          skips_merged_only(wf_text), wf)
     _base_copy_rows(td, run_step, lint_rel, real_lint, depth)
     _base_copy_control(td, run_step, script, lint_rel, real_lint)
 
