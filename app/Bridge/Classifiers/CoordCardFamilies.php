@@ -186,8 +186,9 @@ final class CoordCardFamilies
 
     /**
      * The `<PREFIX>-<number>` key in the card's `id:` tag, or null without a recognized prefix.
-     * The consumer's periodic reconcile derives the same key (`coord_stable_id`) and adopts cards
-     * by it. No boundary after `]`: the reconcile accepts `[QUERY]x`, so a stricter match here
+     * For these five prefixes the consumer's periodic reconcile derives the same key
+     * (`coord_stable_id`) and adopts cards by it; it also has keys for `[PROPOSAL]` and unprefixed
+     * titles. No boundary after `]`: the reconcile accepts `[QUERY]x`, so a stricter match here
      * would leave out a card it creates. Its `.strip()` also removes Unicode whitespace, which
      * `trim()` keeps: a title led by a no-break space has a key there and none here.
      */

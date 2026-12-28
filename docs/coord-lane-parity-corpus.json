@@ -82,7 +82,7 @@
           " [TASK] x"
         ],
         "expect": false,
-        "note": "a LEADING SPACE is not the prefix. NEGATIVE — and deliberately unlike `CoordinationClassifier::stableId()`, which trims before its own anchored match: this gate's contract is the set of issues the CONSUMER lane-derives, not the set the bridge cards."
+        "note": "a LEADING SPACE is not the prefix. NEGATIVE — and deliberately unlike `CoordCardFamilies::stableId()`, which trims before its own anchored match: this gate's contract is the set of issues the CONSUMER lane-derives, not the set the bridge cards."
       },
       {
         "args": [
