@@ -32,7 +32,7 @@ class CiAwaitsCheckTest extends TestCase
 
     private const REPO = 'octo/widgets';
 
-    private const TOKEN_ALSO_WRITES = '. The bridge uses the same token for its writes on octo/widgets, so it also needs Issues and Pull requests WRITE if this install comments or labels there';
+    private const GIVEN_TOKEN = '. The bridge uses one token for all its GitHub work on octo/widgets: the one you give must keep every right the current one has, and add Actions READ. The next bridge:check names rights it finds missing on the "github repo access" line. A person places the token at a terminal, never an agent';
 
     public function test_no_awaits_says_nothing(): void
     {
@@ -84,7 +84,7 @@ class CiAwaitsCheckTest extends TestCase
         $finding = $this->onlyFinding();
 
         $this->assertStringContainsString('on a clock — BRIDGE_JOBS_ENABLED=false', $finding->summary);
-        $this->assertSame('remove what stops the ci-await-sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check', $finding->remedy);
+        $this->assertSame('remove what stops the ci-await-sweep (the first line names it after the dash: a setting in .env, a periodic job or an error), run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $finding->remedy);
     }
 
     public function test_a_failed_read_warns_with_its_error(): void
@@ -268,7 +268,7 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertStringContainsString('the await ends with ci_await_unreadable', $finding->message);
         $this->assertStringNotContainsString('read '.self::REPO."'s workflow runs", $finding->message);
         $this->assertStringStartsWith("re-run bridge:check in 60 s or more; if it answers the same, give the token octo/widgets's Actions READ (map octo/widgets in", (string) $finding->remedy);
-        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES.')', (string) $finding->remedy);
+        $this->assertStringEndsWith(self::GIVEN_TOKEN.')', (string) $finding->remedy);
     }
 
     public function test_a_jobs_read_404_is_unvalidated_and_says_the_await_reads_it_again(): void
@@ -318,8 +318,24 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertStringNotContainsString('gh-check-token', $findings[0]->message);
         $this->assertSame("ci_await: this install cannot read octo/widgets's workflow runs, so every ci_await on octo/widgets is refused as repo_unreadable", $findings[0]->summary);
         $this->assertStringStartsWith('map octo/widgets in the coord credential store', (string) $findings[0]->remedy);
-        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES.'; then re-run bridge:check', (string) $findings[0]->remedy);
+        $this->assertStringEndsWith(self::GIVEN_TOKEN.'; then re-run bridge:check', (string) $findings[0]->remedy);
         $this->assertStringContainsString('HTTP 404', (string) $findings[0]->detail);
+    }
+
+    /**
+     * The token this fix has the operator make also serves every leg of the repo, so a fix that names some
+     * of their rights reads as the whole list and costs the repo the legs it leaves out.
+     */
+    public function test_a_token_fix_keeps_every_right_and_lists_no_part_of_them(): void
+    {
+        $this->installServingCiTools();
+        Http::fake(['api.github.com/repos/octo/widgets/actions/runs*' => Http::response(['message' => 'Not Found'], 404)]);
+
+        $remedy = (string) $this->onlyFinding()->remedy;
+
+        $this->assertStringContainsString('must keep every right the current one has', $remedy);
+        $this->assertDoesNotMatchRegularExpression('/\b(Contents|Issues|Pull requests)\b/', $remedy);
+        $this->assertStringContainsString('A person places the token at a terminal, never an agent', $remedy);
     }
 
     /** @return array<string, array{0: int, 1: string}> */
@@ -355,7 +371,7 @@ class CiAwaitsCheckTest extends TestCase
 
         $this->assertStringContainsString('confirming read', $findings[0]->message);
         $this->assertStringStartsWith('re-run bridge:check in 60 s or more; if it answers the same, map octo/widgets in', (string) $findings[0]->remedy);
-        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES, (string) $findings[0]->remedy);
+        $this->assertStringEndsWith(self::GIVEN_TOKEN, (string) $findings[0]->remedy);
     }
 
     public function test_a_received_repo_with_no_read_token_fails(): void

@@ -171,14 +171,14 @@ final class EventFollowsConsumerCheck implements Check
     }
 
     /**
-     * Two ways out, and each can take something away: a `families` list replaces the classifier's default, and
-     * an unticked event is gone for every reader of the webhook — a classifier that does not declare it, and
+     * Each way out can take something away: a `families` list replaces the classifier's default, an agent has
+     * one classifier, so a new one ends what the old one did, and an unticked event is gone for every reader of the webhook — a classifier that does not declare it, and
      * `ci_await`, which counts as a consumer only while some agent is served it.
      */
     private function unconsumedRemedy(EventConsumerScope $scope, string $eventType): string
     {
         return ($scope->undeclared === [] ? '' : 'first find out whether a classifier that declares nothing consumes it; if none does, ')
-            ."if an agent should act on '{$eventType}', give it a classifier or a family that consumes it (if classifier.config.families is not set yet, list coord-message too: a list replaces the default); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on {$scope->scope})"
+            ."if an agent should act on '{$eventType}', either add a family that consumes it to classifier.config.families of an agent that runs CoordinationClassifier or KanbanTriageClassifier (a list replaces the default: if the key is empty or not set, also list coord-message, or kanban-triage for KanbanTriageClassifier), or subscribe another agent whose classifier consumes it (do not swap the classifier of an agent that moves cards: the moves stop); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on {$scope->scope})"
             .(in_array($eventType, ['workflow_run', 'workflow_job'], true) ? ', but keep it if a seat here will use ci_await' : '');
     }
 

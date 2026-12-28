@@ -423,7 +423,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         $this->assertStringContainsString('no GitHub token resolved for this repo', $finding['message']);
         $this->assertStringNotContainsString('has NO repo webhook', $finding['message']);
         $this->assertReportsNoHookCount($finding);
-        $this->assertSame('to have this checked, give owner/repo a token with `admin:repo_hook` on it through a source that the detail names (a token file is chmod 600); then re-run bridge:check. The bridge uses the same token for its other work on owner/repo, so it needs those rights too', $finding['remedy']);
+        $this->assertSame('to have this checked, give owner/repo a token with `admin:repo_hook` on it through a source that the detail names (a token file is chmod 600); then re-run bridge:check. The bridge uses one token for all its GitHub work on owner/repo: the one you give must keep every right the current one has, and add `admin:repo_hook`. The next bridge:check names rights it finds missing on the "github repo access" line. A person places the token at a terminal, never an agent', $finding['remedy']);
         $this->assertStringContainsString('/github/token', $finding['detail']);
     }
 
@@ -652,7 +652,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         // absence-only control certifies whatever replaces it, including a leg that stopped
         // reading the list at all.
         $this->assertStringContainsString('the repo carries 1 webhook(s)', $output);
-        $this->assertStringContainsString('already served by ANOTHER bridge install', $output);
+        $this->assertStringContainsString('the hooks of other bridge installs', $output);
 
         $this->assertStringNotContainsString(self::FOREIGN_RECEIVER, $output);
         $this->assertStringNotContainsString('someone-elses-bridge', $output);
@@ -676,7 +676,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         // ⛔ AND THE QUESTION THE OTHER ARM ASKS MUST BE ABSENT HERE. Asking whether another
         // install serves a repo that carries no webhooks at all is a question with one possible
         // answer, and printing it would spend the operator's attention on nothing.
-        $this->assertStringNotContainsString('already served by ANOTHER bridge install', $finding['message']);
+        $this->assertStringNotContainsString('another bridge install', $finding['message']);
 
         $this->assertSame(['no_block', 'github_webhook_missing'], array_column($doc['next_steps'], 'state'));
 
@@ -684,19 +684,17 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         $this->assertArrayHasKey(self::SCOPE, array_column($doc['event_consumers']['scopes'], 'consumed', 'scope'));
     }
 
-    public function test_a_repo_carrying_other_hooks_names_the_count_asks_which_install_owns_it_and_prescribes_neither(): void
+    public function test_a_repo_carrying_other_hooks_names_the_count_and_has_a_second_card_mover_ruled_out_before_the_hook(): void
     {
-        // ⭐ THE CARD. A repo ALREADY SERVED BY ANOTHER INSTALL'S BRIDGE is indistinguishable
-        // from here from one whose own hook was deleted while other integrations kept theirs —
-        // and DL-368's line told the operator to ADD A HOOK on both. On the first that puts a
-        // SECOND card-mover on one board, racing on every PR event. The two remedies are
-        // opposite, so the line asks which situation this is and gives both answers.
+        // Whose the other hooks are cannot be told from here. If another install maps the repo to
+        // the same board, a hook here puts a SECOND card mover on it, racing on every PR event,
+        // so the line has the operator rule that out before the hook is added.
         $this->bootGithubInstall($this->hookPage([self::FOREIGN_RECEIVER]));
 
         [$exit, $doc] = $this->runJson();
 
         // ⛔ THE VERDICT DOES NOT MOVE WITH THE CAUSE. This install is deaf on that scope either
-        // way, and where the cause is a stale declaration the declaration is itself the fault.
+        // way.
         $this->assertSame(1, $exit, 'the cause and the remedy change; the severity and the exit code do not');
         $finding = $this->onlyFinding($doc);
         $this->assertSame('fail', $finding['severity']);
@@ -704,13 +702,12 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         // WHAT THE LEG MEASURED: how many, never which.
         $this->assertStringContainsString('the repo carries 1 webhook(s)', $finding['message']);
 
-        // THE ASK, AND BOTH ANSWERS — neither of which the line picks.
         $this->assertSame(
-            "DO NOT ADD A HOOK YET: first find out whether owner/repo is already served by ANOTHER bridge install (ask whoever administers it, or check this fleet's own install list). If it is, drop the github subscription for owner/repo from the agent config(s) that declare it (gh-agent). If it is not, "
-            .'add a webhook by hand in the repo\'s Settings then Webhooks (someone with admin:repo_hook on owner/repo): payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b=owner/repo, content type application/json, secret = the content of the per-scope HMAC secret file at '.config('bridge.secret_dir').'/github/webhook-secret-scope-owner%2Frepo (a person copies it at a terminal, never an agent); tick the events that docs/writeback.md section The repo webhook names, and any other in the consumed list that `php artisan bridge:check --format=json` prints for owner/repo under event_consumers. Then re-run bridge:check',
+            "DO NOT ADD A HOOK YET: if this install's writeback.json maps owner/repo, first ask whoever administers the repo whether the writeback.json of another bridge install maps it to the same board, and if so take the mapping out of one of the two. Then "
+            .'add a webhook by hand in the repo\'s Settings then Webhooks (someone with admin:repo_hook on owner/repo): payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b=owner/repo, content type application/json, secret = the content of the per-scope HMAC secret file at '.config('bridge.secret_dir').'/github/webhook-secret-scope-owner%2Frepo (a person copies it at a terminal, never an agent); tick the events that docs/writeback.md section The repo webhook names, and any other in the consumed list that `php artisan bridge:check --format=json` prints for owner/repo under event_consumers. Only if the agents here (gh-agent) need nothing more from owner/repo, drop its github subscription from their config instead. Then re-run bridge:check',
             $finding['remedy'],
         );
-        $this->assertStringContainsString('SECOND card-mover', $finding['detail']);
+        $this->assertStringContainsString('several installs can each have their own hook on one repo', $finding['detail']);
         $this->assertStringContainsString('DOES NOT GUESS', $finding['detail']);
 
         // ⛔ AND THE UNCONDITIONAL PRESCRIPTION IS GONE FROM THIS ARM — the defect itself,
@@ -729,6 +726,21 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         $this->assertSame(1, $doc['schema'], 'a new next_steps state value does not bump the contract');
     }
 
+    public function test_another_installs_hook_is_never_a_reason_to_drop_the_subscription(): void
+    {
+        // Two installs with their own hooks on one coordination repo is an ordinary shape. An operator
+        // who drops the subscription there leaves the agents deaf, and the FAIL goes away with it.
+        $this->bootGithubInstall($this->hookPage([self::FOREIGN_RECEIVER]));
+
+        [, $doc] = $this->runJson();
+        $remedy = $this->onlyFinding($doc)['remedy'];
+
+        $this->assertSame(1, substr_count($remedy, 'drop '));
+        $this->assertStringContainsString('Only if the agents here (gh-agent) need nothing more from owner/repo, drop its github subscription', $remedy);
+        $this->assertLessThan(strpos($remedy, 'drop '), strpos($remedy, 'add a webhook by hand'), 'the hook is the fix, dropping the subscription the exception');
+        $this->assertStringContainsString("if this install's writeback.json maps owner/repo", $remedy);
+    }
+
     public function test_the_operator_block_tells_the_reader_not_to_add_a_hook_before_establishing_which_it_is(): void
     {
         // A LEG NOBODY READS IS THE SAME DEFECT AS NO LEG — and the whole point of the new state
@@ -745,6 +757,7 @@ class GitHubWebhookSubscriptionCheckTest extends TestCase
         $this->assertCount(2, $lines);
         $this->assertStringStartsWith('next step 2/2 — gh-agent:', $lines[1]);
         $this->assertStringContainsString('DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE', $lines[1]);
+        $this->assertStringContainsString("another bridge install may already move this repo's cards on the same board", $lines[1]);
         $this->assertStringContainsString('the `fix:` line of the "github webhook: owner/repo" FAIL', $lines[1]);
         $this->assertStringContainsString('php artisan bridge:check', $lines[1]);
         $this->assertStringContainsString(NextSteps::WEBHOOK_DOC, $lines[1]);

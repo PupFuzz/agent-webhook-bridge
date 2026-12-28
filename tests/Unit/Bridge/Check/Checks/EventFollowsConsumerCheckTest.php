@@ -5,12 +5,14 @@ namespace Tests\Unit\Bridge\Check\Checks;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\EventFollowsConsumerCheck;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciler;
+use App\Bridge\Classifiers\CoordinationClassifier;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionMethod;
 use RuntimeException;
 use Tests\Support\EventConsumerFixture;
 use Tests\Support\MaterializesChecks;
@@ -106,8 +108,29 @@ class EventFollowsConsumerCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertSame('event-consumer: github:owner/repo has received \'issues\' (2x, last 2026-01-01 00:00:00 UTC) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: wb)', $findings[0]->summary);
-        $this->assertSame('if an agent should act on \'issues\', give it a classifier or a family that consumes it (if classifier.config.families is not set yet, list coord-message too: a list replaces the default); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on owner/repo)', $findings[0]->remedy);
+        $this->assertSame('if an agent should act on \'issues\', either add a family that consumes it to classifier.config.families of an agent that runs CoordinationClassifier or KanbanTriageClassifier (a list replaces the default: if the key is empty or not set, also list coord-message, or kanban-triage for KanbanTriageClassifier), or subscribe another agent whose classifier consumes it (do not swap the classifier of an agent that moves cards: the moves stop); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on owner/repo)', $findings[0]->remedy);
         $this->assertSame('a last-seen from before your last change to the webhook or the families is history, not live drift', $findings[0]->detail);
+    }
+
+    /** A `families` list replaces the default of the classifier it is set on, and not every shipped one has the same. */
+    public function test_the_fix_names_the_default_family_of_every_shipped_classifier_that_has_families(): void
+    {
+        $this->arrived('issues.opened');
+        $remedy = (string) $this->findings($this->context([$this->consumer('wb', consumed: ['pull_request'])]))[0]->remedy;
+
+        $seen = [];
+        foreach (glob(app_path('Bridge/Classifiers/*.php')) ?: [] as $file) {
+            $class = 'App\\Bridge\\Classifiers\\'.basename($file, '.php');
+            if (! is_a($class, CoordinationClassifier::class, true)) {
+                continue;
+            }
+            $seen[] = class_basename($class);
+            $this->assertStringContainsString(class_basename($class), $remedy);
+            foreach ((new ReflectionMethod($class, 'defaultFamilies'))->invoke(new $class) as $family) {
+                $this->assertStringContainsString($family, $remedy);
+            }
+        }
+        $this->assertContains('KanbanTriageClassifier', $seen);
     }
 
     #[DataProvider('ciEvents')]
