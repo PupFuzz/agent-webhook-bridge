@@ -382,8 +382,8 @@ instead (both halves must already be on disk; the flag never generates one).
 ```bash
 # Reading a forced-command account's 0600 authorized_keys needs root when it is not the
 # invoking account; run once as root (with board_tools.ssh_account set) to certify offline.
-sudo bridge:check                                   # offline: pinned line + FIPS key
-bridge:check --probe-tools-ssh=<bridge-user>@host-A # live round-trip (from a host that can reach A)
+sudo php artisan bridge:check                                   # offline: pinned line + FIPS key
+php artisan bridge:check --probe-tools-ssh=<bridge-user>@host-A # live round-trip (from a host that can reach A)
 ```
 
 `bridge:check` fails if the pinned line grants a pty/forwarding or if a FIPS seat's key is

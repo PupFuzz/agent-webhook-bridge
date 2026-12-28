@@ -3198,7 +3198,9 @@ agent session ──MCP tools/call──▶ channel server ──ssh stdin/stdou
     recovery). **With nothing published**, the arms below are exactly as they were, against the
     bundled snapshot:
   - reported and **older** than the bundled snapshot ⇒ **`warn`**, naming both versions and
-    the remedy: re-copy this checkout's `examples/channel-servers` over the seat's deployed
+    the remedy. For a seat that runs from a client root: publish this release's client pack
+    (`php artisan bridge:client-pack:install`), never a copy over it. For a seat that runs a copied
+    snapshot: re-copy this checkout's `examples/channel-servers` over the seat's deployed
     directory, `npm ci`, and **restart that session** — the version is read when the channel
     server starts, so a re-deploy alone does not change what the line reports.
   - reported and **at or ahead of** the bundled snapshot ⇒ `ok`, both versions printed. A
@@ -3559,7 +3561,7 @@ sentence rather than being parsed out of it.
 **⛔ Step 2 is not a formality, and the line confirms the ROW rather than your config.** The
 tombstone write is best-effort — it is deliberately allowed to fail rather than break a check
 run — so a run can print
-`retired in config but the tombstone could NOT be recorded (see the log)` instead. That is a
+`retired in config but the tombstone could NOT be recorded` instead. That is a
 WARNING line, not a green one — the row WAS read and the tombstone is not there — so delete the
 YAML on the strength of it and the only statement of your decision goes with it, and the seat
 comes back as a LOST failure with nothing left to retire it with. ⚠ It does not flip the exit

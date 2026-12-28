@@ -278,7 +278,7 @@ final class SshTransportProbe
                 ->withRemedy($this->sshAccount === null
                     ? $this->nameTheAccount($agentName).'re-run bridge:check: without it a run as root looks at the files of root'
                     : "run `php artisan bridge:provision-tools --agent={$agentName}` as the bridge's user and follow the steps it prints (a person pins the key)")
-                ->withDetail("the pin step writes to the account's ~/.ssh/authorized_keys. If sshd reads only other files for that account (the ones named above), a person moves the line there")
+                ->withDetail("the pin step writes to the account's ~/.ssh/authorized_keys. If sshd reads only other files for that account (the ones named above), a person moves the line there; if its AuthorizedKeysFile is `none`, no key can log in until that setting is changed for the account")
             : Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' (assumed default; may be at a relocated AuthorizedKeysFile) — UNVERIFIED')
                 ->withRemedy("if this seat was never set up for ssh, follow the steps `php artisan bridge:provision-tools --agent={$agentName}` prints; if it was, ".$this->resolvePathsRemedy($agentName));
     }
