@@ -170,6 +170,8 @@ class InstallEndpointUrlsCheckTest extends TestCase
                 .implode(', ', WebhookAdapterFactory::SUPPORTED),
             $findings[0]->message,
         );
+        // On a cached config, a re-run right after the .env edit would print the same line again.
+        $this->assertStringContainsString('.env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $findings[0]->message);
         // ⭐ THE DISCLOSURE HALF (canon #7). A router answers about path and query; this leg
         // must not leave an operator reading it as a verdict on whether deliveries arrive,
         // and must name the one install shape it can be WRONG about. Asserted, not trusted
