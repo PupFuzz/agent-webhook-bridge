@@ -4,7 +4,7 @@ A **seat tool** is a bridge program an agent runs **on its own seat**, as its ow
 
 ## Which programs are seat tools
 
-`seat-tools.json` at the repo root is the **one declaration**. Nothing under `bin/` is a seat tool unless that file lists it; everything else there is contributor or CI tooling, or checkout-bound by design (`bin/provision-board-tools.py` reads its own checkout's `examples/`). Print the current set rather than trusting a copy of it:
+`seat-tools.json` at the repo root is the **one declaration**. Nothing under `bin/` is a seat tool unless that file lists it; everything else there is contributor or CI tooling, or checkout-bound by design (`bin/provision-board-tools.py` reads its own checkout's `examples/` and `bin/board_tools_seat_programs.py`). Print the current set rather than trusting a copy of it:
 
 ```bash
 jq -r '.tools[]' seat-tools.json
