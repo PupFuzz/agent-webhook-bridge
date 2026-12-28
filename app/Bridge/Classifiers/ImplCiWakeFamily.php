@@ -61,21 +61,20 @@ final class ImplCiWakeFamily
             return null;
         }
 
-        $run = self::arrayAt($ctx->payload, 'workflow_run');
         // A denied actor's event and a run on a replaced head are non-wakes, not drops, so that
         // `inbox_stage` still records them.
-        $denied = self::actorDenied($ctx, $run);
-        $replacedBy = CiHeadRunTracker::headReplacedBy($ctx->scopeId, $run);
+        $denied = self::actorDenied($ctx);
+        $replacedBy = CiHeadRunTracker::headReplacedBy($ctx->scopeId, self::run($ctx));
         $stages = $cfg->string('impl_non_wake_disposition', 'drop') === 'inbox_stage';
         $aggregate = $stages && $cfg->implCiDelivery === ClassifierConfig::IMPL_CI_AGGREGATE
-            ? self::aggregateTargets($ctx, $run, $replacedBy)
+            ? self::aggregateTargets($ctx, $replacedBy)
             : [];
         // On a `route_intents` channel a staged intent is a delivered one.
         if ($replacedBy !== null && (! $stages || $ctx->agent->channel->routeIntents)) {
             return new ClassifyResult(targets: $aggregate, dropReason: CoordinationClassifier::IMPL_CI_HEAD_REPLACED);
         }
 
-        $signal = $denied || $replacedBy !== null ? null : $this->wakeSignal($ctx, $run);
+        $signal = $denied || $replacedBy !== null ? null : $this->wakeSignal($ctx);
         if ($signal !== null) {
             $intent = self::intent($signal, $ctx);
 
@@ -86,19 +85,16 @@ final class ImplCiWakeFamily
             );
         }
 
-        return $stages ? $this->stagedNonWake($ctx, $run, $aggregate) : null;
+        return $stages ? $this->stagedNonWake($ctx, $aggregate) : null;
     }
 
-    /**
-     * @param  array<mixed>  $run
-     * @param  list<ReactionTarget>  $aggregate
-     */
-    private function stagedNonWake(ClassifyContext $ctx, array $run, array $aggregate): ?ClassifyResult
+    /** @param  list<ReactionTarget>  $aggregate */
+    private function stagedNonWake(ClassifyContext $ctx, array $aggregate): ?ClassifyResult
     {
         $isPush = $ctx->eventType === 'push';
         $signal = match (true) {
-            $isPush => $this->pushSignal($ctx->payload),
-            self::isRunEvent($ctx) => self::runSignal($run),
+            $isPush => $this->pushSignal($ctx),
+            self::isRunEvent($ctx) => self::runSignal($ctx),
             default => null,
         };
         if ($signal === null) {
@@ -107,7 +103,7 @@ final class ImplCiWakeFamily
         if ($isPush && ! self::pushIsRouted($ctx)) {
             return new ClassifyResult(dropReason: CoordinationClassifier::IMPL_PUSH_NOT_A_WAKE_BRANCH);
         }
-        if ($aggregate !== [] && self::reportedByAggregate($run, $ctx->scopeId)) {
+        if ($aggregate !== [] && self::reportedByAggregate($ctx)) {
             return new ClassifyResult(targets: $aggregate);
         }
 
@@ -118,46 +114,37 @@ final class ImplCiWakeFamily
      * Whether `impl_wake_deny_actors` lists who caused the event. For a run that is
      * `triggering_actor` before `actor`: they differ on a re-run, and a person who re-runs a bot's
      * workflow asks for its result.
-     *
-     * @param  array<mixed>  $run
      */
-    private static function actorDenied(ClassifyContext $ctx, array $run): bool
+    private static function actorDenied(ClassifyContext $ctx): bool
     {
         $deny = $ctx->agent->classifierConfig->strings('impl_wake_deny_actors');
         if ($deny === []) {
             return false;
         }
+        $run = self::run($ctx);
         $who = self::isRunEvent($ctx) ? (self::arrayAt($run, 'triggering_actor') ?: self::arrayAt($run, 'actor')) : [];
 
         return GithubAccountList::matches($deny, $who ?: self::arrayAt($ctx->payload, 'sender'));
     }
 
-    /**
-     * @param  array<mixed>  $run
-     * @return Signal|null
-     */
-    private function wakeSignal(ClassifyContext $ctx, array $run): ?array
+    /** @return Signal|null */
+    private function wakeSignal(ClassifyContext $ctx): ?array
     {
-        $cfg = $ctx->agent->classifierConfig;
-
         return match (true) {
-            $ctx->eventType === 'push' => $this->landingFromPush($ctx->payload, $cfg),
-            $ctx->eventType === self::MERGE_EVENT => $this->landingFromMerge($ctx->payload, $cfg),
-            self::isRunEvent($ctx) => self::runWakeSignal($run, $cfg),
+            $ctx->eventType === 'push' => $this->landingFromPush($ctx),
+            $ctx->eventType === self::MERGE_EVENT => $this->landingFromMerge($ctx),
+            self::isRunEvent($ctx) => self::runWakeSignal($ctx),
             default => null,
         };
     }
 
-    /**
-     * @param  array<mixed>  $payload
-     * @return Signal|null
-     */
-    private function landingFromPush(array $payload, ClassifierConfig $cfg): ?array
+    /** @return Signal|null */
+    private function landingFromPush(ClassifyContext $ctx): ?array
     {
-        if (self::textAt($payload, 'ref') !== 'refs/heads/'.$cfg->string('release_branch', 'main')) {
+        if (self::textAt($ctx->payload, 'ref') !== 'refs/heads/'.$ctx->agent->classifierConfig->string('release_branch', 'main')) {
             return null;
         }
-        $push = $this->pushSignal($payload);
+        $push = $this->pushSignal($ctx);
 
         return $push === null ? null : ['kind' => 'release_landed'] + $push;
     }
@@ -166,13 +153,12 @@ final class ImplCiWakeFamily
      * `merge_commit_sha` is the commit the same merge's push names as `after`. `commit_count` is the
      * pull request's own number of commits, not the push's.
      *
-     * @param  array<mixed>  $payload
      * @return Signal|null
      */
-    private function landingFromMerge(array $payload, ClassifierConfig $cfg): ?array
+    private function landingFromMerge(ClassifyContext $ctx): ?array
     {
-        $pr = self::arrayAt($payload, 'pull_request');
-        $branch = $cfg->string('release_branch', 'main');
+        $pr = self::arrayAt($ctx->payload, 'pull_request');
+        $branch = $ctx->agent->classifierConfig->string('release_branch', 'main');
         if (($pr['merged'] ?? false) !== true || (self::arrayAt($pr, 'base')['ref'] ?? null) !== $branch) {
             return null;
         }
@@ -182,7 +168,7 @@ final class ImplCiWakeFamily
             'kind' => 'release_landed',
             'ref' => $headSha !== '' ? $headSha : $branch,
             'tail' => ($this->oneLine)(self::textAt($pr, 'title', $branch)),
-            'url' => is_string($pr['html_url'] ?? null) ? $pr['html_url'] : self::textAt(self::arrayAt($payload, 'repository'), 'html_url'),
+            'url' => is_string($pr['html_url'] ?? null) ? $pr['html_url'] : self::textAt(self::arrayAt($ctx->payload, 'repository'), 'html_url'),
             'extra' => [
                 'branch' => $branch,
                 'head_sha' => $headSha,
@@ -218,17 +204,17 @@ final class ImplCiWakeFamily
      * `ci_failure_workflow_patterns` narrows which workflows wake, never which conclusions, and a
      * run without a name cannot be matched, so it wakes.
      *
-     * @param  array<mixed>  $run
      * @return Signal|null
      */
-    private static function runWakeSignal(array $run, ClassifierConfig $cfg): ?array
+    private static function runWakeSignal(ClassifyContext $ctx): ?array
     {
-        $signal = self::runSignal($run);
+        $signal = self::runSignal($ctx);
         if ($signal === null) {
             return null;
         }
-        $name = self::textAt($run, 'name');
-        $conclusion = self::conclusion($run);
+        $cfg = $ctx->agent->classifierConfig;
+        $name = self::textAt(self::run($ctx), 'name');
+        $conclusion = self::conclusion($ctx);
         $tail = "{$name} → {$conclusion}";
         if (! in_array($conclusion, $cfg->strings('benign_conclusions', self::DEFAULT_BENIGN_CONCLUSIONS), true)) {
             $patterns = $cfg->strings('ci_failure_workflow_patterns');
@@ -243,17 +229,15 @@ final class ImplCiWakeFamily
         return null;
     }
 
-    /**
-     * @param  array<mixed>  $run
-     * @return Signal|null null for a run that is not completed
-     */
-    private static function runSignal(array $run): ?array
+    /** @return Signal|null null for a run that is not completed */
+    private static function runSignal(ClassifyContext $ctx): ?array
     {
+        $run = self::run($ctx);
         if (($run['status'] ?? null) !== 'completed') {
             return null;
         }
         $name = self::textAt($run, 'name');
-        $conclusion = self::conclusion($run);
+        $conclusion = self::conclusion($ctx);
 
         return [
             'kind' => 'ci',
@@ -264,16 +248,14 @@ final class ImplCiWakeFamily
         ];
     }
 
-    /**
-     * @param  array<mixed>  $payload
-     * @return Signal|null null for a deleted branch
-     */
-    private function pushSignal(array $payload): ?array
+    /** @return Signal|null null for a deleted branch */
+    private function pushSignal(ClassifyContext $ctx): ?array
     {
+        $payload = $ctx->payload;
         if (($payload['deleted'] ?? false) === true) {
             return null;
         }
-        $branch = self::pushBranch($payload);
+        $branch = self::pushBranch($ctx);
         $head = self::arrayAt($payload, 'head_commit');
         $headSha = self::textAt($payload, 'after', self::textAt($head, 'id'));
 
@@ -290,14 +272,10 @@ final class ImplCiWakeFamily
         ];
     }
 
-    /**
-     * The pushed branch. A tag keeps its full `refs/tags/` ref, so it matches no branch name.
-     *
-     * @param  array<mixed>  $payload
-     */
-    private static function pushBranch(array $payload): string
+    /** The pushed branch. A tag keeps its full `refs/tags/` ref, so it matches no branch name. */
+    private static function pushBranch(ClassifyContext $ctx): string
     {
-        $ref = self::textAt($payload, 'ref');
+        $ref = self::textAt($ctx->payload, 'ref');
 
         return str_starts_with($ref, 'refs/heads/') ? substr($ref, strlen('refs/heads/')) : $ref;
     }
@@ -310,18 +288,18 @@ final class ImplCiWakeFamily
         }
         $branches = $ctx->agent->classifierConfig->strings('impl_push_wake_branches', self::DEFAULT_PUSH_WAKE_BRANCHES);
 
-        return $branches === [] || in_array(strtolower(self::pushBranch($ctx->payload)), $branches, true);
+        return $branches === [] || in_array(strtolower(self::pushBranch($ctx)), $branches, true);
     }
 
     /**
      * The target that reports the head's CI once it settles, on every completed run.
      *
-     * @param  array<mixed>  $run
      * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy
      * @return list<ReactionTarget>
      */
-    private static function aggregateTargets(ClassifyContext $ctx, array $run, ?array $replacedBy): array
+    private static function aggregateTargets(ClassifyContext $ctx, ?array $replacedBy): array
     {
+        $run = self::run($ctx);
         $headSha = $run['head_sha'] ?? null;
         if (! self::isRunEvent($ctx) || ($run['status'] ?? null) !== 'completed' || ! self::isFullSha($headSha)) {
             return [];
@@ -338,16 +316,15 @@ final class ImplCiWakeFamily
      * Whether the head's `ci_settled` stands in for this run's own `impl_ci`. For a cancelled run
      * only once a newer run of its workflow is tracked; one the tracker cannot place keeps its
      * `impl_ci`, which costs an extra event and never a missing one.
-     *
-     * @param  array<mixed>  $run
      */
-    private static function reportedByAggregate(array $run, string $scopeId): bool
+    private static function reportedByAggregate(ClassifyContext $ctx): bool
     {
+        $run = self::run($ctx);
         $conclusion = is_string($run['conclusion'] ?? null) ? strtolower($run['conclusion']) : '';
 
         return in_array($conclusion, self::AGGREGATED_CONCLUSIONS, true)
             || ($conclusion === 'cancelled' && is_int($run['id'] ?? null) && is_string($run['head_sha'] ?? null)
-                && CiHeadRunTracker::isSuperseded($scopeId, $run['head_sha'], $run['id']));
+                && CiHeadRunTracker::isSuperseded($ctx->scopeId, $run['head_sha'], $run['id']));
     }
 
     /**
@@ -398,10 +375,15 @@ final class ImplCiWakeFamily
         return is_string($sha) && preg_match('/\A[0-9a-f]{40}\z/', $sha) === 1;
     }
 
-    /** @param  array<mixed>  $run */
-    private static function conclusion(array $run): string
+    /** @return array<mixed> */
+    private static function run(ClassifyContext $ctx): array
     {
-        return strtolower(self::textAt($run, 'conclusion'));
+        return self::arrayAt($ctx->payload, 'workflow_run');
+    }
+
+    private static function conclusion(ClassifyContext $ctx): string
+    {
+        return strtolower(self::textAt(self::run($ctx), 'conclusion'));
     }
 
     /**

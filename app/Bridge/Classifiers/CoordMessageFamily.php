@@ -74,7 +74,7 @@ final class CoordMessageFamily
         $attribution = CoordAttribution::of(
             $ctx->actor, $ctx->scopeId, $labels, $subject['body'],
             isComment: $subject['kind'] === 'comment',
-            actorAuthored: $subject['authored_by_actor'],
+            actorWroteBody: $subject['authored_by_actor'],
             cfg: $cfg,
         );
         // Owed for the event, so it goes out whether or not this agent is addressed.
