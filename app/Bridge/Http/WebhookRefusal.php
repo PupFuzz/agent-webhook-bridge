@@ -56,28 +56,28 @@ final class WebhookRefusal
     public static function record(Request $request, WebhookRefusalCause|WebhookSecretFailure $cause, int $status, array $detail = []): void
     {
         // No route is bound when the framework refuses first; the path still names the provider.
-        $provider = $request->route('provider') ?? $request->segment(2);
-        $provider = is_string($provider) ? $provider : null;
-        $scope = $request->query('b');
-        $scope = is_string($scope) ? $scope : null;
-        $sender = ['event' => $request->header('X-GitHub-Event'), 'delivery' => $request->header('X-GitHub-Delivery')];
+        $provider = self::stringOrNull($request->route('provider') ?? $request->segment(2));
+        $scope = self::stringOrNull($request->query('b'));
+        $detail = [
+            'event' => self::stringOrNull($request->header('X-GitHub-Event')),
+            'delivery' => self::stringOrNull($request->header('X-GitHub-Delivery')),
+        ] + $detail;
 
         // The application keeps its terminating callbacks, so one that serves several requests
         // runs this again for each.
         $written = false;
-        app()->terminating(function () use (&$written, $provider, $scope, $sender, $cause, $status, $detail): void {
+        app()->terminating(function () use (&$written, $provider, $scope, $cause, $status, $detail): void {
             if (! $written) {
                 $written = true;
-                self::write($provider, $scope, $sender, $cause, $status, $detail);
+                self::write($provider, $scope, $cause, $status, $detail);
             }
         });
     }
 
     /**
-     * @param  array<string, mixed>  $sender
-     * @param  array<string, int|string>  $detail
+     * @param  array<string, int|string|null>  $detail
      */
-    private static function write(?string $provider, ?string $scope, array $sender, WebhookRefusalCause|WebhookSecretFailure $cause, int $status, array $detail): void
+    private static function write(?string $provider, ?string $scope, WebhookRefusalCause|WebhookSecretFailure $cause, int $status, array $detail): void
     {
         try {
             $suppressed = self::admit(self::limiterKey($provider, $scope, $cause));
@@ -93,7 +93,6 @@ final class WebhookRefusal
                 'cause' => $name,
                 'provider' => $provider,
                 'scope' => $scope,
-                ...$sender,
                 ...$detail,
                 'suppressed' => $suppressed,
             ]));
@@ -164,13 +163,14 @@ final class WebhookRefusal
         return $path !== null && SecretFile::state($path) === SecretFileState::NotVisible;
     }
 
-    private static function printable(mixed $value): int|string|null
+    private static function printable(int|string|null $value): int|string|null
     {
-        return match (true) {
-            is_int($value) => $value,
-            is_string($value) => UntrustedText::forOperator(SecretScrubber::text($value)),
-            default => null,
-        };
+        return is_string($value) ? UntrustedText::forOperator(SecretScrubber::text($value)) : $value;
+    }
+
+    private static function stringOrNull(mixed $value): ?string
+    {
+        return is_string($value) ? $value : null;
     }
 
     private static function explain(WebhookRefusalCause|WebhookSecretFailure $cause): string
