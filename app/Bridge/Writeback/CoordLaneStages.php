@@ -104,7 +104,7 @@ final class CoordLaneStages
      * delivered.
      *
      * The title is deliberately NOT trimmed, where the bridge's own
-     * `CoordinationClassifier::stableId()` does trim before its own anchored match
+     * `CoordCardFamilies::stableId()` does trim before its own anchored match
      * (named in prose, not an `@see`: the FQCN makes the formatter import a classifier
      * into this namespace for a docblock). That divergence is the point: this gate's
      * contract is *the set of issues the consumer lane-derives*, not *the set the bridge

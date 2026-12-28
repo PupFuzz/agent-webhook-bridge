@@ -52,13 +52,13 @@ class CoordCardFamiliesTest extends TestCase
     }
 
     /** @param array<string, mixed> $payload */
-    private function classify(string $eventType, array $payload): ClassifyResult
+    private function classify(string $eventType, array $payload, string $provider = 'github'): ClassifyResult
     {
         return (new CoordinationClassifier)->classify(new ClassifyContext(
             $eventType,
             $payload,
             new Actor(id: '99', name: null, isKnownAgent: false),
-            'github',
+            $provider,
             'org/coord',
             AgentConfig::fromArray('me', [
                 'identity' => ['github_user_id' => 99],
@@ -89,6 +89,13 @@ class CoordCardFamiliesTest extends TestCase
         $this->assertSame([], $this->classify($eventType, ['issue' => 'not-an-object'] + $extra)->targets);
         $this->assertSame([], $this->classify($eventType, ['issue' => ['title' => '[TASK] x']] + $extra)->targets);
         $this->assertSame([], $this->classify($eventType, ['issue' => ['number' => 'four', 'title' => '[TASK] x']] + $extra)->targets);
+    }
+
+    /** @param array<string, mixed> $extra */
+    #[DataProvider('legs')]
+    public function test_an_event_from_another_provider_emits_nothing(string $eventType, array $extra): void
+    {
+        $this->assertSame([], $this->classify($eventType, ['issue' => ['number' => 4, 'title' => '[TASK] x']] + $extra, 'kanban')->targets);
     }
 
     /** @param array<string, mixed> $extra */
