@@ -186,9 +186,10 @@ final class CoordCardFamilies
 
     /**
      * The `<PREFIX>-<number>` key in the card's `id:` tag, or null without a recognized prefix.
-     * The consumer's periodic reconcile derives the same key (`_stable_id`) and adopts cards by
-     * it. No boundary after `]`: the reconcile accepts `[QUERY]x`, so a stricter match here would
-     * leave out a card it creates.
+     * The consumer's periodic reconcile derives the same key (`coord_stable_id`) and adopts cards
+     * by it. No boundary after `]`: the reconcile accepts `[QUERY]x`, so a stricter match here
+     * would leave out a card it creates. Its `.strip()` also removes Unicode whitespace, which
+     * `trim()` keeps: a title led by a no-break space has a key there and none here.
      */
     private static function stableId(string $title, int $number): ?string
     {
