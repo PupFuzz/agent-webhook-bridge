@@ -18,7 +18,7 @@ use Throwable;
  *
  * Resolution precedence lives in {@see GitHubTokenResolver} (DL-184/185); the request
  * shape in {@see GitHubReadClient}. This owns only the compose: resolve → construct →
- * {@see GitHubReadClient::probeRepo} → map the exception to a {@see GitHubRepoProbeKind},
+ * {@see GitHubRepoReads::view} → map the exception to a {@see GitHubRepoProbeKind},
  * with the canonical 401/403/404 → hint table ({@see self::hintFor}) living here ONCE.
  * Non-throwing (the resolver is total; the probe's exceptions are caught) so a consumer
  * can map the result to its own posture. Each consumer keeps its own message wording
@@ -37,7 +37,10 @@ final class GitHubRepoProbe
 
     private GitHubTokenResolver $resolver;
 
-    public function __construct(?GitHubTokenResolver $resolver = null)
+    /**
+     * @param  GitHubRepoReads  $reads  the repo reads to share: pass one object to every probe of a run
+     */
+    public function __construct(?GitHubTokenResolver $resolver = null, private GitHubRepoReads $reads = new GitHubRepoReads)
     {
         // One resolver per probe instance so its per-repo memoization is shared across
         // a command's mapping loop (construct the probe once, probe each repo once).
@@ -55,13 +58,13 @@ final class GitHubRepoProbe
             return GitHubRepoProbeResult::unresolvable((string) $resolution->problem);
         }
 
-        $client = new GitHubReadClient((string) $resolution->token);
+        $token = (string) $resolution->token;
         $source = (string) $resolution->source;   // non-null after ok()
 
         try {
-            $client->probeRepo($repo);
+            $this->reads->view($token, $repo);
 
-            return GitHubRepoProbeResult::resolved($client, $source);
+            return GitHubRepoProbeResult::resolved(new GitHubReadClient($token), $source);
         } catch (RequestException $e) {
             $status = $e->response->status();
 
@@ -106,7 +109,7 @@ final class GitHubRepoProbe
 
         $view = null;
         try {
-            $view = $client->probeRepo($repo);
+            $view = $this->reads->view($token, $repo, self::ACCESS_TIMEOUT_SECONDS);
             $repoLeg = new GitHubProbedLeg('repo', 'read the repo', 'access to the repo', GitHubAccess::Granted, 'HTTP 200');
         } catch (Throwable $e) {
             $repoLeg = self::judged('repo', 'read the repo', 'access to the repo', $e);

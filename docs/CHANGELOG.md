@@ -11,6 +11,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Changed
 
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
+- **card#15977** — **`bridge:check` asks GitHub about each repository once per run instead of twice.** Two of its checks read the same repository with the same token; they now share the one answer, so a run sends one GitHub request less for each repository that both checks read. What each check reports, and the exit status, do not change. An answer is never shared between two tokens and is not kept after the run.
 
 ### Fixed
 
