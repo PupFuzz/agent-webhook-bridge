@@ -3,12 +3,15 @@
 namespace Tests\Unit\Classifiers;
 
 use App\Bridge\Classifiers\CoordinationClassifier;
+use App\Bridge\Classifiers\CoordMessageFamily;
+use App\Bridge\Classifiers\ImplCiWakeFamily;
 use App\Bridge\Classifiers\KanbanTriageClassifier;
 use App\Bridge\Dispatch\Actor;
 use App\Bridge\Dispatch\ClassifyContext;
 use App\Bridge\Dispatch\ClassifyResult;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ClassifierConfig;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class CoordinationClassifierTest extends TestCase
@@ -76,6 +79,35 @@ class CoordinationClassifierTest extends TestCase
             $this->assertSame($advisory, $events, $classifier::class.': the advisory wake runs whatever the families');
         }
         $this->assertSame([], $this->classifier->consumedEventTypes($this->config(['families' => ['kanban-triage']])));
+    }
+
+    public function test_consumed_event_types_loads_only_classes_whose_load_cannot_be_fatal(): void
+    {
+        // bridge:check calls this in-process, where a fatal while loading a class ends the check. A
+        // class that extends, implements and uses nothing cannot raise the incompatible-signature
+        // fatal. A fresh process, because here the suite has loaded the classes already.
+        $script = <<<'PHP'
+            require $argv[1];
+            $config = App\Bridge\Support\ClassifierConfig::fromClassifierSection(['config' => ['families' => [
+                'coord-message', 'impl-ci-wake', 'kanban-triage', 'coord-card-create', 'coord-card-move', 'coord-card-relane',
+            ]]]);
+            $classifier = new App\Bridge\Classifiers\CoordinationClassifier;
+            $declared = fn () => [...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()];
+            $before = $declared();
+            $classifier->consumedEventTypes($config);
+            $loaded = [];
+            foreach (array_diff($declared(), $before) as $class) {
+                $loaded[$class] = [...class_parents($class), ...class_implements($class), ...class_uses($class)];
+            }
+            echo json_encode($loaded);
+            PHP;
+        $process = new Process([PHP_BINARY, '-r', $script, base_path('vendor/autoload.php')]);
+        $process->mustRun();
+        $loaded = json_decode($process->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+
+        $this->assertArrayHasKey(CoordMessageFamily::class, $loaded);
+        $this->assertArrayHasKey(ImplCiWakeFamily::class, $loaded);
+        $this->assertSame([], array_filter($loaded));
     }
 
     public function test_consumed_event_types_default_families_are_coord_message(): void
@@ -509,7 +541,7 @@ class CoordinationClassifierTest extends TestCase
      *
      * A human re-running a bot's workflow is a human asking for that result: triggering_actor
      * is the human ⇒ WAKES. Keying on `actor` (who triggered the ORIGINAL run) would suppress
-     * it. RED-when-reverted: read 'actor' first in implWakeActorDenied() and this goes silent.
+     * it. RED-when-reverted: read 'actor' first in ImplCiWakeFamily::actorDenied() and this goes silent.
      */
     public function test_human_rerun_of_a_denied_actors_workflow_still_wakes(): void
     {
@@ -1390,7 +1422,7 @@ class CoordinationClassifierTest extends TestCase
         // (loud and replayable, not a silent non-authoring default; not a fatal
         // either) — and an authoring action that is not itself surfaced would never
         // be reached.
-        $ref = new \ReflectionClass(CoordinationClassifier::class);
+        $ref = new \ReflectionClass(CoordMessageFamily::class);
         $handled = $ref->getConstant('HANDLED');
         $authoring = $ref->getConstant('AUTHORING_ACTIONS');
 
@@ -1431,7 +1463,7 @@ class CoordinationClassifierTest extends TestCase
         // The half DL-253 must NOT lose: every path that genuinely evidences the
         // serving agent as the actor still hands the dispatcher its own name, so
         // its own writes stay suppressed (DL-005). One assertion per evidence path
-        // named in attribute()'s docblock.
+        // named in CoordAttribution::of().
         $ownComment = $this->classify('issue_comment.created', $this->comment(9, ['to:me', 'from:other'], "FROM: me\nbody"), 'org/coord');
         $this->assertSame('me', $ownComment->reattributedActor?->name);        // (c) body FROM: on the action that wrote it
 

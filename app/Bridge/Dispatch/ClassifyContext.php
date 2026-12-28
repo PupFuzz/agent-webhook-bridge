@@ -28,7 +28,7 @@ use App\Bridge\Support\SubscriptionRegistry;
  *   classifier instance.
  * - subscriptions: THE DELIVERY'S registry, the one the dispatcher already
  *   walked to decide who is served. A classifier needing an INSTALL-level fact
- *   (DL-408's `installExempts()` is the first) must read it through this rather
+ *   (DL-408's `CoordMessageFamily::installExempts()` is the first) must read it through this rather
  *   than build its own: the registry memoizes per instance, so building one per
  *   serving agent re-globs the config dir and re-parses every agent YAML once
  *   per agent — N agents on a scope, N² parses per event, on the FPM request
