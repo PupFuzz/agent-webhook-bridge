@@ -45,7 +45,7 @@ import tempfile
 # bytecode: `--role a` runs as root, and would leave a root-owned `__pycache__` in the checkout.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from board_tools_seat_programs import (  # noqa: E402,F401 - this script's names for them
+from board_tools_seat_programs import (  # noqa: E402,F401 - names this script and its test file use
     BOARD_CALL_PROGRAM,
     CHANNEL_RE as _CHANNEL_RE,
     CLIENT_LAUNCHER_SHIM,

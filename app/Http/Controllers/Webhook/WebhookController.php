@@ -8,9 +8,12 @@ use App\Bridge\CiAwait\CiHeadRunTracker;
 use App\Bridge\Dispatch\DispatchService;
 use App\Bridge\Exceptions\InvalidEnvelopeException;
 use App\Bridge\Http\PlainTextResponse;
+use App\Bridge\Http\WebhookRefusal;
+use App\Bridge\Http\WebhookRefusalCause;
 use App\Bridge\Retention\RetentionGate;
 use App\Bridge\Scheduling\JobSchedulerGate;
 use App\Bridge\Standup\StandupGate;
+use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\WebhookOutageRecord;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -66,8 +69,8 @@ class WebhookController
 
         try {
             $event = $adapter->parse($request, $body);
-        } catch (InvalidEnvelopeException) {
-            return PlainTextResponse::make('invalid_envelope', 400);
+        } catch (InvalidEnvelopeException $e) {
+            return WebhookRefusal::respond($request, WebhookRefusalCause::InvalidEnvelope, 'invalid_envelope', 400, ['detail' => RedactedErrorText::of($e)]);
         }
 
         if ($adapter->isPing($event)) {
@@ -82,7 +85,7 @@ class WebhookController
         // claiming a different scope: the URL scope (used to find the secret)
         // must match the payload's claimed scope.
         if ($event->scopeId !== $scopeId) {
-            return PlainTextResponse::make('scope_mismatch', 401);
+            return WebhookRefusal::respond($request, WebhookRefusalCause::ScopeMismatch, 'scope_mismatch', 401);
         }
 
         // NO `is_array(...) ? ... : []` FALLBACK (DL-315): `$adapter->parse($request, $body)` above

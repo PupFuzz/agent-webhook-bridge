@@ -262,9 +262,9 @@ final class WritebackMappingConfigCheck implements Check
             // card#8305: the create family's OTHER silent-inert direction, and the cell the
             // gate1/gate2 matrix was missing — gate 1 ON (an agent enables coord-card-create
             // on this scope) with gate 2 OFF (the mapping does not set create_coord_cards).
-            // `CoordinationClassifier::coordCardCreateFamily()` dispatches on the family and
-            // then returns null at its own mapping gate, so issues.opened/reopened are
-            // delivered, the family classifies nothing, and no coordination issue on this
+            // The family runs and `CoordCardFamilies::create()` then returns null at its
+            // own mapping gate, so issues.opened/reopened are delivered, the family
+            // classifies nothing, and no coordination issue on this
             // repo is carded in real time. Its two neighbours already report the same
             // deadness from the opposite side (the mirror above; the DL-204 pair for the
             // move family), which is why the asymmetry was an omission and not a ruling.
