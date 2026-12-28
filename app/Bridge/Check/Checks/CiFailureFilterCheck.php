@@ -52,7 +52,9 @@ final class CiFailureFilterCheck implements PerAgentCheck
         try {
             $failureFilter = $config->classifierConfig->strings('ci_failure_workflow_patterns');
             if ($failureFilter !== [] && in_array('impl-ci-wake', $config->classifierConfig->strings('families'), true)) {
-                yield Finding::warn("agent {$name}: classifier.config.ci_failure_workflow_patterns = [".implode(', ', $failureFilter).'] — the impl-ci-wake CI-FAILURE wake fires ONLY for workflow_run names containing one of these (case-insensitive substring); a failure of any OTHER workflow on a subscribed scope will NOT wake. Verify these match your intended workflow names — a typo or a renamed workflow silences every failure wake.');
+                yield Finding::warn("agent {$name}: classifier.config.ci_failure_workflow_patterns = [".implode(', ', $failureFilter).'] — a CI failure of any OTHER workflow on a subscribed scope will NOT wake this agent')
+                    ->withRemedy('compare the patterns with the names of your workflows and correct any that match none; remove the key to wake on every failed workflow')
+                    ->withDetail('the impl-ci-wake CI-FAILURE wake fires ONLY for workflow_run names containing one of these (case-insensitive substring), so a typo or a renamed workflow silences every failure wake');
             }
         } catch (Throwable $e) {
             yield Finding::fail("agent {$name}: classifier.config.ci_failure_workflow_patterns — ".RedactedErrorText::of($e));

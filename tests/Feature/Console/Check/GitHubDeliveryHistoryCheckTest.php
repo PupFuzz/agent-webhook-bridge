@@ -14,6 +14,7 @@ use App\Console\Commands\Bridge\CheckCommand;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use ReflectionMethod;
 use RuntimeException;
@@ -47,6 +48,8 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
 
     private const SCOPE = 'owner/repo';
 
+    private const LOOK_AT_THE_WEBHOOK = "if owner/repo is an active repo, look at its webhook: someone with admin:repo_hook opens the repo's Settings then Webhooks, confirms a hook delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b=owner/repo, and reads its Recent Deliveries; then re-run bridge:check. See ".NextSteps::DELIVERY_DOC;
+
     private const HOUR = 3600;
 
     private const DAY = 86400;
@@ -74,9 +77,10 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
             $doc['next_steps'],
         );
         $this->assertSame(0, $exit, 'an inference from silence is a warn and must not move the exit code');
+        $this->assertSame(self::LOOK_AT_THE_WEBHOOK, $finding['remedy']);
     }
 
-    public function test_the_next_steps_line_names_the_scope_the_remedy_and_the_delivery_side_bound(): void
+    public function test_the_next_steps_line_names_the_scope_and_points_at_the_finding_with_the_fix(): void
     {
         $this->bootInstall();
 
@@ -87,8 +91,8 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         ));
 
         $this->assertCount(1, $lines, 'the silent scope produced no NEXT STEPS line');
-        $this->assertStringContainsString('DELIVERY side only', $lines[0]);
-        $this->assertStringContainsString('Recent Deliveries', $lines[0]);
+        $this->assertStringContainsString('an inference from SILENCE', $lines[0]);
+        $this->assertStringContainsString('the `fix:` line of the "github delivery history: owner/repo" WARN', $lines[0]);
         $this->assertStringContainsString('php artisan bridge:check', $lines[0]);
         $this->assertStringContainsString(NextSteps::DELIVERY_DOC, $lines[0]);
     }
@@ -125,6 +129,7 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         $this->assertStringContainsString(GitHubDeliveryHistoryCheck::DELIVERY_SIDE_ONLY, $finding['message']);
         $this->assertContains('github_delivery_silent', array_column($doc['next_steps'], 'state'));
         $this->assertSame(0, $exit);
+        $this->assertSame(self::LOOK_AT_THE_WEBHOOK, $finding['remedy']);
     }
 
     public function test_a_record_too_short_to_derive_from_is_a_named_state_and_never_ok(): void
@@ -140,6 +145,7 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         $this->assertStringContainsString('NOT a healthy verdict', $finding['message']);
         $this->assertStringContainsString(GitHubDeliveryHistoryCheck::DELIVERY_SIDE_ONLY, $finding['message']);
         $this->assertNotContains('github_delivery_silent', array_column($doc['next_steps'], 'state'));
+        $this->assertNull($finding['remedy']);
     }
 
     public function test_a_record_too_short_to_derive_from_is_still_loud_past_the_floor(): void
@@ -155,6 +161,7 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         $this->assertStringContainsString('only the floor', $finding['message']);
         $this->assertStringContainsString(GitHubDeliveryHistoryCheck::DELIVERY_SIDE_ONLY, $finding['message']);
         $this->assertContains('github_delivery_silent', array_column($doc['next_steps'], 'state'));
+        $this->assertSame(self::LOOK_AT_THE_WEBHOOK, $finding['remedy']);
     }
 
     public function test_a_delivery_recorded_under_another_spelling_of_the_repo_does_not_count(): void
@@ -264,6 +271,23 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         $this->assertStringContainsString('no agent', $findings[1]['message']);
         $this->assertStringContainsString('repo_not_received', $findings[1]['message']);
         $this->assertSame(0, $exit, 'a warn must not move the exit code');
+        $this->assertSame('if an agent here should follow other/framework, add a github subscription for it to that agent\'s YAML; if none should, remove the repo\'s webhook that delivers to this install, <BRIDGE_RECEIVER_BASE_URL>/github?b=other/framework, and no other (someone with admin:repo_hook on other/framework); then re-run bridge:check', $findings[1]['remedy']);
+    }
+
+    /** An agent this run could not read may be the subscriber, so its webhook must not be removed on this line alone. */
+    public function test_the_unsubscribed_repo_fix_first_sends_the_reader_to_an_agent_that_did_not_load(): void
+    {
+        $this->bootInstall();
+        File::put(config('bridge.config_dir').'/broken-agent.yml', '[unclosed');
+        $this->recordDeliveries('other/framework', [self::DAY]);
+
+        [, $doc] = $this->runJson();
+
+        $remedy = array_column($this->legFindings($doc), 'remedy', 'summary');
+        $this->assertSame(
+            'first fix the agent this run could not read, which may subscribe to it: the config of agent broken-agent did not load (see the "agent config broken-agent:" FAIL line); then, if an agent here should follow other/framework, add a github subscription for it to that agent\'s YAML; if none should, remove the repo\'s webhook that delivers to this install, <BRIDGE_RECEIVER_BASE_URL>/github?b=other/framework, and no other (someone with admin:repo_hook on other/framework); then re-run bridge:check',
+            end($remedy),
+        );
     }
 
     /**

@@ -45,6 +45,8 @@ use Throwable;
  */
 final class CiAwaitsCheck implements Check
 {
+    private const RELOAD = 'run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
+
     public function id(): string
     {
         return 'ci_await.awaits';
@@ -70,7 +72,8 @@ final class CiAwaitsCheck implements Check
             try {
                 $read();
             } catch (ConfigException $e) {
-                yield Finding::fail('ci_await: '.$e->getMessage().' — every ci_await call refuses (install_fault.ci_await_config_invalid) until it is fixed.');
+                yield Finding::fail('ci_await: '.$e->getMessage().' — every ci_await call refuses (install_fault.ci_await_config_invalid)')
+                    ->withRemedy('correct that value in .env, '.self::RELOAD);
             }
         }
     }
@@ -86,7 +89,9 @@ final class CiAwaitsCheck implements Check
         try {
             RateLimiter::attempts(CiAwaitService::SEAT_READ_LIMITER_PREFIX.'bridge-check-probe');
         } catch (Throwable $e) {
-            yield Finding::warn('ci_await: the per-agent read limiter\'s cache store did not answer ('.RedactedErrorText::of($e).') — every ci_await registration skips its own runs read until it does (awaits are still stored, and the sweep and workflow_run deliveries settle them). Check CACHE_STORE.');
+            yield Finding::warn('ci_await: the per-agent read limiter\'s cache store did not answer, so every ci_await registration skips its own runs read')
+                ->withRemedy('make the cache store that CACHE_STORE in .env names answer (its server, table or directory), then re-run bridge:check')
+                ->withDetail('the store answered: '.RedactedErrorText::of($e).'. Awaits are still stored, and the sweep and workflow_run deliveries settle them');
         }
     }
 
@@ -105,7 +110,8 @@ final class CiAwaitsCheck implements Check
         }
 
         if (! $present) {
-            yield Finding::warn('ci_await: the `ci_awaits` table is MISSING — every ci_await call refuses (install_fault.ci_await_store_unavailable), so seats keep polling GitHub for CI. Run `php artisan migrate`.');
+            yield Finding::warn('ci_await: the `ci_awaits` table is MISSING, so every ci_await call refuses (install_fault.ci_await_store_unavailable) and seats keep polling GitHub for CI')
+                ->withRemedy('run `php artisan migrate`, then re-run bridge:check');
 
             return;
         }
@@ -128,7 +134,9 @@ final class CiAwaitsCheck implements Check
     {
         $gap = CiAwaitSweepJob::clockGap();
         if ($gap !== null) {
-            yield Finding::warn("ci_await: {$awaits} await(s) stored and nothing reads or expires them on a clock — {$gap}. Only a completed-run delivery on its head can then settle an await: one whose final delivery is lost, or whose CI never finishes, waits silently.");
+            yield Finding::warn("ci_await: {$awaits} await(s) stored and nothing reads or expires them on a clock — {$gap->cause}")
+                ->withRemedy($gap->command !== null ? "run `{$gap->command}`, then re-run bridge:check" : 'remove what stops the ci-await-sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check')
+                ->withDetail('until then only a completed-run delivery on its head can settle an await: one whose final delivery is lost, or whose CI never finishes, waits silently');
         }
 
         try {
@@ -144,13 +152,18 @@ final class CiAwaitsCheck implements Check
 
         if ($failing->isNotEmpty()) {
             $latest = $failing->first();
-            yield Finding::warn("ci_await: the last GitHub read of the head (its run list, or a deciding run's jobs) FAILED for {$failing->count()} await(s), so none of them can settle until a read answers — most recent: {$latest->repo_name}@{$latest->head_sha}: {$latest->last_error}. The ci_await sweep reads each head again, and an await expires with the error if no read answers.");
+            yield Finding::warn("ci_await: the last GitHub read of the head FAILED for {$failing->count()} await(s), so none of them can settle until a read answers")
+                ->withDetail("the read is of the head's run list, or of a deciding run's jobs. Most recent: {$latest->repo_name}@{$latest->head_sha}: {$latest->last_error}. The ci_await sweep reads each head again, and an await expires with the error if no read answers");
         }
         foreach ($undeliverable as $row) {
-            yield Finding::warn("ci_await: the bridge could not write ci_settled / ci_await_unreadable / ci_await_expired / ci_await_overdue to the inbox of agent `{$row->agent}` for {$row->awaits} await(s) (last attempt {$row->latest}) — each is kept and retried every sweep pass, and dropped undelivered ".CiAwaitService::EMIT_GIVE_UP_AFTER_SECONDS.' s past its expiry. Look for `bridge ci_await:` warnings naming that agent: its inbox file or state directory is not writable by the bridge.');
+            yield Finding::warn("ci_await: the bridge could not write to the inbox of agent `{$row->agent}` for {$row->awaits} await(s) (last attempt {$row->latest}), so that agent is not told about its CI")
+                ->withRemedy('make that agent\'s inbox file and state directory writable by the user the bridge runs as; the `bridge ci_await:` warnings in the log that name the agent hold the error')
+                ->withDetail('the event is a ci_settled, ci_await_unreadable, ci_await_expired or ci_await_overdue. Each is kept and retried every sweep pass, and dropped undelivered '.CiAwaitService::EMIT_GIVE_UP_AFTER_SECONDS.' s past its expiry');
         }
         foreach ($silentRepos as $repo) {
-            yield Finding::warn("ci_await: an await is stored on {$repo}, and this install holds no stored workflow_run delivery from it — if that repo's webhook does not send \"Workflow runs\" to this bridge, only the ci-await-sweep's own reads settle the await, at least one sweep interval after CI finishes and only while the sweep runs. Add the event on the repo webhook. (None stored is not proof of a missing subscription: retention prunes deliveries, and a new hook has sent none yet.)");
+            yield Finding::warn("ci_await: an await is stored on {$repo}, and this install holds no stored workflow_run delivery from it, so the await may settle late, by the ci-await-sweep's own reads only")
+                ->withRemedy("look at the repo webhook that delivers here, and tick its \"Workflow runs\" event if it is not ticked (someone with admin:repo_hook on {$repo})")
+                ->withDetail('those reads come at least one sweep interval after CI finishes, and only while the sweep runs. None stored is not proof of a missing event: retention prunes deliveries, and a new hook has sent none yet');
         }
 
         if ($gap === null && $failing->isEmpty() && $undeliverable->isEmpty() && $silentRepos === []) {
@@ -184,7 +197,8 @@ final class CiAwaitsCheck implements Check
         try {
             $configs = (new SubscriptionRegistry((string) config('bridge.config_dir')))->agentConfigs();
         } catch (ConfigException $e) {
-            yield Finding::unvalidated('ci_await: the agent configs could not be read ('.RedactedErrorText::of($e).'), so which repos ci_await accepts, and whether GitHub lets this install read their workflow runs, was NOT checked.');
+            yield Finding::unvalidated('ci_await: the agent configs could not be read, so which repos ci_await accepts, and whether GitHub lets this install read their workflow runs, was NOT checked')
+                ->withDetail(RedactedErrorText::of($e).' (the "agent config" FAIL line for that file has the fix)');
 
             return;
         }
@@ -212,15 +226,28 @@ final class CiAwaitsCheck implements Check
             if ($failure !== null) {
                 yield from $this->runsReadFailed($repo, $failure);
             } elseif ($jobs !== null && $jobs->needsConfirmation) {
-                yield Finding::unvalidated("ci_await: GitHub answered HTTP {$jobs->status} to the jobs read of run {$probe->runId} on {$repo}, after the workflow-runs read answered — ".RedactedErrorText::of($jobs).'. One such answer is not final, and an await reads the jobs of every run it waits on: ci_await reads them again at least '.CiAwaitService::CONFIRM_AFTER_SECONDS." s later, and if that answers the same, the await ends with ci_await_unreadable. Re-run bridge:check after that; if it answers the same, give the token {$repo}'s Actions READ (".CiAwaitService::unreadableRemedy($repo).').');
+                yield Finding::unvalidated("ci_await: GitHub answered HTTP {$jobs->status} to the jobs read of run {$probe->runId} on {$repo}, after the workflow-runs read answered, so an await there may not be able to settle")
+                    ->withRemedy('re-run bridge:check in '.CiAwaitService::CONFIRM_AFTER_SECONDS." s or more; if it answers the same, give the token {$repo}'s Actions READ (".self::tokenRemedy($repo).')')
+                    ->withDetail(RedactedErrorText::of($jobs).'. One such answer is not final, and an await reads the jobs of every run it waits on: ci_await reads them again at least '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s later, and if that answers the same, the await ends with ci_await_unreadable');
             } elseif ($jobs !== null) {
-                yield Finding::unvalidated("ci_await: whether this install can read the jobs of {$repo}'s workflow runs was NOT measured — ".RedactedErrorText::of($jobs).'. The workflow-runs read answered. This is not a pass and not evidence the token is bad; ci_await keeps an await whose jobs read fails this way and reads it again. Re-run bridge:check.');
+                yield Finding::unvalidated("ci_await: whether this install can read the jobs of {$repo}'s workflow runs was NOT measured — ".RedactedErrorText::of($jobs))
+                    ->withRemedy('re-run bridge:check')
+                    ->withDetail('the workflow-runs read answered. This is not a pass and not evidence the token is bad; ci_await keeps an await whose jobs read fails this way and reads it again');
             } elseif ($probe->runId === null) {
                 yield Finding::ok("ci_await: GitHub lets this install read {$repo}'s workflow runs, so a ci_await there can be answered — it lists no run yet, so the jobs read was not made.");
             } else {
                 yield Finding::ok("ci_await: GitHub lets this install read {$repo}'s workflow runs and their jobs, so a ci_await there can be answered.");
             }
         }
+    }
+
+    /**
+     * {@see CiAwaitService::unreadableRemedy()}, plus what a token for reading alone would break: the
+     * bridge resolves one token per repo, so the token named here also makes its comments and labels.
+     */
+    private static function tokenRemedy(string $repo): string
+    {
+        return CiAwaitService::unreadableRemedy($repo).". The bridge uses the same token for its writes on {$repo}, so it also needs Issues and Pull requests WRITE if this install comments or labels there";
     }
 
     /**
@@ -231,11 +258,17 @@ final class CiAwaitsCheck implements Check
     private function runsReadFailed(string $repo, CiRunsReadException $failure): iterable
     {
         if ($failure->needsConfirmation) {
-            yield Finding::unvalidated("ci_await: GitHub answered HTTP {$failure->status} to one read of {$repo}'s workflow runs — ".RedactedErrorText::of($failure).'. One such answer is not final: a secondary rate limit can answer 403 naming no reset, and a token being rotated can answer 401 briefly, so a confirming read at least '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s later is needed before ci_await treats the repo as unreadable. Re-run bridge:check after that; if it answers the same, '.CiAwaitService::unreadableRemedy($repo).'.');
+            yield Finding::unvalidated("ci_await: GitHub answered HTTP {$failure->status} to one read of {$repo}'s workflow runs, so whether a ci_await there can be answered is not known yet")
+                ->withRemedy('re-run bridge:check in '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s or more; if it answers the same, '.self::tokenRemedy($repo))
+                ->withDetail(RedactedErrorText::of($failure).'. One such answer is not final: a secondary rate limit can answer 403 naming no reset, and a token being rotated can answer 401 briefly, so ci_await needs a confirming read at least '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s later before it treats the repo as unreadable');
         } elseif ($failure->repoUnreadable) {
-            yield Finding::fail("ci_await: this install cannot read {$repo}'s workflow runs — ".RedactedErrorText::of($failure).". Every ci_await on {$repo} is refused as repo_unreadable, and an await stored before this ends with ci_await_unreadable. To fix: ".CiAwaitService::unreadableRemedy($repo).'; then re-run bridge:check.');
+            yield Finding::fail("ci_await: this install cannot read {$repo}'s workflow runs, so every ci_await on {$repo} is refused as repo_unreadable")
+                ->withRemedy(self::tokenRemedy($repo).'; then re-run bridge:check')
+                ->withDetail(RedactedErrorText::of($failure).'. An await stored before this ends with ci_await_unreadable');
         } else {
-            yield Finding::unvalidated("ci_await: whether this install can read {$repo}'s workflow runs was NOT measured — ".RedactedErrorText::of($failure).'. This is not a pass and not evidence the token is bad; ci_await keeps such an await and reads it again. Re-run bridge:check.');
+            yield Finding::unvalidated("ci_await: whether this install can read {$repo}'s workflow runs was NOT measured — ".RedactedErrorText::of($failure))
+                ->withRemedy('re-run bridge:check')
+                ->withDetail('this is not a pass and not evidence the token is bad; ci_await keeps such an await and reads it again');
         }
     }
 
@@ -255,12 +288,15 @@ final class CiAwaitsCheck implements Check
         try {
             $hasRuns = CiAwaitService::hasRecordedWorkflowRun($repo);
         } catch (Throwable $e) {
-            yield Finding::unvalidated("ci_await: {$repo} is declared to have no CI (BRIDGE_CI_AWAIT_NO_CI_REPOS), so its workflow runs were not read and every ci_await there is refused as repo_not_ci — and whether this install holds a workflow_run delivery from it, which would contradict that, could NOT be read (".RedactedErrorText::of($e).').');
+            yield Finding::unvalidated("ci_await: {$repo} is declared to have no CI (BRIDGE_CI_AWAIT_NO_CI_REPOS), and whether this install holds a workflow_run delivery from it, which would contradict that, could NOT be read (".RedactedErrorText::of($e).')')
+                ->withDetail('its workflow runs were not read, and every ci_await there is refused as repo_not_ci');
 
             return;
         }
         if ($hasRuns) {
-            yield Finding::warn("ci_await: {$repo} is declared to have no CI (BRIDGE_CI_AWAIT_NO_CI_REPOS), but this install holds a workflow_run delivery from it — it does run CI, and every ci_await there is refused as repo_not_ci. If seats should wait on its CI, remove it from BRIDGE_CI_AWAIT_NO_CI_REPOS and re-run bridge:check, which then reads its workflow runs.");
+            yield Finding::warn("ci_await: {$repo} is declared to have no CI (BRIDGE_CI_AWAIT_NO_CI_REPOS), but this install holds a workflow_run delivery from it: it does run CI, and every ci_await there is refused as repo_not_ci")
+                ->withRemedy("if seats should wait on its CI, remove {$repo} from BRIDGE_CI_AWAIT_NO_CI_REPOS in .env, ".self::RELOAD)
+                ->withDetail('bridge:check then reads its workflow runs');
 
             return;
         }

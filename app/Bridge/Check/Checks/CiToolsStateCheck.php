@@ -53,12 +53,15 @@ final class CiToolsStateCheck implements PerAgentCheck
         $shape = $bt->isScopeless() ? 'scope-less (CI tools only — no board read or write)' : 'scoped';
 
         if ($bt->ciToolsProblem !== null) {
-            yield Finding::fail("ci_tools: agent {$name}: {$bt->ciToolsProblem}. Block is {$shape}; served: {$shown}.");
+            yield Finding::fail("ci_tools: agent {$name}: {$bt->ciToolsProblem}")
+                ->withRemedy("set board_tools.ci_tools in {$name}.yml to true or false, or remove it (the CI tools are on by default), then re-run bridge:check")
+                ->withDetail("block is {$shape}; served: {$shown}");
 
             return;
         }
         if ($served === []) {
-            yield Finding::warn("ci_tools: agent {$name}: served NO tool — the block is {$shape} and opts out of the CI tools (board_tools.ci_tools: false), so its seat authenticates to a door with nothing behind it. Remove the opt-out, add a board scope, or set enabled: false.");
+            yield Finding::warn("ci_tools: agent {$name}: served NO tool — the block is {$shape} and opts out of the CI tools, so its seat authenticates to a door with nothing behind it")
+                ->withRemedy("in {$name}.yml, remove `ci_tools: false` from board_tools to serve the CI tools, or set board_tools.enabled: false to close the door, or add a board scope (docs/board-tools.md); then re-run bridge:check");
 
             return;
         }

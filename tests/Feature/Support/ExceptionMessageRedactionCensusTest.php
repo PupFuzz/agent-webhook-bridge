@@ -109,7 +109,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         // tool), an agent-config ConfigException (the tool), and a CiRunsReadException whose message the
         // service composed from a status or an already-redacted error (the evaluate arm; its #2 is the
         // same caught exception handed on whole as `unreadable`, card#11600).
-        'Bridge/Check/Checks/CiAwaitsCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/Check/Checks/CiAwaitsCheck.php::configValues#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Check/Checks/WritebackAlertChannelCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

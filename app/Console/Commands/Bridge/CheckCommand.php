@@ -1268,28 +1268,21 @@ class CheckCommand extends BridgeCommand
             // remedy an operator can get wrong in a way that looks like success.
             NextStepState::SeatSideUnreported => "the bridge half is wired and the CALLING SEAT's half is NOT VERIFIABLE FROM HERE — the bridge may not read the seat's own .mcp.json or keypair (DL-229, an account may only read its own files) — and this install has recorded no successful board-tools call for this agent. Wire the seat, then ask the seat to make ".($step->seatCall !== null ? "ONE {$step->seatCall} call" : 'ONE call (but this agent is served NO tool — its ci_tools line says why)')." and re-run `{$step->command}`. Do NOT clear this line with --probe-tools: that probe stamps the same ledger row from THIS box, so it would report the seat as reporting without the seat ever having called. {$doc}",
 
-            // ⛔ THE ONLY ARM WHOSE FAULT IS A `fail` ABOVE IT, and the sentence says so
-            // rather than reading like the board-tools advisories it sits with. It also says what
-            // this run DID — read the repo's hook list — because the whole cost of getting
-            // this state wrong is an operator re-creating a webhook that was already there,
-            // and the difference between that and this line is exactly which read happened.
-            NextStepState::GithubWebhookMissing => "the github subscription {$step->scope} is declared in {$step->agent}.yml, and this run READ that repo's whole webhook list: NOTHING on it delivers to this install's receiver, so nothing upstream wakes {$step->agent} for that scope — its events arrive late through a periodic sweep, or not at all. That is the FAIL line above, not an advisory. No command on this box can fix it: bridge:provision manages the kanban provider only, and a github webhook lives in the repo's own settings — so someone with `admin:repo_hook` on {$step->scope} adds it by hand (payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b={$step->scope}, content type application/json, secret = this install's per-scope HMAC secret file, named on the FAIL line above), and then you run `{$step->command}` to confirm it took. {$doc}",
+            // The three github arms point at their finding by its first words: it owns the cause, the
+            // values and the fix, and a second copy here could disagree with it.
+            NextStepState::GithubWebhookMissing => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo has no webhook delivering to this install's receiver. Someone with `admin:repo_hook` on {$escapedScope} adds one by hand, with the values on the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL; no command on this box can. Then run `{$step->command}` to confirm it took. {$doc}",
 
             // ⛔ THE ARM THAT REFUSES TO PRESCRIBE, and the refusal is the instruction (card#9717).
             // The same measured absence as the arm above, on a repo that carries OTHER hooks —
             // which is what a repo already served by another install's bridge looks like from
             // here, and is also what this install's own deleted hook looks like on a repo with
             // other integrations. The remedies are opposite and doing the wrong one puts a
-            // second card-mover on one board, so the line asks and does not choose. ⚑ It does
-            // NOT restate the COUNT: that figure is on the FAIL line, once.
-            NextStepState::GithubWebhookOtherHooksOnly => "the github subscription {$escapedScope} is declared in {$step->agent}.yml, and this run READ that repo's whole webhook list: it carries webhooks and NONE of them delivers to this install's receiver, so nothing upstream wakes {$step->agent} for that scope. That is the FAIL line above, not an advisory. ⛔ DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE. A repo ALREADY SERVED BY ANOTHER bridge install reads exactly like this from here, and adding a second hook would point a second card-mover at one board — the two would race on every PR event. FIND OUT WHICH THIS IS FIRST: is {$escapedScope} served by another install? IF IT IS, the stale thing is this install's declaration — drop the github subscription for {$escapedScope} from {$step->agent}.yml. IF IT IS NOT, someone with `admin:repo_hook` on {$escapedScope} adds the hook by hand, from the payload URL and secret file named on the FAIL line above. Either way you then run `{$step->command}` to confirm. This run cannot tell the two apart and does not guess: it counts the repo's hooks and never reads out what they are. {$doc}",
+            // second card-mover on one board, so the line forbids the one that does harm and chooses neither.
+            NextStepState::GithubWebhookOtherHooksOnly => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo carries webhooks and NONE of them delivers to this install's receiver. ⛔ DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE: a repo already served by ANOTHER bridge install reads exactly like this. Find out which it is first; the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL says what to do in each case. Then run `{$step->command}` to confirm. {$doc}",
 
-            // ⛔ THE ONE ARM WHOSE FAULT IS AN INFERENCE, and it says so twice over: a quiet repo
-            // produces it too, and a hook whose deliveries arrive and are dropped before any agent
-            // wakes never produces it — so neither this line nor its absence is a verdict on
-            // whether the agent is being woken. The scope is escaped at this interpolation, as the
-            // leg that published it escapes its own (`$escapedScope`, above the match).
-            NextStepState::GithubDeliverySilent => "the github subscription {$escapedScope} is declared in {$step->agent}.yml and this install has RECORDED NO RECENT DELIVERY for it — none at all, or none within the silence threshold derived from that scope's own gaps between deliveries; the WARN line above says which, and shows the derivation. That is an inference from SILENCE, not a measured fault: a genuinely quiet repo reads the same. And the leg witnesses the DELIVERY side only, so a hook whose deliveries arrive and are then dropped before any agent wakes reads healthy to it and gets no line here. Someone with `admin:repo_hook` on {$escapedScope} opens the repo's Settings then Webhooks, confirms a hook delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b={$escapedScope}, and reads its Recent Deliveries; then run `{$step->command}`. {$doc}",
+            // ⛔ THE ONE ARM WHOSE FAULT IS AN INFERENCE, and it says so: a quiet repo produces it too.
+            // The scope is escaped at this interpolation, as the leg that published it escapes its own.
+            NextStepState::GithubDeliverySilent => "this install has RECORDED NO RECENT DELIVERY for the github subscription {$escapedScope} of {$step->agent}. That is an inference from SILENCE, not a measured fault: a genuinely quiet repo reads the same. If the repo is active, follow the `fix:` line of the \"github delivery history: {$escapedScope}\" WARN, then run `{$step->command}`. {$doc}",
         };
     }
 

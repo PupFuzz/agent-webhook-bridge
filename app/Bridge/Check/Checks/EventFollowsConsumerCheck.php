@@ -135,7 +135,8 @@ final class EventFollowsConsumerCheck implements Check
         // ADD to `consumed`, so an EMPTY `unconsumed` (handled above) is robust to the
         // gap and needs no disclosure, while a non-empty one cannot be stood behind.
         if ($ctx->agentScopeCoverage->mayCover($scope->scope)) {
-            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the agents this run read, but ".$ctx->agentScopeCoverage->gapClause($scope->scope).' — an agent it never finished reading could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the error(s) above and re-run.');
+            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the agents this run read, but ".$ctx->agentScopeCoverage->gapClause($scope->scope))
+                ->withDetail('an unread agent could consume them, so whether these arrivals are being silently dropped could not be determined');
 
             return;
         }
@@ -150,7 +151,8 @@ final class EventFollowsConsumerCheck implements Check
         if ($scope->unreadable !== []) {
             yield from $this->unreadableDisclosure($scope);
 
-            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the declarations this run could read, but the classifier(s) named above could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the classifier error(s) and re-run.");
+            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the declarations this run could read, but a classifier that did not answer could consume them (see the \"event-consumer: scope github:{$scope->scope}\" WARN line)")
+                ->withDetail('whether these arrivals are being silently dropped could not be determined');
 
             return;
         }
@@ -162,8 +164,22 @@ final class EventFollowsConsumerCheck implements Check
             $count = $scope->observed[$eventType]['count'];
             $last = $scope->observed[$eventType]['last'].' UTC';
 
-            yield Finding::warn("event-consumer: github:{$scope->scope} has received '{$eventType}' ({$count}x, last {$last}) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: {$subscribed}). A last-seen predating your subscription fix is remediated history, not live drift. Add a consuming family, or drop '{$eventType}' from the subscription via coord:setup-bridge.");
+            yield Finding::warn("event-consumer: github:{$scope->scope} has received '{$eventType}' ({$count}x, last {$last}) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: {$subscribed})")
+                ->withRemedy($this->unconsumedRemedy($scope, $eventType))
+                ->withDetail('a last-seen from before your last change to the webhook or the families is history, not live drift');
         }
+    }
+
+    /**
+     * Two ways out, and each can take something away: a `families` list replaces the classifier's default, and
+     * an unticked event is gone for every reader of the webhook — a classifier that does not declare it, and
+     * `ci_await`, which counts as a consumer only while some agent is served it.
+     */
+    private function unconsumedRemedy(EventConsumerScope $scope, string $eventType): string
+    {
+        return ($scope->undeclared === [] ? '' : 'first find out whether a classifier that declares nothing consumes it; if none does, ')
+            ."if an agent should act on '{$eventType}', give it a classifier or a family that consumes it (if classifier.config.families is not set yet, list coord-message too: a list replaces the default); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on {$scope->scope})"
+            .(in_array($eventType, ['workflow_run', 'workflow_job'], true) ? ', but keep it if a seat here will use ci_await' : '');
     }
 
     /**
@@ -198,10 +214,11 @@ final class EventFollowsConsumerCheck implements Check
         // (DL-255) or because the classifier was asked and THREW (DL-257) — can make an
         // action look unlisted when it is declared, and a bare declaration would have
         // removed the whole type from this inventory.
-        $unmeasured = $ctx->agentScopeCoverage->mayCover($scope->scope) || $scope->unreadable !== [];
-        $caveat = ($scope->undeclared !== [] ? ' An undeclared classifier on this scope may consume some of these (possible false inventory).' : '')
-            .($scope->unreadable !== [] ? ' A classifier on this scope did not answer what it consumes, so this inventory could not be stood behind (it may list actions that ARE consumed).' : '')
-            .($ctx->agentScopeCoverage->mayCover($scope->scope) ? ' An agent this run never finished reading may declare some of these, so this inventory could not be stood behind (it may list actions that ARE consumed).' : '');
+        $gaps = array_filter([
+            $scope->unreadable !== [] ? implode(', ', array_map(static fn (array $u): string => "{$u['class']} (agent {$u['agent']})", $scope->unreadable)).' did not answer what it consumes' : null,
+            $ctx->agentScopeCoverage->mayCover($scope->scope) ? $ctx->agentScopeCoverage->gapClause($scope->scope) : null,
+        ]);
+        $caveat = $scope->undeclared !== [] ? ' An undeclared classifier on this scope may consume some of these (possible false inventory).' : '';
 
         foreach ($scope->unlistedActions() as $top => $unlisted) {
             $detail = implode(', ', array_map(
@@ -212,7 +229,9 @@ final class EventFollowsConsumerCheck implements Check
 
             $message = "event-consumer: github:{$scope->scope} '{$top}' actions observed but not action-declared by any family: {$detail} — arrived-and-dropped at the action level (informational; the type itself is consumed).{$caveat}";
 
-            yield $unmeasured ? Finding::unvalidated($message) : Finding::ok($message);
+            yield $gaps === []
+                ? Finding::ok($message)
+                : Finding::unvalidated($message)->withDetail('this inventory could not be stood behind, it may list actions that ARE consumed: '.implode('; ', $gaps));
         }
     }
 
@@ -229,7 +248,9 @@ final class EventFollowsConsumerCheck implements Check
         foreach ($scope->undeclared as $u) {
             $desc = $u['class'].' (agent '.$u['agent'].')';
 
-            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that does not declare its consumed events (App\\Bridge\\Contracts\\DeclaresConsumedEvents) — the following unconsumed-event WARNING(s) MAY be a false positive if that classifier actually consumes them");
+            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that does not declare its consumed events (App\\Bridge\\Contracts\\DeclaresConsumedEvents), so an unconsumed-event WARN for this scope may be a false positive")
+                ->withRemedy('if that classifier is your own and acts on GitHub events, implement the interface on it (docs/customization.md, section Declaring which GitHub events your classifier consumes), then re-run bridge:check')
+                ->withDetail('it is one if that classifier actually consumes the event. The shipped InboxOnlyClassifier and EventDrivenClassifier act on no GitHub event, so with them the WARN is right');
         }
     }
 
@@ -249,7 +270,8 @@ final class EventFollowsConsumerCheck implements Check
         foreach ($scope->unreadable as $u) {
             $desc = $u['class'].' (agent '.$u['agent'].')';
 
-            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that implements App\\Bridge\\Contracts\\DeclaresConsumedEvents but threw when asked which events it consumes — its declarations are missing from this run, so nothing below can say whether an arriving event is unconsumed. consumedEventTypes() must be a pure \$cfg → event-types map (no I/O, no lazy loading); fix it and re-run.");
+            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that implements App\\Bridge\\Contracts\\DeclaresConsumedEvents but threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed")
+                ->withRemedy('make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check');
         }
     }
 }

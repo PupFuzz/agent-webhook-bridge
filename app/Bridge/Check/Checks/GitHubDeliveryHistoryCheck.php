@@ -95,7 +95,7 @@ final class GitHubDeliveryHistoryCheck implements Check
         $record = $this->recordClause();
         if ($scopes === []) {
             $said = false;
-            foreach ($this->unsubscribed($scopes, $record) as $finding) {
+            foreach ($this->unsubscribed($ctx, $scopes, $record) as $finding) {
                 $said = true;
                 yield $finding;
             }
@@ -123,12 +123,13 @@ final class GitHubDeliveryHistoryCheck implements Check
         } catch (Throwable $e) {
             $names = implode(', ', array_map(UntrustedText::forOperator(...), $unread));
 
-            yield Finding::unvalidated('github delivery history: COULD NOT READ this install\'s delivery record ('.UntrustedText::forOperator(RedactedErrorText::of($e)).'), so the delivery history of '.count($unread)." declared github scope(s) was NOT checked ({$names}). This run says nothing about whether they are delivering.");
+            yield Finding::unvalidated('github delivery history: COULD NOT READ this install\'s delivery record, so the delivery history of '.count($unread)." declared github scope(s) was NOT checked ({$names})")
+                ->withDetail('the database answered: '.UntrustedText::forOperator(RedactedErrorText::of($e)).'. This run says nothing about whether they are delivering');
 
             return;
         }
 
-        yield from $this->unsubscribed($scopes, $record);
+        yield from $this->unsubscribed($ctx, $scopes, $record);
     }
 
     /**
@@ -139,7 +140,7 @@ final class GitHubDeliveryHistoryCheck implements Check
      * @param  array<array-key, list<string>>  $scopes
      * @return iterable<Finding>
      */
-    private function unsubscribed(array $scopes, string $record): iterable
+    private function unsubscribed(CheckContext $ctx, array $scopes, string $record): iterable
     {
         $subscribed = [];
         foreach (array_keys($scopes) as $scope) {
@@ -171,7 +172,10 @@ final class GitHubDeliveryHistoryCheck implements Check
             $shown = UntrustedText::forOperator($scope);
             $last = gmdate('Y-m-d H:i:s', (new DateTimeImmutable((string) $row->last_at, $utc))->getTimestamp()).' UTC';
 
-            yield Finding::warn("github delivery history: {$shown} — this install has recorded {$row->deliveries} delivery(ies) for it in the last {$days}d, the latest at {$last}, so a repo webhook has delivered to this receiver for {$shown}, but no agent this run could read subscribes to it: those deliveries wake no agent, and a seat's ci_await on {$shown} is refused as repo_not_received. If an agent here should follow {$shown}, add a github subscription for it to that agent's YAML, then re-run bridge:check; if none should, remove the repo's webhook to this install (someone with admin:repo_hook on {$shown}). {$record}");
+            $unread = $ctx->agentScopeCoverage->mayCover($scope) ? 'first fix the agent this run could not read, which may subscribe to it: '.$ctx->agentScopeCoverage->gapClause($scope).'; then, ' : '';
+            yield Finding::warn("github delivery history: {$shown} — this install has recorded {$row->deliveries} delivery(ies) for it in the last {$days}d, the latest at {$last}, but no agent this run could read subscribes to it, so those deliveries wake no agent")
+                ->withRemedy("{$unread}if an agent here should follow {$shown}, add a github subscription for it to that agent's YAML; if none should, remove the repo's webhook that delivers to this install, <BRIDGE_RECEIVER_BASE_URL>/github?b={$shown}, and no other (someone with admin:repo_hook on {$shown}); then re-run bridge:check")
+                ->withDetail("a repo webhook has delivered to this receiver for {$shown}, and a seat's ci_await on it is refused as repo_not_received. {$record}");
         }
     }
 
@@ -195,28 +199,36 @@ final class GitHubDeliveryHistoryCheck implements Check
         $bound = self::DELIVERY_SIDE_ONLY.': it reads what this install\'s receiver RECORDED, so a delivery that is recorded and then dropped before any agent wakes — an echo drop at the dispatch gate, a classifier that stages nothing — counts here as a delivery, and an agent deaf for that reason reads healthy to this leg.';
         $last = $history->lastAt === null ? '' : gmdate('Y-m-d H:i:s', $history->lastAt).' UTC';
         $floor = self::exact(ScopeDeliveryHistory::FLOOR_SECONDS);
-        $remedy = "If {$shown} is an active repo, look at its webhook: someone with admin:repo_hook opens the repo's Settings then Webhooks, confirms a hook delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b={$shown}, and reads its Recent Deliveries — a non-2xx there is a refusal this record cannot see. Then re-run bridge:check. See ".NextSteps::DELIVERY_DOC.'.';
+        $remedy = "if {$shown} is an active repo, look at its webhook: someone with admin:repo_hook opens the repo's Settings then Webhooks, confirms a hook delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b={$shown}, and reads its Recent Deliveries; then re-run bridge:check. See ".NextSteps::DELIVERY_DOC;
+        $refusals = 'A non-2xx in Recent Deliveries is a refusal this record cannot see.';
 
         return match ($state) {
             DeliveryHistoryState::NeverDelivered => Finding::warn(
-                "{$head} — this install has recorded NO delivery for the scope spelled exactly {$shown} anywhere in its retained record. Either no webhook delivers here for that repo (deleted, never added, or every delivery refused at the receiver), or nothing has happened on the repo since the record began, and this leg cannot tell those apart. {$remedy} {$record} {$bound}"
-            ),
+                "{$head} — this install has recorded NO delivery for the scope spelled exactly {$shown}, so its agents may be deaf to that repo"
+            )
+                ->withRemedy($remedy)
+                ->withDetail("either no webhook delivers here for that repo (deleted, never added, or every delivery refused at the receiver), or nothing has happened on the repo since the record began, and this leg cannot tell those apart. {$refusals} {$record} {$bound}"),
 
             DeliveryHistoryState::PastThreshold => Finding::warn(
-                "{$head} — SILENT since the last recorded delivery at {$last}, past the ".self::exact((int) $history->derivedThreshold())." of silence this scope's own record calls routine. {$this->derivation($history)} A genuinely quiet repo reads exactly like a deaf one here. {$remedy} {$record} {$bound}"
-            ),
+                "{$head} — SILENT since the last recorded delivery at {$last}, past the ".self::exact((int) $history->derivedThreshold())." of silence this scope's own record calls routine"
+            )
+                ->withRemedy($remedy)
+                ->withDetail("a genuinely quiet repo reads exactly like a deaf one here. {$this->derivation($history)} {$refusals} {$record} {$bound}"),
 
             DeliveryHistoryState::UnderivedPastFloor => Finding::warn(
-                "{$head} — SILENT since the last recorded delivery at {$last}, past the {$floor} floor. CANNOT DERIVE a threshold of this scope's own: {$this->underivableReason($history)} — so only the floor was applied. {$remedy} {$record} {$bound}"
-            ),
+                "{$head} — SILENT since the last recorded delivery at {$last}, past the {$floor} floor"
+            )
+                ->withRemedy($remedy)
+                ->withDetail("CANNOT DERIVE a threshold of this scope's own: {$this->underivableReason($history)} — so only the floor was applied. {$refusals} {$record} {$bound}"),
 
             DeliveryHistoryState::WithinThreshold => Finding::ok(
                 "{$head} — the last recorded delivery was at {$last}, inside the ".self::exact((int) $history->derivedThreshold())." of silence this scope's own record calls routine. {$this->derivation($history)} {$record} {$bound}"
             ),
 
             DeliveryHistoryState::UnderivedWithinFloor => Finding::unvalidated(
-                "{$head} — CANNOT DERIVE a silence threshold from this scope's record: {$this->underivableReason($history)}. The last recorded delivery was at {$last}, inside the {$floor} floor — and that is NOT a healthy verdict: this run cannot say what an ordinary silence is for this scope, so it cannot say this one is ordinary. {$record} {$bound}"
-            ),
+                "{$head} — CANNOT DERIVE a silence threshold from this scope's record, so whether the silence since {$last} is ordinary is not known"
+            )
+                ->withDetail("that is inside the {$floor} floor, and it is NOT a healthy verdict: {$this->underivableReason($history)}. {$record} {$bound}"),
         };
     }
 

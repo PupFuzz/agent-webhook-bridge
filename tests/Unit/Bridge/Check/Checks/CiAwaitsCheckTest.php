@@ -8,12 +8,16 @@ use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Models\CiAwait;
+use App\Models\ScheduledJob;
 use App\Models\WebhookEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\RateLimiter;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -27,6 +31,8 @@ class CiAwaitsCheckTest extends TestCase
     use RefreshDatabase;
 
     private const REPO = 'octo/widgets';
+
+    private const TOKEN_ALSO_WRITES = '. The bridge uses the same token for its writes on octo/widgets, so it also needs Issues and Pull requests WRITE if this install comments or labels there';
 
     public function test_no_awaits_says_nothing(): void
     {
@@ -52,6 +58,33 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('bridge:jobs add '.CiAwaitSweepJob::INSTANCE, $findings[0]->message);
+        $this->assertSame('ci_await: 1 await(s) stored and nothing reads or expires them on a clock — the periodic job `ci-await-sweep` is not declared (docs/periodic-jobs.md)', $findings[0]->summary);
+        $this->assertSame(1, preg_match('/^run `php artisan (.+)`, then re-run bridge:check$/', (string) $findings[0]->remedy, $command));
+        $this->assertSame(0, Artisan::call($command[1]), Artisan::output());
+        $this->assertSame([], $this->findingsOf(new CiAwaitsCheck), 'the printed command declares the job');
+        $this->assertStringContainsString('waits silently', (string) $findings[0]->detail);
+    }
+
+    public function test_a_disabled_sweep_names_the_command_that_enables_it(): void
+    {
+        $this->await();
+        $this->recordWorkflowRun();
+        app(JobRegistry::class)->insert(CiAwaitSweepJob::spec());
+        ScheduledJob::query()->where('name', CiAwaitSweepJob::INSTANCE)->update(['enabled' => false]);
+
+        $this->assertSame('run `php artisan bridge:jobs enable ci-await-sweep`, then re-run bridge:check', $this->onlyFinding()->remedy);
+    }
+
+    public function test_a_clock_stopped_by_a_setting_names_it_and_no_command(): void
+    {
+        $this->await();
+        $this->recordWorkflowRun();
+        config(['bridge.jobs.enabled' => false]);
+
+        $finding = $this->onlyFinding();
+
+        $this->assertStringContainsString('on a clock — BRIDGE_JOBS_ENABLED=false', $finding->summary);
+        $this->assertSame('remove what stops the ci-await-sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check', $finding->remedy);
     }
 
     public function test_a_failed_read_warns_with_its_error(): void
@@ -65,6 +98,9 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('(rate limited)', $findings[0]->message);
+        $this->assertSame('ci_await: the last GitHub read of the head FAILED for 1 await(s), so none of them can settle until a read answers', $findings[0]->summary);
+        $this->assertNull($findings[0]->remedy);
+        $this->assertStringContainsString('(rate limited)', (string) $findings[0]->detail);
     }
 
     public function test_an_await_whose_event_could_not_be_written_warns_naming_the_agent(): void
@@ -78,6 +114,8 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('inbox of agent `seat-a`', $findings[0]->message);
+        $this->assertSame("make that agent's inbox file and state directory writable by the user the bridge runs as; the `bridge ci_await:` warnings in the log that name the agent hold the error", $findings[0]->remedy);
+        $this->assertStringContainsString('dropped undelivered 86400 s past its expiry', (string) $findings[0]->detail);
     }
 
     public function test_a_sweep_read_cap_the_bridge_refuses_fails_naming_the_key(): void
@@ -88,6 +126,20 @@ class CiAwaitsCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('BRIDGE_CI_AWAIT_SWEEP_READS', $findings[0]->message);
+        $this->assertStringEndsWith('every ci_await call refuses (install_fault.ci_await_config_invalid)', $findings[0]->summary);
+        $this->assertSame('correct that value in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $findings[0]->remedy);
+    }
+
+    public function test_a_read_limiter_store_that_does_not_answer_warns_naming_the_setting(): void
+    {
+        RateLimiter::shouldReceive('attempts')->andThrow(new RuntimeException('cache table is gone'));
+
+        $finding = $this->onlyFinding();
+
+        $this->assertSame(Severity::Warn, $finding->severity);
+        $this->assertStringStartsWith("ci_await: the per-agent read limiter's cache store did not answer, so", $finding->summary);
+        $this->assertSame('make the cache store that CACHE_STORE in .env names answer (its server, table or directory), then re-run bridge:check', $finding->remedy);
+        $this->assertStringContainsString('cache table is gone', (string) $finding->detail);
     }
 
     public function test_an_overdue_default_the_bridge_refuses_fails_naming_the_key(): void
@@ -110,6 +162,8 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString(self::REPO, $findings[0]->message);
         $this->assertStringContainsString('not proof', $findings[0]->message);
+        $this->assertSame('look at the repo webhook that delivers here, and tick its "Workflow runs" event if it is not ticked (someone with admin:repo_hook on octo/widgets)', $findings[0]->remedy);
+        $this->assertStringContainsString('not proof', (string) $findings[0]->detail);
     }
 
     public function test_a_ttl_the_bridge_refuses_fails_naming_the_value(): void
@@ -152,6 +206,7 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('php artisan migrate', $findings[0]->message);
+        $this->assertSame('run `php artisan migrate`, then re-run bridge:check', $findings[0]->remedy);
     }
 
     // ---- can each received repo be read (card#11600) --------------------------------------
@@ -212,6 +267,8 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertStringStartsWith('ci_await: GitHub answered HTTP 403 to the jobs read of run 77 on '.self::REPO.', after the workflow-runs read answered', $finding->message);
         $this->assertStringContainsString('the await ends with ci_await_unreadable', $finding->message);
         $this->assertStringNotContainsString('read '.self::REPO."'s workflow runs", $finding->message);
+        $this->assertStringStartsWith("re-run bridge:check in 60 s or more; if it answers the same, give the token octo/widgets's Actions READ (map octo/widgets in", (string) $finding->remedy);
+        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES.')', (string) $finding->remedy);
     }
 
     public function test_a_jobs_read_404_is_unvalidated_and_says_the_await_reads_it_again(): void
@@ -224,6 +281,7 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertStringStartsWith('ci_await: whether this install can read the jobs of '.self::REPO."'s workflow runs was NOT measured — GitHub answered HTTP 404 to the jobs read of run 77", $finding->message);
         $this->assertStringContainsString('ci_await keeps an await whose jobs read fails this way and reads it again', $finding->message);
         $this->assertStringNotContainsString('read '.self::REPO."'s workflow runs", $finding->message);
+        $this->assertSame('re-run bridge:check', $finding->remedy);
     }
 
     private function fakeRunsThenJobs(int $jobsStatus): void
@@ -258,6 +316,10 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertStringContainsString('[git-credential-map]', $findings[0]->message);
         $this->assertStringContainsString('BRIDGE_CI_AWAIT_NO_CI_REPOS', $findings[0]->message);
         $this->assertStringNotContainsString('gh-check-token', $findings[0]->message);
+        $this->assertSame("ci_await: this install cannot read octo/widgets's workflow runs, so every ci_await on octo/widgets is refused as repo_unreadable", $findings[0]->summary);
+        $this->assertStringStartsWith('map octo/widgets in the coord credential store', (string) $findings[0]->remedy);
+        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES.'; then re-run bridge:check', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('HTTP 404', (string) $findings[0]->detail);
     }
 
     /** @return array<string, array{0: int, 1: string}> */
@@ -292,6 +354,8 @@ class CiAwaitsCheckTest extends TestCase
         $findings = $this->findingsOf(new CiAwaitsCheck);
 
         $this->assertStringContainsString('confirming read', $findings[0]->message);
+        $this->assertStringStartsWith('re-run bridge:check in 60 s or more; if it answers the same, map octo/widgets in', (string) $findings[0]->remedy);
+        $this->assertStringEndsWith(self::TOKEN_ALSO_WRITES, (string) $findings[0]->remedy);
     }
 
     public function test_a_received_repo_with_no_read_token_fails(): void
@@ -318,6 +382,7 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertStringContainsString('NOT measured', $findings[0]->message);
+        $this->assertSame('re-run bridge:check', $findings[0]->remedy);
     }
 
     public function test_no_agent_served_the_ci_tools_asks_github_nothing(): void
@@ -381,6 +446,21 @@ class CiAwaitsCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('holds a workflow_run delivery from it', $findings[0]->message);
         Http::assertNothingSent();
+        $this->assertSame('if seats should wait on its CI, remove octo/widgets from BRIDGE_CI_AWAIT_NO_CI_REPOS in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $findings[0]->remedy);
+    }
+
+    public function test_agent_configs_that_do_not_load_point_at_the_finding_with_the_fix(): void
+    {
+        $dir = $this->installServingCiTools();
+        File::put($dir.'/seat-b.yml', '[unclosed');
+
+        $finding = $this->onlyFinding();
+
+        $this->assertSame(Severity::Unvalidated, $finding->severity);
+        $this->assertStringEndsWith('was NOT checked', $finding->summary);
+        $this->assertNull($finding->remedy);
+        $this->assertStringContainsString('seat-b.yml', (string) $finding->detail);
+        $this->assertStringContainsString('the "agent config" FAIL line', (string) $finding->detail);
     }
 
     public function test_a_no_ci_repo_entry_that_is_not_owner_name_fails_naming_it(): void

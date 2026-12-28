@@ -62,7 +62,9 @@ final class WakeMembershipCheck implements PerAgentCheck
         try {
             $membership = $config->classifierConfig->strings('wake_membership');
             if (! in_array('comment_to', $membership, true)) {
-                yield Finding::warn("agent {$name}: classifier.config.wake_membership = [".implode(', ', $membership)."] is set explicitly and omits comment_to — a counterparty's comment addressed TO you on a thread you neither opened nor were labelled on will NOT live-wake you (the common post-a-reply-and-wait flow). comment_to is now in the fleet default; add it to your explicit list to catch directed replies, or leave it off to keep them dark deliberately.");
+                yield Finding::warn("agent {$name}: classifier.config.wake_membership = [".implode(', ', $membership)."] is set explicitly and omits comment_to, so a counterparty's comment addressed TO you on a thread you neither opened nor were labelled on will NOT live-wake you")
+                    ->withRemedy('add comment_to to that list and keep its other entries, or leave it off to keep directed replies dark deliberately')
+                    ->withDetail('this is the common post-a-reply-and-wait flow, and comment_to is in the fleet default');
             }
         } catch (Throwable $e) {
             yield Finding::fail("agent {$name}: classifier.config.wake_membership — ".RedactedErrorText::of($e));

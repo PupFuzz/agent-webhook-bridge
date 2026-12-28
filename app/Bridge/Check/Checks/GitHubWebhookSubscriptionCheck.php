@@ -16,6 +16,7 @@ use App\Bridge\Support\Finding;
 use App\Bridge\Support\ReceiverUrl;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Tools\ServedTools;
+use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\HookDeliverySettings;
 use Illuminate\Routing\Router;
 
@@ -131,6 +132,8 @@ final class GitHubWebhookSubscriptionCheck implements Check
 {
     public const ID = 'github.webhook_subscription';
 
+    private const BASE_URL_REMEDY = 'set BRIDGE_RECEIVER_BASE_URL in this install\'s .env to the receiver\'s PUBLIC BASE, which ALREADY ENDS IN the receiver path (see .env.example, and docs/writeback.md section The repo webhook), run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
+
     public function id(): string
     {
         return self::ID;
@@ -154,7 +157,9 @@ final class GitHubWebhookSubscriptionCheck implements Check
             // a receiver base URL there is no URL to look for, so nothing was measured. The
             // setting itself is InstallEndpointUrlsCheck's to judge; this says only that its
             // absence cost this leg its answer.
-            yield Finding::unvalidated('github webhook: this install has no bridge.receiver_base_url (BRIDGE_RECEIVER_BASE_URL), so there is no receiver URL to look for — the live webhooks of '.count($scopes).' subscribed github repo(s) were NOT checked, and this run says nothing about whether they still deliver here. Set it and re-run bridge:check.');
+            yield Finding::unvalidated('github webhook: this install has no bridge.receiver_base_url (BRIDGE_RECEIVER_BASE_URL), so the live webhooks of '.count($scopes).' subscribed github repo(s) were NOT checked')
+                ->withRemedy(self::BASE_URL_REMEDY)
+                ->withDetail('without it there is no receiver URL to look for, and this run says nothing about whether those webhooks still deliver here');
 
             return;
         }
@@ -187,7 +192,9 @@ final class GitHubWebhookSubscriptionCheck implements Check
             // printed, for the reason the whole leg does not print it — the remedy names the
             // SHAPE, which is what the operator was told to paste and is the one form that
             // cannot echo a credential somebody put in that URL's userinfo.
-            yield Finding::unvalidated('github webhook: the URL this install composes for its own receiver — <BRIDGE_RECEIVER_BASE_URL>/github?b=<scope> — reaches NO route in THIS application, so a delivery to it is refused before the receiver ever reads the scope and NO webhook anywhere can deliver here. This run did NOT ask GitHub about the live webhook(s) of '.count($unreachable).' subscribed github repo(s) ('.implode(', ', $unreachable).'), because comparing a repo\'s hook URLs against a receiver URL that is not this install\'s would report a hook as HEALTHY for deliveries that feed nothing. Fix BRIDGE_RECEIVER_BASE_URL in this install\'s .env — it is the receiver\'s PUBLIC BASE and ALREADY ENDS IN the receiver path (see .env.example, and docs/writeback.md section The repo webhook) — then re-run bridge:check. If this install is served behind something that REWRITES the request path, this leg cannot see that hop and this line is what that looks like from here.');
+            yield Finding::unvalidated('github webhook: the URL this install composes for its own receiver — <BRIDGE_RECEIVER_BASE_URL>/github?b=<scope> — reaches NO route in THIS application, so NO webhook can deliver here and the live webhook(s) of '.count($unreachable).' subscribed github repo(s) ('.implode(', ', $unreachable).') were NOT checked')
+                ->withRemedy(self::BASE_URL_REMEDY.'. Leave it if a proxy in front of this install REWRITES the request path')
+                ->withDetail('a delivery to that URL is refused before the receiver ever reads the scope. This run did NOT ask GitHub, because comparing a repo\'s hook URLs against a receiver URL that is not this install\'s would report a hook as HEALTHY for deliveries that feed nothing. This leg cannot see a proxy that rewrites the path, and this line is what that looks like from here');
         }
 
         $probe = new GitHubWebhookProbe;
@@ -234,21 +241,38 @@ final class GitHubWebhookSubscriptionCheck implements Check
             // is one site keyed on the measured absence and not two that could disagree.
             GitHubWebhookProbeKind::Absent => $this->reportMissing($ctx, $scope, $agents, $who, $result->source, $result->hookCount),
 
-            GitHubWebhookProbeKind::Unresolvable => Finding::unvalidated(
-                "github webhook: {$scope} — COULD NOT LOOK: no GitHub token resolved for this repo ({$result->problem}). This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Enumerating a repo's webhooks needs a token with `admin:repo_hook` on {$scope}; place one (chmod 600) or map it in the coordination store, then re-run bridge:check."
-            ),
+            GitHubWebhookProbeKind::Unresolvable => $this->unresolvable($ctx, $scope, (string) $result->problem),
 
             GitHubWebhookProbeKind::Http => Finding::unvalidated(
-                "github webhook: {$scope} — COULD NOT LOOK: the hook-list read returned HTTP {$result->status}{$result->hint} using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone — an install whose token cannot enumerate hooks is a supported configuration, and this line is what it looks like."
-            ),
+                "github webhook: {$scope} — COULD NOT LOOK: the hook-list read returned HTTP {$result->status}{$result->hint}"
+            )->withDetail("read with the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone — an install whose token cannot enumerate hooks is a supported configuration, and this line is what it looks like"),
 
             GitHubWebhookProbeKind::Unreadable => Finding::unvalidated(
-                "github webhook: {$scope} — COULD NOT LOOK: {$result->reason}, using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Re-run bridge:check once api.github.com answers normally."
-            ),
+                "github webhook: {$scope} — COULD NOT LOOK: {$result->reason}"
+            )
+                ->withRemedy('re-run bridge:check once api.github.com answers normally')
+                ->withDetail("read with the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone"),
         };
         if ($result->kind === GitHubWebhookProbeKind::Present) {
             yield from $this->deliverySettings($ctx, $scope, $result);
         }
+    }
+
+    /**
+     * No remedy where `writeback.json` did not load: its FAIL line owns that fix, and which token
+     * the repo reads is not known until then.
+     */
+    private function unresolvable(CheckContext $ctx, string $scope, string $problem): Finding
+    {
+        $finding = Finding::unvalidated("github webhook: {$scope} — COULD NOT LOOK: no GitHub token resolved for this repo")
+            ->withDetail("{$problem}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone");
+        if ($ctx->writebackUnread) {
+            return $finding;
+        }
+        $token = (new GitHubTokenResolver)->writeTokenPathRemedyFor($scope, " with `admin:repo_hook` on {$scope}")
+            ?? "give {$scope} a token with `admin:repo_hook` on it through a source that the detail names (a token file is chmod 600)";
+
+        return $finding->withRemedy("to have this checked, {$token}; then re-run bridge:check. The bridge uses the same token for its other work on {$scope}, so it needs those rights too");
     }
 
     /**
@@ -282,12 +306,15 @@ final class GitHubWebhookSubscriptionCheck implements Check
     private function deliverySettings(CheckContext $ctx, string $scope, GitHubWebhookProbeResult $result): iterable
     {
         if ($result->active === false) {
-            yield Finding::warn("github webhook: {$scope} — every repo webhook delivering to this install is INACTIVE, so GitHub sends nothing on it. Re-activate it in the repo's webhook settings (someone with admin:repo_hook on {$scope}).");
+            yield Finding::warn("github webhook: {$scope} — every repo webhook delivering to this install is INACTIVE, so GitHub sends nothing on it")
+                ->withRemedy("re-activate it in the repo's webhook settings (someone with admin:repo_hook on {$scope}), then re-run bridge:check");
 
             return;
         }
         if ($result->json === false) {
-            yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here sends its payload form-encoded, not as JSON: this receiver parses every delivery as JSON and refuses it (invalid_envelope), so no event on {$scope} reaches any agent. Set its content type to application/json in the repo's webhook settings (someone with admin:repo_hook on {$scope}).");
+            yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here sends its payload form-encoded, not as JSON, so this receiver refuses every delivery and no event on {$scope} reaches any agent")
+                ->withRemedy("set its content type to application/json in the repo's webhook settings (someone with admin:repo_hook on {$scope}), then re-run bridge:check")
+                ->withDetail('this receiver parses every delivery as JSON and refuses any other body as invalid_envelope');
         }
         $lost = array_filter([
             '"Workflow runs" (workflow_run)' => $result->workflowRun === false
@@ -302,7 +329,9 @@ final class GitHubWebhookSubscriptionCheck implements Check
             yield from $this->issuesWarning($ctx, $scope);
         }
         if ($result->lastDelivery2xx === false) {
-            yield Finding::warn("github webhook: {$scope} — the most recent delivery GitHub records on the repo webhook delivering here did not get a 2xx from this install. Open the hook's Recent Deliveries in the repo's webhook settings (someone with admin:repo_hook on {$scope}): a 4xx response body there is this receiver's refusal reason (sig_mismatch, unknown_scope, scope_mismatch, invalid_envelope, …), a 5xx a failure this install's log names. Fix the cause, redeliver, and re-run bridge:check.");
+            yield Finding::warn("github webhook: {$scope} — the most recent delivery GitHub records on the repo webhook delivering here did not get a 2xx from this install, so that event was not accepted")
+                ->withRemedy("open the hook's Recent Deliveries in the repo's webhook settings (someone with admin:repo_hook on {$scope}), fix the cause the response names, redeliver, and re-run bridge:check")
+                ->withDetail("a 4xx response body there is this receiver's refusal reason (sig_mismatch, unknown_scope, scope_mismatch, invalid_envelope, …), a 5xx a failure this install's log names");
         }
     }
 
@@ -321,7 +350,9 @@ final class GitHubWebhookSubscriptionCheck implements Check
             }
         }
         if ($consumers !== []) {
-            yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send \"Issues\" (issues), and agent(s) ".implode(', ', array_unique($consumers))." consume issues events: none reaches them from {$scope}, so a dependency-advisory notice (classifier.config.advisory_wake, on by default) never wakes them there. Add the event on the repo webhook (someone with admin:repo_hook on {$scope}). An agent that takes issues only for advisory notices and should not can set classifier.config.advisory_wake: false instead.");
+            yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send \"Issues\" (issues), and agent(s) ".implode(', ', array_unique($consumers))." consume issues events: none reaches them from {$scope}")
+                ->withRemedy("add the \"Issues\" event on that repo webhook (someone with admin:repo_hook on {$scope}), then re-run bridge:check; for an agent that takes issues only for advisory notices and should not, set classifier.config.advisory_wake: false instead")
+                ->withDetail('without it a dependency-advisory notice (classifier.config.advisory_wake, on by default) never wakes them there');
         }
     }
 
@@ -342,7 +373,8 @@ final class GitHubWebhookSubscriptionCheck implements Check
         $served = ServedTools::make();
         foreach ($ctx->configs as $config) {
             if (in_array('ci_await', $served->namesFor($config->boardTools), true)) {
-                yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send ".implode(' or ', array_keys($lost)).", and agent {$config->agentName} is served ci_await: ".implode('; ', $lost).'. Add '.(count($lost) === 1 ? 'the event' : 'both events')." on the repo webhook (someone with admin:repo_hook on {$scope}).");
+                yield Finding::warn("github webhook: {$scope} — the repo webhook delivering here does not send ".implode(' or ', array_keys($lost)).", and agent {$config->agentName} is served ci_await: ".implode('; ', $lost))
+                    ->withRemedy('add '.(count($lost) === 1 ? 'the event' : 'both events')." on that repo webhook (someone with admin:repo_hook on {$scope}), then re-run bridge:check");
 
                 return;
             }
@@ -359,7 +391,7 @@ final class GitHubWebhookSubscriptionCheck implements Check
      * the remedy instead of enumerating states, and a count that somehow did not arrive falls to
      * the wording this leg shipped with rather than to a sentence with a hole in it.
      *
-     * ⚑ THE SPINE, THE `bridge:provision CANNOT fix this` CLAUSE AND THE NORMALISATION NOTE ARE
+     * ⚑ THE SUMMARY, THE `bridge:provision CANNOT fix this` CLAUSE AND THE NORMALISATION NOTE ARE
      * COMPOSED ONCE AND SHARED, not written twice. Both causes are the same measured absence and
      * the note below is the guarded restatement of {@see ReceiverUrl::deliversTo()}'s rule — a
      * second copy of it inside a branch would be a copy nothing reds on, which is the defect the
@@ -409,17 +441,23 @@ final class GitHubWebhookSubscriptionCheck implements Check
             'state' => $otherHooks ? NextStepState::GithubWebhookOtherHooksOnly : NextStepState::GithubWebhookMissing,
         ];
 
-        $secretFile = 'payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b='.$scope.', content type application/json, secret = the per-scope HMAC secret file'.$this->secretPathClause($ctx, $scope);
+        $hook = "add a webhook by hand in the repo's Settings then Webhooks (someone with admin:repo_hook on {$scope}): payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b={$scope}, content type application/json, secret = the content of the per-scope HMAC secret file".$this->secretPathClause($ctx, $scope)." (a person copies it at a terminal, never an agent); tick the events that docs/writeback.md section The repo webhook names, and any other in the consumed list that `php artisan bridge:check --format=json` prints for {$scope} under event_consumers";
 
         $cause = $otherHooks
-            ? "this run READ the repo's whole hook list with the token from {$source}: the repo carries {$hookCount} webhook(s) and NONE of them delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b={$scope}"
-            : "this run READ the repo's whole hook list with the token from {$source} and the repo carries NO webhooks AT ALL";
+            ? "the repo carries {$hookCount} webhook(s) and NONE of them delivers to <BRIDGE_RECEIVER_BASE_URL>/github?b={$scope}"
+            : 'the repo carries NO webhooks AT ALL';
 
         $remedy = $otherHooks
-            ? "TWO SITUATIONS PRODUCE THIS LINE AND THEIR REMEDIES ARE OPPOSITE, so ANSWER THIS BEFORE YOU CHANGE ANYTHING: is {$scope} already served by ANOTHER bridge install? IF IT IS, the stale thing is THIS install's declaration and not the repo — adding a hook here would point a SECOND card-mover at one board, and the two would race on every PR event; drop the github subscription for {$scope} from the agent config(s) that declare it ({$who}), then re-run bridge:check. IF IT IS NOT, this install's own hook is gone and the repo's other hooks are somebody else's integrations: add it by hand in the repo's Settings then Webhooks — {$secretFile} — then re-run bridge:check. THIS RUN CANNOT ANSWER THAT QUESTION AND DOES NOT GUESS AT IT: a repo's hook list carries every OTHER install's receiver endpoint, so this leg counts what is on it and never reads out what — ask whoever administers {$scope}, or check this fleet's own install list."
-            : "Add it by hand in the repo's Settings then Webhooks: {$secretFile} — then re-run bridge:check.";
+            ? "DO NOT ADD A HOOK YET: first find out whether {$scope} is already served by ANOTHER bridge install (ask whoever administers it, or check this fleet's own install list). If it is, drop the github subscription for {$scope} from the agent config(s) that declare it (".implode(', ', $agents)."). If it is not, {$hook}"
+            : $hook;
 
-        return Finding::fail("github webhook: {$scope} has NO repo webhook delivering to this install's receiver — {$cause}. Nothing upstream will wake this install for that scope ({$who}): events reach it late through a periodic sweep, or not at all. bridge:provision CANNOT fix this — it provisions the kanban provider only, and a github webhook lives in the repo's own settings. {$remedy} See docs/writeback.md section The repo webhook. NOTE the match is on WHAT THIS RECEIVER WOULD ROUTE, not on the bytes: scheme and host are compared case-insensitively, an explicit :443 or :80 is dropped, trailing slashes on the path are ignored, the path is percent-decoded, and the query is compared as decoded parameters — so `?b=owner%2Frepo` and `?b=owner/repo` are the same hook, and so is a URL that ends in a #fragment. These are NOT the same hook, each because the receiver would refuse the delivery: a DOUBLE-encoded scope (%252F), which arrives as a literal % and is answered invalid_scope; a hook carrying any extra query parameter; and a hook whose URL puts a # BEFORE the ?, since a fragment is never transmitted and that delivery carries no scope at all.");
+        $why = $otherHooks
+            ? " If another install serves {$scope}, a hook here would point a SECOND card-mover at one board, and the two would race on every PR event: the stale thing is then THIS install's declaration. If none does, this install's own hook is gone and the other hooks are somebody else's integrations. THIS RUN CANNOT TELL AND DOES NOT GUESS: a repo's hook list carries every OTHER install's receiver endpoint, so this leg counts what is on it and never reads out what."
+            : '';
+
+        return Finding::fail("github webhook: {$scope} has NO repo webhook delivering to this install's receiver, so nothing upstream wakes this install for that scope ({$who})")
+            ->withRemedy("{$remedy}. Then re-run bridge:check")
+            ->withDetail("this run READ the repo's whole hook list with the token from {$source}: {$cause}.{$why} Events reach this install late through a periodic sweep, or not at all. bridge:provision CANNOT fix this — it provisions the kanban provider only, and a github webhook lives in the repo's own settings. The match is on WHAT THIS RECEIVER WOULD ROUTE, not on the bytes: scheme and host are compared case-insensitively, an explicit :443 or :80 is dropped, trailing slashes on the path are ignored, the path is percent-decoded, and the query is compared as decoded parameters — so `?b=owner%2Frepo` and `?b=owner/repo` are the same hook, and so is a URL that ends in a #fragment. These are NOT the same hook, each because the receiver would refuse the delivery: a DOUBLE-encoded scope (%252F), which arrives as a literal % and is answered invalid_scope; a hook carrying any extra query parameter; and a hook whose URL puts a # BEFORE the ?, since a fragment is never transmitted and that delivery carries no scope at all");
     }
 
     /**

@@ -36,6 +36,8 @@ class WakeMembershipCheckTest extends TestCase
             'agent prod-agent: classifier.config.wake_membership = [to_me] is set explicitly and omits comment_to',
             $findings[0]->message,
         );
+        $this->assertSame('add comment_to to that list and keep its other entries, or leave it off to keep directed replies dark deliberately', $findings[0]->remedy);
+        $this->assertStringContainsString('comment_to is in the fleet default', (string) $findings[0]->detail);
     }
 
     /**
