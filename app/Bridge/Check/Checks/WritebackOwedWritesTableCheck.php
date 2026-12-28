@@ -74,7 +74,7 @@ final class WritebackOwedWritesTableCheck implements Check
         $gap = $owed > 0 ? OwedWriteRetryJob::clockRetryGap() : null;
         if ($gap !== null) {
             yield Finding::warn("owed-write table: {$owed} durable write(s) are owed and nothing retries them on a clock — {$gap}")
-                ->withRemedy('correct what this line names, then re-run bridge:check')
+                ->withRemedy('remove what stops the retry sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check')
                 ->withDetail("until then each is retried only by its subject's next event, and given up loudly after ".intdiv(OwedWriteQueue::MAX_AGE_S, 3600).' hours');
 
             return;

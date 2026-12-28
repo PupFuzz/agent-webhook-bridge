@@ -1368,11 +1368,10 @@ class BridgeCommandsTest extends TestCase
         $out = $this->legCheckOutput();
 
         $this->assertMatchesRegularExpression('/^WARN: writeback: the PR → card-move leg of the mapping for owner\/repo is ORPHANED — no classifier subscribed to github:owner\/repo drives it, so merged PRs on this repo will not move their cards as they happen$/mu', $out);
-        $this->assertStringContainsString('  fix: subscribe an agent running App\Bridge\Classifiers\GitHubPrCardMoveClassifier (or another classifier implementing App\Bridge\Contracts\DrivesPrCardMoves) to github:owner/repo', $out);
+        // The keys have readers no subscription is involved in, so the only remedy is to subscribe: the match is the whole line.
+        $this->assertStringContainsString("\n  fix: subscribe an agent running App\\Bridge\\Classifiers\\GitHubPrCardMoveClassifier (or another classifier implementing App\\Bridge\\Contracts\\DrivesPrCardMoves) to github:owner/repo, then re-run bridge:check\n", $out);
         $this->assertStringContainsString('  detail: the mapping '.$keys, $out);
-        // The keys have readers no subscription is involved in, so the only remedy is to subscribe.
         $this->assertStringContainsString('Keep `stages` / `boards`: they also feed the board tools\' start and finished columns and `bridge:reconcile`', $out);
-        $this->assertStringNotContainsString('remove those keys', $out);
         $this->assertStringNotContainsString('mapping for owner/repo is ORPHANED — no agent runs', $out);
     }
 

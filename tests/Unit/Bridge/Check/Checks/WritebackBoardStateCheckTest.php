@@ -4,6 +4,7 @@ namespace Tests\Unit\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\WritebackBoardStateCheck;
+use App\Bridge\Check\Checks\WritebackByRefCheck;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Bridge\Writeback\KanbanClient;
@@ -94,6 +95,10 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertStringContainsString('token sees 0 cards on board 8 (owner/repo)', $findings[0]['message']);
         $this->assertStringContainsString('EITHER the board is empty', $findings[0]['message']);
         $this->assertStringContainsString("OR the token's user isn't a member", $findings[0]['message']);
+        $this->assertSame(
+            "if you expect cards on that board, verify `board_id` in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check",
+            $findings[0]['remedy'],
+        );
     }
 
     public function test_an_exact_card_count_is_reported_as_such(): void
@@ -121,7 +126,7 @@ class WritebackBoardStateCheckTest extends TestCase
         $scan = $this->findings($this->mapping());
         $this->assertSame(Severity::Warn, $scan[1]['severity']);
         $this->assertStringContainsString('has 10001 cards, beyond the scan ceiling', $scan[1]['message']);
-        $this->assertStringContainsString('set BRIDGE_WRITEBACK_CORRELATION=ref in .env', (string) $scan[1]['remedy']);
+        $this->assertSame(WritebackByRefCheck::switchToRefRemedy(), $scan[1]['remedy']);
 
         config(['bridge.writeback.correlation' => 'ref']);
         $ref = $this->findings($this->mapping());
@@ -185,7 +190,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString('could NOT check swimlane_id 99', $findings[1]['summary']);
-        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertSame(WritebackBoardStateCheck::verifyBoardAccess(), $findings[1]['remedy']);
         $this->assertStringContainsString('a deleted lane would look exactly like this', (string) $findings[1]['detail']);
         $this->assertStringNotContainsString('not found on board', $this->joined($findings));
     }
@@ -342,7 +347,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString("could NOT check create_dependabot_cards' custom fields", $findings[1]['message']);
-        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertSame(WritebackBoardStateCheck::verifyBoardAccess(), $findings[1]['remedy']);
         $this->assertStringContainsString("nor whether the board accepts origin='dependabot'", (string) $findings[1]['detail']);
         $this->assertStringNotContainsString('is MISSING the custom field(s)', $this->joined($findings));
         $this->assertStringNotContainsString('does not accept', $this->joined($findings));
@@ -373,6 +378,10 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[1]['severity']);
         $this->assertStringContainsString("does not register the 'issue_number' custom field", $findings[1]['message']);
+        $this->assertSame(
+            'register issue_number (+ issue_url for source) on the board, or set issue_population=prefixed in the mapping; then re-run bridge:check',
+            $findings[1]['remedy'],
+        );
         $this->assertStringContainsString('the bridge would silently double-card', $findings[1]['message']);
     }
 
@@ -393,7 +402,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[1]['severity']);
         $this->assertStringContainsString('could NOT be verified', $findings[1]['summary']);
-        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertSame(WritebackBoardStateCheck::verifyBoardAccess(), $findings[1]['remedy']);
         $this->assertStringContainsString('This fail-closed check must not be skipped', (string) $findings[1]['detail']);
         $this->assertStringNotContainsString("does not register the 'issue_number' custom field", $this->joined($findings));
     }
@@ -464,6 +473,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[1]['severity']);
         $this->assertStringContainsString('references workflow stage id(s) 61, 62, 63, 64, 65, 66, 67 not on board 8', $findings[1]['message']);
+        $this->assertSame('correct those ids in writeback.json to stages of board 8, then re-run bridge:check', $findings[1]['remedy']);
     }
 
     /**
@@ -495,7 +505,7 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString('could NOT check the mapped stage ids for owner/repo', $findings[1]['message']);
         $this->assertStringContainsString('board 8 returned no workflow stages', $findings[1]['summary']);
-        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertSame(WritebackBoardStateCheck::verifyBoardAccess(), $findings[1]['remedy']);
         // Still no VERDICT: neither the all-clear nor an accusation about the config.
         $this->assertStringNotContainsString('all mapped stage ids exist', $this->joined($findings));
         $this->assertStringNotContainsString('references workflow stage id(s)', $this->joined($findings));
@@ -558,7 +568,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertReported(Severity::Ok, 'writeback: all mapped stage ids exist on board 8 (owner/repo)', $findings);
         $this->assertReported(Severity::Warn, 'writeback: mapping for owner/repo references workflow stage id(s) 97, 93 not on board 13, so those moves will 422 (or the started/no-regression guard will silently never match)', $findings);
-        $this->assertContains('correct those ids in writeback.json to stages of board 13, then re-run bridge:check', array_column($findings, 'remedy'));
+        $this->assertContains('correct those ids under `boards.13` in writeback.json to stages of board 13, then re-run bridge:check', array_column($findings, 'remedy'));
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/boards/13/preload.json'));
     }
 
@@ -578,6 +588,16 @@ class WritebackBoardStateCheckTest extends TestCase
         ]));
 
         $this->assertReported(Severity::Warn, 'writeback: mapping for owner/repo references workflow stage id(s) 97 not on board 13, so those moves will 422 (or the started/no-regression guard will silently never match)', $findings);
+    }
+
+    public function test_an_added_board_that_returns_no_stages_names_its_own_key_in_the_fix(): void
+    {
+        $this->fakeBoards([self::BOARD => [50, 51], 13 => []]);
+
+        $findings = $this->findings($this->addedBoardMapping());
+
+        $this->assertReported(Severity::Unvalidated, 'writeback: could NOT check the mapped stage ids for owner/repo — board 13 returned no workflow stages, so there was nothing to compare them against', $findings);
+        $this->assertContains(WritebackBoardStateCheck::verifyBoardAccess('boards.13'), array_column($findings, 'remedy'));
     }
 
     /**

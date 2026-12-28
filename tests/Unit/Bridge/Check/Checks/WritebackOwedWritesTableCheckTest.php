@@ -37,6 +37,10 @@ class WritebackOwedWritesTableCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('BRIDGE_JOBS_ENABLED=false', $findings[0]->summary);
+        $this->assertSame(
+            'remove what stops the retry sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check',
+            $findings[0]->remedy,
+        );
         $this->assertStringContainsString('given up loudly after 6 hours', (string) $findings[0]->detail);
     }
 

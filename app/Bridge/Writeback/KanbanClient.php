@@ -1171,7 +1171,7 @@ final class KanbanClient
     /**
      * Create a card on a board at a stage; returns the new card id. An optional
      * $swimlaneId places it in a lane (DL-027) — omitted from the POST entirely
-     * when null (the board then assigns its default lane, today's behavior).
+     * when null (kanban then stores no lane for the card).
      *
      * The trailing $description/$priority/$externalLink are additive, top-level Task
      * fields (fillable + documented create-body params) the coord-card path sets for

@@ -3,6 +3,7 @@
 namespace Tests\Unit\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\Checks\WritebackByRefCheck;
 use App\Bridge\Check\Checks\WritebackMappingConfigCheck;
 use App\Bridge\Support\CardTokenGrammar;
 use App\Bridge\Support\ClosureGrammar;
@@ -94,6 +95,10 @@ class WritebackMappingConfigCheckTest extends TestCase
             'writeback: issue_population=all for '.self::REPO.' — the bridge is the SOLE real-time mover',
             $findings[0]['message'],
         );
+        $this->assertSame(
+            "make sure the consumer's reconcile is extended to correlate non-prefixed issues by github_issue by-ref",
+            $findings[0]['remedy'],
+        );
         // The control for the correlation leg below: on the default `ref` it stays silent.
         $this->assertStringNotContainsString('BRIDGE_WRITEBACK_CORRELATION', $this->joined($findings));
     }
@@ -127,6 +132,7 @@ class WritebackMappingConfigCheckTest extends TestCase
             $findings[1]['message'],
         );
         $this->assertStringContainsString("correlate the wrong repo's issue #N", $findings[1]['message']);
+        $this->assertSame(WritebackByRefCheck::switchToRefRemedy(), $findings[1]['remedy']);
     }
 
     // ---- issuePopulationAgreement(): the cross-config three-state compare ----
@@ -248,6 +254,7 @@ class WritebackMappingConfigCheckTest extends TestCase
             'stages.merged and stages.merged_to_main are the same stage, so the Shipped→Released promote is a no-op',
             $findings[0]['message'],
         );
+        $this->assertSame('map them to distinct columns, or remove promote_on_release; then re-run bridge:check', $findings[0]['remedy']);
     }
 
     public function test_promote_on_release_with_distinct_stages_reports_no_no_op(): void
@@ -504,13 +511,13 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         return [
             'the move family without its key' => [$mapping(), ['coord-card-move'], 'set coord_card_terminal_stage_id in that mapping (with coord_card_stage_id'],
-            'the move key without its family' => [$mapping(moveCoordCards: true, coordCardTerminalStageId: 53), [], 'or set move_coord_cards to false in the mapping to disable the move leg'],
+            'the move key without its family' => [$mapping(moveCoordCards: true, coordCardTerminalStageId: 53), [], "add coord-card-move to the serving agent's classifier.config.families (if that key is not set yet, list coord-message too: a list replaces the default), or set move_coord_cards to false in the mapping to disable the move leg"],
             'the move key without its family, lanes read by it alone' => [
                 $mapping(moveCoordCards: true, coordCardTerminalStageId: 53, coordCardLaneStageIds: $lanes),
                 ['coord-card-relane'],
                 'or set move_coord_cards to false in the mapping (and remove coord_card_lane_stage_ids, which does not load on its own)',
             ],
-            'the create key without its family' => [$mapping(createCoordCards: true), [], 'or remove create_coord_cards from the mapping if the create leg is not wanted'],
+            'the create key without its family' => [$mapping(createCoordCards: true), [], "add coord-card-create to the serving agent's classifier.config.families (if that key is not set yet, list coord-message too: a list replaces the default), or remove create_coord_cards from the mapping if the create leg is not wanted"],
             'the create key without its family, lanes read by it alone' => [
                 $mapping(createCoordCards: true, coordCardLaneStageIds: $lanes),
                 [],
@@ -521,7 +528,7 @@ class WritebackMappingConfigCheckTest extends TestCase
                 ['coord-card-move'],
                 'or remove create_coord_cards from the mapping if the create leg is not wanted',
             ],
-            'the create family without its key' => [$mapping(), ['coord-card-create'], "or remove coord-card-create from the serving agent's classifier.config.families if no repo it serves wants that leg"],
+            'the create family without its key' => [$mapping(), ['coord-card-create'], "or remove coord-card-create from the serving agent's classifier.config.families if no repo it serves wants that leg (if it is the only entry, the empty list turns on the default, coord-message)"],
             'the relane family without either key' => [$mapping(), ['coord-card-relane'], 'set move_coord_cards and coord_card_lane_stage_ids in that mapping (move_coord_cards does not load without coord_card_terminal_stage_id and coord_card_stage_id)'],
             'the relane family without a lane model' => [$mapping(moveCoordCards: true, coordCardTerminalStageId: 53), ['coord-card-move', 'coord-card-relane'], 'set coord_card_lane_stage_ids in that mapping, or'],
         ];

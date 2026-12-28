@@ -35,6 +35,8 @@ use Throwable;
  */
 final class WritebackByRefCheck implements Check
 {
+    private const BACKFILL = 'run `php artisan kanban:backfill-external-references` there once (without it, a card kanban has not indexed stops moving, with no error)';
+
     public function id(): string
     {
         return 'writeback.by_ref';
@@ -64,7 +66,7 @@ final class WritebackByRefCheck implements Check
         try {
             if (! $client->byRefAvailable($firstBoard)) {
                 yield Finding::warn("writeback: correlation=ref but by-ref returned 404 on board {$firstBoard}, so EVERY correlation will 404 and no card will move")
-                    ->withRemedy('if this kanban is older than v0.17.2, upgrade it, or set BRIDGE_WRITEBACK_CORRELATION=scan in .env and run `php artisan config:cache` again if the config is cached; otherwise '.WritebackBoardStateCheck::VERIFY_BOARD_ACCESS)
+                    ->withRemedy('if this kanban is older than v0.17.2, upgrade it and '.self::BACKFILL.', or set BRIDGE_WRITEBACK_CORRELATION=scan in .env and run `php artisan config:cache` again if the config is cached; otherwise '.WritebackBoardStateCheck::verifyBoardAccess())
                     ->withDetail("either this kanban predates by-ref (< v0.17.2) or board {$firstBoard} isn't accessible to the token");
             } else {
                 yield Finding::ok('writeback: by-ref reachable (correlation=ref)');
@@ -74,5 +76,11 @@ final class WritebackByRefCheck implements Check
             // `WritebackBoardStateCheck`.
             yield Finding::unvalidated('writeback: could not probe by-ref reachability — '.UntrustedText::forOperator(RedactedErrorText::of($e)));
         }
+    }
+
+    /** The precondition stays with the setting: `ref` finds only the cards kanban has indexed, and a miss looks like "no card". */
+    public static function switchToRefRemedy(): string
+    {
+        return 'make sure that kanban is v0.17.2 or newer and '.self::BACKFILL.'; then set BRIDGE_WRITEBACK_CORRELATION=ref in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
     }
 }

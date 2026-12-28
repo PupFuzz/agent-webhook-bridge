@@ -249,7 +249,7 @@ final class WritebackConfig
             $reviveOnReopen = ($m['revive_on_reopen'] ?? false) === true;
             // Optional lane for CREATED cards (DL-027). Strict like board_id/stages —
             // a non-numeric swimlane_id THROWS rather than silently dropping to null
-            // (which would land cards in the default lane with no error, the fail-quiet
+            // (which would create cards with no lane and no error, the fail-quiet
             // trap DL-026 fought). Absent ⇒ null ⇒ POST omits swimlane_id (today's behavior).
             $swimlaneId = null;
             if (array_key_exists('swimlane_id', $m) && $m['swimlane_id'] !== null) {

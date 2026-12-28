@@ -49,9 +49,6 @@ use Throwable;
  */
 final class WritebackBoardStateCheck implements Check
 {
-    /** The fix for a board read that answered without what it should hold. */
-    public const VERIFY_BOARD_ACCESS = "verify `board_id` in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check";
-
     private const UNVERIFIED_TERMINAL = 'until this is verified the two movers may disagree about which column is terminal and fight every cycle';
 
     private const FAIL_CLOSED = 'this fail-closed check must not be skipped: an unverifiable board could silently double-card';
@@ -85,7 +82,7 @@ final class WritebackBoardStateCheck implements Check
                     // (the by-ref reachability probe in the sibling check 404s for
                     // a non-member board in `ref` mode). So present both.
                     yield Finding::warn("writeback: token sees 0 cards on board {$mapping->boardId} ({$repo}) — EITHER the board is empty (then this is fine) OR the token's user isn't a member / `board_id` is wrong (then every move silently no-ops)")
-                        ->withRemedy('if you expect cards on that board, '.self::VERIFY_BOARD_ACCESS)
+                        ->withRemedy('if you expect cards on that board, '.self::verifyBoardAccess())
                         ->withDetail('a genuinely-empty board is not a problem: the writeback works once cards exist');
                 } elseif (! $vis['exact']) {
                     // Pre-DL-146 kanban: confirmed non-blind, exact size unknown.
@@ -94,7 +91,7 @@ final class WritebackBoardStateCheck implements Check
                     yield Finding::ok("writeback: token sees {$vis['total']} card(s) on board {$mapping->boardId} ({$repo})");
                     if (config('bridge.writeback.correlation') !== 'ref' && $vis['total'] > KanbanClient::SEARCH_LIMIT * KanbanClient::MAX_PAGES) {
                         yield Finding::warn("writeback: board {$mapping->boardId} ({$repo}) has {$vis['total']} cards, beyond the scan ceiling, so correlations beyond it will be missed")
-                            ->withRemedy('set BRIDGE_WRITEBACK_CORRELATION=ref in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check');
+                            ->withRemedy(WritebackByRefCheck::switchToRefRemedy());
                     }
                 }
                 // DL-027: a mapping's swimlane_id (created-card lane) must exist on
@@ -109,7 +106,7 @@ final class WritebackBoardStateCheck implements Check
                         // answer this leg still judges — so only the missing collection is
                         // could-not-see, and it must not be spent as a config accusation.
                         yield Finding::unvalidated("writeback: could NOT check swimlane_id {$mapping->swimlaneId} for {$repo} — board {$mapping->boardId}'s preload read carried no swimlane collection at all, so there was nothing to look the id up in")
-                            ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                            ->withRemedy(self::verifyBoardAccess())
                             ->withDetail('an empty collection would have been an answer; a deleted lane would look exactly like this');
                     } elseif (! in_array($mapping->swimlaneId, $lanes, true)) {
                         yield Finding::warn("writeback: swimlane_id {$mapping->swimlaneId} not found on board {$mapping->boardId} ({$repo}), so created cards will 422 and SILENTLY no-op")
@@ -138,7 +135,7 @@ final class WritebackBoardStateCheck implements Check
                         // custom fields registered answers `[]` and IS accused correctly.
                         // A read carrying no collection accuses on this run's blindness.
                         yield Finding::unvalidated("writeback: could NOT check create_dependabot_cards' custom fields for {$repo} — board {$mapping->boardId}'s custom-field read carried no collection at all, so there was nothing to look them up in")
-                            ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                            ->withRemedy(self::verifyBoardAccess())
                             ->withDetail('neither the required keys ('.implode(', ', $required).") nor whether the board accepts {$constantList} could be looked up. An empty collection would have been an answer; unregistered keys would look exactly like this");
                     } else {
                         $missing = array_values(array_diff($required, $fields->keys()));
@@ -194,7 +191,7 @@ final class WritebackBoardStateCheck implements Check
                             // verify" is still a failure — it is just not evidence that the
                             // field is unregistered. Downgrading it would be canon #3.
                             yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId}'s custom-field read carried no collection at all, so issue_number registration could NOT be verified")
-                                ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                                ->withRemedy(self::verifyBoardAccess())
                                 ->withDetail('an empty collection would have been an answer. '.ucfirst(self::FAIL_CLOSED));
                         } elseif (! in_array('issue_number', $present, true)) {
                             yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId} does not register the 'issue_number' custom field, so every non-prefixed coord-card create 422s and the bridge would silently double-card")
@@ -268,7 +265,7 @@ final class WritebackBoardStateCheck implements Check
                             ...array_values($declared->stages),
                             ...$declared->startedFromStages ?? [],
                             ...$declared->unparkFromStages ?? [],
-                        ], $client);
+                        ], $client, "boards.{$declared->boardId}");
                     } catch (Throwable $e) {
                         yield Finding::unvalidated("writeback: could not read board {$declared->boardId} ({$repo}) with the writeback token — ".UntrustedText::forOperator(RedactedErrorText::of($e)));
                     }
@@ -299,6 +296,12 @@ final class WritebackBoardStateCheck implements Check
         }
     }
 
+    /** The fix for a board read that answered without what it should hold. $key is the mapping key holding the board's id. */
+    public static function verifyBoardAccess(string $key = 'board_id'): string
+    {
+        return "verify `{$key}` in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check";
+    }
+
     /**
      * #2652's stage-existence leg for ONE board: every id in $targets must be a workflow stage
      * of $boardId, or the move 422s (the forward outcomes) or the `started` / no-regression
@@ -307,9 +310,10 @@ final class WritebackBoardStateCheck implements Check
      * caller's catch, which names the board it was reading.
      *
      * @param  list<int>  $targets
+     * @param  ?string  $at  the mapping key that declares an added board; null for the mapped board
      * @return iterable<Finding>
      */
-    private function stageIdsExistOn(string $repo, int $boardId, array $targets, KanbanClient $client): iterable
+    private function stageIdsExistOn(string $repo, int $boardId, array $targets, KanbanClient $client, ?string $at = null): iterable
     {
         // The read stays UNCONDITIONAL even when there is nothing to compare:
         // moving it inside the guard below would change this check's HTTP
@@ -335,13 +339,13 @@ final class WritebackBoardStateCheck implements Check
             // made, so it is UNVALIDATED, not a warn about the config: nothing here
             // is evidence the ids are wrong.
             yield Finding::unvalidated("writeback: could NOT check the mapped stage ids for {$repo} — board {$boardId} returned no workflow stages, so there was nothing to compare them against")
-                ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                ->withRemedy(self::verifyBoardAccess($at ?? 'board_id'))
                 ->withDetail("a typo'd id would look exactly like this");
         } else {
             $unknownStages = array_values(array_unique(array_diff($targets, $boardStageIds)));
             if ($unknownStages !== []) {
                 yield Finding::warn("writeback: mapping for {$repo} references workflow stage id(s) ".implode(', ', $unknownStages)." not on board {$boardId}, so those moves will 422 (or the started/no-regression guard will silently never match)")
-                    ->withRemedy("correct those ids in writeback.json to stages of board {$boardId}, then re-run bridge:check");
+                    ->withRemedy('correct those ids '.($at === null ? '' : "under `{$at}` ")."in writeback.json to stages of board {$boardId}, then re-run bridge:check");
             } else {
                 yield Finding::ok("writeback: all mapped stage ids exist on board {$boardId} ({$repo})");
             }

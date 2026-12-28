@@ -198,7 +198,7 @@ final class WritebackMappingConfigCheck implements Check
                 // board it correlates the wrong repo's issue #N.
                 if (config('bridge.writeback.correlation') !== 'ref') {
                     yield Finding::warn("writeback: issue_population=all for {$repo} but BRIDGE_WRITEBACK_CORRELATION is not `ref`, so on a multi-repo board the github_issue correlation can correlate the wrong repo's issue #N")
-                        ->withRemedy('set BRIDGE_WRITEBACK_CORRELATION=ref (the default) in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check')
+                        ->withRemedy(WritebackByRefCheck::switchToRefRemedy())
                         ->withDetail('the by-ref correlation degrades to a bare issue-number scan with NO repo disambiguation');
                 }
                 yield from $this->issuePopulationAgreement((string) $repo, $mapping);
@@ -242,7 +242,7 @@ final class WritebackMappingConfigCheck implements Check
                     ->withDetail('this mapping has coord_card_terminal_stage_id set (the move leg is on), so if none does, the leg cannot fire');
             } elseif ($mapping->moveCoordCards && ! isset($ctx->coordCardMoveScopes[$scope])) {
                 yield Finding::warn("writeback: github:{$repo} has coord_card_terminal_stage_id set but no agent enables the coord-card-move family on that scope, so the move leg cannot fire (nothing classifies issues.closed/reopened into a move)")
-                    ->withRemedy("add coord-card-move to the serving agent's classifier.config.families, or set move_coord_cards to false in the mapping".self::withUnreadLanes($mapping, $mapping->createCoordCards).' to disable the move leg; then re-run bridge:check')
+                    ->withRemedy(self::addFamily('coord-card-move').', or set move_coord_cards to false in the mapping'.self::withUnreadLanes($mapping, $mapping->createCoordCards).' to disable the move leg; then re-run bridge:check')
                     ->withDetail('the move leg is on explicitly (move_coord_cards) or by the DL-204 default, which coord_card_terminal_stage_id switches on');
             }
             // card#8292: the DL-204 mirror one family EARLIER — `create_coord_cards` set
@@ -275,7 +275,7 @@ final class WritebackMappingConfigCheck implements Check
                         ->withDetail('this mapping sets create_coord_cards, so if none does, no coordination issue on this repo is ever carded in real time');
                 } else {
                     yield Finding::warn("writeback: github:{$repo} sets create_coord_cards but no agent enables the coord-card-create family on that scope, so the real-time coordination issue → card create (DL-198) is INERT and no card is ever created")
-                        ->withRemedy("add coord-card-create to the serving agent's classifier.config.families, or remove create_coord_cards from the mapping".self::withUnreadLanes($mapping, $mapping->moveCoordCards).' if the create leg is not wanted; then re-run bridge:check. See '.self::CREATE_DOC)
+                        ->withRemedy(self::addFamily('coord-card-create').', or remove create_coord_cards from the mapping'.self::withUnreadLanes($mapping, $mapping->moveCoordCards).' if the create leg is not wanted; then re-run bridge:check. See '.self::CREATE_DOC)
                         ->withDetail('issues.opened/reopened arrive and nothing is classified. Where a periodic reconcile runs it still backstops the PREFIXED set (not in real time), and under issue_population=all the non-prefixed set is carded by nothing at all');
                 }
             }
@@ -373,7 +373,7 @@ final class WritebackMappingConfigCheck implements Check
                     // that asked only for the family would send the operator to a config that
                     // stays silent.
                     $alsoNeeded = $mapping->moveCoordCards ? '' : ' and set move_coord_cards (a relane IS the bridge moving a coord card, and the family classifies nothing without it)';
-                    yield Finding::ok("writeback: github:{$repo} has a lane model (coord_card_lane_stage_ids) but no agent enables the coord-card-relane family on that scope — the lane a coord card sits in is written when the card is CREATED and on a revive, never when a `stage:*` label arrives afterwards. A `[TASK]` labelled after its card exists therefore keeps the lane it was created in (`later` for an issue opened with no lane label), and on an install whose consumer writes a card's lane back onto the issue as a `stage:*` label, the label the operator just set is converged BACK to that lane — the sequencing ruling silently overwritten. Closing that race is the opt-in coord-card-relane family: add it to the serving agent's classifier.config.families".$alsoNeeded.'. Leaving it off stays a valid choice — it is the only family that reacts to a label edit, and issues.labeled is a high-volume action — but it is a choice this mapping cannot show you, which is why this line exists. See docs/writeback.md § Following a label added after the card exists.');
+                    yield Finding::ok("writeback: github:{$repo} has a lane model (coord_card_lane_stage_ids) but no agent enables the coord-card-relane family on that scope — the lane a coord card sits in is written when the card is CREATED and on a revive, never when a `stage:*` label arrives afterwards. A `[TASK]` labelled after its card exists therefore keeps the lane it was created in (`later` for an issue opened with no lane label), and on an install whose consumer writes a card's lane back onto the issue as a `stage:*` label, the label the operator just set is converged BACK to that lane — the sequencing ruling silently overwritten. Closing that race is the opt-in coord-card-relane family: ".self::addFamily('it').$alsoNeeded.'. Leaving it off stays a valid choice — it is the only family that reacts to a label edit, and issues.labeled is a high-volume action — but it is a choice this mapping cannot show you, which is why this line exists. See docs/writeback.md § Following a label added after the card exists.');
                 }
             }
             // DL-207: promote-on-release health. WritebackConfig::load already fails
@@ -486,10 +486,16 @@ final class WritebackMappingConfigCheck implements Check
         }
     }
 
+    /** `families` has a default, and a list replaces it: a first entry on its own would stop the message wakes. */
+    private static function addFamily(string $family): string
+    {
+        return "add {$family} to the serving agent's classifier.config.families (if that key is not set yet, list coord-message too: a list replaces the default)";
+    }
+
     /** The way out for a leg that is not wanted. `families` is per agent, so it covers every repo that agent serves. */
     private static function dropFamily(string $family): string
     {
-        return "remove {$family} from the serving agent's classifier.config.families if no repo it serves wants that leg";
+        return "remove {$family} from the serving agent's classifier.config.families if no repo it serves wants that leg (if it is the only entry, the empty list turns on the default, coord-message)";
     }
 
     /** The key that has to go with a coord-card leg when no other leg reads it: the config does not load with it alone. */

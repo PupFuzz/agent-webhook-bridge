@@ -147,7 +147,7 @@ final class WritebackSourceCoverageCheck implements Check
                 yield Finding::unvalidated("writeback: dl source-coverage check on board {$boardId} is INCOMPLETE — the board read hit the page ceiling; cards beyond it were not checked.");
             } elseif ($read->cards === []) {
                 yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, so no card was examined")
-                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::VERIFY_BOARD_ACCESS)
+                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::verifyBoardAccess())
                     ->withDetail("kanban answers identically for an empty board and for one whose cards this token's user cannot see, so there is no all-clear to give");
             } elseif ($flagged === 0) {
                 yield Finding::ok("writeback: dl_number cards on board {$boardId} all have a mapped source (self-move-eligible)");

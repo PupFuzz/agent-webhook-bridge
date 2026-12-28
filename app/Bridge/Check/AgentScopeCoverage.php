@@ -103,8 +103,8 @@ final class AgentScopeCoverage
      * cause and the fix.
      *
      * It does not restate the error itself, which could then disagree with that finding, and it
-     * does not say where that finding is printed. A message that carries this clause has no
-     * remedy of its own.
+     * does not say where that finding is printed. The clause names the finding with the fix, so
+     * the message that carries it needs no remedy of its own.
      */
     public function gapClause(string $scope): string
     {

@@ -48,6 +48,6 @@ final class CoordConfigPath
     /** The fix for what {@see self::unreadableClause()} reports. */
     public static function unreadableRemedy(): string
     {
-        return 'set BRIDGE_COORD_CONFIG_PATH in .env (or, where that is unset, $COORD_CONFIG in this shell) to the absolute path of a coordination.config.json this user can read, run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
+        return 'set BRIDGE_COORD_CONFIG_PATH in .env (or, where that is unset, $COORD_CONFIG in this shell) to the absolute path of a coordination.config.json this user can read, and run `php artisan config:cache` again if the config is cached; or, if that path is right, correct the JSON or the permissions of the file; then re-run bridge:check';
     }
 }
