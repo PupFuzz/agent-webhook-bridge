@@ -50,20 +50,20 @@ use Illuminate\Routing\Router;
  *   that the read happened at all — which is load-bearing precisely because the `fail`
  *   beside it rests on the same read.
  *
- * ⛔ THE MEASURED-ABSENT ARM NAMES TWO CAUSES AND PRESCRIBES NEITHER (card#9717). A hook list
+ * ⛔ THE MEASURED-ABSENT ARM NAMES TWO CAUSES (card#9717). A hook list
  * read to the end without ours on it is EITHER a repo with no webhooks at all — genuinely
- * unwired, add one — OR a repo carrying webhooks that are not ours, which is what a repo
- * ALREADY SERVED BY ANOTHER INSTALL'S BRIDGE looks like from here. Those take OPPOSITE
- * remedies: on the second, adding the hook this line used to prescribe puts a SECOND card-mover
- * on one board, and two movers race on every PR event. So the count decides which cause is
- * named, and on the ambiguous one the remedy ASKS — *is this repo served by another install?* —
- * rather than picking. ⛔ WHAT THE OTHER HOOKS ARE IS NEVER READ OUT OF THIS BOX: only how MANY
+ * unwired, add one — OR a repo carrying webhooks that are not ours, some of which may be other
+ * installs' receivers. Another install's hook is no reason against one here: several installs can
+ * receive one coordination repo. What does harm is two installs whose writeback.json maps the repo
+ * to one board, because both then move its cards on every PR event. So the count decides which
+ * cause is named, and on the second the remedy has the operator rule that out before adding the
+ * hook. ⛔ WHAT THE OTHER HOOKS ARE IS NEVER READ OUT OF THIS BOX: only how MANY
  * of them there are crosses the client boundary, for the reason the next paragraph but two
- * gives, so this leg cannot tell the two apart and says so instead of guessing.
+ * gives, so this leg cannot tell whose they are and says so instead of guessing.
  *
  * ⛔ THE SEVERITY DOES NOT MOVE WITH THE CAUSE. Both are `fail`. This install is deaf on that
- * scope either way, and where the cause is a stale declaration that declaration is itself the
- * fault; downgrading the ambiguous one to `warn` would weaken a check to make a failure quieter.
+ * scope either way; downgrading the ambiguous one to `warn` would weaken a check to make a
+ * failure quieter.
  *
  * ⛔ IT MATCHES BY RECEIVER URL, in the shared {@see ReceiverUrl} primitive — and NEVER by
  * event list or hook id. A hook's event list is the operator's to choose
@@ -272,7 +272,7 @@ final class GitHubWebhookSubscriptionCheck implements Check
         $token = (new GitHubTokenResolver)->writeTokenPathRemedyFor($scope, " with `admin:repo_hook` on {$scope}")
             ?? "give {$scope} a token with `admin:repo_hook` on it through a source that the detail names (a token file is chmod 600)";
 
-        return $finding->withRemedy("to have this checked, {$token}; then re-run bridge:check. The bridge uses the same token for its other work on {$scope}, so it needs those rights too");
+        return $finding->withRemedy("to have this checked, {$token}; then re-run bridge:check. ".GitHubTokenResolver::givenTokenNote($scope, '`admin:repo_hook`'));
     }
 
     /**
@@ -448,11 +448,11 @@ final class GitHubWebhookSubscriptionCheck implements Check
             : 'the repo carries NO webhooks AT ALL';
 
         $remedy = $otherHooks
-            ? "DO NOT ADD A HOOK YET: first find out whether {$scope} is already served by ANOTHER bridge install (ask whoever administers it, or check this fleet's own install list). If it is, drop the github subscription for {$scope} from the agent config(s) that declare it (".implode(', ', $agents)."). If it is not, {$hook}"
+            ? "DO NOT ADD A HOOK YET: if this install's writeback.json maps {$scope}, first ask whoever administers the repo whether the writeback.json of another bridge install maps it to the same board, and if so take the mapping out of one of the two. Then {$hook}. Only if the agents here (".implode(', ', $agents).") need nothing more from {$scope}, drop its github subscription from their config instead"
             : $hook;
 
         $why = $otherHooks
-            ? " If another install serves {$scope}, a hook here would point a SECOND card-mover at one board, and the two would race on every PR event: the stale thing is then THIS install's declaration. If none does, this install's own hook is gone and the other hooks are somebody else's integrations. THIS RUN CANNOT TELL AND DOES NOT GUESS: a repo's hook list carries every OTHER install's receiver endpoint, so this leg counts what is on it and never reads out what."
+            ? " Those can be other integrations, or the hooks of other bridge installs: several installs can each have their own hook on one repo. But two installs that map {$scope} to one board both move its cards, and race on every PR event. A mapping that you take out also ends that install's other writes for the repo and the use of its write_token_path. THIS RUN CANNOT TELL AND DOES NOT GUESS: it counts the hooks on the list and never reads out whose they are."
             : '';
 
         return Finding::fail("github webhook: {$scope} has NO repo webhook delivering to this install's receiver, so nothing upstream wakes this install for that scope ({$who})")

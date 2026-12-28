@@ -127,6 +127,16 @@ final class GitHubTokenResolver
         return self::writeTokenPathRemedy($repo, $tokenScope);
     }
 
+    /**
+     * What a fix that has the operator give `$repo` a token must also say: the repo resolves one token
+     * for every leg, so a token chosen for `$adds` alone takes the other legs' rights away. It names no
+     * list of those rights, because which ones are needed depends on the legs switched on.
+     */
+    public static function givenTokenNote(string $repo, string $adds): string
+    {
+        return "The bridge uses one token for all its GitHub work on {$repo}: the one you give must keep every right the current one has, and add {$adds}. The next bridge:check names rights it finds missing on the \"github repo access\" line. A person places the token at a terminal, never an agent";
+    }
+
     private function resolve(string $repo, bool $ambient): TokenResolution
     {
         $this->loadWriteback();

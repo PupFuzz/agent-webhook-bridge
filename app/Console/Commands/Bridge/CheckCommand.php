@@ -1273,12 +1273,10 @@ class CheckCommand extends BridgeCommand
             NextStepState::GithubWebhookMissing => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo has no webhook delivering to this install's receiver. Someone with `admin:repo_hook` on {$escapedScope} adds one by hand, with the values on the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL; no command on this box can. Then run `{$step->command}` to confirm it took. {$doc}",
 
             // ⛔ THE ARM THAT REFUSES TO PRESCRIBE, and the refusal is the instruction (card#9717).
-            // The same measured absence as the arm above, on a repo that carries OTHER hooks —
-            // which is what a repo already served by another install's bridge looks like from
-            // here, and is also what this install's own deleted hook looks like on a repo with
-            // other integrations. The remedies are opposite and doing the wrong one puts a
-            // second card-mover on one board, so the line forbids the one that does harm and chooses neither.
-            NextStepState::GithubWebhookOtherHooksOnly => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo carries webhooks and NONE of them delivers to this install's receiver. ⛔ DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE: a repo already served by ANOTHER bridge install reads exactly like this. Find out which it is first; the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL says what to do in each case. Then run `{$step->command}` to confirm. {$doc}",
+            // The same measured absence as the arm above, on a repo that carries OTHER hooks. Another
+            // install's hook there is no reason against one here, unless both installs map the repo to
+            // one board: a hook would then give it a second card mover, so that is ruled out first.
+            NextStepState::GithubWebhookOtherHooksOnly => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo carries webhooks and NONE of them delivers to this install's receiver. ⛔ DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE: another bridge install may already move this repo's cards on the same board. Do what the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL says, in its order. Then run `{$step->command}` to confirm. {$doc}",
 
             // ⛔ THE ONE ARM WHOSE FAULT IS AN INFERENCE, and it says so: a quiet repo produces it too.
             // The scope is escaped at this interpolation, as the leg that published it escapes its own.

@@ -15,6 +15,7 @@ use App\Bridge\Support\Finding;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Tools\ServedToolsRule;
+use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Models\CiAwait;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
@@ -135,7 +136,7 @@ final class CiAwaitsCheck implements Check
         $gap = CiAwaitSweepJob::clockGap();
         if ($gap !== null) {
             yield Finding::warn("ci_await: {$awaits} await(s) stored and nothing reads or expires them on a clock — {$gap->cause}")
-                ->withRemedy($gap->command !== null ? "run `{$gap->command}`, then re-run bridge:check" : 'remove what stops the ci-await-sweep (the first line names it after the dash: a setting, a periodic job or an error), then re-run bridge:check')
+                ->withRemedy($gap->command !== null ? "run `{$gap->command}`, then re-run bridge:check" : 'remove what stops the ci-await-sweep (the first line names it after the dash: a setting in .env, a periodic job or an error), '.self::RELOAD)
                 ->withDetail('until then only a completed-run delivery on its head can settle an await: one whose final delivery is lost, or whose CI never finishes, waits silently');
         }
 
@@ -242,12 +243,11 @@ final class CiAwaitsCheck implements Check
     }
 
     /**
-     * {@see CiAwaitService::unreadableRemedy()}, plus what a token for reading alone would break: the
-     * bridge resolves one token per repo, so the token named here also makes its comments and labels.
+     * {@see CiAwaitService::unreadableRemedy()}, plus what a token for reading runs alone would break.
      */
     private static function tokenRemedy(string $repo): string
     {
-        return CiAwaitService::unreadableRemedy($repo).". The bridge uses the same token for its writes on {$repo}, so it also needs Issues and Pull requests WRITE if this install comments or labels there";
+        return CiAwaitService::unreadableRemedy($repo).'. '.GitHubTokenResolver::givenTokenNote($repo, 'Actions READ');
     }
 
     /**
