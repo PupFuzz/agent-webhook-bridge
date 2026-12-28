@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Exceptions\UnreadableFileException;
+use App\Bridge\Http\WebhookRefusalCause;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\ReceiverPhpLimits;
 use App\Bridge\Support\RedactedErrorText;
@@ -13,9 +14,10 @@ use App\Bridge\Support\RedactedErrorText;
  * Is the WEB SAPI's `post_max_size` at least `bridge.max_body_bytes`? (card#12576)
  *
  * `bridge:check` is the step every update runs (`CLAUDE_DEPLOYMENT.md` § Update an existing
- * install), so this is where an install learns that a raised body cap and its PHP disagree. It
- * WARNS and never fails: below the cap a JSON delivery still reaches the bridge whole on PHP-FPM
- * 8.5 — measured — and PHP logs a startup warning for it; the remedy is the operator's ini edit.
+ * install), so this is where an install learns that a raised body cap and its PHP disagree. Below
+ * the cap, `post_max_size` is the limit that applies: Laravel's global `ValidatePostSize` refuses
+ * a larger delivery with 413 before the webhook route is bound, under every web SAPI. It WARNS and
+ * never fails: smaller deliveries still arrive, and the remedy is the operator's ini edit.
  *
  * THE VALUE IS THE ONE THE RECEIVER RECORDED ({@see ReceiverPhpLimits}), never this CLI process's
  * `ini_get()`: the CLI loads a different php.ini, and a pool or vhost override applies only inside
@@ -72,7 +74,8 @@ final class ReceiverPostMaxSizeCheck implements Check
             return;
         }
 
-        yield Finding::warn("receiver post_max_size: {$raw} ({$bytes} B) in the web PHP ({$where}) is below bridge.max_body_bytes {$cap} B. A delivery between the two still reaches the bridge whole on PHP-FPM 8.5 (measured), but PHP logs `POST Content-Length of N bytes exceeds the limit` for each one, and other PHP versions and SAPIs were not measured. Raise post_max_size to at least {$minimum} {$this->remedy($record)}");
+        $refusal = WebhookRefusalCause::PostMaxSizeExceeded->value;
+        yield Finding::warn("receiver post_max_size: {$raw} ({$bytes} B) in the web PHP ({$where}) is below bridge.max_body_bytes {$cap} B. A delivery over post_max_size is refused with 413 before the bridge reads it, and the sender does not retry it. The receiver's log names such refusals, up to a rate limit, as `bridge receiver: 413 {$refusal}`. Raise post_max_size to at least {$minimum} {$this->remedy($record)}");
     }
 
     /**
