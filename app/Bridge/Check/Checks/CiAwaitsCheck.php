@@ -55,6 +55,17 @@ final class CiAwaitsCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
+        yield from $this->configValues();
+        yield from $this->readLimiter();
+        yield from $this->repoReads();
+        yield from $this->storedAwaits();
+    }
+
+    /**
+     * @return iterable<Finding>
+     */
+    private function configValues(): iterable
+    {
         foreach ([CiAwaitConfig::ttlSeconds(...), CiAwaitConfig::maxPerSeat(...), CiAwaitConfig::readCooldownSeconds(...), CiAwaitConfig::sweepReads(...), CiAwaitConfig::seatReadsPerHour(...), CiAwaitConfig::overdueDefaultSeconds(...), CiAwaitConfig::noCiRepos(...)] as $read) {
             try {
                 $read();
@@ -62,7 +73,13 @@ final class CiAwaitsCheck implements Check
                 yield Finding::fail('ci_await: '.$e->getMessage().' — every ci_await call refuses (install_fault.ci_await_config_invalid) until it is fixed.');
             }
         }
+    }
 
+    /**
+     * @return iterable<Finding>
+     */
+    private function readLimiter(): iterable
+    {
         // card#11283: the per-seat registration read budget lives in the cache store. A store that
         // does not answer makes EVERY registration skip its own read (logged at the call, which
         // this run cannot see), so it is measured here, against the same key prefix.
@@ -71,9 +88,13 @@ final class CiAwaitsCheck implements Check
         } catch (Throwable $e) {
             yield Finding::warn('ci_await: the per-agent read limiter\'s cache store did not answer ('.RedactedErrorText::of($e).') — every ci_await registration skips its own runs read until it does (awaits are still stored, and the sweep and workflow_run deliveries settle them). Check CACHE_STORE.');
         }
+    }
 
-        yield from $this->repoReads();
-
+    /**
+     * @return iterable<Finding|Silence>
+     */
+    private function storedAwaits(): iterable
+    {
         try {
             $present = Schema::hasTable('ci_awaits');
             $awaits = $present ? CiAwait::query()->count() : 0;
@@ -94,6 +115,17 @@ final class CiAwaitsCheck implements Check
             return;
         }
 
+        yield from $this->waitingAwaits($awaits);
+    }
+
+    /**
+     * What would leave one of the stored awaits waiting: no clock, a failed read, an inbox that takes no
+     * line, or a repo that has delivered no workflow run here.
+     *
+     * @return iterable<Finding|Silence>
+     */
+    private function waitingAwaits(int $awaits): iterable
+    {
         $gap = CiAwaitSweepJob::clockGap();
         if ($gap !== null) {
             yield Finding::warn("ci_await: {$awaits} await(s) stored and nothing reads or expires them on a clock — {$gap}. Only a completed-run delivery on its head can then settle an await: one whose final delivery is lost, or whose CI never finishes, waits silently.");

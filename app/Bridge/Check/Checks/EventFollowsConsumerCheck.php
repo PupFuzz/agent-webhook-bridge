@@ -92,57 +92,7 @@ final class EventFollowsConsumerCheck implements Check
         }
 
         foreach ($reconciliation->scopes as $scope) {
-            // A scope nothing has arrived on is SILENT, not clean-looking: nothing was
-            // dropped there yet. The declaration half of `$scope` is still populated —
-            // the JSON surface needs it — and deliberately says nothing here.
-            if ($scope->observed === []) {
-                continue;
-            }
-
-            yield from $this->actionInventory($scope, $ctx);
-
-            $unconsumed = $scope->unconsumed();
-            if ($unconsumed === []) {
-                continue;
-            }
-
-            // card#5698: the reconciliation's consumer list per scope comes from
-            // `CheckContext::$githubScopeConsumers`, which an aborted agent never reached —
-            // so an unread agent's classifier is missing from `consumed` and every type it
-            // covers shows up here as dropped. The check is asymmetric on purpose and the
-            // asymmetry is what bounds this to the warn path: an unread consumer can only
-            // ADD to `consumed`, so an EMPTY `unconsumed` (handled above) is robust to the
-            // gap and needs no disclosure, while a non-empty one cannot be stood behind.
-            if ($ctx->agentScopeCoverage->mayCover($scope->scope)) {
-                yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the agents this run read, but ".$ctx->agentScopeCoverage->gapClause($scope->scope).' — an agent it never finished reading could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the error(s) above and re-run.');
-
-                continue;
-            }
-
-            // card#5698, the same treatment one arm up for the same reason. An agent whose
-            // classifier implements the interface but threw when asked contributes no
-            // `consumed`, so every type it covers surfaces here — and the run cannot tell
-            // that from a type nothing consumes. The asymmetry that bounds this to the
-            // warn path is the one above's: an unread declaration can only ADD to
-            // `consumed`, so the empty `unconsumed` handled earlier stays empty under it
-            // and needs no disclosure.
-            if ($scope->unreadable !== []) {
-                yield from $this->unreadableDisclosure($scope);
-
-                yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the declarations this run could read, but the classifier(s) named above could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the classifier error(s) and re-run.");
-
-                continue;
-            }
-
-            yield from $this->undeclaredDisclosure($scope);
-
-            $subscribed = implode(', ', $scope->agents);
-            foreach ($unconsumed as $eventType) {
-                $count = $scope->observed[$eventType]['count'];
-                $last = $scope->observed[$eventType]['last'].' UTC';
-
-                yield Finding::warn("event-consumer: github:{$scope->scope} has received '{$eventType}' ({$count}x, last {$last}) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: {$subscribed}). A last-seen predating your subscription fix is remediated history, not live drift. Add a consuming family, or drop '{$eventType}' from the subscription via coord:setup-bridge.");
-            }
+            yield from $this->scopeFindings($scope, $ctx);
         }
 
         if ($reconciliation->error !== null) {
@@ -156,6 +106,64 @@ final class EventFollowsConsumerCheck implements Check
         }
 
         yield Silence::because('the reconciliation completed and every subscribed scope came back with nothing to say — either nothing has arrived on it yet (the per-scope silence the loop above declares in prose), or everything that arrived is consumed and action-declared');
+    }
+
+    /**
+     * @return iterable<Finding>
+     */
+    private function scopeFindings(EventConsumerScope $scope, CheckContext $ctx): iterable
+    {
+        // A scope nothing has arrived on is SILENT, not clean-looking: nothing was
+        // dropped there yet. The declaration half of `$scope` is still populated —
+        // the JSON surface needs it — and deliberately says nothing here.
+        if ($scope->observed === []) {
+            return;
+        }
+
+        yield from $this->actionInventory($scope, $ctx);
+
+        $unconsumed = $scope->unconsumed();
+        if ($unconsumed === []) {
+            return;
+        }
+
+        // card#5698: the reconciliation's consumer list per scope comes from
+        // `CheckContext::$githubScopeConsumers`, which an aborted agent never reached —
+        // so an unread agent's classifier is missing from `consumed` and every type it
+        // covers shows up here as dropped. The check is asymmetric on purpose and the
+        // asymmetry is what bounds this to the warn path: an unread consumer can only
+        // ADD to `consumed`, so an EMPTY `unconsumed` (handled above) is robust to the
+        // gap and needs no disclosure, while a non-empty one cannot be stood behind.
+        if ($ctx->agentScopeCoverage->mayCover($scope->scope)) {
+            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the agents this run read, but ".$ctx->agentScopeCoverage->gapClause($scope->scope).' — an agent it never finished reading could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the error(s) above and re-run.');
+
+            return;
+        }
+
+        // card#5698, the same treatment one arm up for the same reason. An agent whose
+        // classifier implements the interface but threw when asked contributes no
+        // `consumed`, so every type it covers surfaces here — and the run cannot tell
+        // that from a type nothing consumes. The asymmetry that bounds this to the
+        // warn path is the one above's: an unread declaration can only ADD to
+        // `consumed`, so the empty `unconsumed` handled earlier stays empty under it
+        // and needs no disclosure.
+        if ($scope->unreadable !== []) {
+            yield from $this->unreadableDisclosure($scope);
+
+            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the declarations this run could read, but the classifier(s) named above could consume them, so whether these arrivals are being silently dropped could not be determined. Fix the classifier error(s) and re-run.");
+
+            return;
+        }
+
+        yield from $this->undeclaredDisclosure($scope);
+
+        $subscribed = implode(', ', $scope->agents);
+        foreach ($unconsumed as $eventType) {
+            $count = $scope->observed[$eventType]['count'];
+            $last = $scope->observed[$eventType]['last'].' UTC';
+
+            yield Finding::warn("event-consumer: github:{$scope->scope} has received '{$eventType}' ({$count}x, last {$last}) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: {$subscribed}). A last-seen predating your subscription fix is remediated history, not live drift. Add a consuming family, or drop '{$eventType}' from the subscription via coord:setup-bridge.");
+        }
     }
 
     /**

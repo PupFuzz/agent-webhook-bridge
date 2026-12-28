@@ -192,45 +192,11 @@ final class GitHubWebhookSubscriptionCheck implements Check
 
         $probe = new GitHubWebhookProbe;
         foreach ($reachable as [$scope, $agents, $receiverUrl]) {
-            $who = 'subscribed by '.implode(', ', $agents);
-            $result = $probe->probe($scope, $receiverUrl);
-
-            // AN EXHAUSTIVE `match`, NOT A `switch`, and the difference is the point: a
-            // sixth probe kind is a static-analysis error here and has to be assigned a
-            // severity deliberately. A `switch` would fall through it silently and this leg
-            // would go quiet about a state it had just measured — which is the shape the
-            // whole registry exists to remove.
-            yield match ($result->kind) {
-                GitHubWebhookProbeKind::Present => Finding::ok(
-                    "github webhook: {$scope} — a live repo webhook delivers to this install's receiver ({$who}). This run READ the repo's hook list with the token from {$result->source} to establish that. NOTE the hook was matched on the PATH and QUERY this app routes: the scheme, host and port of BRIDGE_RECEIVER_BASE_URL are NOT checked against how the world actually reaches this install, and nothing on this box can establish that — so a hook whose host is wrong in the same way the env var is wrong reads as delivering here."
-                ),
-
-                // The one arm that flips the exit code, and it is earned by an EXHAUSTED
-                // enumeration — see GitHubReadClient::hasRepoWebhookFor for why a short page
-                // is the end of the list and why anything less answers `null`. The NEXT STEPS
-                // publication happens INSIDE this arm rather than beside the match, so there
-                // is one site keyed on the measured absence and not two that could disagree.
-                GitHubWebhookProbeKind::Absent => $this->reportMissing($ctx, $scope, $agents, $who, $result->source, $result->hookCount),
-
-                GitHubWebhookProbeKind::Unresolvable => Finding::unvalidated(
-                    "github webhook: {$scope} — COULD NOT LOOK: no GitHub token resolved for this repo ({$result->problem}). This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Enumerating a repo's webhooks needs a token with `admin:repo_hook` on {$scope}; place one (chmod 600) or map it in the coordination store, then re-run bridge:check."
-                ),
-
-                GitHubWebhookProbeKind::Http => Finding::unvalidated(
-                    "github webhook: {$scope} — COULD NOT LOOK: the hook-list read returned HTTP {$result->status}{$result->hint} using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone — an install whose token cannot enumerate hooks is a supported configuration, and this line is what it looks like."
-                ),
-
-                GitHubWebhookProbeKind::Unreadable => Finding::unvalidated(
-                    "github webhook: {$scope} — COULD NOT LOOK: {$result->reason}, using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Re-run bridge:check once api.github.com answers normally."
-                ),
-            };
-            if ($result->kind === GitHubWebhookProbeKind::Present) {
-                yield from $this->deliverySettings($ctx, $scope, $result);
-            }
+            yield from $this->repoHook($ctx, $probe, $scope, $agents, $receiverUrl);
         }
 
-        // NO TRAILING `Silence` DECLARATION, deliberately: the `match` above is exhaustive
-        // and every arm is yielded, and the loop is only entered when the scope map is
+        // NO TRAILING `Silence` DECLARATION, deliberately: {@see self::repoHook()}'s
+        // `match` is exhaustive and every arm is yielded, and the loop is only entered when the scope map is
         // non-empty, so there is no silent exit path here to declare. The one silent path is
         // the empty-map return above, which declares itself. ⚠ THE r6 PARTITION DOES NOT OPEN A
         // SECOND ONE: a scope leaves `$reachable` only into `$unreachable`, and a non-empty
@@ -238,6 +204,51 @@ final class GitHubWebhookSubscriptionCheck implements Check
         // having said nothing only when it said nothing about nothing. If a future edit adds a
         // `continue` that lands in neither list, the run reports an UNDECLARED silence rather
         // than passing — which is the mechanism working, not a gap.
+    }
+
+    /**
+     * One repo's hook list, asked once, and what the hook that delivers here says about itself.
+     *
+     * @param  list<string>  $agents
+     * @return iterable<Finding>
+     */
+    private function repoHook(CheckContext $ctx, GitHubWebhookProbe $probe, string $scope, array $agents, string $receiverUrl): iterable
+    {
+        $who = 'subscribed by '.implode(', ', $agents);
+        $result = $probe->probe($scope, $receiverUrl);
+
+        // AN EXHAUSTIVE `match`, NOT A `switch`, and the difference is the point: a
+        // sixth probe kind is a static-analysis error here and has to be assigned a
+        // severity deliberately. A `switch` would fall through it silently and this leg
+        // would go quiet about a state it had just measured — which is the shape the
+        // whole registry exists to remove.
+        yield match ($result->kind) {
+            GitHubWebhookProbeKind::Present => Finding::ok(
+                "github webhook: {$scope} — a live repo webhook delivers to this install's receiver ({$who}). This run READ the repo's hook list with the token from {$result->source} to establish that. NOTE the hook was matched on the PATH and QUERY this app routes: the scheme, host and port of BRIDGE_RECEIVER_BASE_URL are NOT checked against how the world actually reaches this install, and nothing on this box can establish that — so a hook whose host is wrong in the same way the env var is wrong reads as delivering here."
+            ),
+
+            // The one arm that flips the exit code, and it is earned by an EXHAUSTED
+            // enumeration — see GitHubReadClient::hasRepoWebhookFor for why a short page
+            // is the end of the list and why anything less answers `null`. The NEXT STEPS
+            // publication happens INSIDE this arm rather than beside the match, so there
+            // is one site keyed on the measured absence and not two that could disagree.
+            GitHubWebhookProbeKind::Absent => $this->reportMissing($ctx, $scope, $agents, $who, $result->source, $result->hookCount),
+
+            GitHubWebhookProbeKind::Unresolvable => Finding::unvalidated(
+                "github webhook: {$scope} — COULD NOT LOOK: no GitHub token resolved for this repo ({$result->problem}). This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Enumerating a repo's webhooks needs a token with `admin:repo_hook` on {$scope}; place one (chmod 600) or map it in the coordination store, then re-run bridge:check."
+            ),
+
+            GitHubWebhookProbeKind::Http => Finding::unvalidated(
+                "github webhook: {$scope} — COULD NOT LOOK: the hook-list read returned HTTP {$result->status}{$result->hint} using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone — an install whose token cannot enumerate hooks is a supported configuration, and this line is what it looks like."
+            ),
+
+            GitHubWebhookProbeKind::Unreadable => Finding::unvalidated(
+                "github webhook: {$scope} — COULD NOT LOOK: {$result->reason}, using the token from {$result->source}. This run did NOT check whether the repo's webhook is live, and that is NOT evidence it is gone. Re-run bridge:check once api.github.com answers normally."
+            ),
+        };
+        if ($result->kind === GitHubWebhookProbeKind::Present) {
+            yield from $this->deliverySettings($ctx, $scope, $result);
+        }
     }
 
     /**
