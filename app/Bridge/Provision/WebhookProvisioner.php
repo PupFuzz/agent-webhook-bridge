@@ -26,6 +26,12 @@ final class WebhookProvisioner
 {
     public function __construct(private string $secretDir) {}
 
+    /** Whether `bridge:provision` provisions this provider; it skips every other one before it reads a token. */
+    public static function provisions(string $provider): bool
+    {
+        return $provider === 'kanban';
+    }
+
     /**
      * @param  ?list<string>  $eventFilter
      */

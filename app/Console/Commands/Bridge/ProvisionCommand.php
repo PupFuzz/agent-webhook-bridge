@@ -88,7 +88,7 @@ class ProvisionCommand extends BridgeCommand
             foreach ($agent->subscriptions as $sub) {
                 $label = "[{$agent->agentName}] {$sub->provider}:{$sub->scopeId}";
 
-                if ($sub->provider !== 'kanban') {
+                if (! WebhookProvisioner::provisions($sub->provider)) {
                     $this->warn("{$label} SKIP — provider '{$sub->provider}' is not API-provisionable");
                     $rc = self::FAILURE;
 

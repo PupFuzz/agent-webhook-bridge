@@ -54,9 +54,10 @@ final class AgentClassifierResolvableCheck implements PerAgentCheck
     public function runFor(AgentConfig $config, CheckContext $ctx): iterable
     {
         $name = $config->agentName;
+        $remedy = "correct `classifier.class` in {$name}.yml, or the class it names, as this error says, then re-run bridge:check; see docs/customization.md";
 
         if (($err = ClassifierResolver::probeLoadable($config->classifierClass)) !== null) {
-            yield Finding::fail("agent {$name}: {$err}");
+            yield Finding::fail("agent {$name}: {$err}")->withRemedy($remedy);
 
             return;
         }
@@ -67,7 +68,7 @@ final class AgentClassifierResolvableCheck implements PerAgentCheck
             // The narrow form the plan allows to migrate: one resolving call, no
             // derivation. `CheckRunner` deliberately does not catch, so without this
             // the arm would abort `bridge:check` rather than report the agent it names.
-            yield Finding::fail("agent {$name}: ".RedactedErrorText::of($e));
+            yield Finding::fail("agent {$name}: ".RedactedErrorText::of($e))->withRemedy($remedy);
 
             return;
         }

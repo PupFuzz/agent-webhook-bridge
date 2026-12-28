@@ -71,7 +71,9 @@ final class ChannelTokenPathCheck implements PerAgentCheck
             // the read failed is then unknown rather than known-to-be-ours.
             yield match ($e instanceof ChannelTokenException ? $e->fault : null) {
                 ChannelTokenFault::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: channel auth token at {$shown}"),
-                ChannelTokenFault::NotReadable => Finding::unvalidated("agent {$name}: channel auth token at {$shown} exists but is not readable by THIS process — bridge:check reads it as the operator while channel_push reads it as the OS user the receiver runs as, so this leg could NOT determine whether the push will authenticate; re-run bridge:check as that user, or confirm the file is mode 600 owned by it"),
+                ChannelTokenFault::NotReadable => Finding::unvalidated("agent {$name}: channel auth token at {$shown} exists but is not readable by THIS process, so this leg could NOT determine whether the push will authenticate")
+                    ->withRemedy('re-run bridge:check as the OS user the receiver runs as, or confirm the file is mode 600 owned by that user')
+                    ->withDetail('bridge:check reads it as the operator while channel_push reads it as the OS user the receiver runs as'),
                 ChannelTokenFault::Missing,
                 ChannelTokenFault::InsecurePerms,
                 ChannelTokenFault::EmptyFile,
