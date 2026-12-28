@@ -121,7 +121,7 @@ class WritebackBoardStateCheckTest extends TestCase
         $scan = $this->findings($this->mapping());
         $this->assertSame(Severity::Warn, $scan[1]['severity']);
         $this->assertStringContainsString('has 10001 cards, beyond the scan ceiling', $scan[1]['message']);
-        $this->assertStringContainsString('switch BRIDGE_WRITEBACK_CORRELATION=ref', $scan[1]['message']);
+        $this->assertStringContainsString('set BRIDGE_WRITEBACK_CORRELATION=ref in .env', (string) $scan[1]['remedy']);
 
         config(['bridge.writeback.correlation' => 'ref']);
         $ref = $this->findings($this->mapping());
@@ -139,7 +139,9 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[1]['severity']);
         $this->assertStringContainsString('swimlane_id 99 not found on board 8 (owner/repo)', $findings[1]['message']);
-        $this->assertStringContainsString('created cards will 422 and SILENTLY no-op', $findings[1]['message']);
+        $this->assertStringContainsString('created cards will 422 and SILENTLY no-op', $findings[1]['summary']);
+        $this->assertStringStartsWith('set swimlane_id to a lane of that board', (string) $findings[1]['remedy']);
+        $this->assertStringContainsString('a lane on a different board', (string) $findings[1]['detail']);
     }
 
     public function test_a_swimlane_id_present_on_the_board_is_reported_ok(): void
@@ -182,7 +184,9 @@ class WritebackBoardStateCheckTest extends TestCase
         $findings = $this->findings($this->mapping(swimlaneId: 99));
 
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
-        $this->assertStringContainsString('could NOT check swimlane_id 99', $findings[1]['message']);
+        $this->assertStringContainsString('could NOT check swimlane_id 99', $findings[1]['summary']);
+        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertStringContainsString('a deleted lane would look exactly like this', (string) $findings[1]['detail']);
         $this->assertStringNotContainsString('not found on board', $this->joined($findings));
     }
 
@@ -211,8 +215,9 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[1]['severity']);
         $this->assertStringContainsString('create_dependabot_cards is on for owner/repo', $findings[1]['message']);
-        $this->assertStringContainsString('MISSING the custom field(s) pr_url the create payload always sets', $findings[1]['message']);
-        $this->assertStringContainsString('SILENTLY no-op until they are registered', $findings[1]['message']);
+        $this->assertStringContainsString('MISSING the custom field(s) pr_url, so every dependabot-card create will 422 and SILENTLY no-op', $findings[1]['summary']);
+        $this->assertStringStartsWith('add them on the board, or set create_dependabot_cards to false', (string) $findings[1]['remedy']);
+        $this->assertSame('the create payload always sets pr_number, pr_url', $findings[1]['detail']);
         $this->assertSame(Severity::Warn, $findings[2]['severity']);
         $this->assertStringContainsString("does not accept origin='dependabot'", $findings[2]['message']);
         $this->assertStringContainsString('no such custom field is registered', $findings[2]['message']);
@@ -252,7 +257,8 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[2]['severity']);
         $this->assertStringContainsString("board 8 (owner/repo) does not accept origin='dependabot'", $findings[2]['message']);
         $this->assertStringContainsString('not one of the enum options', $findings[2]['message']);
-        $this->assertStringContainsString('created WITHOUT origin', $findings[2]['message']);
+        $this->assertStringContainsString('created WITHOUT origin', $findings[2]['summary']);
+        $this->assertStringContainsString('the cards themselves are unaffected', (string) $findings[2]['detail']);
     }
 
     public function test_a_constant_the_boards_enum_offers_is_reported_ok(): void
@@ -336,7 +342,8 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString("could NOT check create_dependabot_cards' custom fields", $findings[1]['message']);
-        $this->assertStringContainsString("nor whether it accepts origin='dependabot'", $findings[1]['message']);
+        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertStringContainsString("nor whether the board accepts origin='dependabot'", (string) $findings[1]['detail']);
         $this->assertStringNotContainsString('is MISSING the custom field(s)', $this->joined($findings));
         $this->assertStringNotContainsString('does not accept', $this->joined($findings));
     }
@@ -385,8 +392,9 @@ class WritebackBoardStateCheckTest extends TestCase
         $findings = $this->findings($this->coordMapping());
 
         $this->assertSame(Severity::Fail, $findings[1]['severity']);
-        $this->assertStringContainsString('could NOT be verified', $findings[1]['message']);
-        $this->assertStringContainsString('This fail-closed check must not be skipped', $findings[1]['message']);
+        $this->assertStringContainsString('could NOT be verified', $findings[1]['summary']);
+        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
+        $this->assertStringContainsString('This fail-closed check must not be skipped', (string) $findings[1]['detail']);
         $this->assertStringNotContainsString("does not register the 'issue_number' custom field", $this->joined($findings));
     }
 
@@ -413,8 +421,9 @@ class WritebackBoardStateCheckTest extends TestCase
         $findings = $this->findings($this->coordMapping());
 
         $this->assertSame(Severity::Fail, $findings[1]['severity']);
-        $this->assertStringContainsString('could NOT read board 8', $findings[1]['message']);
-        $this->assertStringContainsString('This fail-closed check must not be skipped', $findings[1]['message']);
+        $this->assertStringContainsString('could NOT read board 8', $findings[1]['summary']);
+        $this->assertStringStartsWith('correct what this error names', (string) $findings[1]['remedy']);
+        $this->assertStringContainsString('this fail-closed check must not be skipped', (string) $findings[1]['detail']);
         // The discriminating control: the per-mapping catch would have produced THIS text
         // instead, at warn severity, had the inner try been removed.
         $this->assertStringNotContainsString('could not read board 8 (owner/repo) with the writeback token', $this->joined($findings));
@@ -485,7 +494,8 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertStringContainsString('token sees', $findings[0]['message']);
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString('could NOT check the mapped stage ids for owner/repo', $findings[1]['message']);
-        $this->assertStringContainsString('board 8 returned no workflow stages', $findings[1]['message']);
+        $this->assertStringContainsString('board 8 returned no workflow stages', $findings[1]['summary']);
+        $this->assertSame(WritebackBoardStateCheck::VERIFY_BOARD_ACCESS, $findings[1]['remedy']);
         // Still no VERDICT: neither the all-clear nor an accusation about the config.
         $this->assertStringNotContainsString('all mapped stage ids exist', $this->joined($findings));
         $this->assertStringNotContainsString('references workflow stage id(s)', $this->joined($findings));
@@ -546,14 +556,9 @@ class WritebackBoardStateCheckTest extends TestCase
             ]],
         ]));
 
-        $this->assertContains(
-            ['severity' => Severity::Ok, 'message' => 'writeback: all mapped stage ids exist on board 8 (owner/repo)'],
-            $findings,
-        );
-        $this->assertContains(
-            ['severity' => Severity::Warn, 'message' => 'writeback: mapping for owner/repo references workflow stage id(s) 97, 93 not on board 13 — those moves will 422 (or the started/no-regression guard will silently never match) until fixed'],
-            $findings,
-        );
+        $this->assertReported(Severity::Ok, 'writeback: all mapped stage ids exist on board 8 (owner/repo)', $findings);
+        $this->assertReported(Severity::Warn, 'writeback: mapping for owner/repo references workflow stage id(s) 97, 93 not on board 13, so those moves will 422 (or the started/no-regression guard will silently never match)', $findings);
+        $this->assertContains('correct those ids in writeback.json to stages of board 13, then re-run bridge:check', array_column($findings, 'remedy'));
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/boards/13/preload.json'));
     }
 
@@ -572,10 +577,7 @@ class WritebackBoardStateCheckTest extends TestCase
             'boards' => ['13' => ['opened' => 96, 'merged' => 97]],
         ]));
 
-        $this->assertContains(
-            ['severity' => Severity::Warn, 'message' => 'writeback: mapping for owner/repo references workflow stage id(s) 97 not on board 13 — those moves will 422 (or the started/no-regression guard will silently never match) until fixed'],
-            $findings,
-        );
+        $this->assertReported(Severity::Warn, 'writeback: mapping for owner/repo references workflow stage id(s) 97 not on board 13, so those moves will 422 (or the started/no-regression guard will silently never match)', $findings);
     }
 
     /**
@@ -588,10 +590,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $findings = $this->findings($this->addedBoardMapping());
 
-        $this->assertContains(
-            ['severity' => Severity::Ok, 'message' => 'writeback: all mapped stage ids exist on board 13 (owner/repo)'],
-            $findings,
-        );
+        $this->assertReported(Severity::Ok, 'writeback: all mapped stage ids exist on board 13 (owner/repo)', $findings);
         $this->assertStringNotContainsString('references workflow stage id(s)', $this->joined($findings));
     }
 
@@ -608,10 +607,7 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $findings = $this->findings($this->addedBoardMapping());
 
-        $this->assertContains(
-            ['severity' => Severity::Ok, 'message' => 'writeback: all mapped stage ids exist on board 8 (owner/repo)'],
-            $findings,
-        );
+        $this->assertReported(Severity::Ok, 'writeback: all mapped stage ids exist on board 8 (owner/repo)', $findings);
         $unreadable = array_values(array_filter($findings, fn (array $f) => str_starts_with($f['message'], 'writeback: could not read board ')));
         $this->assertCount(1, $unreadable);
         $this->assertSame(Severity::Unvalidated, $unreadable[0]['severity']);
@@ -699,7 +695,9 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[2]['severity']);
         $this->assertStringContainsString('CANNOT VERIFY the terminal', $findings[2]['message']);
-        $this->assertStringContainsString('$COORD_CONFIG is not set', $findings[2]['message']);
+        $this->assertStringContainsString('$COORD_CONFIG is not set', $findings[2]['summary']);
+        $this->assertStringStartsWith('set BRIDGE_COORD_CONFIG_PATH in .env', (string) $findings[2]['remedy']);
+        $this->assertStringContainsString('fight every cycle', (string) $findings[2]['detail']);
     }
 
     public function test_a_coord_config_declaring_no_terminal_for_this_board_is_cannot_verify(): void
@@ -713,7 +711,8 @@ class WritebackBoardStateCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[2]['severity']);
         $this->assertStringContainsString('CANNOT VERIFY the terminal', $findings[2]['message']);
-        $this->assertStringContainsString('it declares no terminal for board 8', $findings[2]['message']);
+        $this->assertStringContainsString('it declares no terminal for board 8', $findings[2]['summary']);
+        $this->assertStringContainsString('neither terminal_columns nor user_lanes', (string) $findings[2]['detail']);
     }
 
     /**
@@ -767,8 +766,9 @@ class WritebackBoardStateCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[2]['severity']);
         $this->assertStringContainsString('the two movers DISAGREE on the terminal', $findings[2]['message']);
         $this->assertStringContainsString('this bridge concludes coord cards into stage 53', $findings[2]['message']);
-        $this->assertStringContainsString('is "Released" (stage 54)', $findings[2]['message']);
-        $this->assertStringContainsString('Set coord_card_terminal_stage_id=54', $findings[2]['message']);
+        $this->assertStringContainsString('the coordination config into "Released" (stage 54)', $findings[2]['summary']);
+        $this->assertStringStartsWith('set coord_card_terminal_stage_id=54', (string) $findings[2]['remedy']);
+        $this->assertStringContainsString('drags it back to 54', (string) $findings[2]['detail']);
     }
 
     /**
@@ -860,6 +860,12 @@ class WritebackBoardStateCheckTest extends TestCase
     }
 
     // ---- helpers ----
+
+    /** @param  list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>  $findings */
+    private function assertReported(Severity $severity, string $summary, array $findings): void
+    {
+        $this->assertContains([$severity, $summary], array_map(fn (array $f): array => [$f['severity'], $f['summary']], $findings));
+    }
 
     private function mapping(?int $swimlaneId = null, bool $createDependabotCards = false): WritebackMapping
     {
@@ -974,7 +980,7 @@ class WritebackBoardStateCheckTest extends TestCase
         });
     }
 
-    /** @return list<array{severity: Severity, message: string}> */
+    /** @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}> */
     private function findings(WritebackMapping $mapping, bool $moveScope = false): array
     {
         return $this->findingsFor([self::REPO => $mapping], $moveScope ? [self::REPO => true] : []);
@@ -983,7 +989,7 @@ class WritebackBoardStateCheckTest extends TestCase
     /**
      * @param  array<string, WritebackMapping>  $mappings
      * @param  array<string, true>  $moveScopes
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function findingsFor(array $mappings, array $moveScopes = []): array
     {
@@ -993,12 +999,12 @@ class WritebackBoardStateCheckTest extends TestCase
         $ctx->coordCardMoveScopes = $moveScopes;
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackBoardStateCheck), $ctx),
         );
     }
 
-    /** @param  list<array{severity: Severity, message: string}>  $findings */
+    /** @param  list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>  $findings */
     private function joined(array $findings): string
     {
         return implode("\n", array_column($findings, 'message'));

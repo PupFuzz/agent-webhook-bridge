@@ -132,7 +132,9 @@ final class WritebackSourceCoverageCheck implements Check
                 $source = $refs->sourceFor($payload, $externalLink);
                 if ($source === null) {
                     if ($writeback->boardIsShared((int) $boardId)) {
-                        yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on SHARED board {$boardId} has dl_number but source=null (no repo / pr_url / issue_url / html_url / external_link to derive it from) — the repo-qualified by-ref lookup EXCLUDES it, so it will NEVER self-move. ".self::remedy($id, $payload['pr_number'] ?? null, $refs));
+                        yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on SHARED board {$boardId} has dl_number but source=null, so it will NEVER self-move")
+                            ->withRemedy(self::remedy($id, $payload['pr_number'] ?? null, $refs))
+                            ->withDetail('the repo-qualified by-ref lookup EXCLUDES a card with no repo / pr_url / issue_url / html_url / external_link to derive a source from');
                         $flagged++;
                     }
                     // non-shared board: the qualifier is omitted (DL-174) — null source correlates fine.
@@ -144,7 +146,9 @@ final class WritebackSourceCoverageCheck implements Check
             if ($read->truncated) {
                 yield Finding::unvalidated("writeback: dl source-coverage check on board {$boardId} is INCOMPLETE — the board read hit the page ceiling; cards beyond it were not checked.");
             } elseif ($read->cards === []) {
-                yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, which kanban answers identically for an empty board and for one whose cards this token's user cannot see, so no card was examined and there is no all-clear to give. If you expect cards on that board, verify board_id and the token user's membership.");
+                yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, so no card was examined")
+                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::VERIFY_BOARD_ACCESS)
+                    ->withDetail("kanban answers identically for an empty board and for one whose cards this token's user cannot see, so there is no all-clear to give");
             } elseif ($flagged === 0) {
                 yield Finding::ok("writeback: dl_number cards on board {$boardId} all have a mapped source (self-move-eligible)");
             }
@@ -163,15 +167,15 @@ final class WritebackSourceCoverageCheck implements Check
      */
     private static function remedy(string $id, mixed $storedPr, ExternalReferenceNormalizer $refs): string
     {
-        if (($storedPr ?? '') === '') {
-            return 'Stamp a repo-qualified pr_url (kbcard patch --pr-url …/<owner>/<repo>/pull/0).';
-        }
         $task = UntrustedText::forOperator($id);
+        if (($storedPr ?? '') === '') {
+            return "stamp a repo-qualified pr_url (kbcard patch --task {$task} --pr-url https://github.com/<owner>/<repo>/pull/0)";
+        }
         $n = BareRefNumber::canonical(ExternalReferenceNormalizer::SYSTEM_GITHUB_PR, $storedPr, $refs);
         if ($n === null) {
-            return "Its pr_number is not a pull-request number, so correct both refs (kbcard patch --task {$task} --pr <number> --pr-url https://github.com/<owner>/<repo>/pull/<number>).";
+            return "correct both refs, because its pr_number is not a pull-request number (kbcard patch --task {$task} --pr <number> --pr-url https://github.com/<owner>/<repo>/pull/<number>)";
         }
 
-        return "It holds pr_number {$n}, so stamp the pr_url naming that pull request with it (kbcard patch --task {$task} --pr {$n} --pr-url https://github.com/<owner>/<repo>/pull/{$n}).";
+        return "stamp the pr_url naming the pull request whose pr_number it holds, {$n} (kbcard patch --task {$task} --pr {$n} --pr-url https://github.com/<owner>/<repo>/pull/{$n})";
     }
 }

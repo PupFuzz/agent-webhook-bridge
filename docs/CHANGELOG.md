@@ -18,6 +18,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#15974** — **`bridge:check` now shows the fix on its own line for the checks of the PR-to-card writeback.** This covers `writeback.json` mappings, the state of the mapped boards, `identity_id`, the alert channel, by-ref correlation, owed writes and the source of cards on a shared board. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
+  - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
+  - When a line depends on an agent whose config did not load or whose classifier did not resolve, it now names the `FAIL` line that holds the cause and the fix.
+  - Some fixes now say more: which keys to change together so that `writeback.json` still loads, and the complete `kbcard patch` command for a card with no source. The alert channel line says whether both `socket` and `url` are set, or neither.
+  - If a script searches the text report for one of these messages, check it: some wording changed. The first words of each line did not.
 - **card#15974** (#1279) — **`bridge:check` now shows the fix on its own line for agent configs, `writeback.json`, classifiers and token files.** These findings were one long sentence. Now the first line says what is wrong and what it breaks, a `fix:` line says what to do, and a `detail:` line holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - An agent config that does not load, a classifier that does not resolve and a `writeback.json` that does not load had no fix in their message. They have one now.

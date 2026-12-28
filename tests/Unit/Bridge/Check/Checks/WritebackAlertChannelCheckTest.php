@@ -62,10 +62,11 @@ class WritebackAlertChannelCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString('specify exactly one of socket or url', $findings[0]['message']);
+        $this->assertStringContainsString('both socket and url are set', $findings[0]['summary']);
+        $this->assertStringStartsWith('specify exactly one of socket or url', (string) $findings[0]['remedy']);
         // Warn, never fail: a bad alert channel must not fail the install check, because
         // at runtime it only makes the (caught) alert push fail — the move still happens.
-        $this->assertStringContainsString('the writeback move is unaffected', $findings[0]['message']);
+        $this->assertSame('the writeback move is unaffected', $findings[0]['detail']);
     }
 
     public function test_a_channel_with_neither_transport_is_reported_the_same_way(): void
@@ -74,7 +75,8 @@ class WritebackAlertChannelCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString('specify exactly one of socket or url', $findings[0]['message']);
+        $this->assertStringContainsString('neither socket nor url is set', $findings[0]['summary']);
+        $this->assertStringStartsWith('specify exactly one of socket or url', (string) $findings[0]['remedy']);
     }
 
     public function test_a_socket_whose_parent_dir_is_missing_warns_about_the_channel_server(): void
@@ -185,14 +187,14 @@ class WritebackAlertChannelCheckTest extends TestCase
         $this->assertStringNotContainsString('does not exist', $findings[0]['message']);
     }
 
-    /** @return list<array{severity: Severity, message: string}> */
+    /** @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}> */
     private function findings(?AlertChannel $channel): array
     {
         $ctx = new CheckContext;
         $ctx->writeback = new WritebackConfig(7, [], $channel);
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackAlertChannelCheck), $ctx),
         );
     }

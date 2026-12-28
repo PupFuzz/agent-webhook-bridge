@@ -8,6 +8,7 @@ use App\Bridge\Check\Silence;
 use App\Bridge\Scheduling\Handlers\OwedWriteRetryJob;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\RedactedErrorText;
+use App\Bridge\Writeback\OwedWriteQueue;
 use App\Models\WritebackOwedWrite;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
@@ -52,7 +53,9 @@ final class WritebackOwedWritesTableCheck implements Check
         }
 
         if (! $present) {
-            yield Finding::fail('owed-write table: `writeback_owed_writes` is MISSING — every delivery carrying a durable writeback (a card move, a release promote, a coord card) answers 5xx until it exists, and a GitHub delivery is never redelivered. Run `php artisan migrate`.');
+            yield Finding::fail('owed-write table: `writeback_owed_writes` is MISSING, so every delivery carrying a durable writeback (a card move, a release promote, a coord card) answers 5xx')
+                ->withRemedy('run `php artisan migrate`, then re-run bridge:check')
+                ->withDetail('a GitHub delivery is never redelivered');
 
             return;
         }
@@ -70,7 +73,9 @@ final class WritebackOwedWritesTableCheck implements Check
         }
         $gap = $owed > 0 ? OwedWriteRetryJob::clockRetryGap() : null;
         if ($gap !== null) {
-            yield Finding::warn("owed-write table: {$owed} durable write(s) are owed and nothing retries them on a clock — {$gap}. Until then each is retried only by its subject's next event, and given up loudly after OwedWriteQueue::MAX_AGE_S.");
+            yield Finding::warn("owed-write table: {$owed} durable write(s) are owed and nothing retries them on a clock — {$gap}")
+                ->withRemedy('correct what this line names, then re-run bridge:check')
+                ->withDetail("until then each is retried only by its subject's next event, and given up loudly after ".intdiv(OwedWriteQueue::MAX_AGE_S, 3600).' hours');
 
             return;
         }

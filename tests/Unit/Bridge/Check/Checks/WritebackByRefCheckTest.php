@@ -67,7 +67,9 @@ class WritebackByRefCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString('correlation=ref but by-ref returned 404 on board 8', $findings[0]['message']);
-        $this->assertStringContainsString('EVERY correlation will 404 and no card will move', $findings[0]['message']);
+        $this->assertStringContainsString('EVERY correlation will 404 and no card will move', $findings[0]['summary']);
+        $this->assertStringStartsWith('if this kanban is older than v0.17.2, upgrade it', (string) $findings[0]['remedy']);
+        $this->assertStringContainsString("board 8 isn't accessible to the token", (string) $findings[0]['detail']);
     }
 
     /**
@@ -187,7 +189,7 @@ class WritebackByRefCheckTest extends TestCase
 
     /**
      * @param  array<string, WritebackMapping>|null  $mappings
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function findings(?array $mappings = null): array
     {
@@ -198,7 +200,7 @@ class WritebackByRefCheckTest extends TestCase
         $ctx->client = new KanbanClient('https://kanban.test', 'wb-token');
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackByRefCheck), $ctx),
         );
     }

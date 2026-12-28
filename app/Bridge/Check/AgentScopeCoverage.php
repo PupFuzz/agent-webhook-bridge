@@ -65,7 +65,7 @@ final class AgentScopeCoverage
     /**
      * The unread agents that could have contributed $scope, in the order they aborted.
      *
-     * @return list<string>
+     * @return list<array{agent: string, scopes: ?list<string>}>
      */
     public function unreadCovering(string $scope): array
     {
@@ -77,14 +77,12 @@ final class AgentScopeCoverage
         // stop. The RECORDED spelling stays raw: it is rendered verbatim in the
         // `--format=json` document's `unread_agents[].scopes`.
         $canonical = CheckContext::canonicalScope($scope);
-        $names = [];
-        foreach ($this->unread as $entry) {
-            if ($entry['scopes'] === null || in_array($canonical, array_map(CheckContext::canonicalScope(...), $entry['scopes']), true)) {
-                $names[] = $entry['agent'];
-            }
-        }
 
-        return $names;
+        return array_values(array_filter(
+            $this->unread,
+            fn (array $entry): bool => $entry['scopes'] === null
+                || in_array($canonical, array_map(CheckContext::canonicalScope(...), $entry['scopes']), true),
+        ));
     }
 
     /**
@@ -101,20 +99,21 @@ final class AgentScopeCoverage
 
     /**
      * The shared WHY clause, for a message whose leg could not answer because of $scope's
-     * unread agents.
+     * unread agents: what stopped each one, and the first words of the finding that owns the
+     * cause and the fix.
      *
-     * ONE PHRASING FOR EVERY LEG, and it deliberately does NOT restate the cause: the
-     * config error or the classifier error is its own finding, printed above this one, and
-     * a second copy here would be a diagnosis that can disagree with the one that owns it.
+     * It does not restate the error itself, which could then disagree with that finding, and it
+     * does not say where that finding is printed. A message that carries this clause has no
+     * remedy of its own.
      */
     public function gapClause(string $scope): string
     {
-        $names = $this->unreadCovering($scope);
-        $subject = count($names) === 1
-            ? "agent {$names[0]} was"
-            : 'agents '.implode(', ', $names).' were';
-
-        return "{$subject} not read to completion this run (see the error(s) above)";
+        return implode('; ', array_map(
+            fn (array $entry): string => $entry['scopes'] === null
+                ? "the config of agent {$entry['agent']} did not load (see the \"agent config {$entry['agent']}:\" FAIL line)"
+                : "the classifier of agent {$entry['agent']} did not resolve (see the \"agent {$entry['agent']}:\" FAIL line)",
+            $this->unreadCovering($scope),
+        ));
     }
 
     /**

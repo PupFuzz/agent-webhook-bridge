@@ -63,7 +63,9 @@ final class WritebackByRefCheck implements Check
         $firstBoard = (int) array_values($writeback->mappings)[0]->boardId;
         try {
             if (! $client->byRefAvailable($firstBoard)) {
-                yield Finding::warn("writeback: correlation=ref but by-ref returned 404 on board {$firstBoard} — either this kanban predates by-ref (< v0.17.2) or board {$firstBoard} isn't accessible to the token; EVERY correlation will 404 and no card will move. Upgrade kanban / fix board_id+membership, or set BRIDGE_WRITEBACK_CORRELATION=scan");
+                yield Finding::warn("writeback: correlation=ref but by-ref returned 404 on board {$firstBoard}, so EVERY correlation will 404 and no card will move")
+                    ->withRemedy('if this kanban is older than v0.17.2, upgrade it, or set BRIDGE_WRITEBACK_CORRELATION=scan in .env and run `php artisan config:cache` again if the config is cached; otherwise '.WritebackBoardStateCheck::VERIFY_BOARD_ACCESS)
+                    ->withDetail("either this kanban predates by-ref (< v0.17.2) or board {$firstBoard} isn't accessible to the token");
             } else {
                 yield Finding::ok('writeback: by-ref reachable (correlation=ref)');
             }

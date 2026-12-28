@@ -36,7 +36,8 @@ class WritebackOwedWritesTableCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertStringContainsString('BRIDGE_JOBS_ENABLED=false', $findings[0]->message);
+        $this->assertStringContainsString('BRIDGE_JOBS_ENABLED=false', $findings[0]->summary);
+        $this->assertStringContainsString('given up loudly after 6 hours', (string) $findings[0]->detail);
     }
 
     public function test_owed_writes_with_the_retry_sweep_in_place_say_nothing(): void
@@ -83,8 +84,8 @@ class WritebackOwedWritesTableCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('writeback_owed_writes', $findings[0]->message);
-        $this->assertStringContainsString('php artisan migrate', $findings[0]->message);
+        $this->assertStringContainsString('writeback_owed_writes', $findings[0]->summary);
+        $this->assertStringContainsString('php artisan migrate', (string) $findings[0]->remedy);
     }
 
     public function test_a_database_that_cannot_be_asked_is_unvalidated_not_missing(): void

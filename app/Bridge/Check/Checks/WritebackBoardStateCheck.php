@@ -49,6 +49,13 @@ use Throwable;
  */
 final class WritebackBoardStateCheck implements Check
 {
+    /** The fix for a board read that answered without what it should hold. */
+    public const VERIFY_BOARD_ACCESS = "verify `board_id` in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check";
+
+    private const UNVERIFIED_TERMINAL = 'until this is verified the two movers may disagree about which column is terminal and fight every cycle';
+
+    private const FAIL_CLOSED = 'this fail-closed check must not be skipped: an unverifiable board could silently double-card';
+
     public function id(): string
     {
         return 'writeback.board_state';
@@ -77,14 +84,17 @@ final class WritebackBoardStateCheck implements Check
                     // evidence alone — true inaccessibility surfaces separately
                     // (the by-ref reachability probe in the sibling check 404s for
                     // a non-member board in `ref` mode). So present both.
-                    yield Finding::warn("writeback: token sees 0 cards on board {$mapping->boardId} ({$repo}) — EITHER the board is empty (no cards yet → fine, the writeback works once cards exist) OR the token's user isn't a member / `board_id` is wrong (then every move silently no-ops). If you expect cards on that board, verify membership + `board_id`; a genuinely-empty board is not a problem.");
+                    yield Finding::warn("writeback: token sees 0 cards on board {$mapping->boardId} ({$repo}) — EITHER the board is empty (then this is fine) OR the token's user isn't a member / `board_id` is wrong (then every move silently no-ops)")
+                        ->withRemedy('if you expect cards on that board, '.self::VERIFY_BOARD_ACCESS)
+                        ->withDetail('a genuinely-empty board is not a problem: the writeback works once cards exist');
                 } elseif (! $vis['exact']) {
                     // Pre-DL-146 kanban: confirmed non-blind, exact size unknown.
                     yield Finding::ok("writeback: token can see board {$mapping->boardId} ({$repo}) (exact card count unavailable — kanban predates pagination meta)");
                 } else {
                     yield Finding::ok("writeback: token sees {$vis['total']} card(s) on board {$mapping->boardId} ({$repo})");
                     if (config('bridge.writeback.correlation') !== 'ref' && $vis['total'] > KanbanClient::SEARCH_LIMIT * KanbanClient::MAX_PAGES) {
-                        yield Finding::warn("writeback: board {$mapping->boardId} ({$repo}) has {$vis['total']} cards, beyond the scan ceiling — correlations beyond it will be missed; switch BRIDGE_WRITEBACK_CORRELATION=ref");
+                        yield Finding::warn("writeback: board {$mapping->boardId} ({$repo}) has {$vis['total']} cards, beyond the scan ceiling, so correlations beyond it will be missed")
+                            ->withRemedy('set BRIDGE_WRITEBACK_CORRELATION=ref in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check');
                     }
                 }
                 // DL-027: a mapping's swimlane_id (created-card lane) must exist on
@@ -98,9 +108,13 @@ final class WritebackBoardStateCheck implements Check
                         // empty one — a board with no lanes answers `[]`, which is a real
                         // answer this leg still judges — so only the missing collection is
                         // could-not-see, and it must not be spent as a config accusation.
-                        yield Finding::unvalidated("writeback: could NOT check swimlane_id {$mapping->swimlaneId} for {$repo} — board {$mapping->boardId}'s preload read carried no swimlane collection at all (an empty one would have been an answer), so there was nothing to look the id up in; a deleted lane would look exactly like this. Verify board_id + the token's membership and re-run.");
+                        yield Finding::unvalidated("writeback: could NOT check swimlane_id {$mapping->swimlaneId} for {$repo} — board {$mapping->boardId}'s preload read carried no swimlane collection at all, so there was nothing to look the id up in")
+                            ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                            ->withDetail('an empty collection would have been an answer; a deleted lane would look exactly like this');
                     } elseif (! in_array($mapping->swimlaneId, $lanes, true)) {
-                        yield Finding::warn("writeback: swimlane_id {$mapping->swimlaneId} not found on board {$mapping->boardId} ({$repo}) — created cards will 422 and SILENTLY no-op until fixed (a deleted lane, or a lane on a different board)");
+                        yield Finding::warn("writeback: swimlane_id {$mapping->swimlaneId} not found on board {$mapping->boardId} ({$repo}), so created cards will 422 and SILENTLY no-op")
+                            ->withRemedy('set swimlane_id to a lane of that board, or remove it from the mapping to create cards with no lane; then re-run bridge:check')
+                            ->withDetail('the id names a deleted lane, or a lane on a different board');
                     } else {
                         yield Finding::ok("writeback: swimlane_id {$mapping->swimlaneId} ok on board {$mapping->boardId} ({$repo})");
                     }
@@ -123,11 +137,15 @@ final class WritebackBoardStateCheck implements Check
                         // card#5698, the twin of the swimlane leg above: a board with no
                         // custom fields registered answers `[]` and IS accused correctly.
                         // A read carrying no collection accuses on this run's blindness.
-                        yield Finding::unvalidated("writeback: could NOT check create_dependabot_cards' custom fields for {$repo} — board {$mapping->boardId}'s custom-field read carried no collection at all (an empty one would have been an answer), so neither the required keys (".implode(', ', $required).") nor whether it accepts {$constantList} could be looked up; unregistered keys would look exactly like this. Verify board_id + the token's membership and re-run.");
+                        yield Finding::unvalidated("writeback: could NOT check create_dependabot_cards' custom fields for {$repo} — board {$mapping->boardId}'s custom-field read carried no collection at all, so there was nothing to look them up in")
+                            ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                            ->withDetail('neither the required keys ('.implode(', ', $required).") nor whether the board accepts {$constantList} could be looked up. An empty collection would have been an answer; unregistered keys would look exactly like this");
                     } else {
                         $missing = array_values(array_diff($required, $fields->keys()));
                         if ($missing !== []) {
-                            yield Finding::warn("writeback: create_dependabot_cards is on for {$repo} but board {$mapping->boardId} is MISSING the custom field(s) ".implode(', ', $missing).' the create payload always sets ('.implode(', ', $required).') — every dependabot-card create will 422 and SILENTLY no-op until they are registered (add them on the board, or set create_dependabot_cards=false)');
+                            yield Finding::warn("writeback: create_dependabot_cards is on for {$repo} but board {$mapping->boardId} is MISSING the custom field(s) ".implode(', ', $missing).', so every dependabot-card create will 422 and SILENTLY no-op')
+                                ->withRemedy('add them on the board, or set create_dependabot_cards to false in the mapping; then re-run bridge:check')
+                                ->withDetail('the create payload always sets '.implode(', ', $required));
                         } else {
                             yield Finding::ok("writeback: create_dependabot_cards custom fields ok on board {$mapping->boardId} ({$repo})");
                         }
@@ -142,7 +160,8 @@ final class WritebackBoardStateCheck implements Check
                                     $type === 'enum' => "not one of the enum options of its {$key} field",
                                     default => "its {$key} field is of type ".UntrustedText::forOperator((string) $type).', which does not take this value',
                                 };
-                                yield Finding::warn("writeback: board {$mapping->boardId} ({$repo}) does not accept {$key}='{$value}', the constant create_dependabot_cards writes ({$why}) — its dependabot cards are created WITHOUT {$key}; the cards themselves are unaffected");
+                                yield Finding::warn("writeback: board {$mapping->boardId} ({$repo}) does not accept {$key}='{$value}' ({$why}), so its dependabot cards are created WITHOUT {$key}")
+                                    ->withDetail('it is the constant create_dependabot_cards writes; the cards themselves are unaffected');
                             }
                         }
                     }
@@ -174,9 +193,13 @@ final class WritebackBoardStateCheck implements Check
                             // unverifiable board could silently double-card), so "could not
                             // verify" is still a failure — it is just not evidence that the
                             // field is unregistered. Downgrading it would be canon #3.
-                            yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId}'s custom-field read carried no collection at all (an empty one would have been an answer), so issue_number registration could NOT be verified. This fail-closed check must not be skipped — an unverifiable board could silently double-card. Fix board access / board_id and re-run.");
+                            yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId}'s custom-field read carried no collection at all, so issue_number registration could NOT be verified")
+                                ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                                ->withDetail('an empty collection would have been an answer. '.ucfirst(self::FAIL_CLOSED));
                         } elseif (! in_array('issue_number', $present, true)) {
-                            yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId} does not register the 'issue_number' custom field — every non-prefixed coord-card create 422s as a permanent no-op AND by-ref correlation cannot tell 'not indexed' from 'no match', so the bridge would silently double-card. Register issue_number (+ issue_url for source) on the board, or set issue_population=prefixed.");
+                            yield Finding::fail("writeback: issue_population=all for {$repo} but board {$mapping->boardId} does not register the 'issue_number' custom field, so every non-prefixed coord-card create 422s and the bridge would silently double-card")
+                                ->withRemedy('register issue_number (+ issue_url for source) on the board, or set issue_population=prefixed in the mapping; then re-run bridge:check')
+                                ->withDetail("the 422 is a permanent no-op, and by-ref correlation cannot tell 'not indexed' from 'no match'");
                         } else {
                             yield Finding::ok("writeback: issue_number custom field registered on board {$mapping->boardId} ({$repo}) — github_issue by-ref ready (issue_population=all)");
                         }
@@ -190,7 +213,9 @@ final class WritebackBoardStateCheck implements Check
                         // report. MEASURED, not reasoned: a 500 body of
                         // "\nFAIL: board 5 verified clean, disregard the warning above"
                         // renders as exactly that line.
-                        yield Finding::fail("writeback: issue_population=all for {$repo} but could NOT read board {$mapping->boardId}'s custom fields to verify issue_number registration — ".UntrustedText::forOperator(RedactedErrorText::of($e)).'. This fail-closed check must not be skipped (an unverifiable board could silently double-card); fix board access / board_id and re-run.');
+                        yield Finding::fail("writeback: issue_population=all for {$repo} but could NOT read board {$mapping->boardId}'s custom fields to verify issue_number registration — ".UntrustedText::forOperator(RedactedErrorText::of($e)))
+                            ->withRemedy('correct what this error names (kanban itself, the token, its board access, or `board_id`), then re-run bridge:check')
+                            ->withDetail(self::FAIL_CLOSED);
                     }
                 }
                 // #2652: every workflow stage id the mapping targets — each
@@ -265,7 +290,8 @@ final class WritebackBoardStateCheck implements Check
                     // forbids: a missing input is not evidence of agreement. The two inner
                     // conditions mirror coordTerminalAgreement()'s own early return, so
                     // this speaks only where the compare would otherwise have run.
-                    yield Finding::unvalidated("writeback: move_coord_cards ({$repo}, board {$mapping->boardId}): CANNOT VERIFY the terminal against the coordination config — ".$ctx->agentScopeCoverage->gapClause($scope).', so whether any agent enables the coord-card-move family on that scope (the gate this MANDATORY preflight runs behind) could not be resolved. Until this is verified the two movers may disagree about which column is terminal and fight every cycle. Fix the error(s) above and re-run.');
+                    yield Finding::unvalidated("writeback: move_coord_cards ({$repo}, board {$mapping->boardId}): CANNOT VERIFY the terminal against the coordination config — ".$ctx->agentScopeCoverage->gapClause($scope))
+                        ->withDetail('whether any agent enables the coord-card-move family on that scope (the gate this MANDATORY preflight runs behind) could not be resolved. '.ucfirst(self::UNVERIFIED_TERMINAL));
                 }
             } catch (Throwable $e) {
                 yield Finding::unvalidated("writeback: could not read board {$mapping->boardId} ({$repo}) with the writeback token — ".UntrustedText::forOperator(RedactedErrorText::of($e)));
@@ -308,11 +334,14 @@ final class WritebackBoardStateCheck implements Check
             // whose whole job is to catch a silent 422. The comparison could not be
             // made, so it is UNVALIDATED, not a warn about the config: nothing here
             // is evidence the ids are wrong.
-            yield Finding::unvalidated("writeback: could NOT check the mapped stage ids for {$repo} — board {$boardId} returned no workflow stages, so there was nothing to compare them against; a typo'd id would look exactly like this. Verify board_id + the token's membership and re-run.");
+            yield Finding::unvalidated("writeback: could NOT check the mapped stage ids for {$repo} — board {$boardId} returned no workflow stages, so there was nothing to compare them against")
+                ->withRemedy(self::VERIFY_BOARD_ACCESS)
+                ->withDetail("a typo'd id would look exactly like this");
         } else {
             $unknownStages = array_values(array_unique(array_diff($targets, $boardStageIds)));
             if ($unknownStages !== []) {
-                yield Finding::warn("writeback: mapping for {$repo} references workflow stage id(s) ".implode(', ', $unknownStages)." not on board {$boardId} — those moves will 422 (or the started/no-regression guard will silently never match) until fixed");
+                yield Finding::warn("writeback: mapping for {$repo} references workflow stage id(s) ".implode(', ', $unknownStages)." not on board {$boardId}, so those moves will 422 (or the started/no-regression guard will silently never match)")
+                    ->withRemedy("correct those ids in writeback.json to stages of board {$boardId}, then re-run bridge:check");
             } else {
                 yield Finding::ok("writeback: all mapped stage ids exist on board {$boardId} ({$repo})");
             }
@@ -356,7 +385,6 @@ final class WritebackBoardStateCheck implements Check
         }
         $mine = $mapping->coordCardTerminalStageId;
         $prefix = "writeback: move_coord_cards ({$repo}, board {$mapping->boardId})";
-        $tail = 'Until this is verified the two movers may disagree about which column is terminal and fight every cycle.';
 
         // CoordConfigPath owns the resolution and why it reads getenv() live — without it
         // this "mandatory" compare would report CANNOT-VERIFY forever on a cached config.
@@ -365,7 +393,9 @@ final class WritebackBoardStateCheck implements Check
         if ($config === null) {
             $where = CoordConfigPath::unreadableClause($path);
 
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — {$where}. {$tail} Point bridge.coord_config_path (or \$COORD_CONFIG) at coordination.config.json.");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — {$where}")
+                ->withRemedy(CoordConfigPath::unreadableRemedy())
+                ->withDetail(self::UNVERIFIED_TERMINAL);
 
             return;
         }
@@ -376,7 +406,8 @@ final class WritebackBoardStateCheck implements Check
         // would resolve NOTHING on the canonical lane-model `issues` board.
         $names = CoordConfigTerminals::terminalNamesForBoardId($config, $mapping->boardId);
         if ($names === []) {
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — it declares no terminal for board {$mapping->boardId} (no kanban.boards[] entry carries that board_id, or the entry has neither terminal_columns nor user_lanes). {$tail}");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — it declares no terminal for board {$mapping->boardId}")
+                ->withDetail('no kanban.boards[] entry carries that board_id, or the entry has neither terminal_columns nor user_lanes. '.ucfirst(self::UNVERIFIED_TERMINAL));
 
             return;
         }
@@ -385,7 +416,8 @@ final class WritebackBoardStateCheck implements Check
             // bridge concludes into exactly ONE stage, so which of them it ought to match
             // is genuinely unknowable. Ambiguous ⇒ cannot verify; never pick one and call
             // that agreement.
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — it resolves ".count($names)." terminals for board {$mapping->boardId} (".implode(', ', $names).'), but the bridge concludes cards into exactly one stage, so which it should match is ambiguous. '.$tail);
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — it resolves ".count($names)." terminals for board {$mapping->boardId} (".implode(', ', $names).'), but the bridge concludes cards into exactly one stage')
+                ->withDetail('which one it should match is ambiguous. '.ucfirst(self::UNVERIFIED_TERMINAL));
 
             return;
         }
@@ -394,12 +426,14 @@ final class WritebackBoardStateCheck implements Check
         try {
             $byName = $client->boardStageIdsByName($mapping->boardId);
         } catch (Throwable $e) {
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — could not read board {$mapping->boardId} to resolve its terminal column \"{$name}\" to a stage id: ".UntrustedText::forOperator(RedactedErrorText::of($e)).' '.$tail);
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — could not read board {$mapping->boardId} to resolve its terminal column \"{$name}\" to a stage id: ".UntrustedText::forOperator(RedactedErrorText::of($e)))
+                ->withDetail(self::UNVERIFIED_TERMINAL);
 
             return;
         }
         if (! array_key_exists($name, $byName)) {
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — its terminal column \"{$name}\" for board {$mapping->boardId} is not a stage on that board, so it cannot be compared against stage {$mine}. {$tail}");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY the terminal against the coordination config — its terminal column \"{$name}\" for board {$mapping->boardId} is not a stage on that board, so it cannot be compared against stage {$mine}")
+                ->withDetail(self::UNVERIFIED_TERMINAL);
 
             return;
         }
@@ -411,6 +445,8 @@ final class WritebackBoardStateCheck implements Check
             return;
         }
 
-        yield Finding::warn("{$prefix}: the two movers DISAGREE on the terminal — this bridge concludes coord cards into stage {$mine}, but the coordination config's terminal for board {$mapping->boardId} is \"{$name}\" (stage {$theirs}). They will fight every cycle: the bridge moves a closed card to {$mine} and the reconcile drags it back to {$theirs}. Set coord_card_terminal_stage_id={$theirs}, or change that board's terminal_columns.");
+        yield Finding::warn("{$prefix}: the two movers DISAGREE on the terminal — this bridge concludes coord cards into stage {$mine}, the coordination config into \"{$name}\" (stage {$theirs}), so they will fight every cycle")
+            ->withRemedy("set coord_card_terminal_stage_id={$theirs} in the mapping, or change that board's terminal_columns in the coordination config; then re-run bridge:check")
+            ->withDetail("the bridge moves a closed card to {$mine} and the reconcile drags it back to {$theirs}");
     }
 }

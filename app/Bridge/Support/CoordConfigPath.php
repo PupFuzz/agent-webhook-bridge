@@ -44,4 +44,10 @@ final class CoordConfigPath
             ? '$COORD_CONFIG is not set'
             : 'the coordination config at '.PastedSecretShape::displayPathSetting($path).' is absent, unreadable, or malformed';
     }
+
+    /** The fix for what {@see self::unreadableClause()} reports. */
+    public static function unreadableRemedy(): string
+    {
+        return 'set BRIDGE_COORD_CONFIG_PATH in .env (or, where that is unset, $COORD_CONFIG in this shell) to the absolute path of a coordination.config.json this user can read, run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
+    }
 }

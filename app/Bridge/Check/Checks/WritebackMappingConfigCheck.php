@@ -48,6 +48,8 @@ use App\Bridge\Writeback\WritebackMapping;
  */
 final class WritebackMappingConfigCheck implements Check
 {
+    private const CREATE_DOC = 'docs/writeback.md § Optional: real-time coordination issue → card (DL-198)';
+
     public function id(): string
     {
         return 'writeback.mapping_config';
@@ -84,9 +86,14 @@ final class WritebackMappingConfigCheck implements Check
                 // there sends the operator to add an agent for a fault a line above already
                 // attributed to the agent they have.
                 if ($ctx->agentScopeCoverage->mayCover($scope)) {
-                    yield Finding::unvalidated("writeback: could NOT determine whether the mapping for {$repo} is orphaned — ".$ctx->agentScopeCoverage->gapClause($scope).", so an agent this run never finished reading could be the one running a writeback-emitting classifier (App\\Bridge\\Contracts\\EmitsWritebackReactions) on github:{$repo}. Fix the error(s) above and re-run; until then this says nothing about whether the mapping is inert.");
+                    yield Finding::unvalidated("writeback: could NOT determine whether the mapping for {$repo} is orphaned — ".$ctx->agentScopeCoverage->gapClause($scope))
+                        ->withDetail("an agent this run never finished reading could be the one running a writeback-emitting classifier (App\\Bridge\\Contracts\\EmitsWritebackReactions) on github:{$repo}; until it is read, this says nothing about whether the mapping is inert");
                 } else {
-                    yield Finding::warn("writeback: mapping for {$repo} is ORPHANED — no agent runs a writeback-emitting classifier (App\\Bridge\\Contracts\\EmitsWritebackReactions) subscribed to github:{$repo}; the mapping is inert (no card will ever move) until an agent subscribes to it with that classifier");
+                    yield Finding::warn("writeback: mapping for {$repo} is ORPHANED — no agent runs a writeback-emitting classifier subscribed to github:{$repo}, so the mapping is inert (no card will ever move)")
+                        ->withRemedy("subscribe an agent to github:{$repo} with a classifier that implements App\\Bridge\\Contracts\\EmitsWritebackReactions (shipped: ".implode(', ', array_map(
+                            fn (WritebackLeg $leg): string => "{$leg->shippedDriver()} for the {$leg->label()}",
+                            WritebackLeg::cases(),
+                        )).'), then re-run bridge:check');
                 }
             } else {
                 yield from $this->undrivenLegs((string) $repo, $scope, $mapping, $ctx);
@@ -113,14 +120,9 @@ final class WritebackMappingConfigCheck implements Check
                 fn (string $spelling): bool => $spelling !== (string) $repo,
             )));
             if ($divergent !== []) {
-                yield Finding::warn(
-                    "writeback: github scope SPELLING SPLIT for {$repo} — writeback.json keys it \"{$repo}\" while an agent subscribes to \""
-                    .implode('", "', $divergent).'" (same repo; GitHub owner/repo is case-insensitive). The WRITEBACK matches these as one repo '
-                    .'(DL-293), but the DISPATCHER does not: it matches a subscription by EXACT spelling, so a delivery is dispatched only when '
-                    .'its `repository.full_name` matches the SUBSCRIPTION byte-for-byte — and every other spelling reaches NO agent at all, with '
-                    .'no log, no finding and no alert. Spell the agent YAML `scopes:` entry and the writeback.json mapping key the same way GitHub '
-                    .'sends them, or this install is one webhook away from silently dispatching nothing.'
-                );
+                yield Finding::warn("writeback: github scope SPELLING SPLIT for {$repo} — writeback.json keys it \"{$repo}\" while an agent subscribes to \"".implode('", "', $divergent).'", so a delivery spelled any other way than its subscription reaches NO agent, with no log, no finding and no alert')
+                    ->withRemedy('spell the agent YAML `scopes:` entry and the writeback.json mapping key the same way GitHub sends the repo (`repository.full_name`), then re-run bridge:check')
+                    ->withDetail('same repo; GitHub owner/repo is case-insensitive. The WRITEBACK matches these as one repo (DL-293), but the DISPATCHER does not: it matches a subscription by EXACT spelling, so a delivery is dispatched only when its `repository.full_name` matches the SUBSCRIPTION byte-for-byte');
             }
             // #2652: the DL-160 branch-create `started` trigger is fail-closed — it needs
             // BOTH `stages.started` AND `started_from_stages`. With exactly one set the
@@ -139,7 +141,8 @@ final class WritebackMappingConfigCheck implements Check
                 if ($hasStartedStage !== $hasStartedFrom) {
                     $present = $hasStartedStage ? $keys['stage'] : $keys['from'];
                     $missing = $hasStartedStage ? $keys['from'] : $keys['stage'];
-                    yield Finding::warn("writeback: mapping for {$repo} sets {$present} but not {$missing} — the branch-create `started` trigger (DL-160) needs BOTH and is silently INERT (never fires) until {$missing} is set");
+                    yield Finding::warn("writeback: mapping for {$repo} sets {$present} but not {$missing}, so the branch-create `started` trigger (DL-160) is silently INERT (never fires)")
+                        ->withRemedy("set {$missing} in that mapping (the trigger needs BOTH), then re-run bridge:check");
                 }
             }
             // DL-195: Won't-Do-revival needs BOTH stages.opened (the revive-to target)
@@ -165,7 +168,10 @@ final class WritebackMappingConfigCheck implements Check
                     if ($missingRevive === [] || (count($missingRevive) === 2 && $declared->isOnAdditionalDeclaredBoard())) {
                         continue;
                     }
-                    yield Finding::warn("writeback: mapping for {$repo} sets revive_on_reopen but not ".implode(' / ', $missingRevive)." — Won't-Do-revival (DL-195) needs BOTH {$prefix}.opened (revive-to) and {$prefix}.closed_unmerged (abandon stage) and is silently INERT until set");
+                    $missingKeys = implode(' / ', $missingRevive);
+                    yield Finding::warn("writeback: mapping for {$repo} sets revive_on_reopen but not {$missingKeys}, so Won't-Do-revival (DL-195) is silently INERT")
+                        ->withRemedy("set {$missingKeys} in that mapping, then re-run bridge:check")
+                        ->withDetail("the revival needs BOTH {$prefix}.opened (revive-to) and {$prefix}.closed_unmerged (abandon stage)");
                 }
             }
             // DL-198: a created coord card's task.created webhook would echo back to the
@@ -173,7 +179,9 @@ final class WritebackMappingConfigCheck implements Check
             // kanban-triage session. With no identity_id that guard is absent — surface
             // the concrete hazard, which the generic no-identity_id warn does not name.
             if ($mapping->createCoordCards && $writeback->identityId === null) {
-                yield Finding::warn("writeback: mapping for {$repo} sets create_coord_cards but writeback.json has no identity_id — a created coord card's task.created webhook echoes back and could self-wake a kanban-triage session; set identity_id (the global-echo gate is the sole guard).");
+                yield Finding::warn("writeback: mapping for {$repo} sets create_coord_cards but writeback.json has no identity_id, so a created coord card's task.created webhook echoes back and could self-wake a kanban-triage session")
+                    ->withRemedy('set identity_id (the "writeback.json: no identity_id" WARN line says how)')
+                    ->withDetail('the global-echo gate, which identity_id switches on, is the sole guard');
             }
             // #4553: under population=all the bridge is the SOLE real-time mover for the
             // NON-PREFIXED coord-issue set — the prefix/tag-keyed reconcile ignores those
@@ -182,12 +190,16 @@ final class WritebackMappingConfigCheck implements Check
             // Gated on create OR move — the move leg (create off) also correlates
             // non-prefixed cards by-ref, so it carries the same backstop stake.
             if (($mapping->createCoordCards || $mapping->moveCoordCards) && $mapping->issuePopulation === WritebackMapping::POPULATION_ALL) {
-                yield Finding::warn("writeback: issue_population=all for {$repo} — the bridge is the SOLE real-time mover for NON-PREFIXED coord issues (the prefix/tag-keyed reconcile does not card them). Ensure the consumer's reconcile is extended to correlate non-prefixed issues by github_issue by-ref, else a bridge-missed non-prefixed event has NO backstop. Prefixed issues remain backstopped via the shared id: tag.");
+                yield Finding::warn("writeback: issue_population=all for {$repo} — the bridge is the SOLE real-time mover for NON-PREFIXED coord issues, so a non-prefixed event it misses has NO backstop unless the consumer's reconcile correlates those issues too")
+                    ->withRemedy("make sure the consumer's reconcile is extended to correlate non-prefixed issues by github_issue by-ref")
+                    ->withDetail('the prefix/tag-keyed reconcile does not card them. Prefixed issues remain backstopped via the shared id: tag');
                 // by-ref correlation is only correct in `ref` mode — scan mode does a bare
                 // issue-number match with NO repo/source disambiguation, so on a multi-repo
                 // board it correlates the wrong repo's issue #N.
                 if (config('bridge.writeback.correlation') !== 'ref') {
-                    yield Finding::warn("writeback: issue_population=all for {$repo} but BRIDGE_WRITEBACK_CORRELATION is not `ref` — the github_issue by-ref correlation degrades to a bare issue-number scan with NO repo disambiguation, so on a multi-repo board it can correlate the wrong repo's issue #N. Set correlation=ref (the default) for the `all` population.");
+                    yield Finding::warn("writeback: issue_population=all for {$repo} but BRIDGE_WRITEBACK_CORRELATION is not `ref`, so on a multi-repo board the github_issue correlation can correlate the wrong repo's issue #N")
+                        ->withRemedy('set BRIDGE_WRITEBACK_CORRELATION=ref (the default) in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check')
+                        ->withDetail('the by-ref correlation degrades to a bare issue-number scan with NO repo disambiguation');
                 }
                 yield from $this->issuePopulationAgreement((string) $repo, $mapping);
             }
@@ -198,7 +210,9 @@ final class WritebackMappingConfigCheck implements Check
             // issues.closed/reopened classified with NO card move — silent-inert. Scoped
             // to family-enabled scopes so a pure PR-writeback mapping stays quiet.
             if (isset($ctx->coordCardMoveScopes[$scope]) && $mapping->coordCardTerminalStageId === null) {
-                yield Finding::warn("writeback: github:{$repo} enables the coord-card-move family but its writeback mapping has no coord_card_terminal_stage_id — the real-time coord-issue close/reopen → card move (DL-200) is INERT (issues.closed/reopened are classified but no card moves). Set coord_card_terminal_stage_id (the fleet default activates the leg where it is present), or remove coord-card-move from classifier.config.families if the move leg is not wanted.");
+                yield Finding::warn("writeback: github:{$repo} enables the coord-card-move family but its writeback mapping has no coord_card_terminal_stage_id, so the real-time coord-issue close/reopen → card move (DL-200) is INERT")
+                    ->withRemedy('set coord_card_terminal_stage_id in that mapping (with coord_card_stage_id, without which the config does not load), or '.self::dropFamily('coord-card-move').'; then re-run bridge:check')
+                    ->withDetail('issues.closed/reopened are classified but no card moves. The fleet default (DL-204) activates the leg where the key is present, unless the mapping sets move_coord_cards to false');
             }
             // NO card#5698 DISCLOSURE ON THE ARM ABOVE, and the omission is a ruling rather
             // than an oversight (the sibling arm below and `WritebackBoardStateCheck`'s
@@ -224,9 +238,12 @@ final class WritebackMappingConfigCheck implements Check
                 // the accusation, and an unread agent is indistinguishable from an absent
                 // one — so the operator would be sent to edit a families list that may
                 // already be correct in the config that failed to load.
-                yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-move family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope).'. This mapping has coord_card_terminal_stage_id set (the move leg is on), so if none does, the leg cannot fire. Fix the error(s) above and re-run.');
+                yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-move family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope))
+                    ->withDetail('this mapping has coord_card_terminal_stage_id set (the move leg is on), so if none does, the leg cannot fire');
             } elseif ($mapping->moveCoordCards && ! isset($ctx->coordCardMoveScopes[$scope])) {
-                yield Finding::warn("writeback: github:{$repo} has coord_card_terminal_stage_id set (the move leg is on — explicitly or by the DL-204 default) but no agent enables the coord-card-move family on that scope — the leg cannot fire (nothing classifies issues.closed/reopened into a move). Add coord-card-move to the serving agent's classifier.config.families, or remove coord_card_terminal_stage_id to disable the move leg.");
+                yield Finding::warn("writeback: github:{$repo} has coord_card_terminal_stage_id set but no agent enables the coord-card-move family on that scope, so the move leg cannot fire (nothing classifies issues.closed/reopened into a move)")
+                    ->withRemedy("add coord-card-move to the serving agent's classifier.config.families, or set move_coord_cards to false in the mapping".self::withUnreadLanes($mapping, $mapping->createCoordCards).' to disable the move leg; then re-run bridge:check')
+                    ->withDetail('the move leg is on explicitly (move_coord_cards) or by the DL-204 default, which coord_card_terminal_stage_id switches on');
             }
             // card#8292: the DL-204 mirror one family EARLIER — `create_coord_cards` set
             // (gate 2) while no agent enables coord-card-create (gate 1). The classifier
@@ -254,9 +271,12 @@ final class WritebackMappingConfigCheck implements Check
                 // edit a families list that may already be correct in the config that failed
                 // to load. A disclosure, therefore, and deliberately carrying no remediation.
                 if ($ctx->agentScopeCoverage->mayCover($scope)) {
-                    yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-create family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope).'. This mapping sets create_coord_cards, so if none does, no coordination issue on this repo is ever carded in real time. Fix the error(s) above and re-run.');
+                    yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-create family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope))
+                        ->withDetail('this mapping sets create_coord_cards, so if none does, no coordination issue on this repo is ever carded in real time');
                 } else {
-                    yield Finding::warn("writeback: github:{$repo} sets create_coord_cards but no agent enables the coord-card-create family on that scope — the real-time coordination issue → card create (DL-198) is INERT: issues.opened/reopened arrive, nothing is classified and no card is ever created. Where a periodic reconcile runs it still backstops the PREFIXED set (not in real time), and under issue_population=all the non-prefixed set is carded by nothing at all. Add coord-card-create to the serving agent's classifier.config.families, or remove create_coord_cards from the mapping if the create leg is not wanted. See docs/writeback.md § Optional: real-time coordination issue → card (DL-198).");
+                    yield Finding::warn("writeback: github:{$repo} sets create_coord_cards but no agent enables the coord-card-create family on that scope, so the real-time coordination issue → card create (DL-198) is INERT and no card is ever created")
+                        ->withRemedy("add coord-card-create to the serving agent's classifier.config.families, or remove create_coord_cards from the mapping".self::withUnreadLanes($mapping, $mapping->moveCoordCards).' if the create leg is not wanted; then re-run bridge:check. See '.self::CREATE_DOC)
+                        ->withDetail('issues.opened/reopened arrive and nothing is classified. Where a periodic reconcile runs it still backstops the PREFIXED set (not in real time), and under issue_population=all the non-prefixed set is carded by nothing at all');
                 }
             }
             // card#8305: the create family's OTHER silent-inert direction, and the cell the
@@ -286,7 +306,9 @@ final class WritebackMappingConfigCheck implements Check
             // it does not perform, and would print on every mapping that does not card coord
             // issues — the majority — on any run with one unreadable agent config.
             if (isset($ctx->coordCardCreateScopes[$scope]) && ! $mapping->createCoordCards) {
-                yield Finding::warn("writeback: github:{$repo} enables the coord-card-create family but its writeback mapping does not set create_coord_cards — the real-time coordination issue → card create (DL-198) is INERT: issues.opened/reopened are delivered, the create family returns at its own mapping gate, and no coordination issue on this repo is ever carded in real time. Set create_coord_cards (with coord_card_stage_id, which the config refuses to load without it), or remove coord-card-create from the serving agent's classifier.config.families if the create leg is not wanted on this scope. See docs/writeback.md § Optional: real-time coordination issue → card (DL-198).");
+                yield Finding::warn("writeback: github:{$repo} enables the coord-card-create family but its writeback mapping does not set create_coord_cards, so the real-time coordination issue → card create (DL-198) is INERT")
+                    ->withRemedy('set create_coord_cards (with coord_card_stage_id, without which the config does not load), or '.self::dropFamily('coord-card-create').'; then re-run bridge:check. See '.self::CREATE_DOC)
+                    ->withDetail('issues.opened/reopened are delivered, the create family returns at its own mapping gate, and no coordination issue on this repo is ever carded in real time');
             }
             // card#6393: the coord-card-relane family's silent-inert shape, the DL-204 pair
             // above one family over. The relane leg needs gate 1 (the family) AND BOTH keys
@@ -306,7 +328,10 @@ final class WritebackMappingConfigCheck implements Check
                     $missingRelane[] = 'coord_card_lane_stage_ids';
                 }
                 if ($missingRelane !== []) {
-                    yield Finding::warn("writeback: github:{$repo} enables the coord-card-relane family but its writeback mapping has no ".implode(' / ', $missingRelane).' — the label-driven coord-card re-lane (card#6393) is INERT: issues.labeled arrives, nothing is classified and no card moves. Set '.implode(' and ', $missingRelane).' (a relane needs both the permission to move a coord card and a lane model to move it into), or remove coord-card-relane from classifier.config.families if the relane leg is not wanted.');
+                    $moveKeys = $mapping->moveCoordCards ? '' : ' (move_coord_cards does not load without coord_card_terminal_stage_id and coord_card_stage_id)';
+                    yield Finding::warn("writeback: github:{$repo} enables the coord-card-relane family but its writeback mapping has no ".implode(' / ', $missingRelane).', so the label-driven coord-card re-lane (card#6393) is INERT and no card moves')
+                        ->withRemedy('set '.implode(' and ', $missingRelane)." in that mapping{$moveKeys}, or ".self::dropFamily('coord-card-relane').'; then re-run bridge:check')
+                        ->withDetail('issues.labeled arrives and nothing is classified. A relane needs both the permission to move a coord card and a lane model to move it into');
                 }
             }
             // NO card#5698 DISCLOSURE for the leg above, and that omission is a ruling: it is
@@ -339,7 +364,8 @@ final class WritebackMappingConfigCheck implements Check
                 // an `ok` may disclose what its measurement IMPLIES, never that the measurement
                 // may not have happened.
                 if ($ctx->agentScopeCoverage->mayCover($scope)) {
-                    yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-relane family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope).'. This mapping sets coord_card_lane_stage_ids, so if none does, a `stage:*` label added after a coord card exists moves nothing. Fix the error(s) above and re-run.');
+                    yield Finding::unvalidated("writeback: could NOT determine whether any agent enables the coord-card-relane family on github:{$repo} — ".$ctx->agentScopeCoverage->gapClause($scope))
+                        ->withDetail('this mapping sets coord_card_lane_stage_ids, so if none does, a `stage:*` label added after a coord card exists moves nothing');
                 } else {
                     // `move_coord_cards` is named ONLY when it is actually missing: the relane
                     // family additionally requires it, so on a create-only lane model (valid
@@ -357,7 +383,8 @@ final class WritebackMappingConfigCheck implements Check
             // resolves — is `GitHubTokenFileCheck`'s, with the other legs that need that file
             // (card#11201): one probe, not one per consumer.
             if ($mapping->promoteOnRelease && $mapping->stageFor('merged') !== null && $mapping->stageFor('merged') === $mapping->stageFor('merged_to_main')) {
-                yield Finding::warn("writeback: mapping for {$repo} sets promote_on_release but stages.merged and stages.merged_to_main are the same stage — the Shipped→Released promote is a no-op (nothing to move); map them to distinct columns or remove promote_on_release.");
+                yield Finding::warn("writeback: mapping for {$repo} sets promote_on_release but stages.merged and stages.merged_to_main are the same stage, so the Shipped→Released promote is a no-op (nothing to move)")
+                    ->withRemedy('map them to distinct columns, or remove promote_on_release; then re-run bridge:check');
             }
             // card#7348 / DL-305: the MENTION-vs-CLOSURE semantics, said at setup time.
             // The only leg here that speaks about a mapping which is entirely CORRECT —
@@ -445,13 +472,30 @@ final class WritebackMappingConfigCheck implements Check
             $marker = $leg->marker();
             $undeclared = array_values(array_unique($ctx->writebackUndeclaredLegClassifiers[$scope] ?? []));
             if ($undeclared !== []) {
-                yield Finding::unvalidated("writeback: could NOT determine whether the {$leg->label()} of the mapping for {$repo} is ORPHANED — the mapping sets {$sets}, and the writeback-emitting classifier(s) subscribed to github:{$repo} (".implode(', ', $undeclared).') implement only the bare App\\Bridge\\Contracts\\EmitsWritebackReactions marker, which does not say which leg a classifier drives. Implement the marker of each leg it drives ('.$marker.' for this one) and re-run; until then this says nothing about whether that leg is inert.');
+                yield Finding::unvalidated("writeback: could NOT determine whether the {$leg->label()} of the mapping for {$repo} is ORPHANED — the classifier(s) subscribed to github:{$repo} (".implode(', ', $undeclared).') do not say which writeback leg they drive')
+                    ->withRemedy("in each of these classifiers, implement the marker of each leg it drives ({$marker} for this one), then re-run bridge:check")
+                    ->withDetail("the mapping sets {$sets}. These classifiers implement only the bare App\\Bridge\\Contracts\\EmitsWritebackReactions marker; until they implement more, this says nothing about whether that leg is inert");
             } elseif ($ctx->agentScopeCoverage->mayCover($scope)) {
-                yield Finding::unvalidated("writeback: could NOT determine whether the {$leg->label()} of the mapping for {$repo} is ORPHANED — ".$ctx->agentScopeCoverage->gapClause($scope).", so an agent this run never finished reading could be the one running a classifier that drives it ({$marker}) on github:{$repo}. Fix the error(s) above and re-run; until then this says nothing about whether that leg is inert.");
+                yield Finding::unvalidated("writeback: could NOT determine whether the {$leg->label()} of the mapping for {$repo} is ORPHANED — ".$ctx->agentScopeCoverage->gapClause($scope))
+                    ->withDetail("an agent this run never finished reading could be the one running a classifier that drives it ({$marker}) on github:{$repo}; until it is read, this says nothing about whether that leg is inert");
             } else {
-                yield Finding::warn(trim("writeback: the {$leg->label()} of the mapping for {$repo} is ORPHANED — the mapping sets {$sets}, whose effect on this leg needs a subscribed driver, but every writeback-emitting classifier subscribed to github:{$repo} drives only the other writeback leg, and none implements {$marker}. Until an agent running {$leg->shippedDriver()} (or another classifier implementing {$marker}) subscribes to github:{$repo}, {$leg->inertEffect()}. Subscribe one to github:{$repo}. ".($leg->otherReaders() ?? '')));
+                yield Finding::warn("writeback: the {$leg->label()} of the mapping for {$repo} is ORPHANED — no classifier subscribed to github:{$repo} drives it, so {$leg->inertEffect()}")
+                    ->withRemedy("subscribe an agent running {$leg->shippedDriver()} (or another classifier implementing {$marker}) to github:{$repo}, then re-run bridge:check")
+                    ->withDetail(trim("the mapping sets {$sets}, whose effect on this leg needs a subscribed driver, and every writeback-emitting classifier subscribed there drives only the other writeback leg. ".($leg->otherReaders() ?? '')));
             }
         }
+    }
+
+    /** The way out for a leg that is not wanted. `families` is per agent, so it covers every repo that agent serves. */
+    private static function dropFamily(string $family): string
+    {
+        return "remove {$family} from the serving agent's classifier.config.families if no repo it serves wants that leg";
+    }
+
+    /** The key that has to go with a coord-card leg when no other leg reads it: the config does not load with it alone. */
+    private static function withUnreadLanes(WritebackMapping $mapping, bool $otherLegOn): string
+    {
+        return $mapping->coordCardLaneStageIds === null || $otherLegOn ? '' : ' (and remove coord_card_lane_stage_ids, which does not load on its own)';
     }
 
     /**
@@ -477,25 +521,29 @@ final class WritebackMappingConfigCheck implements Check
     {
         $mine = $mapping->issuePopulation;   // 'all' (only reached under `all`)
         $prefix = "writeback: issue_population ({$repo}, board {$mapping->boardId})";
-        $tail = 'A bridge on `all` with a reconcile on `prefixed` is the no-backstop gap — the non-prefixed set self-heals nowhere.';
+        $tail = 'a bridge on `all` with a reconcile on `prefixed` is the no-backstop gap — the non-prefixed set self-heals nowhere';
 
         $path = CoordConfigPath::resolve();
         $config = CoordConfigTerminals::load($path);
         if ($config === null) {
             $where = CoordConfigPath::unreadableClause($path);
 
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY against the reconcile's issue_population — {$where}. {$tail} Point bridge.coord_config_path (or \$COORD_CONFIG) at coordination.config.json.");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY against the reconcile's issue_population — {$where}")
+                ->withRemedy(CoordConfigPath::unreadableRemedy())
+                ->withDetail($tail);
 
             return;
         }
         $theirs = CoordConfigTerminals::issuePopulationsForBoardId($config, $mapping->boardId);
         if ($theirs === []) {
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY against the reconcile's issue_population — the coordination config has no kanban.boards[] entry for board {$mapping->boardId}. {$tail}");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY against the reconcile's issue_population — the coordination config has no kanban.boards[] entry for board {$mapping->boardId}")
+                ->withDetail($tail);
 
             return;
         }
         if (count($theirs) > 1) {
-            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY — the coordination config resolves multiple issue_population values for board {$mapping->boardId} (".implode(', ', $theirs)."). {$tail}");
+            yield Finding::unvalidated("{$prefix}: CANNOT VERIFY — the coordination config resolves multiple issue_population values for board {$mapping->boardId} (".implode(', ', $theirs).')')
+                ->withDetail($tail);
 
             return;
         }
@@ -505,6 +553,8 @@ final class WritebackMappingConfigCheck implements Check
             return;
         }
 
-        yield Finding::warn("{$prefix}: the two movers DISAGREE on issue_population — this bridge is 'all' (it real-times NON-PREFIXED issues), but the coordination config's issue_population for board {$mapping->boardId} is '{$theirs[0]}'. A bridge-missed non-prefixed event then has NO reconcile backstop. Set kanban.boards[].issue_population=all in \$COORD_CONFIG (and extend the reconcile to correlate by github_issue by-ref), or set the bridge's issue_population=prefixed.");
+        yield Finding::warn("{$prefix}: the two movers DISAGREE on issue_population — this bridge is 'all', but the coordination config's value for that board is '{$theirs[0]}', so a non-prefixed event the bridge misses has NO reconcile backstop")
+            ->withRemedy('set kanban.boards[].issue_population=all for that board in the coordination config (and extend the reconcile to correlate by github_issue by-ref), or set issue_population=prefixed in this mapping; then re-run bridge:check')
+            ->withDetail('on `all` this bridge real-times NON-PREFIXED issues');
     }
 }

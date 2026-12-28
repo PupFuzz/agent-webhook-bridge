@@ -715,7 +715,7 @@ class BridgeCommandsTest extends TestCase
         ]));
         Http::fake();
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('alert_channel: specify exactly one')
+            ->expectsOutputToContain('fix: specify exactly one of socket or url')
             ->assertExitCode(0);   // warn, not fail
     }
 
@@ -1367,8 +1367,9 @@ class BridgeCommandsTest extends TestCase
 
         $out = $this->legCheckOutput();
 
-        $this->assertMatchesRegularExpression('/^WARN: writeback: the PR → card-move leg of the mapping for owner\/repo is ORPHANED — the mapping '.preg_quote($keys, '/').'/mu', $out);
-        $this->assertStringContainsString('Until an agent running App\Bridge\Classifiers\GitHubPrCardMoveClassifier (or another classifier implementing App\Bridge\Contracts\DrivesPrCardMoves) subscribes to github:owner/repo, merged PRs on this repo will not move their cards as they happen', $out);
+        $this->assertMatchesRegularExpression('/^WARN: writeback: the PR → card-move leg of the mapping for owner\/repo is ORPHANED — no classifier subscribed to github:owner\/repo drives it, so merged PRs on this repo will not move their cards as they happen$/mu', $out);
+        $this->assertStringContainsString('  fix: subscribe an agent running App\Bridge\Classifiers\GitHubPrCardMoveClassifier (or another classifier implementing App\Bridge\Contracts\DrivesPrCardMoves) to github:owner/repo', $out);
+        $this->assertStringContainsString('  detail: the mapping '.$keys, $out);
         // The keys have readers no subscription is involved in, so the only remedy is to subscribe.
         $this->assertStringContainsString('Keep `stages` / `boards`: they also feed the board tools\' start and finished columns and `bridge:reconcile`', $out);
         $this->assertStringNotContainsString('remove those keys', $out);
@@ -1415,8 +1416,9 @@ class BridgeCommandsTest extends TestCase
 
         $out = $this->legCheckOutput();
 
-        $this->assertMatchesRegularExpression('/^WARN: writeback: the coord-card leg of the mapping for owner\/repo is ORPHANED — the mapping sets create_coord_cards,/mu', $out);
-        $this->assertStringContainsString('Until an agent running App\Bridge\Classifiers\CoordinationClassifier (or another classifier implementing App\Bridge\Contracts\DrivesCoordCards) subscribes to github:owner/repo, no coordination issue on this repo is carded or moved in real time', $out);
+        $this->assertMatchesRegularExpression('/^WARN: writeback: the coord-card leg of the mapping for owner\/repo is ORPHANED — no classifier subscribed to github:owner\/repo drives it, so no coordination issue on this repo is carded or moved in real time$/mu', $out);
+        $this->assertStringContainsString('  fix: subscribe an agent running App\Bridge\Classifiers\CoordinationClassifier (or another classifier implementing App\Bridge\Contracts\DrivesCoordCards) to github:owner/repo', $out);
+        $this->assertStringContainsString('  detail: the mapping sets create_coord_cards,', $out);
         $this->assertStringNotContainsString('PR → card-move leg', $out);
     }
 
@@ -1445,7 +1447,9 @@ class BridgeCommandsTest extends TestCase
         $out = $this->legCheckOutput();
 
         $this->assertMatchesRegularExpression('/^UNVALIDATED: writeback: could NOT determine whether the PR → card-move leg of the mapping for owner\/repo is ORPHANED/mu', $out);
-        $this->assertStringContainsString('subscribed to github:owner/repo (Tests\Fixtures\WritebackEmittingClassifier) implement only the bare', $out);
+        $this->assertStringContainsString('subscribed to github:owner/repo (Tests\Fixtures\WritebackEmittingClassifier) do not say which writeback leg they drive', $out);
+        $this->assertStringContainsString('  fix: in each of these classifiers, implement the marker of each leg it drives (App\Bridge\Contracts\DrivesPrCardMoves for this one)', $out);
+        $this->assertStringContainsString('These classifiers implement only the bare', $out);
         $this->assertStringNotContainsString('WARN: writeback: the PR → card-move leg', $out);
     }
 
