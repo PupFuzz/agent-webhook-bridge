@@ -183,13 +183,13 @@ final class BoardToolsBoardStateCheck implements PerAgentCheck
             $coordVis = $client->visibility($bt->coordBoardId);
             if ($coordVis['total'] === 0) {
                 yield Finding::warn("board_tools: agent {$name}: coord_board_id {$bt->coordBoardId} reads 0 cards — the coordination leg returns empty if the service user is not a member or the id is wrong")
-                    ->withRemedy('if you expect cards there, '.self::verifyBoard($name, 'coord_board_id'));
+                    ->withRemedy('if you expect cards there, '.self::verifyBoard($name, 'board_tools.coord_board_id'));
             }
         }
     }
 
-    private static function verifyBoard(string $name, string $key = 'board_id'): string
+    private static function verifyBoard(string $name, string $key = 'board_tools.board_id'): string
     {
-        return "check board_tools.{$key} in {$name}.yml, and that the writeback token's user is a member of that board, then re-run bridge:check";
+        return "check {$key} in {$name}.yml, and that the writeback token's user is a member of that board, then re-run bridge:check";
     }
 }

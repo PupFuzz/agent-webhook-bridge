@@ -94,6 +94,7 @@ class BoardToolsBoardStateCheckTest extends TestCase
         $this->assertCount(1, $lines);
         $this->assertSame(Severity::Unvalidated, $lines[0]['severity']);
         $this->assertStringContainsString('could NOT check swimlane_id(s) 4, 7', $lines[0]['message']);
+        $this->assertStringContainsString('  fix: '.self::VERIFY, $lines[0]['message']);
         $this->assertStringNotContainsString('is not on board', $this->joined($findings));
     }
 
