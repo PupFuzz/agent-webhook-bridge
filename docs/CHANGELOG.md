@@ -10,7 +10,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Added
 
-- **card#15973 / DL-537** — **One command now creates an agent's files on the bridge host: `php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>`.** It creates the agent's YAML, the directories with mode 700 and one webhook secret per GitHub repo with mode 600, prints what to enter in the repo's webhook form, and then runs `bridge:check`. Until now you made these files by hand, and no document said how the GitHub secret is made.
+- **card#15973 / DL-537** — **One command now creates an agent's files on the bridge host: `php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>`.** It creates the agent's YAML, the directories with mode 700 and one webhook secret per GitHub repo with mode 600, prints what to enter in the repo's webhook form, and then runs `bridge:check`. Until now you made these files by hand, and the install steps gave no command for the GitHub secret.
   - It never replaces or edits a file that exists, so you can run it again. It prints no secret. `--dry-run` shows the plan and writes nothing.
   - It refuses to run as root, or as a user who does not own the agent files that exist.
   - It reports a GitHub webhook secret file that exists but is blank, and exits 1.
@@ -18,6 +18,9 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#15974 / DL-536** (#1275) — **Each finding in `bridge:check --format=json` has three more keys, not filled yet.** They are `summary` (what was found and what it breaks), `remedy` (what to do) and `detail` (how the check knows, and the caveats).
+  - No check fills `remedy` or `detail` yet, so both are `null`, and `summary` holds the same text as `message`. Later changes split the long messages check by check.
+  - The text report and the exit status do not change. `schema` stays `1`: keys were only added.
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
 - **card#15971** (#1273) — **Internal only: the code that creates, renames, moves and re-lanes cards for coordination issues now has its own file.** It moved out of `CoordinationClassifier` into `CoordCardFamilies`. Every event is handled as before, and no config key changes. There is nothing to do.
 
@@ -44,6 +47,9 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - A delivery over the web PHP's `post_max_size` is logged too, as `post_max_size_exceeded`.
   - The lines are rate-limited, the `413` line included, because anyone can send a request to the receiver. The next line says about how many were left out. When the cache store fails, or is `array` or `null`, one refusal per five minutes is still logged, and it says that the store failed.
   - The line does not read the secret, the signature header or the body. (card#15958)
+- **card#15988** (#1276) — **`bridge:check` now says that a webhook over the web PHP's `post_max_size` is refused.** Its `receiver post_max_size` warning said that such a delivery still reaches the bridge. It does not: it is refused with 413 and the sender does not retry it.
+  - The warning appears in the same cases as before, when `post_max_size` is below `BRIDGE_MAX_BODY_BYTES`, and still does not fail the run. If you have left it standing, raise `post_max_size` as the line says.
+  - The notes for 0.108.0 below make the same false statement.
 
 ### Security
 

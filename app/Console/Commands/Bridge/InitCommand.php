@@ -75,7 +75,6 @@ class InitCommand extends BridgeCommand
         }
         $this->reportFiles($files);
 
-        clearstatcache(true);
         $checked = $this->call('bridge:check');
         $this->reportBlankSecrets($agent, $files);
         $this->reportRemainingSteps($agent, $checked);

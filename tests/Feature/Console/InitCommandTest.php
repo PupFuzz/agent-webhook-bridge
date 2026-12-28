@@ -256,10 +256,18 @@ class InitCommandTest extends TestCase
         $this->runAs(1000, ['kanban/webhook-secret-scope-5' => 33]);
         $this->assertRefusedUntouched(self::LINE, 'webhook-secret-scope-5 is owned by www-data');
 
+        config(['bridge.config_dir' => $this->install->path('config'), 'bridge.secret_dir' => $this->install->path('secrets')]);
+        mkdir($this->install->path('config'), 0o700);
+        mkdir($this->install->path('secrets/github'), 0o700, true);
+        foreach (['config', 'secrets', 'secrets/github'] as $directory) {
+            $this->runAs(1000, [$directory => 33]);
+            $this->assertRefusedUntouched(self::LINE, $this->install->path($directory).' is owned by www-data');
+        }
+
         $this->runAs(1000);
         [, $output] = $this->init(self::LINE);
         $this->assertStringContainsString('Files are owned by bridge. The receiver (the PHP-FPM pool that serves this install) must run as bridge.', $output);
-        $this->assertFileExists($this->install->path('prod-agent.yml'));
+        $this->assertFileExists($this->install->path('config/prod-agent.yml'));
     }
 
     /** @return array<string, array{array<string, mixed>, string}> */
@@ -364,6 +372,16 @@ class InitCommandTest extends TestCase
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $secret);
         $this->assertStringNotContainsString($secret, $output.$again.implode("\n", $logged));
         $this->assertStringNotContainsString($secret, File::get($this->install->path('prod-agent.yml')));
+    }
+
+    public function test_each_repo_gets_a_secret_of_its_own(): void
+    {
+        $this->init([...self::LINE, '--github-repo' => ['acme/app', 'acme/other']]);
+
+        $this->assertNotSame(
+            File::get($this->install->path(self::SECRET)),
+            File::get($this->install->path('github/webhook-secret-scope-acme%2Fother')),
+        );
     }
 
     public function test_a_dry_run_prints_the_plan_and_writes_nothing(): void

@@ -18,13 +18,15 @@ composer install --no-dev --optimize-autoloader
 ## 3. .env, app key, database and migrations
 
 ```bash
-cp .env.example .env && php artisan key:generate
+cp .env.example .env && chmod 600 .env
+php artisan key:generate
 $EDITOR .env
 ```
 
-The next steps use three of its values: `BRIDGE_DIR`, the absolute path that will hold the agent files; `BRIDGE_RECEIVER_BASE_URL`, the public URL of this bridge, which ends in `/webhooks`; and `BRIDGE_COORD_CONFIG_PATH`, the coord roster that gives each agent its kanban user id. Every value to set: [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Required `.env`*. Then create the empty database that `DB_DATABASE` names, and its tables:
+The next steps use three of its values: `BRIDGE_DIR`, the absolute path that will hold the agent files; `BRIDGE_RECEIVER_BASE_URL`, the public URL of this bridge, which ends in `/webhooks`; and `BRIDGE_COORD_CONFIG_PATH`, the coord roster that gives each agent its kanban user id. Every value to set: [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Required `.env`*. Then create the database that `DB_DATABASE` names, and its tables:
 
 ```bash
+mysql -u kanban -p -e "CREATE DATABASE agent_webhook_bridge_<agent> CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 php artisan migrate --force
 ```
 
@@ -42,7 +44,7 @@ It must exit 0: correct every `FAIL` and run it again. A warning does not change
 
 ## 5. Tokens
 
-Put each token in its file under `BRIDGE_DIR`, mode 600. The directories exist already.
+Put each token in its file under `BRIDGE_DIR`, mode 600. `bridge:init` made a directory for each provider the agent subscribes to; create a missing one with `mkdir -m 700`.
 
 - Which file each token goes in, and what reads it: [`config-schema.md`](config-schema.md) § *The files*.
 - How to write one without showing it or leaving it in your shell history: [`config-schema.md`](config-schema.md) § *Handling a secret VALUE (not just its file)*.
@@ -51,8 +53,11 @@ Put each token in its file under `BRIDGE_DIR`, mode 600. The directories exist a
 ## 6. Cache the config
 
 ```bash
+chmod 700 bootstrap/cache
 php artisan optimize
 ```
+
+The cache holds the values of `.env`, the database password and the app key included, so no other account may open that directory.
 
 From here on, an edit to `.env` does nothing until you run `php artisan optimize` again.
 
@@ -78,7 +83,7 @@ Run it for every pm and solo seat. It prints the `board_tools:` block to paste i
 php artisan bridge:client-pack:install
 ```
 
-It publishes the channel server that seats with board tools install from this bridge.
+It publishes the channel server that seats with board tools install from this bridge. It downloads it from the bridge's own GitHub repo (`BRIDGE_CLIENT_PACK_REPO`), so it needs a GitHub token that can read that repo: [`writeback.md`](writeback.md) § *Which GitHub token a repo uses (card#11208 / DL-456)*.
 
 ## 10. GitHub repo webhooks
 
