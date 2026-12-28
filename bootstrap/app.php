@@ -1,12 +1,15 @@
 <?php
 
 use App\Bridge\Console\StrippingConsoleKernel;
+use App\Bridge\Http\WebhookRefusal;
+use App\Bridge\Http\WebhookRefusalCause;
 use App\Bridge\Support\RedactedErrorText;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -55,6 +58,17 @@ $app = Application::configure(basePath: dirname(__DIR__))
             Log::error($e->getMessage(), RedactedErrorText::logContext($e));
 
             return false;
+        });
+
+        // The framework refuses a request over the web PHP's post_max_size before a route is bound
+        // and reports no HttpException, so this is the only place that delivery can be logged.
+        // It returns nothing: the framework still renders its own response.
+        $exceptions->render(function (PostTooLargeException $e, Request $request): void {
+            if ($request->is('webhooks/*')) {
+                WebhookRefusal::record($request, WebhookRefusalCause::PostMaxSizeExceeded, $e->getStatusCode(), [
+                    'bytes' => (int) $request->server('CONTENT_LENGTH'),
+                ]);
+            }
         });
     })->create();
 

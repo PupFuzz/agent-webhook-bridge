@@ -188,7 +188,7 @@ Runtime `config()` overrides the env-derived value, and tests that exercise a no
 
 ## G-018 — `401 scope_mismatch` means the event body's scope source ≠ the `?b=<scope>` query param (per-adapter)
 
-**Symptom:** A hand-crafted / smoke-test signed delivery returns `401 scope_mismatch`. The HMAC verified fine; the body is rejected afterwards on the payload-scope vs URL-scope double-check.
+**Symptom:** A hand-crafted / smoke-test signed delivery returns `401 scope_mismatch`. The HMAC verified fine; the body is rejected afterwards on the payload-scope vs URL-scope double-check. The log has a `bridge receiver: 401 scope_mismatch` warning with the URL's scope.
 
 **Cause:** The receiver re-derives the scope **from the body** via the provider adapter and requires it to equal `?b=<scope>` (`WebhookController::receive()` — the payload-scope vs URL-scope check returns 401). The body-scope source is **per-adapter**: GitHub = `repository.full_name` (`GitHubAdapter::parse()` — `nestedScalar(..., 'repository', 'full_name') ?? ''`), kanban = `board_id`. A test payload that omits that source yields scope `''` → mismatch → 401. This is intentional — it stops a delivery signed for scope A from being processed as scope B.
 
