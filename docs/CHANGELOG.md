@@ -11,6 +11,9 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Changed
 
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
+- **card#15974 / DL-536** — **`bridge:check --format=json` can now give the fix for a finding apart from its description.** Each finding has three more keys: `summary` (what was found and what it breaks), `remedy` (what to do) and `detail` (how the check knows, and the caveats).
+  - No check fills `remedy` or `detail` yet, so both are `null`, and `summary` holds the same text as `message`. Later changes split the long messages check by check.
+  - The text report and the exit status do not change. `schema` stays `1`: keys were only added.
 
 ### Fixed
 

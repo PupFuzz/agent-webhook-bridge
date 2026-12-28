@@ -219,6 +219,9 @@ final class CheckJsonRenderer
             'severity' => $finding->severity->value,
             'agent' => $agent,
             'message' => $finding->message,
+            'summary' => $finding->summary,
+            'remedy' => $finding->remedy,
+            'detail' => $finding->detail,
         ];
     }
 
