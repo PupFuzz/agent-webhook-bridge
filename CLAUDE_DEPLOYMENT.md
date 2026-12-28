@@ -79,7 +79,7 @@ sudo apache2ctl -M | grep proxy_fcgi          # expect proxy_fcgi_module (PHP-FP
 sudo apache2ctl -M | grep php                  # expect NOTHING
 php -v && composer --version                    # PHP 8.5.x, Composer 2.x
 sudo apache2ctl -S | grep <host>                # vhost routes /webhooks/* to the install's public/ dir
-# FPM pool php.ini: post_max_size ≳ BRIDGE_MAX_BODY_BYTES (e.g. 2M; PHP's own default is 8M) — defense-in-depth bound on EnvelopeSizeLimit
+# FPM pool php.ini: post_max_size ≥ BRIDGE_MAX_BODY_BYTES (e.g. 2M; PHP's own default is 8M) — a delivery over post_max_size is refused with 413, whatever BRIDGE_MAX_BODY_BYTES allows
 ```
 
 Verify each agent's vhost has its **own PHP-FPM pool**, so recycling one pool never disrupts the other's in-flight request.
@@ -304,6 +304,7 @@ php artisan bridge:client-pack:install             # publish THIS release's chan
 php artisan bridge:check                           # VALIDATE BEFORE serving — names a stale custom classifier / config drift; STOP if non-zero.
                                                   # install.receiver_post_max_size WARNs when the WEB PHP's post_max_size
                                                   # (the receiver records it on each delivery) is below BRIDGE_MAX_BODY_BYTES:
+                                                  # a delivery over post_max_size is refused with 413 and not retried;
                                                   # raise it to the value the line names in the ini / pool file it names and
                                                   # reload PHP; UNVALIDATED "UNMEASURED" until a delivery has arrived —
                                                   # its line carries the commands that read the value by hand (card#12576)
@@ -521,7 +522,7 @@ kanban-board's webhook delivery retries on **5xx / 429 only** (≈11 attempts ov
 | `200 ok` / `200 pong` | processed (or a connectivity ping) | done |
 | `400` | malformed envelope / invalid provider / invalid scope | **not retried** |
 | `401` | bad signature / unknown scope / scope mismatch | not retried |
-| `413` | body over the size cap | not retried (nor by GitHub) |
+| `413` | body over the size cap, or over the web PHP's `post_max_size` | not retried (nor by GitHub) |
 | `500` | transient/internal failure (DB down, **malformed config**, durable inbox-write failure) | **retried** on the ~11-day curve |
 
 The receiver logs why it refused a delivery: § *Diagnose*, *Deliveries are refused*.

@@ -61,6 +61,16 @@ class ReceiverPostMaxSizeCheckTest extends TestCase
         $this->assertStringContainsString('sudo systemctl reload php8.5-fpm', $f->message);
     }
 
+    public function test_the_warning_says_a_delivery_over_the_limit_is_refused_and_how_the_log_names_it(): void
+    {
+        $this->recorded('512K');
+
+        $message = $this->only()->message;
+
+        $this->assertStringContainsString('A delivery over post_max_size is refused with 413 before the bridge reads it', $message);
+        $this->assertStringContainsString('`bridge receiver: 413 post_max_size_exceeded`', $message);
+    }
+
     public function test_the_minimum_named_is_the_cap_rounded_up_to_whole_mebibytes(): void
     {
         config(['bridge.max_body_bytes' => 1048577]);
