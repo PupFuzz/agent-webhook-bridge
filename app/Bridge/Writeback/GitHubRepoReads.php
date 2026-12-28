@@ -6,23 +6,15 @@ use SensitiveParameter;
 use Throwable;
 
 /**
- * GitHub's answers to `GET /repos/{repo}` ({@see GitHubReadClient::probeRepo()}), each asked for once
- * per token and repo for the life of this object. A failure is an answer too: it is kept and thrown
- * again, so every reader judges the same refusal.
- *
- * Hold one for a single run and drop it with the run: a kept answer is never refreshed, and a kept
- * failure carries the request that was refused, its token included.
+ * GitHub's answers to `GET /repos/{repo}`, failures included, each asked for once per token and repo.
+ * Drop it with the run: answers are never refreshed, and a kept failure holds the token it was sent.
  */
 final class GitHubRepoReads
 {
     /** @var array<string, GitHubRepoView|Throwable> */
     private array $answers = [];
 
-    /**
-     * `$timeoutSeconds` bounds the request this call makes, if it makes one.
-     *
-     * @throws Throwable what {@see GitHubReadClient::probeRepo()} threw for this token and repo
-     */
+    /** @throws Throwable what {@see GitHubReadClient::probeRepo()} threw for this token and repo */
     public function view(#[SensitiveParameter] string $token, string $repo, int $timeoutSeconds = GitHubReadClient::TIMEOUT_SECONDS): GitHubRepoView
     {
         // Hashed, so no key of this array is a token. GitHub ignores case in a repo name.
