@@ -2915,7 +2915,9 @@ agent session ──MCP tools/call──▶ channel server ──ssh stdin/stdou
   become known; each is refused without `--agent`, and a `--pubkey-from` file that is not
   exactly one well-formed public-key line is refused before any pin command is printed.
   The static `bin/provision-board-tools.py` program owns both legs from a single
-  source that cannot drift: `--role a` (root, Linux, on the bridge box) pins the
+  source that cannot drift (it imports `bin/board_tools_seat_programs.py`, which writes the
+  seat's launcher shim and the `bridge-board-call` link, from the same directory: run it from a
+  bridge checkout, never as a copied single file): `--role a` (root, Linux, on the bridge box) pins the
   forced-command `authorized_keys` line — the **sole** security boundary — and makes
   **no** `sshd_config` change (card 5091 retired the account-level `Match User`
   hardening; see `docs/multi-host.md § 3`); `--role b` (the calling seat, cross-platform
