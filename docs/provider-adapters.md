@@ -113,7 +113,7 @@ Named `Class::member`, not `$this->member()` — that spelling is the one `bin/c
 
 ## Implementing parse
 
-`parse` receives the verified request and its raw body. It must return an `EventDto`. Any fatal condition throws `InvalidEnvelopeException` — the controller turns that into a 400.
+`parse` receives the verified request and its raw body. It must return an `EventDto`. Any fatal condition throws `InvalidEnvelopeException` — the controller turns that into a 400 and writes the exception's message to the log, so the message names the field or header and never holds a value from the request.
 
 **Event type in the body** (like kanban-board):
 

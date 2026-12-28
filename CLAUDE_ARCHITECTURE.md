@@ -11,7 +11,9 @@ Upstream system (kanban-board, GitHub, ...)
  routes/webhooks.php
    ├─ RecordWebhookOutcome         terminable: handle() only passes through (see [terminate] below)
    ├─ RecordReceiverPhpLimits      terminable: handle() only passes through (see [terminate] below)
-   ├─ EnvelopeSizeLimit            reject oversized bodies (413, logged)
+   │                               (every refusal below: WebhookRefusal answers and, after the
+   │                               response, logs one rate-limited line with the cause)
+   ├─ EnvelopeSizeLimit            reject oversized bodies (413)
    ├─ VerifyHmacSignature          constant-time HMAC over the RAW body; loads the
    │                               per-(provider,scope) secret; sets bridge.{provider,scope_id,body}
    ▼
@@ -54,6 +56,8 @@ Upstream system (kanban-board, GitHub, ...)
                (post_max_size, SAPI, loaded ini) to <state_dir>/receiver-php-limits.json,
                rewritten only when a value changed; read by bridge:check (DL-499).
                Same route scope as above; never throws (a fault is logged).
+ [terminating] WebhookRefusal: on a refused delivery only, the rate-limited log line
+               that names the cause; never throws (DL-535).
  [terminating] RetentionGate: interval-gated, non-blocking-locked, BOUNDED prune
                of webhook_events (+ cascading agent_dispatches) + inbox*.jsonl.
  [terminating] StandupGate / JobSchedulerGate: the same four properties, over a
@@ -67,13 +71,14 @@ Upstream system (kanban-board, GitHub, ...)
 Symfony's `Response::send()` has already called `fastcgi_finish_request()`, so the prune costs the
 client nothing — measured: a pass deleting 20,000 rows (≥0.911s of work) left `time_total` at 0.2555s
 against a 0.231–0.258s no-prune baseline. It is the only stage that runs *work* after the 200, and it is
-deliberately the *only* thing allowed to. (Two other after-response steps are not work in this sense.
+deliberately the *only* thing allowed to. (These after-response steps are not work in this sense.
 DL-409's `RecordWebhookOutcome::terminate()`: one read of a small state file on a healthy install, and a
 locked rewrite of it only while deliveries are failing. It runs on every status a routed request ends in,
 5xx included, which is the point of it; no gate here does. And DL-499's
 `RecordReceiverPhpLimits::terminate()`: one read of `<state_dir>/receiver-php-limits.json`, and an atomic
 rewrite of it only when the web process's recorded PHP limits differ from it — after a PHP reload or a
-pool edit, not per delivery. It too runs on every routed status, and a fault is logged, never thrown.) Retention holds an FPM worker, so it is interval-gated (~24h once
+pool edit, not per delivery. It too runs on every routed status, and a fault is logged, never thrown. And DL-535's
+`WebhookRefusal`: only on a refused delivery, a few cache operations and at most one log line, never thrown.) Retention holds an FPM worker, so it is interval-gated (~24h once
 drained), bounded (`retention.batch` rows per leg), guarded by a **non-blocking** `Cache::lock` (a
 blocking one would queue concurrent receives behind the pruner — the exact DL-001 regression), and it
 never throws (a 5xx would make the provider redeliver, compounding the failure). This replaced DL-012's
@@ -125,7 +130,8 @@ At-least-once is **borrowed**, not built — with ONE built exception, the rate-
 |---|---|
 | `routes/webhooks.php` | The `/webhooks/{provider}` route + middleware stack |
 | `app/Http/Middleware/VerifyHmacSignature.php` | Loads the per-`(provider,scope)` secret, computes HMAC over the **raw** request body, constant-time compare. Stashes `bridge.{provider,scope_id,body}` request attributes. |
-| `app/Http/Middleware/EnvelopeSizeLimit.php` | Rejects bodies over the configured cap before HMAC work, logging each `413` (`bridge receiver: 413 body_too_large`; never the body, DL-499) |
+| `app/Http/Middleware/EnvelopeSizeLimit.php` | Rejects bodies over the configured cap before HMAC work (`413 body_too_large`) |
+| `app/Bridge/Http/WebhookRefusal.php` + `WebhookRefusalCause.php` | The one place a delivery is refused: `respond()` builds the sender's answer and queues the `bridge receiver: <status> <cause>` warning, which is written after the response, rate-limited per cause, and takes nothing from the body, the signature header or the secret file. A cache store that cannot count leaves one line per window, bounded by a stamp file in the state directory; no fault in the cache, the stamp or the log can change the answer (DL-535). `bootstrap/app.php` calls `record()` for the 413 that Laravel gives over the web PHP's `post_max_size`, before a route is bound |
 | `app/Http/Middleware/RecordReceiverPhpLimits.php` | Terminable, on the webhook route only: has the web process record its own `post_max_size`, SAPI, PHP version and loaded ini file via `App\Bridge\Support\ReceiverPhpLimits` (written only when a value changed; a CLI process never writes it), which `bridge:check`'s `install.receiver_post_max_size` reads (DL-499). Changes no response and never throws. |
 | `app/Http/Middleware/RecordWebhookOutcome.php` | Terminable, on the webhook route only (its ORDER there is not load-bearing; `terminate()` is gathered from the route): hands each routed request's final status to `App\Bridge\Support\WebhookOutageRecord` (the file-backed run of consecutive 5xx that `bridge:inbox` surfaces, DL-409). Changes no response and never throws. |
 | `app/Http/Controllers/Webhook/WebhookController.php` | Parse envelope → ping short-circuit → scope double-check → hand off to `DispatchService` |

@@ -3,7 +3,8 @@
 namespace App\Http\Middleware;
 
 use App\Bridge\Adapters\WebhookAdapterFactory;
-use App\Bridge\Http\PlainTextResponse;
+use App\Bridge\Http\WebhookRefusal;
+use App\Bridge\Http\WebhookRefusalCause;
 use App\Bridge\Support\WebhookSecretFailure;
 use App\Bridge\Support\WebhookSecretResolver;
 use App\Bridge\Validation\ProviderName;
@@ -32,10 +33,11 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * 413 is a deterministic 4xx (a body over `bridge.max_body_bytes`). Neither
  * kanban-board nor GitHub retries it, so an over-limit delivery is dropped — a
- * retry of the same too-big body can't succeed — and EnvelopeSizeLimit logs each
- * one. A GitHub push has no fixed size bound (config/bridge.php says why the
- * default is what it is), which is why the release-landed wake also reads the
- * bounded `pull_request.closed` (card#12576).
+ * retry of the same too-big body can't succeed. A GitHub push has no fixed size
+ * bound (config/bridge.php says why the default is what it is), which is why the
+ * release-landed wake also reads the bounded `pull_request.closed` (card#12576).
+ *
+ * Every refusal goes through {@see WebhookRefusal}, which also logs its cause.
  *
  * On success it stashes the resolved adapter + raw body + scope + provider on
  * the request so the controller doesn't re-resolve or re-read them.
@@ -47,27 +49,27 @@ class VerifyHmacSignature
         $provider = $request->route('provider');
         $provider = is_string($provider) ? $provider : '';
         if (! ProviderName::matches($provider)) {
-            return PlainTextResponse::make('invalid_provider', 400);
+            return WebhookRefusal::respond($request, WebhookRefusalCause::InvalidProvider, 'invalid_provider', 400);
         }
         if (! WebhookAdapterFactory::supports($provider)) {
-            return PlainTextResponse::make('unknown_provider', 400);
+            return WebhookRefusal::respond($request, WebhookRefusalCause::UnknownProvider, 'unknown_provider', 400);
         }
 
         $scopeId = $request->query('b');
         if (! is_string($scopeId) || ! ScopeId::matches($scopeId)) {
-            return PlainTextResponse::make('invalid_scope', 400);
+            return WebhookRefusal::respond($request, WebhookRefusalCause::InvalidScope, 'invalid_scope', 400);
         }
 
         $secret = WebhookSecretResolver::resolve($provider, $scopeId);
         if ($secret instanceof WebhookSecretFailure) {
-            return $this->failSecret($secret);
+            return $this->failSecret($request, $secret);
         }
 
         $body = $request->getContent();
         $adapter = WebhookAdapterFactory::for($provider);
 
         if (! $adapter->verifySignature($request, $body, $secret)) {
-            return PlainTextResponse::make('sig_mismatch', 401);
+            return WebhookRefusal::respond($request, WebhookRefusalCause::SigMismatch, 'sig_mismatch', 401);
         }
 
         $request->attributes->set('bridge.provider', $provider);
@@ -91,18 +93,18 @@ class VerifyHmacSignature
      * ⛔ `SecretUnreadable` answers `unknown_scope` DELIBERATELY, and the collapse is the
      * contract rather than an oversight: the caller is unauthenticated, so it learns
      * nothing about this install's filesystem — and, load-bearing, an OS permission
-     * fault must not flip the upstream's retry decision. `bridge:sign` reads the finer
-     * case and tells the operator which of the two it actually is.
+     * fault must not flip the upstream's retry decision. The refusal's log line and
+     * `bridge:sign` tell the operator which of the two it actually is.
      */
-    private function failSecret(WebhookSecretFailure $failure): Response
+    private function failSecret(Request $request, WebhookSecretFailure $failure): Response
     {
         return match ($failure) {
             WebhookSecretFailure::ConfigSecretDirMissing,
             WebhookSecretFailure::ConfigSecretDirNotAbsolute,
             WebhookSecretFailure::SecretPermsInsecure,
-            WebhookSecretFailure::EmptySecretFile => PlainTextResponse::make($failure->value, 500),
+            WebhookSecretFailure::EmptySecretFile => WebhookRefusal::respond($request, $failure, $failure->value, 500),
             WebhookSecretFailure::UnknownScope,
-            WebhookSecretFailure::SecretUnreadable => PlainTextResponse::make(WebhookSecretFailure::UnknownScope->value, 401),
+            WebhookSecretFailure::SecretUnreadable => WebhookRefusal::respond($request, $failure, WebhookSecretFailure::UnknownScope->value, 401),
         };
     }
 }
