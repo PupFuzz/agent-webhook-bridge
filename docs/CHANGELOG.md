@@ -22,6 +22,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#15971** (#1273) — **Internal only: the code that creates, renames, moves and re-lanes cards for coordination issues now has its own file.** It moved out of `CoordinationClassifier` into `CoordCardFamilies`. Every event is handled as before, and no config key changes. There is nothing to do.
 
 - **card#15972** (#1274) — **Internal: the part of `bin/provision-board-tools.py` that writes a seat's launcher is now its own file, `bin/board_tools_seat_programs.py`.** The files the script writes, its output, its exit codes and its flags stay the same. A bridge checkout holds both files, so there is nothing to do. If you copied the script alone to a host, that copy no longer runs once you update it: run the script from a checkout.
+- **card#15977** (#1277) — **`bridge:check` asks GitHub about each repository once per run instead of twice.** Two of its checks read the same repository with the same token; they now share the one answer, so a run sends one GitHub request less for each repository that both checks read. For the same answer from GitHub, each check reports what it did before, and the exit status does not change. If that one request fails, both checks say so. An answer is never shared between two tokens and is not kept after the run.
 
 ### Fixed
 
@@ -44,6 +45,9 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - A delivery over the web PHP's `post_max_size` is logged too, as `post_max_size_exceeded`.
   - The lines are rate-limited, the `413` line included, because anyone can send a request to the receiver. The next line says about how many were left out. When the cache store fails, or is `array` or `null`, one refusal per five minutes is still logged, and it says that the store failed.
   - The line does not read the secret, the signature header or the body. (card#15958)
+- **card#15988** (#1276) — **`bridge:check` now says that a webhook over the web PHP's `post_max_size` is refused.** Its `receiver post_max_size` warning said that such a delivery still reaches the bridge. It does not: it is refused with 413 and the sender does not retry it.
+  - The warning appears in the same cases as before, when `post_max_size` is below `BRIDGE_MAX_BODY_BYTES`, and still does not fail the run. If you have left it standing, raise `post_max_size` as the line says.
+  - The notes for 0.108.0 below make the same false statement.
 
 ### Security
 

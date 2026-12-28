@@ -777,6 +777,26 @@ class BridgeCommandsTest extends TestCase
         ]);
     }
 
+    public function test_one_check_run_never_sends_github_the_same_request_twice(): void
+    {
+        $this->placeUsableGithubTokenFile();
+        $this->writeWritebackWithToken();
+        Http::fake(['*/tasks/search.json*' => Http::response(['data' => []])] + $this->fakePreload());
+
+        $this->assertSame(0, Artisan::call('bridge:check'));
+
+        $requests = Http::recorded(fn (Request $request): bool => str_starts_with($request->url(), 'https://api.github.com/'))
+            ->map(fn (array $sent): string => $sent[0]->method().' '.$sent[0]->url())->countBy()->all();
+        $this->assertSame([
+            'GET https://api.github.com/repos/owner/repo' => 1,
+            'GET https://api.github.com/rate_limit' => 1,
+            'GET https://api.github.com/repos/owner/repo/issues/comments?per_page=1' => 1,
+            'GET https://api.github.com/repos/owner/repo/pulls?state=all&per_page=30' => 1,
+            'POST https://api.github.com/repos/owner/repo/issues/7/comments' => 1,
+            'GET https://api.github.com/user' => 1,
+        ], $requests);
+    }
+
     public function test_check_warns_when_the_resolved_reconcile_token_is_invalid(): void
     {
         // DL-186: a resolved-but-expired reconcile token (classically a stale
