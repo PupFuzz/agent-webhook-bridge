@@ -296,10 +296,12 @@ final class WritebackBoardStateCheck implements Check
         }
     }
 
-    /** The fix for a board read that answered without what it should hold. $key is the mapping key holding the board's id. */
-    public static function verifyBoardAccess(string $key = 'board_id'): string
+    /** The fix for a board read that answered without what it should hold. $addedBoardKey names an added board's own key (`boards.<id>`). */
+    public static function verifyBoardAccess(?string $addedBoardKey = null): string
     {
-        return "verify `{$key}` in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check";
+        $key = $addedBoardKey === null ? '`board_id`' : "`{$addedBoardKey}`";
+
+        return "verify {$key} in writeback.json and that the writeback token's user is a member of that board, then re-run bridge:check";
     }
 
     /**
@@ -339,7 +341,7 @@ final class WritebackBoardStateCheck implements Check
             // made, so it is UNVALIDATED, not a warn about the config: nothing here
             // is evidence the ids are wrong.
             yield Finding::unvalidated("writeback: could NOT check the mapped stage ids for {$repo} — board {$boardId} returned no workflow stages, so there was nothing to compare them against")
-                ->withRemedy(self::verifyBoardAccess($at ?? 'board_id'))
+                ->withRemedy(self::verifyBoardAccess($at))
                 ->withDetail("a typo'd id would look exactly like this");
         } else {
             $unknownStages = array_values(array_unique(array_diff($targets, $boardStageIds)));
