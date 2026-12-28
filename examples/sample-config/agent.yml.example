@@ -1,7 +1,8 @@
 # agent-webhook-bridge — per-agent configuration template.
 #
 # SETUP:
-#   1. Copy this file to $BRIDGE_DIR/<your-agent-name>.yml
+#   1. Copy this file to $BRIDGE_DIR/<your-agent-name>.yml, or let
+#      `php artisan bridge:init` create that file, mode 600 (docs/install.md)
 #   2. Fill in the values for your install.
 #   3. `chmod 600 $BRIDGE_DIR/<your-agent-name>.yml`
 #

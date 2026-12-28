@@ -55,23 +55,17 @@ Don't use the bridge when:
 
 ## Quick start
 
-> Detailed setup + ops guide: [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md). What follows is the 30-second overview.
+[`docs/install.md`](docs/install.md) has the whole install, in order, with every command. In short:
 
-1. **Clone & install deps**:
+1. Clone the repo and install its dependencies.
+2. Create `.env`, the database and its tables.
+3. Create the agent's files, its GitHub webhook secrets included:
    ```bash
-   git clone https://github.com/your-org/agent-webhook-bridge.git
-   cd agent-webhook-bridge && composer install
+   php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>
    ```
-2. **Create your DB + run migrations**: configure `.env` (copy `.env.example`), then `php artisan migrate`
-3. **Configure your agent identity**: copy `examples/sample-config/agent.yml.example` to `~/.config/agent-webhook-bridge/<your-agent-name>/<agent>.yml` and fill in your kanban API token, user_id, and webhook secret paths.
-4. **Validate the install**: `php artisan bridge:check`
-5. **Provision subscriptions**: `php artisan bridge:provision`
-6. **Give every pm and solo seat the two-way board tools — that is the default, not a per-agent question.** A pm or solo seat always gets them: they let it read, file and correct its own cards from inside its session, and they carry `ci_await`, which waits for CI without polling GitHub. Run `php artisan bridge:provision-tools --agent=<name>`, which prints a paste-ready `board_tools:` block and then, once the block names the ssh transport, that agent's whole **setup packet**; every GitHub repo webhook on this install sends **Workflow runs** beside **Pushes**, because a pm or solo seat can `ci_await` any repo the install receives ([`docs/writeback.md § 4`](docs/writeback.md#4-the-repo-webhook-one-time-in-github)). **An impl seat needs no kanban token** — every card write through the bridge is made with the bridge's writeback token — and either block shape works for it: a *scope-less* block, `board_tools: {enabled: true}` with no board scope, which serves only the CI tools and is what a fresh framework install writes ([`docs/board-tools.md § Scope-less agents`](docs/board-tools.md#scope-less-agents-the-ci-tools-without-a-board-card11283--dl-461)), or a scoped one. For an agent that needs no `board_tools:` block at all, declare `board_tools:` with `enabled: false` in its YAML to silence its NEXT STEPS line; that records the decision **while the block is present**. ⚠ Deleting that YAML later is a different act — a decommission, which `bridge:check` re-opens as a LOST failure if this install ever recorded an enabled block for the agent, and which is stated with an explicit `retired:` key: [`docs/board-tools.md § Retiring a seat`](docs/board-tools.md#retiring-a-seat). Step 4's `bridge:check` prints a **NEXT STEPS** line for every agent with no `board_tools:` block at all, and that block is the entry point. Roles and handoff for the ssh door (one of its steps is a human's): [`docs/board-tools-enablement.md`](docs/board-tools-enablement.md). HTTP-door runbook: [`docs/board-tools.md § Same-box enablement (Apache/FPM)`](docs/board-tools.md#same-box-enablement-apachefpm).
-7. **Deploy the app**: point Apache + PHP-FPM at `public/`; no worker, no daemon, and no cron is required — the one OPT-IN crontab line an install may add is `bridge:tick` over the periodic-job registry (`docs/periodic-jobs.md`), and an install that adds nothing runs the registry off the inbound webhook. Step 6's `bridge:provision-tools` **prints that line for this install** — absolute interpreter, absolute paths, ONE line per install and never one per agent — until the install has adopted a tick.
-8. **Wire your agent hooks** (Claude Code example): see `examples/claude-code/settings.json.example`.
-9. **Configure AND verify the live-event path** — GitHub answering `200` is not evidence that any agent will be woken, and neither is a green `bridge:check`. The install is done when an event has been seen arriving in a session: [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) § *Live-event path — configure it, then SEE a wake*.
+4. Follow [`docs/install.md`](docs/install.md) from step 5: tokens, webhooks, board tools, the web server and the agent's hooks.
 
-After step 9, kanban activity reaches your agent's session-start surface, and — once step 9's verify step has passed for that seat — its mid-session surface within seconds of the webhook arriving. Edit a card via the kanban UI, start a new Claude session, see the event in your context.
+The install is done when an event has been seen arriving in the agent's session. A `200` to GitHub and a green `bridge:check` do not show that.
 
 ## Multi-agent support
 
@@ -103,7 +97,8 @@ php artisan migrate             # run DB migrations
 ## Documentation
 
 - [`CLAUDE_ARCHITECTURE.md`](CLAUDE_ARCHITECTURE.md) — Synchronous request lifecycle, package map, at-least-once model
-- [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) — Install + update + cutover, runtime ops (status contract, log/state locations, CLI reference, replay), diagnose
+- [`docs/install.md`](docs/install.md) — Install the bridge on a new host, in order
+- [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) — Host layout, `.env` and pre-flight, update + cutover, runtime ops (status contract, log/state locations, CLI reference, replay), diagnose
 - [`docs/customization.md`](docs/customization.md) — Write your own classifier, handlers (PHP)
 - [`docs/provider-adapters.md`](docs/provider-adapters.md) — Add support for a new webhook-emitting upstream
 - [`docs/multi-agent.md`](docs/multi-agent.md) — Run parallel agents on the same bridge

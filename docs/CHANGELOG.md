@@ -26,6 +26,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - **card#15972** (#1274) — **Internal: the part of `bin/provision-board-tools.py` that writes a seat's launcher is now its own file, `bin/board_tools_seat_programs.py`.** The files the script writes, its output, its exit codes and its flags stay the same. A bridge checkout holds both files, so there is nothing to do. If you copied the script alone to a host, that copy no longer runs once you update it: run the script from a checkout.
 - **card#15977** (#1277) — **`bridge:check` asks GitHub about each repository once per run instead of twice.** Two of its checks read the same repository with the same token; they now share the one answer, so a run sends one GitHub request less for each repository that both checks read. For the same answer from GitHub, each check reports what it did before, and the exit status does not change. If that one request fails, both checks say so. An answer is never shared between two tokens and is not kept after the run.
+- **card#15973** — **Docs only: the steps to install the bridge on a new host are now in one place, `docs/install.md`.** `README.md` and `CLAUDE_DEPLOYMENT.md` § Fresh install held older copies of the steps, and now point to that page. The page now also links to the rules for the receiver URL and to what the `bridge:check` lines mean. `docs/writeback.md` § 4 now says that `bridge:init` creates the GitHub webhook secret, and how a person enters it in GitHub. On an install that already runs there is nothing to do.
 
 ### Fixed
 

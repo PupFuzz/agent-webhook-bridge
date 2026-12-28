@@ -69,13 +69,16 @@ php artisan bridge:provision
 
 It registers this bridge with each kanban board the agents subscribe to, and writes those webhook secrets itself.
 
+- It refuses a `BRIDGE_RECEIVER_BASE_URL` that is not a valid URL or does not lead to this app: [`config-schema.md`](config-schema.md) § *1. Per-install*, the row of that key.
+- If `writeback.json` exists without an `identity_id`, it offers the value: [`writeback.md`](writeback.md) § *2. `writeback.json`*.
+
 ## 8. Board tools: bridge:provision-tools
 
 ```bash
 php artisan bridge:provision-tools --agent=<name>
 ```
 
-Run it for every pm and solo seat. It prints the `board_tools:` block to paste into the agent's YAML and what to do next: [`board-tools.md`](board-tools.md) § *Same-box enablement (Apache/FPM)*, or [`board-tools-enablement.md`](board-tools-enablement.md) for a seat that connects over ssh.
+Run it for every pm and solo seat. It prints the `board_tools:` block to paste into the agent's YAML and what to do next: [`board-tools.md`](board-tools.md) § *Same-box enablement (Apache/FPM)*, or [`board-tools-enablement.md`](board-tools-enablement.md) for a seat that connects over ssh. For any other seat: [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Fresh install*.
 
 ## 9. Client pack: bridge:client-pack:install
 
@@ -102,6 +105,8 @@ Stop if it exits non-zero. Read every warning. These are expected here, because 
 - a seat that `client_fleet` lists for bootstrap, with its command;
 - `github.delivery_history`: no delivery recorded yet;
 - a webhook whose most recent delivery, the ping GitHub sent when you created it, was not a 2xx.
+
+What the lines on the client pack, the webhooks and CI reads mean, and how to fix each: [`board-tools-enablement.md`](board-tools-enablement.md) § *Done means `bridge:check` says so*.
 
 ## 12. Web server
 
