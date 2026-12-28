@@ -18,6 +18,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#15971** (#1283) — **Internal only: the code that decides which coordination message, release landing or CI run wakes an agent is now split into one file per concern.** It moved out of `CoordinationClassifier`, and the history in its comments is gone. Every event is handled as before, and no config key, message or log line changes. A custom classifier that extends `CoordinationClassifier` keeps working. There is nothing to do.
 - **card#15974** (#1282) — **Internal only: two long functions of `bridge:check` are now split into one function per question.** They are in the checks of the `writeback.json` mappings and of the mapped boards. The output, the exit status and the requests to kanban are the same as before. There is nothing to do.
 - **card#15974** (#1282) — **`bridge:check` now shows the fix on its own line for the checks of the PR-to-card writeback.** This covers `writeback.json` mappings, the state of the mapped boards, `identity_id`, the alert channel, by-ref correlation, owed writes and the source of cards on a shared board. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.

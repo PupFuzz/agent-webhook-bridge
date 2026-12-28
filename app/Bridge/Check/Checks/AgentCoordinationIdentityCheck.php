@@ -21,7 +21,7 @@ use App\Bridge\Support\Finding;
  * (`Actor::$name` non-null means the registry already decided). The seat's live-wake is
  * structurally dead while every other signal — the webhook, the socket, the exit code —
  * says the install is healthy. The same key breaks an impl-wake seat one family over:
- * `CoordinationClassifier::makeImplIntent()`'s docblock already states the invariant.
+ * `ImplCiWakeFamily::intent()`'s docblock already states the invariant.
  *
  * ⛔ IT IS A `warn` AND IT DISCLOSES WHAT IT CANNOT TELL APART, BECAUSE THE COMBINATION
  * IS NOT ALWAYS WRONG — that is a measured claim here, not a hedge. Two install states
