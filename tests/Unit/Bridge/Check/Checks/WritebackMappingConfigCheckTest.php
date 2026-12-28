@@ -3,6 +3,7 @@
 namespace Tests\Unit\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\Checks\WritebackByRefCheck;
 use App\Bridge\Check\Checks\WritebackMappingConfigCheck;
 use App\Bridge\Support\CardTokenGrammar;
 use App\Bridge\Support\ClosureGrammar;
@@ -94,6 +95,10 @@ class WritebackMappingConfigCheckTest extends TestCase
             'writeback: issue_population=all for '.self::REPO.' — the bridge is the SOLE real-time mover',
             $findings[0]['message'],
         );
+        $this->assertSame(
+            "make sure the consumer's reconcile is extended to correlate non-prefixed issues by github_issue by-ref",
+            $findings[0]['remedy'],
+        );
         // The control for the correlation leg below: on the default `ref` it stays silent.
         $this->assertStringNotContainsString('BRIDGE_WRITEBACK_CORRELATION', $this->joined($findings));
     }
@@ -127,6 +132,7 @@ class WritebackMappingConfigCheckTest extends TestCase
             $findings[1]['message'],
         );
         $this->assertStringContainsString("correlate the wrong repo's issue #N", $findings[1]['message']);
+        $this->assertSame(WritebackByRefCheck::switchToRefRemedy(), $findings[1]['remedy']);
     }
 
     // ---- issuePopulationAgreement(): the cross-config three-state compare ----
@@ -152,7 +158,8 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[1]['severity']);
         $this->assertStringContainsString('the two movers DISAGREE on issue_population', $findings[1]['message']);
-        $this->assertStringContainsString("is 'prefixed'", $findings[1]['message']);
+        $this->assertStringContainsString("is 'prefixed'", $findings[1]['summary']);
+        $this->assertStringContainsString('set kanban.boards[].issue_population=all for that board', (string) $findings[1]['remedy']);
     }
 
     public function test_an_unset_coord_config_is_cannot_verify_not_agreement(): void
@@ -162,7 +169,9 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[1]['severity']);
         $this->assertStringContainsString('CANNOT VERIFY', $findings[1]['message']);
-        $this->assertStringContainsString('$COORD_CONFIG is not set', $findings[1]['message']);
+        $this->assertStringContainsString('$COORD_CONFIG is not set', $findings[1]['summary']);
+        $this->assertStringStartsWith('set BRIDGE_COORD_CONFIG_PATH in .env', (string) $findings[1]['remedy']);
+        $this->assertStringContainsString('no-backstop gap', (string) $findings[1]['detail']);
     }
 
     public function test_an_absent_coord_config_file_is_cannot_verify_and_names_the_path(): void
@@ -242,9 +251,10 @@ class WritebackMappingConfigCheckTest extends TestCase
         $this->assertCount(1, $this->warnings($findings));
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString(
-            'stages.merged and stages.merged_to_main are the same stage — the Shipped→Released promote is a no-op',
+            'stages.merged and stages.merged_to_main are the same stage, so the Shipped→Released promote is a no-op',
             $findings[0]['message'],
         );
+        $this->assertSame('map them to distinct columns, or remove promote_on_release; then re-run bridge:check', $findings[0]['remedy']);
     }
 
     public function test_promote_on_release_with_distinct_stages_reports_no_no_op(): void
@@ -378,7 +388,8 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('could NOT determine whether any agent enables the coord-card-relane family', $findings[0]['message']);
-        $this->assertStringContainsString('agent prod-agent was not read to completion this run', $findings[0]['message']);
+        $this->assertStringContainsString('the classifier of agent prod-agent did not resolve (see the "agent prod-agent:" FAIL line)', $findings[0]['summary']);
+        $this->assertNull($findings[0]['remedy'], 'the FAIL line it names owns the one fix');
         // A disclosure, not a remediation: it must not send anyone to edit a families list
         // whose real content this run could not read.
         $this->assertStringNotContainsString('classifier.config.families', $findings[0]['message']);
@@ -402,7 +413,8 @@ class WritebackMappingConfigCheckTest extends TestCase
         $this->assertStringContainsString('coord-card-create', $message);
         $this->assertStringContainsString('classifier.config.families', $message);
         // The MECHANISM — what is actually dead, not merely that something is.
-        $this->assertStringContainsString('nothing is classified and no card is ever created', $message);
+        $this->assertStringContainsString('is INERT and no card is ever created', $findings[0]['summary']);
+        $this->assertStringContainsString('nothing is classified', (string) $findings[0]['detail']);
         // The remediation string is a doc surface, so the section it sends the operator to is
         // asserted by CONTENT — a leg naming no section sends them to a 950-line file.
         $this->assertStringContainsString('docs/writeback.md § Optional: real-time coordination issue → card (DL-198)', $message);
@@ -433,7 +445,8 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('could NOT determine whether any agent enables the coord-card-create family', $findings[0]['message']);
-        $this->assertStringContainsString('agent prod-agent was not read to completion this run', $findings[0]['message']);
+        $this->assertStringContainsString('the classifier of agent prod-agent did not resolve (see the "agent prod-agent:" FAIL line)', $findings[0]['summary']);
+        $this->assertNull($findings[0]['remedy'], 'the FAIL line it names owns the one fix');
         // A disclosure, not a remediation.
         $this->assertStringNotContainsString('classifier.config.families', $findings[0]['message']);
         $this->assertStringNotContainsString('docs/writeback.md', $findings[0]['message']);
@@ -488,6 +501,49 @@ class WritebackMappingConfigCheckTest extends TestCase
         $this->assertStringNotContainsString('coord-card-create', $this->joined($findings));
     }
 
+    // ---- the fix for a coord-card leg nothing drives ----
+
+    /** @return array<string, array{WritebackMapping, list<string>, string}> */
+    public static function coordCardFixes(): array
+    {
+        $lanes = ['later' => 42];
+        $mapping = fn (mixed ...$with): WritebackMapping => new WritebackMapping(...['boardId' => 8, 'stages' => [], 'coordCardStageId' => 21, ...$with]);
+
+        return [
+            'the move family without its key' => [$mapping(), ['coord-card-move'], 'set coord_card_terminal_stage_id in that mapping (with coord_card_stage_id'],
+            'the move key without its family' => [$mapping(moveCoordCards: true, coordCardTerminalStageId: 53), [], "add coord-card-move to the serving agent's classifier.config.families (if that key is not set yet, list coord-message too: a list replaces the default), or set move_coord_cards to false in the mapping to disable the move leg"],
+            'the move key without its family, lanes read by it alone' => [
+                $mapping(moveCoordCards: true, coordCardTerminalStageId: 53, coordCardLaneStageIds: $lanes),
+                ['coord-card-relane'],
+                'or set move_coord_cards to false in the mapping (and remove coord_card_lane_stage_ids, which does not load on its own)',
+            ],
+            'the create key without its family' => [$mapping(createCoordCards: true), [], "add coord-card-create to the serving agent's classifier.config.families (if that key is not set yet, list coord-message too: a list replaces the default), or remove create_coord_cards from the mapping if the create leg is not wanted"],
+            'the create key without its family, lanes read by it alone' => [
+                $mapping(createCoordCards: true, coordCardLaneStageIds: $lanes),
+                [],
+                'or remove create_coord_cards from the mapping (and remove coord_card_lane_stage_ids, which does not load on its own)',
+            ],
+            'the create key without its family, lanes the move leg reads too' => [
+                $mapping(createCoordCards: true, moveCoordCards: true, coordCardTerminalStageId: 53, coordCardLaneStageIds: $lanes),
+                ['coord-card-move'],
+                'or remove create_coord_cards from the mapping if the create leg is not wanted',
+            ],
+            'the create family without its key' => [$mapping(), ['coord-card-create'], "or remove coord-card-create from the serving agent's classifier.config.families if no repo it serves wants that leg (if it is the only entry, the empty list turns on the default, coord-message)"],
+            'the relane family without either key' => [$mapping(), ['coord-card-relane'], 'set move_coord_cards and coord_card_lane_stage_ids in that mapping (move_coord_cards does not load without coord_card_terminal_stage_id and coord_card_stage_id)'],
+            'the relane family without a lane model' => [$mapping(moveCoordCards: true, coordCardTerminalStageId: 53), ['coord-card-move', 'coord-card-relane'], 'set coord_card_lane_stage_ids in that mapping, or'],
+        ];
+    }
+
+    /** @param  list<string>  $families */
+    #[DataProvider('coordCardFixes')]
+    public function test_the_fix_for_an_inert_coord_card_leg_names_every_key_it_takes(WritebackMapping $mapping, array $families, string $fix): void
+    {
+        $warnings = $this->warnings($this->findings($mapping, families: $families));
+
+        $this->assertSame(Severity::Warn, $warnings[0]['severity']);
+        $this->assertStringContainsString($fix, (string) $warnings[0]['remedy']);
+    }
+
     // ---- helpers ----
 
     /**
@@ -537,7 +593,7 @@ class WritebackMappingConfigCheckTest extends TestCase
      * create-family-inert warn and each population assertion would be a count of two things
      * with one subject — the same reason `warnings()` drops the DL-305 `ok` below.
      *
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function populationFindings(string $population, bool $emitting = true): array
     {
@@ -597,7 +653,7 @@ class WritebackMappingConfigCheckTest extends TestCase
         $ctx->githubScopeSpellings = ['pupfuzz/kanban-board' => ['pupfuzz/kanban-board']];
 
         $findings = $this->warnings(array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackMappingConfigCheck), $ctx),
         ));
 
@@ -607,7 +663,8 @@ class WritebackMappingConfigCheckTest extends TestCase
         $this->assertStringContainsString('"PupFuzz/kanban-board"', $findings[0]['message']);
         $this->assertStringContainsString('"pupfuzz/kanban-board"', $findings[0]['message']);
         // And the mechanism, which is the half the ORPHANED warn never carried.
-        $this->assertStringContainsString('EXACT spelling', $findings[0]['message']);
+        $this->assertStringContainsString('EXACT spelling', (string) $findings[0]['detail']);
+        $this->assertStringStartsWith('spell the agent YAML `scopes:` entry', (string) $findings[0]['remedy']);
         $this->assertStringNotContainsString('ORPHANED', $findings[0]['message']);
     }
 
@@ -629,7 +686,7 @@ class WritebackMappingConfigCheckTest extends TestCase
         // at the first line would have satisfied just as well. Now the green line proves the
         // mapping loop ran to the end, and the absence of any warning beside it is evidence.
         $this->assertSame([], $this->warnings(array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $findings,
         )));
         $this->assertCount(1, $findings);
@@ -668,13 +725,14 @@ class WritebackMappingConfigCheckTest extends TestCase
         $ctx->agentScopeCoverage->recordUnread('pr-mover', [self::REPO]);
 
         $findings = $this->warnings(array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackMappingConfigCheck), $ctx),
         ));
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
-        $this->assertStringContainsString('could NOT determine whether the PR → card-move leg of the mapping for '.self::REPO.' is ORPHANED — agent pr-mover was not read to completion', $findings[0]['message']);
+        $this->assertStringContainsString('could NOT determine whether the PR → card-move leg of the mapping for '.self::REPO.' is ORPHANED — the classifier of agent pr-mover did not resolve', $findings[0]['summary']);
+        $this->assertNull($findings[0]['remedy'], 'the FAIL line it names owns the one fix');
     }
 
     public function test_the_same_undriven_leg_is_accused_once_every_agent_on_its_scope_was_read(): void
@@ -686,13 +744,17 @@ class WritebackMappingConfigCheckTest extends TestCase
         $ctx->writebackLegScopes = [WritebackLeg::CoordCard->value => [self::REPO => true]];
 
         $findings = $this->warnings(array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackMappingConfigCheck), $ctx),
         ));
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString('the PR → card-move leg of the mapping for '.self::REPO.' is ORPHANED — the mapping sets stages,', $findings[0]['message']);
+        $this->assertStringContainsString('the PR → card-move leg of the mapping for '.self::REPO.' is ORPHANED — no classifier subscribed to github:'.self::REPO.' drives it', $findings[0]['summary']);
+        $this->assertStringStartsWith('subscribe an agent running '.WritebackLeg::PrCardMove->shippedDriver(), (string) $findings[0]['remedy']);
+        // The keys have other readers, so the caveat that keeps them has to survive the split.
+        $this->assertStringContainsString('the mapping sets stages,', (string) $findings[0]['detail']);
+        $this->assertStringContainsString('Keep `stages` / `boards`', (string) $findings[0]['detail']);
     }
 
     /**
@@ -705,7 +767,7 @@ class WritebackMappingConfigCheckTest extends TestCase
      * @param  array<string, mixed>  $added
      */
     #[DataProvider('addedBoardHalves')]
-    public function test_the_dl160_both_halves_rule_holds_on_each_added_declared_board(array $added, string $expected): void
+    public function test_the_dl160_both_halves_rule_holds_on_each_added_declared_board(array $added, string $summary, string $remedy): void
     {
         File::put($this->dir.'/writeback.json', (string) json_encode(['mappings' => [self::REPO => [
             'board_id' => self::BOARD,
@@ -716,20 +778,22 @@ class WritebackMappingConfigCheckTest extends TestCase
 
         $warnings = $this->warnings($this->findings(WritebackConfig::load($this->dir)->mappingFor(self::REPO)));
 
-        $this->assertSame([$expected], array_column($warnings, 'message'));
+        $this->assertSame([[$summary, $remedy]], array_map(fn (array $f): array => [$f['summary'], $f['remedy']], $warnings));
     }
 
-    /** @return array<string, array{0: array<string, mixed>, 1: string}> */
+    /** @return array<string, array{0: array<string, mixed>, 1: string, 2: string}> */
     public static function addedBoardHalves(): array
     {
         return [
             'started without a promote-from set' => [
                 ['started' => 95, 'merged' => 97],
-                'writeback: mapping for owner/repo sets boards.13.started but not boards.13.started_from_stages — the branch-create `started` trigger (DL-160) needs BOTH and is silently INERT (never fires) until boards.13.started_from_stages is set',
+                'writeback: mapping for owner/repo sets boards.13.started but not boards.13.started_from_stages, so the branch-create `started` trigger (DL-160) is silently INERT (never fires)',
+                'set boards.13.started_from_stages in that mapping (the trigger needs BOTH), then re-run bridge:check',
             ],
             'a promote-from set without started' => [
                 ['merged' => 97, 'started_from_stages' => [94]],
-                'writeback: mapping for owner/repo sets boards.13.started_from_stages but not boards.13.started — the branch-create `started` trigger (DL-160) needs BOTH and is silently INERT (never fires) until boards.13.started is set',
+                'writeback: mapping for owner/repo sets boards.13.started_from_stages but not boards.13.started, so the branch-create `started` trigger (DL-160) is silently INERT (never fires)',
+                'set boards.13.started in that mapping (the trigger needs BOTH), then re-run bridge:check',
             ],
         ];
     }
@@ -756,8 +820,12 @@ class WritebackMappingConfigCheckTest extends TestCase
         $warnings = $this->warnings($this->findings(WritebackConfig::load($this->dir)->mappingFor(self::REPO)));
 
         $this->assertSame(
-            ["writeback: mapping for owner/repo sets revive_on_reopen but not {$missing} — Won't-Do-revival (DL-195) needs BOTH boards.13.opened (revive-to) and boards.13.closed_unmerged (abandon stage) and is silently INERT until set"],
-            array_column($warnings, 'message'),
+            [[
+                "writeback: mapping for owner/repo sets revive_on_reopen but not {$missing}, so Won't-Do-revival (DL-195) is silently INERT",
+                "set {$missing} in that mapping, then re-run bridge:check",
+                'the revival needs BOTH boards.13.opened (revive-to) and boards.13.closed_unmerged (abandon stage)',
+            ]],
+            array_map(fn (array $f): array => [$f['summary'], $f['remedy'], $f['detail']], $warnings),
         );
     }
 
@@ -858,7 +926,7 @@ class WritebackMappingConfigCheckTest extends TestCase
      *                                  per-agent loop in `CheckCommand::handle()` calls it)
      * @param  ?string  $unreadAgent  an agent whose config never reached those maps, so a
      *                                negative taken from them is not evidence (card#5698)
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function findings(WritebackMapping $mapping, bool $emitting = true, array $families = [], ?string $unreadAgent = null): array
     {
@@ -882,7 +950,7 @@ class WritebackMappingConfigCheckTest extends TestCase
         }
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackMappingConfigCheck), $ctx),
         );
     }
@@ -898,15 +966,15 @@ class WritebackMappingConfigCheckTest extends TestCase
      * silently start passing through the day the wording moves, and the property these
      * tests want is *nothing else spoke*, which is exactly "no further warning".
      *
-     * @param  list<array{severity: Severity, message: string}>  $findings
-     * @return list<array{severity: Severity, message: string}>
+     * @param  list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>  $findings
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function warnings(array $findings): array
     {
         return array_values(array_filter($findings, fn (array $f) => $f['severity'] !== Severity::Ok));
     }
 
-    /** @param  list<array{severity: Severity, message: string}>  $findings */
+    /** @param  list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>  $findings */
     private function joined(array $findings): string
     {
         return implode("\n", array_column($findings, 'message'));

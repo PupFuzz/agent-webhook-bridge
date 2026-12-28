@@ -136,8 +136,8 @@ class EventFollowsConsumerCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertSame(
             "event-consumer: github:owner/repo has received 'issues' with no consumer among the"
-                .' agents this run read, but agent broken-agent was not read to completion this run'
-                .' (see the error(s) above) — an agent it never finished reading could consume them,'
+                .' agents this run read, but the classifier of agent broken-agent did not resolve'
+                .' (see the "agent broken-agent:" FAIL line) — an agent it never finished reading could consume them,'
                 .' so whether these arrivals are being silently dropped could not be determined.'
                 .' Fix the error(s) above and re-run.',
             $findings[0]->message,

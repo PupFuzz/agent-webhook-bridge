@@ -78,8 +78,12 @@ class ForeignCardFieldRenderTest extends TestCase
         // The fixture actually reached the arm, and the bridge's own prose is INTACT.
         $this->assertStringContainsString('on SHARED board 8 has dl_number but source=null', $rendered);
         $this->assertNoLiveControlByte($rendered);
-        // PRESENCE WITNESS ×2 — absence alone is satisfied by a renderer that dropped both spans.
-        $this->assertSame(2, substr_count($rendered, '\x1B[2K'), 'both spans must survive in ESCAPED form');
+        // PRESENCE WITNESS PER PART — absence alone is satisfied by a renderer that dropped a span.
+        // The first line prints the id and the DL number, the fix line prints the id in its command.
+        $this->assertSame(2, substr_count($findings[0]->summary, '\x1B[2K'), 'the id and the DL number must survive in ESCAPED form');
+        $this->assertStringContainsString('kbcard patch --task 7\x1B[2K', (string) $findings[0]->remedy);
+        $this->assertSame(1, substr_count((string) $findings[0]->remedy, '\x1B[2K'), 'the id in the command must survive in ESCAPED form');
+        $this->assertSame(3, substr_count($rendered, '\x1B[2K'), 'the rendered line carries no span the parts above do not account for');
         // ⛔ AND `--format=json` NO LONGER CARRIES THE RAW BYTES EITHER, which is the half
         // this change reverses on purpose (card#9200). The earlier cut escaped at the
         // TERMINAL renderer to keep `Finding::$message` byte-stable, justified by a write

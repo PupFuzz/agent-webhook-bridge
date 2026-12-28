@@ -67,7 +67,10 @@ class WritebackByRefCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString('correlation=ref but by-ref returned 404 on board 8', $findings[0]['message']);
-        $this->assertStringContainsString('EVERY correlation will 404 and no card will move', $findings[0]['message']);
+        $this->assertStringContainsString('EVERY correlation will 404 and no card will move', $findings[0]['summary']);
+        $this->assertStringStartsWith('if this kanban is older than v0.17.2, upgrade it and run `php artisan kanban:backfill-external-references` there once', (string) $findings[0]['remedy']);
+        $this->assertStringContainsString('or set BRIDGE_WRITEBACK_CORRELATION=scan in .env', (string) $findings[0]['remedy']);
+        $this->assertStringContainsString("board 8 isn't accessible to the token", (string) $findings[0]['detail']);
     }
 
     /**
@@ -187,7 +190,7 @@ class WritebackByRefCheckTest extends TestCase
 
     /**
      * @param  array<string, WritebackMapping>|null  $mappings
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function findings(?array $mappings = null): array
     {
@@ -198,8 +201,18 @@ class WritebackByRefCheckTest extends TestCase
         $ctx->client = new KanbanClient('https://kanban.test', 'wb-token');
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackByRefCheck), $ctx),
+        );
+    }
+
+    public function test_the_fix_that_switches_to_ref_names_what_kanban_needs_first(): void
+    {
+        $this->assertSame(
+            'make sure that kanban is v0.17.2 or newer and run `php artisan kanban:backfill-external-references` there once'
+                .' (without it, a card kanban has not indexed stops moving, with no error); then set BRIDGE_WRITEBACK_CORRELATION=ref in .env,'
+                .' run `php artisan config:cache` again if the config is cached, and re-run bridge:check',
+            WritebackByRefCheck::switchToRefRemedy(),
         );
     }
 }

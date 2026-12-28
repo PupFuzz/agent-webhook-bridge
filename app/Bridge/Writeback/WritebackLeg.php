@@ -74,7 +74,7 @@ enum WritebackLeg: string
     public function inertEffect(): string
     {
         return match ($this) {
-            self::PrCardMove => 'merged PRs on this repo will not move their cards as they happen (`bridge:reconcile --fix` can still move a card that carries a `pr_url`)',
+            self::PrCardMove => 'merged PRs on this repo will not move their cards as they happen',
             self::CoordCard => 'no coordination issue on this repo is carded or moved in real time',
         };
     }
@@ -86,7 +86,7 @@ enum WritebackLeg: string
     public function otherReaders(): ?string
     {
         return match ($this) {
-            self::PrCardMove => 'Keep `stages` / `boards`: they also feed the board tools\' start and finished columns and `bridge:reconcile`, so a mapping that carries them only for those, with no PR mover on purpose, keeps this warning.',
+            self::PrCardMove => '`bridge:reconcile --fix` can still move a card that carries a `pr_url`. Keep `stages` / `boards`: they also feed the board tools\' start and finished columns and `bridge:reconcile`, so a mapping that carries them only for those, with no PR mover on purpose, keeps this warning.',
             self::CoordCard => null,
         };
     }

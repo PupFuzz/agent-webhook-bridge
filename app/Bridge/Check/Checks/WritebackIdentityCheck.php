@@ -84,9 +84,9 @@ final class WritebackIdentityCheck implements Check
             // of it the repo keeps is the operator-facing fallback message
             // ({@see \App\Bridge\Provision\WritebackIdentityOffer}), guarded by
             // `Tests\Unit\Docs\InteractivityFlagListGuardTest`.
-            yield Finding::warn('writeback.json: no identity_id — set it so the writeback card_updated webhook is auto echo-suppressed (else it loops back). '
-                .'At a terminal, on a run that was not told to skip prompts, `php artisan bridge:provision` OFFERS the value resolved from the writeback token (confirm it, it does not write unasked). '
-                .'Anywhere else — no terminal (a script, a pipe, an agent session), or a run told to skip prompts — it makes no call at all and prints the by-hand recipe, which is docs/writeback.md § 2.');
+            yield Finding::warn("writeback.json: no identity_id, so the writeback's own card_updated webhook is not echo-suppressed (it loops back)")
+                ->withRemedy('at a terminal, run `php artisan bridge:provision`, which OFFERS the value resolved from the writeback token; anywhere else, follow the by-hand recipe in docs/writeback.md § 2')
+                ->withDetail('it does not write the value unasked. With no terminal (a script, a pipe, an agent session), or on a run told to skip prompts, it makes no call at all and prints that recipe');
 
             return;
         }
