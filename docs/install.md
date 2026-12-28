@@ -40,13 +40,13 @@ printf "CREATE USER 'agent_webhook_bridge_<agent>'@'127.0.0.1' IDENTIFIED BY '%s
 unset DB_PW
 sudo mysql <<'SQL'
 CREATE DATABASE `agent_webhook_bridge_<agent>` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES ON `agent\_webhook\_bridge\_<agent>`.* TO 'agent_webhook_bridge_<agent>'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, LOCK TABLES ON `agent\_webhook\_bridge\_<agent>`.* TO 'agent_webhook_bridge_<agent>'@'127.0.0.1';
 SQL
 ```
 
-The user has rights on this database only. Keep each `\_` in the `GRANT` line: a plain `_` there stands for any character. If root logs in to your database server with a password, use `mysql -u root -p` in place of `sudo mysql`.
+The user has rights on this database only; `LOCK TABLES` is there for backing it up and restoring it. Keep each `\_` in the `GRANT` line: a plain `_` there stands for any character. If root logs in to your database server with a password, use `mysql -u root -p` in place of `sudo mysql`.
 
-Open `.env` again and set `DB_HOST=127.0.0.1`, `DB_DATABASE` and `DB_USERNAME` to `agent_webhook_bridge_<agent>`, and `DB_PASSWORD` to the password you chose. Then create the tables:
+Open `.env` again and set `DB_CONNECTION=mysql`, `DB_HOST=127.0.0.1`, `DB_DATABASE` and `DB_USERNAME` to `agent_webhook_bridge_<agent>`, and `DB_PASSWORD` to the password you chose. Check the first one: with `DB_CONNECTION=sqlite`, the value the example file has, everything seems to work but is stored in a file and not in this database. Then create the tables:
 
 ```bash
 php artisan migrate --force
