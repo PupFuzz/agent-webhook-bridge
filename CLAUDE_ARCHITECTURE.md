@@ -11,7 +11,9 @@ Upstream system (kanban-board, GitHub, ...)
  routes/webhooks.php
    ├─ RecordWebhookOutcome         terminable: handle() only passes through (see [terminate] below)
    ├─ RecordReceiverPhpLimits      terminable: handle() only passes through (see [terminate] below)
-   ├─ EnvelopeSizeLimit            reject oversized bodies (413, logged)
+   │                               (every refusal below: WebhookRefusal answers and, after the
+   │                               response, logs one rate-limited line with the cause)
+   ├─ EnvelopeSizeLimit            reject oversized bodies (413)
    ├─ VerifyHmacSignature          constant-time HMAC over the RAW body; loads the
    │                               per-(provider,scope) secret; sets bridge.{provider,scope_id,body}
    ▼
@@ -125,7 +127,8 @@ At-least-once is **borrowed**, not built — with ONE built exception, the rate-
 |---|---|
 | `routes/webhooks.php` | The `/webhooks/{provider}` route + middleware stack |
 | `app/Http/Middleware/VerifyHmacSignature.php` | Loads the per-`(provider,scope)` secret, computes HMAC over the **raw** request body, constant-time compare. Stashes `bridge.{provider,scope_id,body}` request attributes. |
-| `app/Http/Middleware/EnvelopeSizeLimit.php` | Rejects bodies over the configured cap before HMAC work, logging each `413` (`bridge receiver: 413 body_too_large`; never the body, DL-499) |
+| `app/Http/Middleware/EnvelopeSizeLimit.php` | Rejects bodies over the configured cap before HMAC work (`413 body_too_large`) |
+| `app/Bridge/Http/WebhookRefusal.php` + `WebhookRefusalCause.php` | The one place a delivery is refused: `respond()` builds the sender's answer and queues the `bridge receiver: <status> <cause>` warning, which is written after the response, rate-limited per cause, and never holds the body, the signature or the secret. A fault in the cache or the log cannot change the answer. `bootstrap/app.php` calls `record()` for the 413 that Laravel gives over the web PHP's `post_max_size`, before a route is bound |
 | `app/Http/Middleware/RecordReceiverPhpLimits.php` | Terminable, on the webhook route only: has the web process record its own `post_max_size`, SAPI, PHP version and loaded ini file via `App\Bridge\Support\ReceiverPhpLimits` (written only when a value changed; a CLI process never writes it), which `bridge:check`'s `install.receiver_post_max_size` reads (DL-499). Changes no response and never throws. |
 | `app/Http/Middleware/RecordWebhookOutcome.php` | Terminable, on the webhook route only (its ORDER there is not load-bearing; `terminate()` is gathered from the route): hands each routed request's final status to `App\Bridge\Support\WebhookOutageRecord` (the file-backed run of consecutive 5xx that `bridge:inbox` surfaces, DL-409). Changes no response and never throws. |
 | `app/Http/Controllers/Webhook/WebhookController.php` | Parse envelope → ping short-circuit → scope double-check → hand off to `DispatchService` |
