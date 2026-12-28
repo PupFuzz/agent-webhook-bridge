@@ -89,8 +89,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Fail, $finding->severity);
-        $this->assertStringContainsString('group/world-readable', $finding->message);
-        $this->assertStringContainsString('chmod 600', $finding->message);
+        $this->assertStringContainsString('group/world-readable', $finding->summary);
+        $this->assertStringContainsString('chmod 600', $finding->summary);
     }
 
     public function test_a_token_file_this_process_cannot_read_is_unvalidated_and_never_convicts_the_receiver(): void
@@ -104,7 +104,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Unvalidated, $finding->severity);
-        $this->assertStringContainsString('THIS process could not read it', $finding->message);
+        $this->assertStringContainsString('THIS process could not read it', $finding->summary);
+        $this->assertSame("re-run bridge:check as the receiver's user", $finding->remedy);
         $this->assertStringContainsString('PR correlation comments (DL-390) on owner/repo', $finding->message);
         $this->assertStringNotContainsString('INERT', $finding->message);
     }
@@ -188,7 +189,7 @@ class GitHubTokenFileCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[1]->severity);
         $this->assertStringContainsString('the file store key owner_b ([git-credential-map] github.com/owner-b) names for owner-b/two', $findings[1]->message);
         $this->assertStringContainsString($this->store->dir.'/owner-b-token absent', $findings[1]->message);
-        $this->assertStringContainsString('The single token file does not stand in for a repo the store maps; these legs reach GitHub with no token', $findings[1]->message);
+        $this->assertStringContainsString('the single token file does not stand in for a repo the store maps; these legs reach GitHub with no token', (string) $findings[1]->detail);
         Http::assertSentCount(1);
     }
 
@@ -203,6 +204,7 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($findings);
         $this->assertSame(Severity::Fail, $finding->severity);
         $this->assertStringContainsString('the coord credential store at '.$this->store->path().' is not in the shape the bridge reads (line 2', $finding->message);
+        $this->assertStringStartsWith('correct what this error names (the coord credential store', (string) $finding->remedy);
         $this->assertStringContainsString('on owner-a/one, owner-b/two', $finding->message);
         $this->assertStringNotContainsString('ghp_a_bare_token', $finding->message);
         Http::assertNothingSent();
@@ -243,7 +245,8 @@ class GitHubTokenFileCheckTest extends TestCase
 
         $warns = array_values(array_filter($findings, fn (Finding $f) => $f->severity === Severity::Warn && str_contains($f->message, 'BRIDGE_GITHUB_CREDENTIAL_HELPER')));
         $this->assertCount(1, $warns);
-        $this->assertStringContainsString('has NO effect', $warns[0]->message);
+        $this->assertStringEndsWith('has NO effect', $warns[0]->summary);
+        $this->assertStringStartsWith('remove it;', (string) $warns[0]->remedy);
         $this->assertStringNotContainsString($value === '' ? "\0" : $value, $warns[0]->message, 'the value is not printed');
         $this->assertNotEmpty(array_filter($findings, fn (Finding $f) => $f->severity === Severity::Ok), 'the witness: the store still resolved the repo');
     }
@@ -316,7 +319,7 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck(new WritebackMapping(8, ['merged' => 52], writeTokenPath: $this->dir.'/missing')));
 
         $this->assertSame(Severity::Fail, $finding->severity);
-        $this->assertStringContainsString('remove the repo\'s write_token_path from writeback.json', $finding->message);
+        $this->assertStringContainsString('remove the repo\'s write_token_path from writeback.json', (string) $finding->remedy);
     }
 
     public function test_a_refused_write_token_path_fails_for_its_repo_alone_and_says_how_to_fix_it(): void
@@ -337,7 +340,7 @@ class GitHubTokenFileCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[1]->severity);
         $this->assertStringContainsString('mapping for owner/bad write_token_path must be an absolute path', $findings[1]->message);
         $this->assertStringContainsString('PR correlation comments (DL-390) on owner/bad', $findings[1]->message);
-        $this->assertStringContainsString("Set the repo's write_token_path in writeback.json to the absolute path of a token file", $findings[1]->message);
+        $this->assertStringContainsString("set the repo's write_token_path in writeback.json to the absolute path of a token file", (string) $findings[1]->remedy);
         Http::assertSentCount(1);
     }
 
@@ -441,7 +444,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Fail, $finding->severity);
-        $this->assertStringContainsString('HTTP 401', $finding->message);
+        $this->assertStringContainsString('HTTP 401', $finding->summary);
+        $this->assertSame('replace the token, then re-run bridge:check', $finding->remedy);
         $this->assertStringContainsString('PR correlation comments (DL-390) on owner/repo', $finding->message);
     }
 
@@ -453,7 +457,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Unvalidated, $finding->severity);
-        $this->assertStringContainsString('HTTP 503', $finding->message);
+        $this->assertStringContainsString('HTTP 503', $finding->summary);
+        $this->assertSame('re-run bridge:check', $finding->remedy);
         $this->assertStringContainsString('not evidence the token is bad', $finding->message);
     }
 
@@ -469,7 +474,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Unvalidated, $finding->severity);
-        $this->assertStringContainsString('could NOT reach GitHub', $finding->message);
+        $this->assertStringContainsString('could NOT reach GitHub', $finding->summary);
+        $this->assertSame('re-run bridge:check once api.github.com is reachable', $finding->remedy);
         $this->assertSame(1, $attempts);
     }
 
@@ -482,6 +488,8 @@ class GitHubTokenFileCheckTest extends TestCase
 
         $this->assertSame(Severity::Unvalidated, $finding->severity);
         $this->assertStringContainsString('write scope UNMEASURED', $finding->message);
+        $this->assertStringStartsWith('check on GitHub that the token has Issues and Pull requests WRITE', (string) $finding->remedy);
+        $this->assertStringContainsString('X-OAuth-Scopes', (string) $finding->detail);
         Http::assertSentCount(1);
     }
 
@@ -493,7 +501,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Warn, $finding->severity);
-        $this->assertStringContainsString('PUBLIC repo only', $finding->message);
+        $this->assertStringContainsString('PUBLIC repo only', $finding->summary);
+        $this->assertStringStartsWith('add the `repo` scope', (string) $finding->remedy);
         $this->assertStringContainsString('scopes: public_repo, gist', $finding->message);
     }
 
@@ -554,7 +563,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck(new WritebackMapping(8, ['merged' => 52, 'merged_to_main' => 53], promoteOnRelease: true)));
 
         $this->assertSame(Severity::Fail, $finding->severity);
-        $this->assertStringContainsString('INERT on this install: PR correlation comments (DL-390) on owner/repo.', $finding->message);
+        $this->assertStringEndsWith('INERT on this install: PR correlation comments (DL-390) on owner/repo', $finding->summary);
+        $this->assertStringContainsString('a token carrying `repo`', (string) $finding->remedy);
         $this->assertStringNotContainsString('promote-on-release', $finding->message);
     }
 
@@ -651,7 +661,9 @@ class GitHubTokenFileCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runCheck());
 
         $this->assertSame(Severity::Unvalidated, $finding->severity, $finding->message);
-        $this->assertStringContainsString("{$token} is owned by root", $finding->message);
+        $this->assertStringContainsString("{$token} is owned by root", $finding->summary);
+        $this->assertStringStartsWith('chown it to the user the receiver runs as, then run `sudo -u <pool user>', (string) $finding->remedy);
+        $this->assertStringStartsWith('what this run did measure:', (string) $finding->detail);
     }
 
     public function test_a_root_run_is_never_ok_even_where_the_token_file_and_the_receivers_record_share_an_owner(): void
@@ -863,7 +875,8 @@ class GitHubTokenFileCheckTest extends TestCase
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Ok, $findings[0]->severity, 'the witness: the token verdict still leads');
         $this->assertSame(Severity::Warn, $findings[1]->severity, $findings[1]->message);
-        $this->assertStringContainsString('2 GitHub write(s) decided since', $findings[1]->message);
+        $this->assertStringContainsString('2 GitHub write(s) decided since', $findings[1]->summary);
+        $this->assertStringContainsString('then run `php artisan bridge:github-owed --fix`', (string) $findings[1]->remedy);
         $this->assertStringContainsString('bridge:github-owed', $findings[1]->message);
     }
 
@@ -878,7 +891,8 @@ class GitHubTokenFileCheckTest extends TestCase
 
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[1]->severity);
-        $this->assertStringContainsString('were NOT counted', $findings[1]->message);
+        $this->assertStringEndsWith('were NOT counted', $findings[1]->summary);
+        $this->assertStringContainsString('bridge:github-owed', (string) $findings[1]->remedy);
     }
 
     /**

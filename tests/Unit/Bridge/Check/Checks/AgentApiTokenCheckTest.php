@@ -47,14 +47,14 @@ class AgentApiTokenCheckTest extends TestCase
         $this->placeToken(0o600);
         $this->makeUnreadable($this->token);
 
-        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token at {$this->token} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL until the user running that command can read the file");
+        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: kanban API token at {$this->token} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL if its user cannot read the file either", 'make the user who runs bridge:provision its owner (chown) with mode 600');
     }
 
     public function test_an_insecure_token_warns(): void
     {
         $this->placeToken(0o644);
 
-        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: secret file at {$this->token} is group/world-readable (mode 0644) — chmod 600 — bridge:provision will FAIL until fixed");
+        $this->assertSoleFinding(Severity::Warn, "agent prod-agent: secret file at {$this->token} is group/world-readable (mode 0644) — bridge:provision will FAIL until fixed", "chmod 600 {$this->token}");
     }
 
     public function test_a_token_that_cannot_be_seen_is_unvalidated(): void
@@ -83,13 +83,14 @@ class AgentApiTokenCheckTest extends TestCase
         chmod($this->token, $mode);
     }
 
-    private function assertSoleFinding(Severity $severity, string $message): void
+    private function assertSoleFinding(Severity $severity, string $summary, ?string $remedy = null): void
     {
         $findings = $this->findings();
 
         $this->assertCount(1, $findings);
         $this->assertSame($severity, $findings[0]->severity);
-        $this->assertSame($message, $findings[0]->message);
+        $this->assertSame($summary, $findings[0]->summary);
+        $this->assertSame($remedy, $findings[0]->remedy);
     }
 
     /** @return list<Finding> */

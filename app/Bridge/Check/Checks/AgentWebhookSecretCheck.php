@@ -62,8 +62,10 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
             $finding = match (SecretFile::state($secretPath)) {
                 SecretFileState::Missing => Finding::warn("agent {$name}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath} — run bridge:provision"),
                 SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$sub->provider}:{$sub->scopeId} secret at {$secretPath}"),
-                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed'),
-                SecretFileState::Unreadable => Finding::unvalidated("agent {$name}: ".SecretFile::unreadableMessage($secretPath, 'the user the receiver runs as').". A receiver that cannot read it answers every {$sub->provider}:{$sub->scopeId} delivery 401 (unknown_scope)"),
+                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsFault($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed')
+                    ->withRemedy(SecretFile::permsRemedy($secretPath)),
+                SecretFileState::Unreadable => Finding::unvalidated("agent {$name}: ".SecretFile::unreadableFault($secretPath)." — a receiver that cannot read it answers every {$sub->provider}:{$sub->scopeId} delivery 401 (unknown_scope)")
+                    ->withRemedy(SecretFile::unreadableRemedy('the user the receiver runs as')),
                 SecretFileState::Usable => null,
             };
             if ($finding !== null) {

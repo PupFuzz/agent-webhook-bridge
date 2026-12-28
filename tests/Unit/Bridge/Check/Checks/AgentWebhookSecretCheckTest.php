@@ -76,9 +76,10 @@ class AgentWebhookSecretCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertSame(
-            "agent prod-agent: secret file at {$this->dir}/kanban/webhook-secret-scope-5 is group/world-readable (mode 0644) — chmod 600 — the receiver will 500 (secret_perms_insecure) until fixed",
-            $findings[0]->message,
+            "agent prod-agent: secret file at {$this->dir}/kanban/webhook-secret-scope-5 is group/world-readable (mode 0644) — the receiver will 500 (secret_perms_insecure) until fixed",
+            $findings[0]->summary,
         );
+        $this->assertSame("chmod 600 {$this->dir}/kanban/webhook-secret-scope-5", $findings[0]->remedy);
     }
 
     /**
@@ -154,9 +155,10 @@ class AgentWebhookSecretCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertSame(
-            "agent prod-agent: secret file at {$this->dir}/kanban/webhook-secret-scope-5 exists but the user running bridge:check cannot read it — make the user the receiver runs as its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user. A receiver that cannot read it answers every kanban:5 delivery 401 (unknown_scope)",
-            $findings[0]->message,
+            "agent prod-agent: secret file at {$this->dir}/kanban/webhook-secret-scope-5 exists but the user running bridge:check cannot read it — a receiver that cannot read it answers every kanban:5 delivery 401 (unknown_scope)",
+            $findings[0]->summary,
         );
+        $this->assertSame('make the user the receiver runs as its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user', $findings[0]->remedy);
     }
 
     private function secret(string $provider, string $scope, int $mode): void

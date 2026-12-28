@@ -56,9 +56,11 @@ final class AgentApiTokenCheck implements PerAgentCheck
                 // `warn`, because bridge:provision runs as the operator, who is normally the user
                 // running this check. "that uses it": provisioning reads no token for a
                 // provider it cannot provision.
-                SecretFileState::Unreadable => Finding::warn("agent {$name}: {$provider} API token at {$shown} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL until the user running that command can read the file"),
+                SecretFileState::Unreadable => Finding::warn("agent {$name}: {$provider} API token at {$shown} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL if its user cannot read the file either")
+                    ->withRemedy('make the user who runs bridge:provision its owner (chown) with mode 600'),
                 SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$provider} API token at {$shown}"),
-                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($tokenPath).' — bridge:provision will FAIL until fixed'),
+                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsFault($tokenPath).' — bridge:provision will FAIL until fixed')
+                    ->withRemedy(SecretFile::permsRemedy($tokenPath)),
                 SecretFileState::Usable => null,
             };
             if ($finding !== null) {

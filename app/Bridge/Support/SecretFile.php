@@ -95,10 +95,21 @@ final class SecretFile
 
     public static function permsMessage(string $path): string
     {
+        return self::permsFault($path).' — chmod 600';
+    }
+
+    public static function permsRemedy(string $path): string
+    {
+        return 'chmod 600 '.PastedSecretShape::displayPathSetting($path);
+    }
+
+    /** What {@see self::permsMessage()} reports, without its fix. */
+    public static function permsFault(string $path): string
+    {
         $perms = @fileperms($path);
 
         return sprintf(
-            'secret file at %s is group/world-readable (mode %04o) — chmod 600',
+            'secret file at %s is group/world-readable (mode %04o)',
             PastedSecretShape::displayPathSetting($path),
             $perms === false ? 0 : ($perms & 0o777),
         );
@@ -106,17 +117,24 @@ final class SecretFile
 
     /**
      * The {@see SecretFileState::Unreadable} counterpart of {@see self::permsMessage()}.
-     *
+     */
+    public static function unreadableMessage(string $path, string $reader): string
+    {
+        return self::unreadableFault($path).' — '.self::unreadableRemedy($reader);
+    }
+
+    public static function unreadableFault(string $path): string
+    {
+        return 'secret file at '.PastedSecretShape::displayPathSetting($path).' exists but the user running bridge:check cannot read it';
+    }
+
+    /**
      * @param  string  $reader  the user who has to be able to read the file, as a noun phrase.
      *                          It differs per secret, and naming the wrong one would have the
      *                          operator give the file to a user who never reads it.
      */
-    public static function unreadableMessage(string $path, string $reader): string
+    public static function unreadableRemedy(string $reader): string
     {
-        return sprintf(
-            'secret file at %s exists but the user running bridge:check cannot read it — make %s its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user',
-            PastedSecretShape::displayPathSetting($path),
-            $reader,
-        );
+        return "make {$reader} its owner (chown) with mode 600, or, if it already is, re-run bridge:check as that user";
     }
 }
