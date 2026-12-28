@@ -13,6 +13,8 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
 - **card#15971** (#1273) — **Internal only: the code that creates, renames, moves and re-lanes cards for coordination issues now has its own file.** It moved out of `CoordinationClassifier` into `CoordCardFamilies`. Every event is handled as before, and no config key changes. There is nothing to do.
 
+- **card#15972** (#1274) — **Internal: the part of `bin/provision-board-tools.py` that writes a seat's launcher is now its own file, `bin/board_tools_seat_programs.py`.** The files the script writes, its output, its exit codes and its flags stay the same. A bridge checkout holds both files, so there is nothing to do. If you copied the script alone to a host, that copy no longer runs once you update it: run the script from a checkout.
+
 ### Fixed
 
 - **card#15850** (#1262) — **`bridge:check` now reports a webhook secret file that exists but cannot be read.** Until now it said nothing about such a file, for example one with mode 600 that belongs to another user, while the receiver refused every delivery for that subscription with 401.
