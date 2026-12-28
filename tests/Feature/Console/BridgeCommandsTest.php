@@ -698,7 +698,7 @@ class BridgeCommandsTest extends TestCase
         $this->artisan('bridge:check')
             ->expectsOutputToContain('writeback.json: 2 repo mapping(s)')
             ->expectsOutputToContain('mapping for owner/bad write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file')
-            ->expectsOutputToContain("Set the repo's write_token_path in writeback.json")
+            ->expectsOutputToContain("fix: set the repo's write_token_path in writeback.json")
             ->assertExitCode(1);
     }
 
@@ -883,8 +883,8 @@ class BridgeCommandsTest extends TestCase
         Artisan::call('bridge:check');
         $out = Artisan::output();
 
-        $this->assertMatchesRegularExpression('/^WARN: github token file: BRIDGE_COORD_CREDENTIALS_PATH is unset, so the bridge looked for the coord credential store beside BRIDGE_COORD_CONFIG_PATH, at '.preg_quote($guessed, '/').', and there is no file there\./m', $out);
-        $this->assertStringContainsString('Set BRIDGE_COORD_CREDENTIALS_PATH in .env', $out);
+        $this->assertMatchesRegularExpression('/^WARN: github token file: BRIDGE_COORD_CREDENTIALS_PATH is unset and there is no coord credential store at '.preg_quote($guessed, '/').', so every repo/m', $out);
+        $this->assertStringContainsString('  fix: set BRIDGE_COORD_CREDENTIALS_PATH in .env', $out);
         $this->assertStringNotContainsString('ghp_usable', $out);
         Artisan::call('bridge:check', ['--format' => 'json']);
         $json = Artisan::output();
@@ -2881,6 +2881,7 @@ class BridgeCommandsTest extends TestCase
         $this->assertSame(1, $code);
         $this->assertSame(1, substr_count($out, 'FAIL: '), $out);
         $this->assertStringContainsString('FAIL: agent config broken: ', $out);
+        $this->assertStringContainsString('  fix: correct broken.yml in the config dir', $out);
         $this->assertStringNotContainsString('no matching', $out);
     }
 

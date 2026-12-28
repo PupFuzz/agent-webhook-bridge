@@ -18,9 +18,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
-- **card#15974 / DL-536** (#1275) — **Each finding in `bridge:check --format=json` has three more keys, not filled yet.** They are `summary` (what was found and what it breaks), `remedy` (what to do) and `detail` (how the check knows, and the caveats).
-  - No check fills `remedy` or `detail` yet, so both are `null`, and `summary` holds the same text as `message`. Later changes split the long messages check by check.
-  - The text report and the exit status do not change. `schema` stays `1`: keys were only added.
+- **card#15974** (#1279) — **`bridge:check` now shows the fix on its own line for agent configs, `writeback.json`, classifiers and token files.** These findings were one long sentence. Now the first line says what is wrong and what it breaks, a `fix:` line says what to do, and a `detail:` line holds the caveats.
+  - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
+  - An agent config that does not load, a classifier that does not resolve and a `writeback.json` that does not load had no fix in their message. They have one now.
+  - When `writeback.json` does not load, the GitHub token file line names the `writeback.json:` line and no longer repeats its fix.
+  - If a script searches the text report for one of these messages, check it: some wording changed. The first words of each line did not. The other checks keep their one-line messages for now.
+- **card#15974 / DL-536** (#1275) — **Each finding in `bridge:check --format=json` has three more keys.** They are `summary` (what was found and what it breaks), `remedy` (what to do) and `detail` (how the check knows, and the caveats).
+  - For a check whose message is not split yet, `remedy` and `detail` are `null` and `summary` holds the same text as `message`.
+  - `schema` stays `1`: keys were only added.
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
 - **card#15971** (#1273) — **Internal only: the code that creates, renames, moves and re-lanes cards for coordination issues now has its own file.** It moved out of `CoordinationClassifier` into `CoordCardFamilies`. Every event is handled as before, and no config key changes. There is nothing to do.
 

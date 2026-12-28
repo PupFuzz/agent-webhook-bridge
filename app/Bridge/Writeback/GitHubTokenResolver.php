@@ -104,11 +104,12 @@ final class GitHubTokenResolver
      * The fix for a repo whose own `write_token_path` gave it no usable token, as a clause a
      * message continues ("…, or remove it"): no other source stands in for such a repo, so pointing
      * the operator at the store or `GH_TOKEN` would not help. `$tokenScope` continues "a token
-     * file" with what the token must be able to do. Never prints the configured value.
+     * file" with what the token must be able to do; `$owner` may add to who has to own it, never
+     * change it. Never prints the configured value.
      */
-    public static function writeTokenPathRemedy(string $repo, string $tokenScope = ''): string
+    public static function writeTokenPathRemedy(string $repo, string $tokenScope = '', string $owner = "the config dir's owner"): string
     {
-        return "set {$repo}'s write_token_path in writeback.json to the absolute path of a token file{$tokenScope} (chmod 600, owned by the config dir's owner), or remove it";
+        return "set {$repo}'s write_token_path in writeback.json to the absolute path of a token file{$tokenScope} (chmod 600, owned by {$owner}), or remove it";
     }
 
     /**

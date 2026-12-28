@@ -46,11 +46,14 @@ final class WritebackTokenCheck implements Check
 
         $tokenPath = TokenPath::forWriteback($ctx->secretDir, 'kanban');
         $finding = match (SecretFile::state($tokenPath)) {
-            SecretFileState::Missing => Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail until you place a least-privilege token (chmod 600)"),
+            SecretFileState::Missing => Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail")
+                ->withRemedy("place a least-privilege token at {$tokenPath} (chmod 600, owned by the user the receiver runs as)"),
             SecretFileState::NotVisible => PathVisibility::notVisibleFinding("writeback: kanban writeback token at {$tokenPath}"),
-            SecretFileState::Insecure => Finding::warn('writeback: '.SecretFile::permsMessage($tokenPath).' — the move will fail until fixed'),
+            SecretFileState::Insecure => Finding::warn('writeback: '.SecretFile::permsFault($tokenPath).' — the move will fail until fixed')
+                ->withRemedy(SecretFile::permsRemedy($tokenPath)),
             // The receiver may run as another user, who can read the file.
-            SecretFileState::Unreadable => Finding::unvalidated('writeback: '.SecretFile::unreadableMessage($tokenPath, 'the user the receiver runs as').'. A receiver that cannot read it moves no card'),
+            SecretFileState::Unreadable => Finding::unvalidated('writeback: '.SecretFile::unreadableFault($tokenPath).' — a receiver that cannot read it moves no card')
+                ->withRemedy(SecretFile::unreadableRemedy('the user the receiver runs as')),
             SecretFileState::Usable => null,
         };
         if ($finding !== null) {

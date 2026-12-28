@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
+use App\Bridge\Provision\WebhookProvisioner;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\PastedSecretShape;
@@ -56,9 +57,10 @@ final class AgentApiTokenCheck implements PerAgentCheck
                 // `warn`, because bridge:provision runs as the operator, who is normally the user
                 // running this check. "that uses it": provisioning reads no token for a
                 // provider it cannot provision.
-                SecretFileState::Unreadable => Finding::warn("agent {$name}: {$provider} API token at {$shown} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL until the user running that command can read the file"),
+                SecretFileState::Unreadable => self::unreadable("agent {$name}: {$provider} API token at {$shown} exists but the user running bridge:check cannot read it — any bridge:provision run that uses it will FAIL if its user cannot read the file either", $provider),
                 SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$provider} API token at {$shown}"),
-                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsMessage($tokenPath).' — bridge:provision will FAIL until fixed'),
+                SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsFault($tokenPath).' — bridge:provision will FAIL until fixed')
+                    ->withRemedy(SecretFile::permsRemedy($tokenPath)),
                 SecretFileState::Usable => null,
             };
             if ($finding !== null) {
@@ -67,5 +69,18 @@ final class AgentApiTokenCheck implements PerAgentCheck
         }
 
         yield Silence::because('every provider this agent subscribes to has a readable, securely-permissioned API token — and an agent with no subscriptions has no provider to check');
+    }
+
+    /**
+     * The receiver reads a github token file at the same conventional path, so only a token
+     * `bridge:provision` presents may be handed to the user who runs that command.
+     */
+    private static function unreadable(string $summary, string $provider): Finding
+    {
+        return WebhookProvisioner::provisions($provider)
+            ? Finding::warn($summary)->withRemedy(SecretFile::unreadableRemedy('the user who runs bridge:provision'))
+            : Finding::warn($summary)
+                ->withRemedy('re-run bridge:check as the user the receiver runs as')
+                ->withDetail("bridge:provision skips {$provider} scopes and never reads this token");
     }
 }

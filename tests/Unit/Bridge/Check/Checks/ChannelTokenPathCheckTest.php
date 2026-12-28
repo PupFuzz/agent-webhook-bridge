@@ -126,7 +126,9 @@ class ChannelTokenPathCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
-        $this->assertStringContainsString('exists but is not readable by THIS process', $findings[0]->message);
+        $this->assertStringContainsString('exists but is not readable by THIS process', $findings[0]->summary);
+        $this->assertSame('re-run bridge:check as the OS user the receiver runs as, or confirm the file is mode 600 owned by that user', $findings[0]->remedy);
+        $this->assertStringContainsString('channel_push reads it as the OS user the receiver runs as', (string) $findings[0]->detail);
         $this->assertStringNotContainsString('will FAIL', $findings[0]->message);
     }
 

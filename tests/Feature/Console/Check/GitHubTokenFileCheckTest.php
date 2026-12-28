@@ -117,6 +117,29 @@ class GitHubTokenFileCheckTest extends TestCase
         $this->assertStringContainsString('promote-on-release (DL-207)', $this->findingsOfTheLeg($doc)[0]['message']);
     }
 
+    /** A finding that leaves its fix to another finding names one this run prints, with the fix. */
+    public function test_with_writeback_json_unread_the_leg_points_to_the_finding_that_carries_the_fix(): void
+    {
+        $this->bootGoldenInstall('github-token-file', function (GoldenInstall $i) {
+            $i->boot()->agent('prod-agent', "subscriptions:\n  - provider: kanban\n    scopes: [5]\n");
+            file_put_contents($i->path('writeback.json'), '{ not json');
+            Http::fake(['*' => Http::response(['data' => []])]);
+        });
+
+        [$exit, $doc] = $this->runJson();
+
+        $this->assertSame(1, $exit);
+        $dependent = $this->findingsOfTheLeg($doc)[0];
+        $this->assertStringContainsString('(see the "writeback.json:" FAIL line)', $dependent['summary']);
+        $this->assertNull($dependent['remedy']);
+        $roots = array_values(array_filter(
+            $doc['findings_outside_registry'],
+            fn (array $f): bool => $f['severity'] === 'fail' && str_starts_with($f['summary'], 'writeback.json: '),
+        ));
+        $this->assertCount(1, $roots);
+        $this->assertStringStartsWith('correct what this error names, then re-run bridge:check', $roots[0]['remedy']);
+    }
+
     /**
      * @param  ?string  $tokenFile  the token file's contents; null leaves it absent
      * @param  list<string>  $labelRepos

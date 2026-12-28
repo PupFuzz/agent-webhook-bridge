@@ -240,7 +240,8 @@ class CheckCommand extends BridgeCommand
                 try {
                     $cfg = AgentConfig::load($name, $configDir);
                 } catch (Throwable $e) {
-                    $this->emitUnattributed(Finding::fail("agent config {$name}: ".RedactedErrorText::of($e)));
+                    $this->emitUnattributed(Finding::fail("agent config {$name}: ".RedactedErrorText::of($e))
+                        ->withRemedy("correct {$name}.yml in the config dir as this error says, then re-run bridge:check; docs/config-schema.md lists the keys"));
                     $ok = false;
                     // NULL, NOT AN EMPTY LIST (card#5698): the load is what would have told
                     // us which scopes this agent subscribes to, so nothing about its
@@ -533,7 +534,8 @@ class CheckCommand extends BridgeCommand
                 $runner
                     ->noteNotRun(CheckSlot::Writeback, $wbAborted)
                     ->noteNotRun(CheckSlot::WritebackProbe, $wbAborted);
-                $this->emitUnattributed(Finding::fail('writeback.json: '.RedactedErrorText::of($e)));
+                $this->emitUnattributed(Finding::fail('writeback.json: '.RedactedErrorText::of($e))
+                    ->withRemedy('correct what this error names, then re-run bridge:check; docs/writeback.md describes writeback.json'));
                 $ok = false;
             }
         } else {
