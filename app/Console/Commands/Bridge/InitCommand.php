@@ -25,7 +25,7 @@ class InitCommand extends BridgeCommand
     /** The headings of `docs/install.md` after this command's own, in order. */
     public const REMAINING_STEPS = [
         '5. Tokens',
-        '6. Migrate and cache the config',
+        '6. Cache the config',
         '7. Kanban subscriptions: bridge:provision',
         '8. Board tools: bridge:provision-tools',
         '9. Client pack: bridge:client-pack:install',

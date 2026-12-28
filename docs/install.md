@@ -15,14 +15,18 @@ cd ~/agent-webhook-bridge-<agent> && git checkout main
 composer install --no-dev --optimize-autoloader
 ```
 
-## 3. .env, app key and database
+## 3. .env, app key, database and migrations
 
 ```bash
 cp .env.example .env && php artisan key:generate
 $EDITOR .env
 ```
 
-The next steps use two of its values: `BRIDGE_DIR`, the absolute path that will hold the agent files, and `BRIDGE_RECEIVER_BASE_URL`, the public URL of this bridge, which ends in `/webhooks`. Every value to set: [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Required `.env`*. Then create the empty database that `DB_DATABASE` names.
+The next steps use three of its values: `BRIDGE_DIR`, the absolute path that will hold the agent files; `BRIDGE_RECEIVER_BASE_URL`, the public URL of this bridge, which ends in `/webhooks`; and `BRIDGE_COORD_CONFIG_PATH`, the coord roster that gives each agent its kanban user id. Every value to set: [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Required `.env`*. Then create the empty database that `DB_DATABASE` names, and its tables:
+
+```bash
+php artisan migrate --force
+```
 
 ## 4. Agent files: bridge:init
 
@@ -34,7 +38,7 @@ Repeat `--kanban-board` and `--github-repo` for more than one. `--github-user-id
 
 It creates `<name>.yml`, the directories (mode 700) and one webhook secret per GitHub repo (mode 600), prints what GitHub needs in step 10, and runs `php artisan bridge:check`. It changes no file that exists and prints no secret, so you can run it again at any time. Every other key of the YAML: `examples/sample-config/agent.yml.example`.
 
-⚠ **On a new install this first run exits 1.** `bridge:check` fails on the database tables that step 6 creates, and warns about the tokens of step 5 and the kanban secret of step 7. Correct now any `FAIL` that is about `.env`, a directory, the database connection or the agent's YAML.
+It must exit 0: correct every `FAIL` and run it again. A warning does not change the exit code. Those about the tokens of step 5, the kanban secret of step 7 and the webhook of step 10 are expected here.
 
 ## 5. Tokens
 
@@ -44,10 +48,9 @@ Put each token in its file under `BRIDGE_DIR`, mode 600. The directories exist a
 - How to write one without showing it or leaving it in your shell history: [`config-schema.md`](config-schema.md) § *Handling a secret VALUE (not just its file)*.
 - The token that moves cards belongs to a kanban user of its own: [`writeback.md`](writeback.md) § *1. A least-privilege writeback token*.
 
-## 6. Migrate and cache the config
+## 6. Cache the config
 
 ```bash
-php artisan migrate --force
 php artisan optimize
 ```
 
