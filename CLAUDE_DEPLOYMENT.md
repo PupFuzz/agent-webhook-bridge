@@ -588,6 +588,11 @@ The bridge writes one line for every GitHub REST request it makes, so an operato
 ## Commands
 
 ```bash
+php artisan bridge:init --agent=<name> [--kanban-board=<id>]... [--github-repo=<owner/name>]... [--github-user-id=<n>] [--dry-run]
+                                                      # create one agent's YAML, directories and GitHub webhook secrets (DL-537), then run
+                                                      # bridge:check. Replaces no existing file, prints no secret; safe to run again.
+                                                      # Exits 1 when it refuses, when a write fails or when a GitHub secret file is
+                                                      # blank, else with bridge:check's code. The whole install: docs/install.md
 php artisan bridge:check [--probe-tools=<endpoint>]   # validate .env, dirs, DB, agent YAMLs; --probe-tools live-probes the board-tools path (DL-220).
                                                       # Ends with a NEXT STEPS block naming what is not wired end to end and the ONE
                                                       # command to run next (DL-352) — silent when nothing is outstanding, and carried in

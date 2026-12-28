@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Added
+
+- **card#15973 / DL-537** — **One command now creates an agent's files on the bridge host: `php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>`.** It creates the agent's YAML, the directories with mode 700 and one webhook secret per GitHub repo with mode 600, prints what to enter in the repo's webhook form, and then runs `bridge:check`. Until now you made these files by hand, and no document said how the GitHub secret is made.
+  - It never replaces or edits a file that exists, so you can run it again. It prints no secret. `--dry-run` shows the plan and writes nothing.
+  - It refuses to run as root, or as a user who does not own the agent files that exist.
+  - It reports a GitHub webhook secret file that exists but is blank, and exits 1.
+  - The new page `docs/install.md` gives the whole install in order. On an install that already runs there is nothing to do.
+
 ### Changed
 
 - **card#15921** (#1266) — **Docs and comments only: this repo's `CLAUDE.md` no longer loads `CLAUDE_AGENTBOARD.md`.** That file is not in the repo (#799). It held the agent framework's instructions on machines where an agent works on the bridge, and the framework now keeps them in `~/.config/coord/CLAUDE.md`. Mentions of the old file now name the place that holds the rule, or are gone. Nothing an install runs or prints changes.
