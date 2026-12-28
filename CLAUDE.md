@@ -54,6 +54,7 @@ python3 bin/decision-log.py next                    # allocate the next DL-NNN b
 | [`CLAUDE_GOTCHAS.md`](CLAUDE_GOTCHAS.md) | Surprising behaviors + "looked like X but actually Y" notes (raw-body HMAC capture, MariaDB timestamp formats, dedupCreate races, scope_id traversal, etc.) | When hitting an unexpected error, or before touching the receiver / dispatch path |
 | [`VERSIONING.md`](VERSIONING.md) | Version bump rules, release tagging, `docs/CHANGELOG.md` update flow | Before tagging a release |
 | [`docs/recent-changes.md`](docs/recent-changes.md) | The last 10 releases' highlights (a declared release artifact; the full history is `docs/CHANGELOG.md`) | Cutting a release, or looking up a recent release's shape |
+| [`docs/install.md`](docs/install.md) | The fresh install on one page, in order, from the clone to a wake that was seen, with `bridge:init` for the agent files (DL-537) | Installing the bridge on a new host |
 | [`docs/config-schema.md`](docs/config-schema.md) | Current-state config reference: every per-agent YAML key + `BRIDGE_*` env, type, default, and what `bridge:check` reports for a bad value (`fail` / `warn` / `unvalidated`) | Writing/validating a config; onboarding a new operator |
 | [`docs/customization.md`](docs/customization.md) | Writing custom classifiers + handlers (PHP) | Adding agent-specific behavior |
 | [`docs/provider-adapters.md`](docs/provider-adapters.md) | Adding a third upstream provider (HMAC header, envelope shape, `WebhookAdapter`) | Integrating GitLab / Jira / etc. |

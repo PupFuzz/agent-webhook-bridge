@@ -216,6 +216,8 @@ class ConsoleBypassCensusTest extends TestCase
             "bridge:tools-call's fd 1, the ssh channel's tool result. It carries ToolsCallCommand::emit()'s json_encode with default flags, which escapes every C0 byte and every non-ASCII codepoint to \\uXXXX, so no byte of the stripped class reaches it"],
         'Bridge/Tools/ToolsCallStdio.php::err#1' => ['const STDERR', self::TERMINAL_DELIBERATE,
             "bridge:tools-call's fd 2: ToolsCallCommand::diag() lines, whose one interpolation is a ConfigException over the operator's OWN agent YAML — operator-authored text, a DL-393 bound"],
+        'Console/Commands/Bridge/InitCommand.php::plannedFiles#1' => ['::dump()', self::NOT_A_TERMINAL_WRITE,
+            'Symfony\\Component\\Yaml\\Yaml::dump(): it returns the YAML text, which becomes the content of the agent file'],
         'Console/Commands/Bridge/ProvisionToolsCommand.php::writeSecret#1' => ['file_put_contents(undecidable: $path)', self::UNDECIDABLE_RULED_BY_READING,
             "its one caller passes the agent's board-tools token path under the secret dir, touched and chmod 0600 before the write"],
         'Console/Commands/Bridge/ToolsCallCommand.php::(file scope)#1' => ['literal: STDOUT', self::NOT_A_TERMINAL_WRITE,

@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Added
+
+- **card#15973 / DL-537** (#1278) — **One command now creates an agent's files on the bridge host: `php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>`.** It creates the agent's YAML, the directories with mode 700 and one webhook secret per GitHub repo with mode 600, prints what to enter in the repo's webhook form, and then runs `bridge:check`. Until now you made these files by hand, and the install steps gave no command for the GitHub secret.
+  - It never replaces or edits a file that exists, so you can run it again. It prints no secret. `--dry-run` shows the plan and writes nothing.
+  - It refuses to run as root, or as a user who does not own the agent files that exist.
+  - It reports a GitHub webhook secret file that exists but is blank, and exits 1.
+  - The new page `docs/install.md` gives the whole install in order. On an install that already runs there is nothing to do.
+
 ### Changed
 
 - **card#15974** (#1279) — **`bridge:check` now shows the fix on its own line for agent configs, `writeback.json`, classifiers and token files.** These findings were one long sentence. Now the first line says what is wrong and what it breaks, a `fix:` line says what to do, and a `detail:` line holds the caveats.
