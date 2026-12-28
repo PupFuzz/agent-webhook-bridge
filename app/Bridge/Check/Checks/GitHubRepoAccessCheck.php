@@ -43,7 +43,8 @@ use App\Bridge\Writeback\TokenResolution;
  * `workflow_run` reads are not asked here: `ci_await.awaits` asks them, for the repos `ci_await`
  * accepts, with the same resolution.
  *
- * Cost: per repo, one read, one per declared read, and — per thread kind a declared write lands on —
+ * Cost: per repo, one repo read (none where `reconcile.repo_tokens` already made it in this run with
+ * the same token), one per declared read, and — per thread kind a declared write lands on —
  * one thread-list read and one write probe.
  */
 final class GitHubRepoAccessCheck implements Check
@@ -83,7 +84,7 @@ final class GitHubRepoAccessCheck implements Check
             }
         }
 
-        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($ctx->writeback));
+        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($ctx->writeback), $ctx->githubRepoReads);
         foreach ($repos as $repo => $declared) {
             $access = $probe->access($repo, array_column($declared['reads'], 'leg'), array_column($declared['writes'], 'leg'));
             if ($access !== null) {

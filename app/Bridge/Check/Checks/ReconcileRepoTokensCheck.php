@@ -64,7 +64,7 @@ final class ReconcileRepoTokensCheck implements Check
         }
 
         $resolver = GitHubTokenResolver::forWriteback($ctx->writeback);
-        $probe = new GitHubRepoProbe($resolver);
+        $probe = new GitHubRepoProbe($resolver, $ctx->githubRepoReads);
         foreach (array_keys($ctx->writeback->mappings) as $repo) {
             $result = $probe->probe((string) $repo);
             switch ($result->kind) {
