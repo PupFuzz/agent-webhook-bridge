@@ -13,18 +13,13 @@ use App\Bridge\Dispatch\OnceKey;
 use App\Bridge\Dispatch\OnceLedger;
 use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Handlers\CiHeadAggregateHandler;
-use App\Bridge\Handlers\KanbanCoordCardHandler;
 use App\Bridge\Support\AdvisoryNotice;
 use App\Bridge\Support\ClassifierConfig;
 use App\Bridge\Support\GithubAccountList;
 use App\Bridge\Support\RecipientAddressing;
 use App\Bridge\Support\SubscriptionRegistry;
-use App\Bridge\Support\TitleChangeEvidence;
-use App\Bridge\Writeback\CoordLaneStages;
 use App\Bridge\Writeback\PrCorrelationComment;
 use App\Bridge\Writeback\ProtocolInvalidLabeler;
-use App\Bridge\Writeback\WritebackConfig;
-use App\Bridge\Writeback\WritebackMapping;
 
 /**
  * Coordination + impl/CI classifier for the Claude Code Coordination Framework —
@@ -103,34 +98,9 @@ use App\Bridge\Writeback\WritebackMapping;
  *     (DL-168): pairs the inbox `new_card` Intent with a channel_push to the
  *     triage owner. Folded in from the retired standalone KanbanTriageClassifier
  *     (now a thin back-compat shim that just enables this family).
- *   - `coord-card-create` — github `issues.opened/reopened` on the coord repo
- *     whose title carries a recognized `[PREFIX]` (DL-198): emits ONE
- *     `kanban_coord_card` writeback target (no intent, no wake) so a tracking card
- *     is created in real time. Runs board-level (independent of the coord-message
- *     recipient gate); own gate is prefix-recognized AND the repo's
- *     `writeback.json` mapping has `create_coord_cards`. Opt-in (not a default).
- *     Since DL-341 the SAME family also acts on `issues.edited` that CHANGED THE
- *     TITLE, emitting the same target with `disposition: renamed` so the handler
- *     can restamp a card name the bridge still owns — one family because the two
- *     arms share the gate, the mapping and the `id:<sid>` correlation key, and
- *     because a rename is not a lifecycle transition the move family carries.
- *   - `coord-card-move` — github `issues.closed/reopened` on the coord repo whose
- *     title carries a recognized `[PREFIX]` (DL-200): emits ONE
- *     `kanban_coord_card_move` writeback target (no intent, no wake) so a tracking
- *     card concludes into the terminal / revives in real time. The create leg's
- *     sibling and its exact `id:<sid>` correlation key; SEPARATELY opt-in (gate is
- *     `move_coord_cards`, NOT `create_coord_cards`). On `issues.reopened` BOTH
- *     families fire — create-if-absent vs revive-if-present resolve by each
- *     handler's tag lookup, so exactly one acts.
- *   - `coord-card-relane` — github `issues.labeled` on the coord repo, filtered to
- *     the delivery's own top-level label naming a lane the model knows —
- *     {@see CoordLaneStages::isLaneLabel} (card#6393): emits ONE
- *     `kanban_coord_card_move` target with `disposition: relane`, so a `[TASK]`
- *     labelled AFTER it was carded is moved to the lane the label declares instead
- *     of having that label converged back by the consumer's lane→label writeback.
- *     Opt-in (not a default) and additionally gated on `move_coord_cards` AND a
- *     configured `coord_card_lane_stage_ids` (with no lane model there is no lane
- *     to write).
+ *   - `coord-card-create`, `coord-card-move`, `coord-card-relane` — a coordination issue's
+ *     tracking card is created and renamed, moved, and re-laned: {@see CoordCardFamilies}.
+ *     Opt-in, and gated on the repo's `writeback.json` mapping too.
  *
  * Outside the families, on every agent: a dependency-advisory notice issue wakes the agent with an
  * `impl_advisory` intent unless `advisory_wake: false` ({@see self::advisoryNotice()}, DL-506), and a
@@ -207,35 +177,6 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
      * (up to 2048 of them) and can exceed the receiver's body cap — a 413 GitHub never retries.
      */
     private const RELEASE_PR_EVENT = 'pull_request.closed';
-
-    /**
-     * The issue actions each coord-card family acts on — single source for BOTH
-     * the family dispatch guards and the qualified {@see consumedEventTypes}
-     * declaration (card #4354), so neither can drift from the other.
-     */
-    private const COORD_CARD_CREATE_ACTIONS = ['opened', 'reopened'];
-
-    private const COORD_CARD_MOVE_ACTIONS = ['closed', 'reopened'];
-
-    /**
-     * The issue action the coord-card RETITLE arm acts on (DL-341) — the sibling of
-     * DL-328's `pull_request.edited`. It belongs to the `coord-card-create` family
-     * rather than to a family of its own because it shares that family's gate
-     * (`create_coord_cards`), its handler and its `id:<sid>` correlation key; it is a
-     * SEPARATE constant from {@see COORD_CARD_CREATE_ACTIONS} because the two arms are
-     * mutually exclusive by construction — `edited` never creates and
-     * `opened`/`reopened` never carry `changes` — and folding `edited` into the create
-     * list would widen the CREATE guard onto an action that must never mint a card.
-     */
-    private const COORD_CARD_RETITLE_ACTIONS = ['edited'];
-
-    /**
-     * The issue action the `coord-card-relane` family acts on (card#6393). ONLY
-     * `labeled`: `unlabeled` is deliberately absent — removing a `stage:*` label states
-     * no lane, and re-deriving on it would move the card to the `later` DEFAULT_LANE,
-     * inventing a sequencing decision nobody made.
-     */
-    private const COORD_CARD_RELANE_ACTIONS = ['labeled'];
 
     /** Families run when `classifier.config.families` is unset — the pre-#8 behavior. */
     private const DEFAULT_FAMILIES = ['coord-message'];
@@ -324,9 +265,9 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
                 'coord-message' => $this->coordMessageFamily($ctx, $cfg),
                 'impl-ci-wake' => $this->implCiWakeFamily($ctx, $cfg),
                 'kanban-triage' => $this->kanbanTriageFamily($ctx, $base),
-                'coord-card-create' => $this->coordCardCreateFamily($ctx),
-                'coord-card-move' => $this->coordCardMoveFamily($ctx),
-                'coord-card-relane' => $this->coordCardRelaneFamily($ctx),
+                'coord-card-create' => CoordCardFamilies::create($ctx, $this->labels($ctx->eventType, $ctx->payload)),
+                'coord-card-move' => CoordCardFamilies::move($ctx, $this->labels($ctx->eventType, $ctx->payload)),
+                'coord-card-relane' => CoordCardFamilies::relane($ctx, $this->labels($ctx->eventType, $ctx->payload)),
                 default => null,   // unknown family: ignore (forward-compat; bridge:check can warn)
             };
             if ($result === null) {
@@ -421,12 +362,14 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
      * applies, falling back to {@see defaultFamilies()}. Derived from the SAME
      * source of truth the classify pipeline uses so the two can't drift:
      * coord-message from {@see HANDLED}, impl-ci-wake from
-     * {@see IMPL_CI_WAKE_EVENT_TYPES}, coord-card-create → `issues` (DL-198),
-     * coord-card-move → `issues` (DL-200), coord-card-relane → `issues` (card#6393),
-     * plus the family-independent advisory notice's `issues.*` actions while it is on (DL-506).
+     * {@see IMPL_CI_WAKE_EVENT_TYPES}, the coord-card families from the lists on
+     * {@see CoordCardFamilies}, plus the family-independent advisory notice's
+     * `issues.*` actions while it is on (DL-506).
      * kanban-triage (and any unknown family) is a kanban-provider family that
-     * consumes NO GitHub event type → contributes nothing. Pure `$cfg` → map, no
-     * class-loading (the HARD CONTRACT on {@see DeclaresConsumedEvents}).
+     * consumes NO GitHub event type → contributes nothing. Pure `$cfg` → map
+     * (the HARD CONTRACT on {@see DeclaresConsumedEvents}). The two classes it reads
+     * extend and implement nothing, so loading them cannot raise the
+     * incompatible-signature fatal that contract guards against.
      *
      * @return list<string>
      */
@@ -443,12 +386,9 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
                 // qualified set would inventory requested/in_progress — one arrival
                 // per CI run, all deliberate no-ops (card #4354 design review F3).
                 'impl-ci-wake' => self::IMPL_CI_WAKE_EVENT_TYPES,
-                // DL-198 + DL-341: one family, two action sets — the create arm's and the
-                // retitle arm's — declared as their union, from the same two constants
-                // the family's own dispatch guard reads.
-                'coord-card-create' => [...self::qualify('issues.', self::COORD_CARD_CREATE_ACTIONS), ...self::qualify('issues.', self::COORD_CARD_RETITLE_ACTIONS)],
-                'coord-card-move' => self::qualify('issues.', self::COORD_CARD_MOVE_ACTIONS),       // DL-200
-                'coord-card-relane' => self::qualify('issues.', self::COORD_CARD_RELANE_ACTIONS), // card#6393
+                'coord-card-create' => [...CoordCardFamilies::CREATE_EVENT_TYPES, ...CoordCardFamilies::RETITLE_EVENT_TYPES],
+                'coord-card-move' => CoordCardFamilies::MOVE_EVENT_TYPES,
+                'coord-card-relane' => CoordCardFamilies::RELANE_EVENT_TYPES,
                 default => [],   // kanban-triage (kanban provider) + unknown families: no github event type
             }];
         }
@@ -1393,400 +1333,6 @@ class CoordinationClassifier extends InboxOnlyClassifier implements DeclaresCons
         }
 
         return false;
-    }
-
-    // =====================================================================
-    // Family: coord-card-create (DL-198 — real-time coordination issue → card)
-    // =====================================================================
-    //
-    // A coordination issue opened/reopened with a recognized `[PREFIX]` title gets a
-    // tracking card CREATED in real time (the bridge is the primary mover; the
-    // periodic reconcile is the backstop that adopts it by the `id:<sid>` tag). Runs
-    // INDEPENDENTLY of the coord-message recipient gate — it cards EVERY
-    // recognized-prefix issue on the coord repo (board-level, not addressed-to-me);
-    // its own gate is prefix-recognized AND the repo's `writeback.json` mapping has
-    // `create_coord_cards`. Emits ONE writeback target, NO intent, NO wake.
-
-    private function coordCardCreateFamily(ClassifyContext $ctx): ?ClassifyResult
-    {
-        if ($ctx->provider !== 'github') {
-            return null; // coordination issues are GitHub-only
-        }
-        $isCreate = in_array($ctx->eventType, self::qualify('issues.', self::COORD_CARD_CREATE_ACTIONS), true);
-        // RETITLE trigger (DL-341): an `issues.edited` carrying a real title change.
-        // Non-null ONLY on that action, so it is mutually exclusive with the create arm
-        // by construction — `opened`/`reopened` carry no `changes`, and `edited` is in
-        // neither create action list.
-        $retitledFrom = $this->retitledFrom($ctx->eventType, $ctx->payload);
-        if (! $isCreate && $retitledFrom === null) {
-            return null; // opened + reopened + a real retitle (a pre-ship issue backfills on its next reopen)
-        }
-        $issue = is_array($ctx->payload['issue'] ?? null) ? $ctx->payload['issue'] : null;
-        if ($issue === null || ! is_numeric($issue['number'] ?? null)) {
-            return null;
-        }
-        $num = (int) $issue['number'];
-        $title = is_string($issue['title'] ?? null) ? $issue['title'] : '';
-
-        // ⭐ ON A RETITLE THE CORRELATION KEY IS DERIVED FROM THE *PREVIOUS* TITLE, not the
-        // one the event now carries. The `id:<sid>` tag on the card is the one the bridge
-        // stamped when it minted it, and `stableId` reads the anchored `[PREFIX]` — so an
-        // edit that CHANGES the prefix (`[QUERY] x` → `[TASK] x`) moves the sid, and keying
-        // on the new title would look for a tag no card carries and restamp nothing.
-        // ⚠ It also means the tag is left STALE by a prefix-changing retitle: this leg
-        // writes `name` and nothing else (see the handler), so the card keeps `id:QUERY-N`
-        // while its name says `[TASK]`. ⚠ That NAME-vs-TAG disagreement is NEW here rather
-        // than inherited: before this leg a prefix edit left BOTH stale together, and only a
-        // name write moves one without the other. It is left because it is INERT — nothing
-        // correlates on a card's name. This arm and the create arm both resolve by the tag,
-        // and the consumer's reconcile keys on the `id:` tag, force-preserves it, and writes
-        // a coord card's `name` only when it creates the card. Re-tagging is a
-        // correlation-key rewrite shared with that reconcile, not a name write. Recorded in
-        // docs/writeback.md rather than smuggled in here.
-        $sid = $this->stableId($retitledFrom ?? $title, $num);   // null for a non-prefixed issue (#4553)
-
-        // Own gate: the repo must opt into coord-card creation. Loaded like the
-        // PR-move classifier does — absent mapping / opt-out ⇒ byte-identical no-op.
-        $writeback = WritebackConfig::loadDefault();
-        $mapping = $writeback?->mappingFor($ctx->scopeId);
-        if ($mapping === null || ! $mapping->createCoordCards) {
-            return null;
-        }
-
-        // Per-issue population gate (#4553): a non-prefixed issue (null sid) is carded
-        // ONLY under population=all, keyed by github_issue by-ref. Under the default
-        // (prefixed) a non-prefixed issue is skipped — byte-identical DL-198. A prefixed
-        // issue cards under both populations (tag key), so it is never gated here.
-        if ($sid === null && $mapping->issuePopulation !== WritebackMapping::POPULATION_ALL) {
-            return null; // un-prefixed / PROPOSAL / unrecognized under prefixed ⇒ not carded
-        }
-
-        $itype = $this->coordItype($retitledFrom ?? $title);   // mirror the reconcile's _itype (see method) — NOT the anchored sid prefix
-        $url = is_string($issue['html_url'] ?? null) ? $issue['html_url'] : '';
-
-        // RETITLE (DL-341) → a NAME-restamp target: same handler, same `issue-{N}` target
-        // id, and `name_from` — the title the card's name is compared against, byte for
-        // byte, before anything is written. That comparison is the whole ownership test, so
-        // the classifier DELIVERS the evidence rather than leaving the handler to infer it
-        // (it cannot: `changes.title.from` exists only on this event).
-        //
-        // ⛔ A NULL SID IS REFUSED HERE, and the refusal is a STATED GAP rather than an
-        // oversight: under `issue_population: all` a non-prefixed issue's card is correlated
-        // by the github_issue by-ref key and carries no `id:` tag, so this leg has no key to
-        // resolve it with — the tag is the only correlation the restamp uses. Those cards
-        // keep their birth name after a retitle. docs/writeback.md states it; widening the
-        // restamp onto the by-ref population is its own change (it costs a per-card
-        // unscoped read the tag search does not).
-        if ($retitledFrom !== null) {
-            if ($sid === null || $title === '' || $title === $retitledFrom) {
-                return null;
-            }
-
-            return new ClassifyResult(targets: [
-                ReactionTarget::make('kanban_coord_card', "issue-{$num}", payload: [
-                    'repo' => $ctx->scopeId,
-                    'issue_number' => $num,
-                    'sid' => $sid,
-                    'itype' => $itype,
-                    'title' => $title,
-                    'issue_url' => $url,
-                    'disposition' => KanbanCoordCardHandler::RENAMED_DISPOSITION,
-                    'name_from' => $retitledFrom,
-                ]),
-            ]);
-        }
-
-        return new ClassifyResult(targets: [
-            ReactionTarget::make('kanban_coord_card', "issue-{$num}", payload: [
-                'repo' => $ctx->scopeId,
-                'issue_number' => $num,
-                'sid' => $sid,
-                'itype' => $itype,
-                'title' => $title,
-                'issue_url' => $url,
-                // The issue's own labels (card#6371), carried so the handler can derive the
-                // create stage from the `stage:*` priority the webhook ALREADY delivered.
-                // Passed through rather than re-read from the API: the label set is part of
-                // the very event being classified, so a re-read would answer a later question
-                // than the one this delivery asks — and would put an API call, its failure
-                // modes and its token on the create path for a datum already in hand. Shares
-                // the family-wide {@see labels()} reader, so the `stage:*` names are lowercased
-                // by the same rule the addressing labels are.
-                'labels' => $this->labels($ctx->eventType, $ctx->payload),
-            ]),
-        ]);
-    }
-
-    // =====================================================================
-    // Family: coord-card-move (DL-200 — real-time coordination issue → card move)
-    // =====================================================================
-    //
-    // The unshipped sibling of coord-card-create (roundtable #18(b)). A coordination
-    // issue CLOSING moves its tracking card to the mapping's terminal stage; a REOPEN
-    // revives it back to the create stage. Correlated by the same `id:<sid>` tag the
-    // create leg writes, so the two legs share one key and never need a registry.
-    //
-    // The partition (roundtable #18, aimla): this bridge leg is the real-time PRIMARY,
-    // so each consumer's periodic reconcile DEFERS to it and becomes the backstop.
-    // That makes the bridge a coord-card COLUMN mover for the first time — deliberately
-    // reversing the create leg's "the reconcile owns column/lifecycle" scope.
-    //
-    // REOPEN COMPOSITION: `issues.reopened` reaches BOTH families. create-if-absent is
-    // coord-card-create's; revive-if-present is this one's. Each handler self-gates on
-    // the `id:<sid>` tag lookup, so exactly one acts — never both.
-    //
-    // Separately opt-in from create_coord_cards ("opt-in first") — gated on the repo's
-    // `writeback.json` mapping having `move_coord_cards`. Emits ONE writeback target,
-    // NO intent, NO wake (a board write is not a message).
-
-    private function coordCardMoveFamily(ClassifyContext $ctx): ?ClassifyResult
-    {
-        if ($ctx->provider !== 'github') {
-            return null; // coordination issues are GitHub-only
-        }
-        // closed → terminal, reopened → revive. `opened` belongs to the create leg
-        // (moving a just-created card is a no-op at best); `edited` is not a lifecycle
-        // transition. An unlisted action never auto-surfaces.
-        // COORD_CARD_MOVE_ACTIONS is the declared surface; the mapping to a
-        // disposition stays explicit here (closed → terminal, reopened → revive).
-        $disposition = match ($ctx->eventType) {
-            'issues.closed' => 'terminal',
-            'issues.reopened' => 'revive',
-            default => null,
-        };
-        if ($disposition === null) {
-            return null;
-        }
-        $issue = is_array($ctx->payload['issue'] ?? null) ? $ctx->payload['issue'] : null;
-        if ($issue === null || ! is_numeric($issue['number'] ?? null)) {
-            return null;
-        }
-        $num = (int) $issue['number'];
-        $title = is_string($issue['title'] ?? null) ? $issue['title'] : '';
-
-        // The move-set MUST equal the create-set: a card that was never created under
-        // this key can't be correlated by it. Same anchored helper, no second rule.
-        // sid is null for a non-prefixed issue (#4553) — carded (and thus movable) only
-        // under population=all, where the handler correlates it by github_issue by-ref.
-        $sid = $this->stableId($title, $num);
-
-        $writeback = WritebackConfig::loadDefault();
-        $mapping = $writeback?->mappingFor($ctx->scopeId);
-        if ($mapping === null || ! $mapping->moveCoordCards) {
-            return null;
-        }
-        // Per-issue population gate (#4553), mirroring the create leg so the move-set
-        // stays equal to the create-set: a non-prefixed issue moves ONLY under population=all.
-        if ($sid === null && $mapping->issuePopulation !== WritebackMapping::POPULATION_ALL) {
-            return null; // un-prefixed / PROPOSAL / unrecognized under prefixed → never carded → nothing to move
-        }
-
-        return new ClassifyResult(targets: [
-            ReactionTarget::make('kanban_coord_card_move', "issue-{$num}", payload: [
-                'repo' => $ctx->scopeId,
-                'issue_number' => $num,
-                'sid' => $sid,
-                'disposition' => $disposition,
-                // The lane inputs (card#6393). A REVIVE writes a stage, and on a
-                // lane-model board writing the fixed one rewrites the issue's `stage:*`
-                // label through the consumer's lane→label pass — so the revive needs the
-                // same title + labels the create leg derives from. `issues.reopened` and
-                // `issues.closed` both carry `issue.title` and `issue.labels`, so this
-                // costs no API read; the terminal leg ignores both.
-                'title' => $title,
-                'labels' => $this->labels($ctx->eventType, $ctx->payload),
-            ]),
-        ]);
-    }
-
-    // =====================================================================
-    // Family: coord-card-relane (card#6393 — a `stage:*` label added after the card exists)
-    // =====================================================================
-    //
-    // The create leg fires at `issues.opened` and derives the lane from the labels THAT
-    // delivery carried. A `[TASK]` opened unlabelled is therefore carded in the `later`
-    // default, and when it is labelled `stage:now` a moment later the consumer's
-    // lane→label writeback converges the issue's brand-new label BACK to `later` — the
-    // bridge silently overriding a written sequencing ruling. Closing that needs a MOVE:
-    // re-running the create family on `issues.labeled` would hit its `id:<sid>` tag
-    // pre-check, find the card, and skip.
-    //
-    // OPT-IN, never a default: it is the only family that reacts to a label edit, and on
-    // a live coord repo `issues.labeled` is a high-volume action — 641 such deliveries
-    // had ALREADY arrived on the reference install and been dropped as action-undeclared
-    // (operator measurement, last delivery 2026-08-20 15:31:53 UTC), so enabling this
-    // family needs no subscription change and turns a stream that already exists into
-    // board writes. Only the lane-naming labels among them mean anything here, which is
-    // what makes the trigger filter the load-bearing part. Gated on the mapping's
-    // `move_coord_cards` as well — a relane IS the bridge moving a coord card, and that
-    // flag is where an operator says the bridge may — and on a lane model existing at
-    // all, since without one there is no lane to write.
-    //
-    // Emits ONE writeback target with `disposition: relane`, NO intent, NO wake.
-
-    private function coordCardRelaneFamily(ClassifyContext $ctx): ?ClassifyResult
-    {
-        if ($ctx->provider !== 'github') {
-            return null; // coordination issues are GitHub-only
-        }
-        if (! in_array($ctx->eventType, self::qualify('issues.', self::COORD_CARD_RELANE_ACTIONS), true)) {
-            return null;
-        }
-        // The TRIGGER filter, and the only permissive-direction risk this family has: it
-        // runs on a live `issues.labeled` stream, so a filter that is too wide does not
-        // misfire once, it misfires on every delivery it should have declined.
-        //
-        // Read from the delivery's OWN top-level `label` — the one label this event
-        // announces — not from the issue's label set, which cannot say which one changed;
-        // filtering on "the issue HAS a stage label" would re-lane on every unrelated
-        // edit to an already-sequenced issue.
-        //
-        // And the label must NAME A LANE, not merely sit in the `stage:` namespace. Every
-        // other label an issue gains — `from:`/`to:` addressing, topic labels, an
-        // install's own `stage:`-prefixed vocabulary — leaves the sequencing ruling
-        // untouched. `CoordLaneStages` owns that vocabulary; see its `isLaneLabel` for
-        // why the prefix alone is the wrong question on a MOVE.
-        $label = is_array($ctx->payload['label'] ?? null) ? $ctx->payload['label'] : [];
-        $labelName = is_string($label['name'] ?? null) ? strtolower($label['name']) : '';
-        if (! CoordLaneStages::isLaneLabel($labelName)) {
-            return null;
-        }
-        $issue = is_array($ctx->payload['issue'] ?? null) ? $ctx->payload['issue'] : null;
-        if ($issue === null || ! is_numeric($issue['number'] ?? null)) {
-            return null;
-        }
-        $num = (int) $issue['number'];
-        $title = is_string($issue['title'] ?? null) ? $issue['title'] : '';
-
-        // The relane-set is a subset of the create-set, by the same key: a card that was
-        // never created under this key cannot be correlated by it.
-        $sid = $this->stableId($title, $num);
-
-        $writeback = WritebackConfig::loadDefault();
-        $mapping = $writeback?->mappingFor($ctx->scopeId);
-        // Both handler-side gates, tested HERE because a target emitted for an inert leg is
-        // not free: the handler pays a cardsByTag search plus a getCard per correlated card
-        // before it can discover there is no lane to write. On `issues.labeled` — the
-        // high-volume stream this family opts into — that is two kanban reads per delivery,
-        // permanently, for no board write. The lane map is already in hand, so asking here
-        // costs nothing. The handler keeps its own lane test (it does not author the targets
-        // it is handed); this one keeps the common path from reaching it.
-        if ($mapping === null || ! $mapping->moveCoordCards || $mapping->coordCardLaneStageIds === null) {
-            return null;
-        }
-        if ($sid === null && $mapping->issuePopulation !== WritebackMapping::POPULATION_ALL) {
-            return null; // un-prefixed / PROPOSAL / unrecognized → never carded → nothing to re-lane
-        }
-
-        // The lane is derived from the issue's labels UNIONED with the one this delivery
-        // announces. Whether `issue.labels` on a `labeled` delivery already reflects the
-        // just-added label is UNVERIFIED here — no delivery corpus was reachable from this
-        // branch to measure it on, and nothing was read that states it either way. The
-        // union settles the ADD direction and only that one: a `labeled` event's label set
-        // IS "the issue's labels, including the one being announced", and the trigger label
-        // is already in hand from the filter above, so stating it costs nothing. Both
-        // shapes — snapshot carrying the announced label, snapshot missing it — are
-        // exercised in CoordinationCardRelaneClassifierTest.
-        //
-        // THE REMOVE DIRECTION STILL RIDES THAT UNPINNED SNAPSHOT, and this is a BOUND, not
-        // a closure. A relabel (`stage:now` off, `stage:later` on) delivers `unlabeled` —
-        // which this family deliberately does not consume — and `labeled` separately; if
-        // the `labeled` delivery's `issue.labels` still lists the removed `stage:now`, the
-        // set resolves to `now` by LANES order and the operator's demotion is dropped. A
-        // union cannot subtract, so nothing here fixes that; it is the same unpinned
-        // ordering, in the direction the union does not reach.
-        $labels = $this->labels($ctx->eventType, $ctx->payload);
-        if (! in_array($labelName, $labels, true)) {
-            $labels[] = $labelName;
-        }
-
-        return new ClassifyResult(targets: [
-            ReactionTarget::make('kanban_coord_card_move', "issue-{$num}", payload: [
-                'repo' => $ctx->scopeId,
-                'issue_number' => $num,
-                'sid' => $sid,
-                'disposition' => 'relane',
-                'title' => $title,
-                'labels' => $labels,
-            ]),
-        ]);
-    }
-
-    /**
-     * The PREVIOUS title of a retitled coordination issue (DL-341) — null on every action
-     * but {@see COORD_CARD_RETITLE_ACTIONS}, and on an `edited` that changed something else
-     * (a body). The ACTION gate is here because it is this family's; the payload narrowing
-     * and the rule that decides what counts as evidence belong to
-     * {@see TitleChangeEvidence}, shared with DL-328's `pull_request.edited` reader so the
-     * two arms cannot drift on a string a card-name write is gated on.
-     *
-     * ⭐ That string is EVIDENCE, not decoration: it is the exact name the bridge stamped on
-     * the card it minted for this issue, so a card whose name still equals it byte for byte
-     * has not been touched by anyone since. That is the whole authorship test the restamp
-     * gates on ({@see KanbanCoordCardHandler}), and it is why the previous title is carried
-     * on the target instead of being recomputed from anything at write time.
-     *
-     * @param  array<mixed>  $payload
-     */
-    private function retitledFrom(string $eventType, array $payload): ?string
-    {
-        if (! in_array($eventType, self::qualify('issues.', self::COORD_CARD_RETITLE_ACTIONS), true)) {
-            return null;
-        }
-
-        return TitleChangeEvidence::previousTitle($payload);
-    }
-
-    /**
-     * The card adoption key `sid` (DL-198) — byte-exact to the reconcile's Python
-     * `_stable_id` recognized-prefix branch: an anchored, case-insensitive `[PREFIX]`
-     * at the START of the trimmed title (`PREFIX ∈ {BRIEF, ANNOUNCE, QUERY, REVIEW,
-     * TASK}`), emitting `"<PREFIX_UPPER>-<num>"` (un-padded). NO trailing boundary —
-     * `[QUERY]x` matches → `QUERY-<num>` (the reconcile does too; a `(?=\s|$)` guard
-     * would make PHP MORE restrictive and orphan a card the reconcile creates).
-     * `trim()` approximates Python's `.strip()` (ASCII whitespace; the Unicode-ws / NUL
-     * edge cases where they differ are unreachable in a deliverable GitHub issue title,
-     * and the reachable direction fails safe — the reconcile backstops). Un-prefixed /
-     * PROPOSAL / unrecognized → null → NOT carded (the create-set equals the reconcile's
-     * own-prefix set, so a carded issue is always one the periodic pass backstops).
-     */
-    private function stableId(string $title, int $num): ?string
-    {
-        if (preg_match('/^\[(BRIEF|ANNOUNCE|QUERY|REVIEW|TASK)\]/i', trim($title), $m) === 1) {
-            return strtoupper($m[1]).'-'.$num;
-        }
-
-        return null;
-    }
-
-    /**
-     * The `type:` tag value — a port of the reconcile's `_itype` (coord.kanban_common
-     * reference): an UNANCHORED, priority-ordered substring scan (`[BRIEF]` >
-     * `[ANNOUNCE]` > `[QUERY]` > `[REVIEW]`, else `task`), deliberately distinct from the
-     * ANCHORED first-prefix {@see stableId} uses for the adoption key. They diverge on a
-     * multi-bracket title (`[REVIEW] of [BRIEF]` → sid `REVIEW-N`, itype `brief`) —
-     * matching the reconcile's own divergence so its next pass does not update-churn the
-     * `type:` tag / `priority`. (The adoption key stays exact either way.)
-     *
-     * NOT byte-exact, and the gap is one member: the reconcile derives its map from
-     * `COORD_PREFIXES`, which also carries `PROPOSAL`, so `[PROPOSAL] …` is `proposal`
-     * there and `task` here. Unreachable under the default `issue_population: prefixed`
-     * (a `[PROPOSAL]` has no sid and is not carded at all); under `all` it is reachable
-     * and the two movers would write different `type:` values for that one prefix. Do not
-     * restate this port as byte-exact — card#6371 found the claim restated in two other
-     * places, DL-198 in `CLAUDE_DECISIONS.md` and the v0.55.0 `docs/CHANGELOG.md` entry
-     * for #281; both now carry a bracketed correction in place (history is not rewritten).
-     */
-    private function coordItype(string $title): string
-    {
-        $upper = strtoupper($title);
-        foreach (['BRIEF' => 'brief', 'ANNOUNCE' => 'announce', 'QUERY' => 'query', 'REVIEW' => 'review'] as $bracket => $mapped) {
-            if (str_contains($upper, "[{$bracket}]")) {
-                return $mapped;
-            }
-        }
-
-        return 'task';
     }
 
     // =====================================================================

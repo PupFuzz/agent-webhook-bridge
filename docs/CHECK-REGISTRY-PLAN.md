@@ -2798,7 +2798,9 @@ the work distinguishes those.
   against them were policy-semantics decisions, not structural failures, and all three are
   already closed (card#5153 released, card#5156 released, card#5198 declined) — the subsystem
   currently carries no open work. Extracting the 5 `*Family()` methods to family classes would
-  help a 6th, but closes no card; **deferred deliberately**.
+  help a 6th, but closes no card; **deferred deliberately**. *(Done in part since: card#15971
+  moved the three coord-card families to `app/Bridge/Classifiers/CoordCardFamilies.php`. The sizes
+  above are as measured when this was written.)*
 - **The correlation-token grammars.** `CardTokenGrammar` / `DlTokenGrammar` are well-built — the
   operator-facing accept-set is *derived by running the pattern* (`describe()`), which is the
   right answer. One real gap remains and is **separate from this program**:
