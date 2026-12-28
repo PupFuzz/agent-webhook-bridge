@@ -90,6 +90,19 @@ class CheckCommandSeverityContractTest extends TestCase
         }
     }
 
+    #[DataProvider('severities')]
+    public function test_a_finding_in_three_parts_prints_three_lines_and_keeps_its_exit_effect(Severity $severity, bool $expected): void
+    {
+        $this->buffer->setDecorated(false);
+        $finding = self::findingOf($severity, 'absent')->withRemedy('place it')->withDetail('looked once');
+
+        $this->assertSame($expected, (new ReflectionMethod($this->command, 'emitFinding'))->invoke($this->command, $finding));
+        $this->assertSame(
+            strtoupper($severity->value).": absent\n  fix: place it\n  detail: looked once\n",
+            $this->buffer->fetch(),
+        );
+    }
+
     public function test_an_unvalidated_finding_renders_plain_never_as_certified_green(): void
     {
         // Green reads as "validated clean" — the exact misreading card 5170 fixes.
