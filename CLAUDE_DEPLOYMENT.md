@@ -25,7 +25,7 @@ APP_DEBUG=false                       # on/off values: docs/config-schema.md § 
 DB_CONNECTION=mysql
 DB_HOST=127.0.0.1
 DB_DATABASE=agent_webhook_bridge_prod
-DB_USERNAME=kanban
+DB_USERNAME=agent_webhook_bridge_prod     # a user with rights on this database only: docs/install.md step 3
 DB_PASSWORD=...
 
 # One base dir for per-agent YAMLs + shared-identities.json + HMAC secrets + API tokens.
