@@ -236,15 +236,17 @@ class ReleaseTagGateTest extends TestCase
         $tagger = Yaml::parseFile(base_path('.github/workflows/auto-tag-version.yml'));
 
         $assignments = [];
-        array_walk_recursive($tagger, function (mixed $value) use (&$assignments): void {
-            if (! is_string($value) || preg_match_all('/^\s*TAG=(\S+)/m', $value, $m) === 0) {
-                return;
+        foreach ($tagger['jobs'] as $job) {
+            foreach ($job['steps'] ?? [] as $step) {
+                preg_match_all('/^\s*TAG=(\S+)/m', (string) ($step['run'] ?? ''), $m);
+                foreach ($m[1] as $rhs) {
+                    // The mint step takes its prefix from its own `env:`; without one the literal
+                    // `${TAG_PREFIX}` stays and the comparison below reds.
+                    $prefix = $step['env']['TAG_PREFIX'] ?? '${TAG_PREFIX}';
+                    $assignments[] = $this->normaliseShellTag(str_replace('${TAG_PREFIX}', $prefix, $rhs));
+                }
             }
-
-            foreach ($m[1] as $rhs) {
-                $assignments[] = $this->normaliseShellTag($rhs);
-            }
-        });
+        }
 
         // A floor: a tagger that stopped assigning TAG= at all — renamed the
         // variable, moved to an action — would otherwise pass this vacuously,

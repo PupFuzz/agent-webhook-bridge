@@ -162,9 +162,19 @@ jobs:
           # The network seams, each a function defined in this block, isolated here so the
           # implementation below is exercisable with zero network in the selftest. Contract for
           # each: print the payload on stdout and exit 0, or exit non-zero. A non-zero exit is
-          # RED with a named reason, never an empty result. Adapt the flags to YOUR scanner
-          # version; the block below only reads the JSON, so a flag rename cannot silently
-          # change the verdict.
+          # RED with a named reason, never an empty result. Two seams say more with their exit code:
+          #   osv_scan              0 or 1: the scan completed (osv-scanner exits 1 when it found
+          #                         something). Any other code is RED, whatever was printed: its 127
+          #                         is a general error and its 128 "no packages found". Map another
+          #                         scanner's codes to these.
+          #   registry_repo_lookup  0 with "<owner>/<repo>"; 0 with NO output when the registry
+          #                         answered and the package names no usable GitHub repository, a 404
+          #                         included; non-zero when it did not answer (a timeout, a 429, a
+          #                         5xx, an answer that is not JSON). Never end it in `|| true`: a
+          #                         registry that is down would read as packages without a repository.
+          #                         Its stderr is quoted in the error, so print no token there.
+          # Adapt the flags to YOUR scanner version; the block below only reads the JSON and the
+          # exit code, so a flag rename cannot silently change the verdict.
           osv_scan() {            # "$@" = discovered lockfile paths -> scanner JSON on stdout
             local args=() f
             for f in "$@"; do args+=(--lockfile "$f"); done
@@ -177,11 +187,20 @@ jobs:
             # npm lockfiles resolve to the REGISTRY, not to a source repo, so source 2 needs
             # this hop. Packages whose metadata carries no usable GitHub repository field are
             # COUNTED and REPORTED as unresolved in the population statement — never dropped.
-            curl -fsS --max-time 20 "https://registry.npmjs.org/${1//\//%2f}" \
-              | jq -r '(.repository.url // .repository // "")
-                       | tostring
-                       | capture("github\\.com[:/](?<o>[^/]+)/(?<r>[^/#?]+?)(\\.git)?$")
-                       | "\(.o)/\(.r)"' 2>/dev/null
+            local answer="$WORK/npm-answer.json" status
+            : > "$answer"
+            # `--retry-max-time` also bounds a `Retry-After` header, which curl otherwise waits out in full.
+            status="$(curl -sS --max-time 20 --retry 2 --retry-max-time 40 -o "$answer" -w '%{http_code}' "https://registry.npmjs.org/${1//\//%2f}")" || return 1
+            case "$status" in
+              200) ;;
+              404) return 0 ;;   # npm's answer for a package it does not host, a private one included
+              *) echo "HTTP $status" >&2; return 1 ;;
+            esac
+            jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0]
+                    else error("the answer is not one JSON object") end
+                    | (.repository | if type == "object" then .url else . end | strings // "")
+                    | capture("github\\.com[:/](?<o>[^/]+)/(?<r>[^/#?]+?)(\\.git)?$")
+                    | "\(.o)/\(.r)"' "$answer"
           }
           reviewed_advisory_fetch() {  # $1 = GHSA ID -> that advisory's GLOBAL record (a JSON object)
             # Called only for a source-2 entry whose range this audit does not read: GitHub's
@@ -208,7 +227,7 @@ jobs:
           # advisory the acceptance input accepts. Printed at the verdict and exported by ID (`withdrawn`,
           # `accepted`), so a reader of the run sees every one of them.
           NOTICE_LINES=""; WITHDRAWN_IDS=""; ACCEPTED_IDS=""; ACCEPT_LINES=""
-          N_MANIFESTS=0; N_PACKAGES=0; N_RESOLVED=0; N_UNRESOLVED=0; N_REPOS=0; N_SUPPORTED=0
+          N_MANIFESTS=0; N_PACKAGES=0; N_RESOLVED=0; N_UNRESOLVED=0; N_LOOKUP_FAILED=0; N_REPOS=0; N_SUPPORTED=0
           # ONE representation of each manifest list — newline-separated, the machine form.
           # Every display and every JSON rendering is DERIVED from it below, so the statement
           # and the exported output cannot disagree about what source 2 could read.
@@ -959,6 +978,11 @@ jobs:
           run_source1() {
             local rc=0
             osv_scan "${MANIFESTS[@]}" > "$WORK/osv.json" 2> "$WORK/osv.err" || rc=$?
+            case "$rc" in
+              0 | 1) ;;
+              *) fatal SOURCE1-SCANNER-FAILED "scanner exited $rc, and only 0 and 1 are a completed scan; stderr: $(tr '\n' ' ' < "$WORK/osv.err" | cut -c1-300)"
+                 return 0 ;;
+            esac
             if ! jq -e 'has("results")' "$WORK/osv.json" >/dev/null 2>&1; then
               # A scanner that errored and a scanner that found nothing are different states,
               # and only one of them is evidence. No parseable results object ⇒ RED.
@@ -1047,7 +1071,7 @@ jobs:
               fatal NO-PACKAGES "$N_SUPPORTED lockfile(s) source 2 can read produced ZERO production packages — the lockfile was not read, it is not a repo without dependencies"
               return 0
             fi
-            local eco name version repo npm_total=0 npm_ok=0
+            local eco name version repo note npm_total=0 npm_ok=0 lookup_faults=""
             # A lockfile entry with no `version` gives an EMPTY version field, and tab is an IFS
             # whitespace character: a tab-delimited `read` collapses the empty field and reads the
             # repo as the version. So the packages rows are read with their tabs turned into US
@@ -1056,9 +1080,20 @@ jobs:
             : > "$WORK/resolved.rows"
             while IFS=$'\x1f' read -r eco name version repo; do
               [ -n "$name" ] || continue
+              note=""
               if [ "$eco" = npm ]; then
                 npm_total=$((npm_total + 1))
-                repo="$(registry_repo_lookup "$name" < /dev/null || true)"
+                # An npm workspace is listed by its directory (`packages/web`), which is no package name:
+                # the registry answers 405 for it, so it is unresolved without being asked.
+                # A failed lookup is recorded here and raised once, below the loop: a registry that is
+                # down is one fault, however many packages asked it.
+                if ! [[ $name =~ ^(@[^/[:space:]]+/)?[^/[:space:]]+$ ]]; then repo=""
+                elif ! repo="$(registry_repo_lookup "$name" < /dev/null 2> "$WORK/npm.err")"; then
+                  repo=""; note=$'\tregistry lookup failed'
+                  N_LOOKUP_FAILED=$((N_LOOKUP_FAILED + 1))
+                  [ "$N_LOOKUP_FAILED" -gt 5 ] \
+                    || lookup_faults="${lookup_faults}${lookup_faults:+; }$name ($(tr '\n' ' ' < "$WORK/npm.err" | cut -c1-200 | sed 's/ *$//'))"
+                fi
                 repo="$(printf '%s' "$repo" | head -n 1 | tr -d '[:space:]')"
                 [ -n "$repo" ] && npm_ok=$((npm_ok + 1))
               fi
@@ -1078,13 +1113,15 @@ jobs:
                 printf '%s\037%s\037%s\037%s\n' "$eco" "$name" "$version" "$repo" >> "$WORK/resolved.rows"
               else
                 N_UNRESOLVED=$((N_UNRESOLVED + 1))
-                printf '%s\t%s\t%s\n' "$eco" "$name" "$version" >> "$WORK/unresolved.tsv"
+                printf '%s\t%s\t%s%s\n' "$eco" "$name" "$version" "$note" >> "$WORK/unresolved.tsv"
               fi
             done < <(tr '\t' '\037' < "$PKG_TSV")
-            if [ "$npm_total" -gt 0 ] && [ "$npm_ok" -eq 0 ]; then
-              # Some npm packages legitimately carry no repository field; ALL of them failing is
-              # the registry hop being broken, which would shrink source 2's population silently.
-              fatal SOURCE2-NPM-RESOLUTION-EMPTY "$npm_total npm package(s) and NOT ONE resolved to a repository — the registry hop is failing, not the packages"
+            if [ "$N_LOOKUP_FAILED" -gt 0 ]; then
+              err SOURCE2-NPM-LOOKUP-FAILED "the registry lookup failed for $N_LOOKUP_FAILED of $npm_total npm package(s), so whether they name a repository is not known; the first: $lookup_faults"
+            elif [ "$npm_total" -gt 0 ] && [ "$npm_ok" -eq 0 ]; then
+              # Some npm packages legitimately carry no repository field; NOT ONE carrying it points at
+              # a seam that misreads the answers, which would shrink source 2's population silently.
+              fatal SOURCE2-NPM-RESOLUTION-EMPTY "$npm_total npm package(s), no registry lookup failed, and NOT ONE named a repository — check that registry_repo_lookup reads the registry's answers"
             fi
             N_REPOS=$(cut -d $'\x1f' -f4 "$WORK/resolved.rows" 2>/dev/null | sort -u | grep -c . || true)
           }
@@ -1343,6 +1380,7 @@ jobs:
           population_statement() {
             local unresolved_note="none"
             [ "$N_UNRESOLVED" -gt 0 ] && unresolved_note="$N_UNRESOLVED package(s) — listed below, covered by source 1 ONLY"
+            [ "$N_LOOKUP_FAILED" -gt 0 ] && unresolved_note="$unresolved_note; $N_LOOKUP_FAILED of them because the registry lookup failed, see ERRORS"
             printf 'POPULATION STATEMENT — ref %s\n' "'${AUDIT_REF:-?}'"
             printf '  READ: %s lockfile(s) discovered by name at run time:\n' "$N_MANIFESTS"
             if [ "$N_MANIFESTS" -gt 0 ]; then printf '    %s\n' "${MANIFESTS[@]}"; else printf '    (none)\n'; fi

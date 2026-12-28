@@ -9,7 +9,8 @@
 # ⛔ WHY THIS EXISTS. The template ships BLOCKING, and a blocking gate never OBSERVED blocking
 # looks enforced from every surface while nothing has made it fire. So the proof is executable
 # and asserts on the gate's own output. The workflow's `selftest` job runs it on every PR that
-# changes the workflow or this file (§W checks that job's filter), so it comes with the workflow.
+# changes the workflow or this file (§W checks that job's filter), so it comes with the workflow. For
+# a workflow without that job, §W requires another workflow beside it to run this suite.
 #
 # WHAT IT RUNS. Every leg executes the SHIPPED YAML's own shell, extracted verbatim from between
 # the `# --- <name>` markers of workflows/dl-traceability.yml; nothing here re-implements it.
@@ -57,7 +58,7 @@ finish() {
   echo "dl-traceability selftest: all $CHECKS checks pass"; exit 0
 }
 
-for tool in jq grep base64 sed; do
+for tool in jq grep base64 sed awk; do
   # A missing prerequisite is NAMED, never skipped: a silent skip reports a green suite that
   # ran none of these legs.
   command -v "$tool" >/dev/null 2>&1 \
@@ -488,9 +489,94 @@ fi
 echo
 echo "── §W the workflow runs THIS suite when a PR changes the gate or the suite. Without it a"
 echo "   CUSTOMIZE edit that stops the gate matching merges green. The filter step's own shell runs."
+SUITE_NAME="$(basename "${BASH_SOURCE[0]}")"
+# run_text FILE — the shell text of FILE's `run:` values: comments dropped, `\`-continued lines joined.
+# A block scalar under any other key is skipped, so text that only looks like a step is not one.
+run_text() {
+  awk '
+    function emit(t) {
+      sub(/(^|[ \t])#.*$/, "", t)
+      if (sub(/\\[ \t]*$/, " ", t)) { held = held t; return }
+      print held t; held = ""
+    }
+    { sub(/\r$/, "") }
+    block {
+      match($0, /^ */)
+      if ($0 ~ /^[ \t]*$/ || RLENGTH > indent) { if (is_run) emit($0); next }
+      block = 0
+    }
+    match($0, /^ *(- +)*["\047]?[A-Za-z0-9_-]+["\047]?:([ \t]|$)/) {
+      key = substr($0, 1, RLENGTH); value = substr($0, RLENGTH + 1)
+      match(key, /^ *(- +)*/); indent = RLENGTH
+      is_run = (key ~ /["\047 ]run["\047]?:[ \t]?$/)
+      if (value ~ /^[ \t]*[|>][-+0-9]*[ \t]*(#.*)?$/) { block = 1; next }
+      gsub(/^[ \t]+|[ \t]+$/, "", value)
+      if (value ~ /^".*"$/ || value ~ /^\047.*\047$/) value = substr(value, 2, length(value) - 2)
+      if (is_run) emit(value)
+    }' "$1"
+}
+# runs_suite FILE — true when a `run:` step of FILE executes this suite: its file name in command
+# position, called directly or through bash or sh. `cat`, `bash -n` and a glob do not count.
+runs_suite() {
+  local word='(if|then|else|do|!|time|exec|env|timeout +[0-9.]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=[^ ]*)'
+  local shell='([^ ]*/)?(bash|sh)( +(-[A-Za-mo-z]+|--[a-z]+|pipefail))* +'
+  local name="${SUITE_NAME//./\\.}"
+  local path="(\"([^\"]*/)?$name\"|'([^']*/)?$name'|([^ \"']*/)?$name)"
+  run_text "$1" | tr '\t' ' ' > "$TMP/run_text"
+  grep -qE "(^|[;&|({]) *($word +)*($shell)?$path( |[;&|)]|\$)" "$TMP/run_text"
+}
+# other_runner WORKFLOW — prints the first workflow file beside WORKFLOW, itself excluded, that runs
+# this suite; false when none does.
+other_runner() {
+  local f
+  for f in "$(dirname "$1")"/*.yml "$(dirname "$1")"/*.yaml; do
+    if [ -f "$f" ] && ! [ "$f" -ef "$1" ] && runs_suite "$f"; then printf '%s' "$f"; return 0; fi
+  done
+  return 1
+}
+# runner_case <name> <yes|no> <one step of the workflow beside the gate's>
+runner_case() {
+  local d="$TMP/beside" got=no
+  rm -rf "$d"; mkdir "$d"; : > "$d/gate.yml"
+  printf 'on: pull_request\njobs:\n  t:\n    runs-on: x\n    steps:\n%s\n' "${3//SUITE/$SUITE_NAME}" > "$d/tests.yml"
+  if [ "$(other_runner "$d/gate.yml")" = "$d/tests.yml" ]; then got=yes; fi
+  if [ "$got" = "$2" ]; then ok "another workflow, $1: runs this suite = $2"
+  else fail "another workflow, $1: wanted runs this suite = $2, got $got"; fi
+}
+runner_case "a one-line run:" yes '      - run: bash .github/SUITE .github/workflows/dl-traceability.yml'
+runner_case "a one-line run: ending in a double-quoted path" yes '      - run: bash ".github/SUITE"'
+runner_case "a one-line run: ending in a single-quoted path" yes "      - run: bash '.github/SUITE'"
+runner_case "a one-line run: quoted as a whole" yes '      - run: "bash .github/SUITE"'
+runner_case "a direct call in a block" yes '      - name: gate
+        run: |
+          set -euo pipefail
+          ./tests/SUITE .github/workflows/dl-traceability.yml'
+runner_case "a quoted path, a condition and a continued line" yes '      - run: |
+          if ! WF=x timeout 300 bash -eu \
+              "$GITHUB_WORKSPACE/.github/SUITE"; then exit 1; fi'
+runner_case "a YAML comment" no '      # - run: bash .github/SUITE
+      - run: make test'
+runner_case "a comment after a command and one inside a block" no '      - run: make test  # bash .github/SUITE
+      - run: |
+          # bash .github/SUITE
+          make test'
+runner_case "a step name and a script: block" no '      - name: bash .github/SUITE
+        with:
+          script: |
+            run: bash .github/SUITE
+        run: make test'
+runner_case "a command that only reads or parses it" no '      - run: |
+          cat .github/SUITE
+          bash -n .github/SUITE'
+runner_case "another suite whose name ends the same" no '      - run: bash .github/not-SUITE'
+
 FILTER="$(extract dl-traceability-selftest-filter)"
 if [ -z "$FILTER" ]; then
-  fail "the workflow has no 'dl-traceability-selftest-filter' block — nothing in CI runs this suite"
+  if runner="$(other_runner "$WF")"; then
+    ok "the workflow has no 'dl-traceability-selftest-filter' block, and $runner runs this suite"
+  else
+    fail "the workflow has no 'dl-traceability-selftest-filter' block, and no other workflow in $(dirname "$WF") has a run: step that executes $SUITE_NAME — nothing in CI runs this suite"
+  fi
 else
   # filter_case <name> <files-json> <want run=true|false> [gh-fails]
   filter_case() {

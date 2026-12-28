@@ -62,7 +62,7 @@
 #
 # WHICH RUNNER. This copy runs on the GitHub-hosted `ubuntu-latest` runner and reads no Actions variable
 # to choose another. It needs Python 3.9 or later with pip, Node, Perl (cloc), and network access to PyPI
-# and the npm registry for the three pinned tools: lizard 1.25.1, jscpd 5.4.3, cloc 2.10, each checked
+# and the npm registry for the three pinned tools: lizard 1.26.2, jscpd 5.4.3, cloc 2.10, each checked
 # against the hash written below. Its action references are SHA pins at majors that declare
 # `runs.using: node24`. None of the tools runs your code, so a Linux runner serves every language.
 
@@ -72,9 +72,9 @@ name: quality ratchet
 
 on:
   pull_request:
-    # No `branches:` filter, and no job `if:`: a skipped job reports success, and a filter would leave
-    # the check MISSING on the bases it excluded. `edited` because the checkout is the PR's MERGE
-    # commit, and a retargeted base arrives as `pull_request.edited`.
+    # No `branches:` filter: it would leave the check MISSING on the bases it excluded. A skipped job
+    # reports success, so the job's only `if:` is the one that skips a merged PR. `edited` because the
+    # checkout is the PR's MERGE commit, and a retargeted base arrives as `pull_request.edited`.
     types: [opened, edited, reopened, synchronize]
 
 # SUPERSEDED PR RUNS ARE CANCELLED; NOTHING ELSE EVER IS — KEEP IT when you copy this
@@ -97,9 +97,18 @@ jobs:
   quality-ratchet:
     # The check context every merge gate reads. ONE fixed name on every base: do not compute it.
     name: quality-ratchet
+    # --- merged-pr-skip  (shared verbatim with the framework repo's own copy of this
+    # --- workflow; keep these markers when you copy)
+    # `edited` also fires on a MERGED PR, whose checkout is the base branch. After a squash or rebase
+    # merge that is not a merge commit of the PR, so the check below would fail whatever the edit was.
+    # Only a merged PR is skipped, because it has no merge left to gate; one closed without merging
+    # is still checked.
+    if: ${{ github.event.pull_request.merged != true }}
+    # --- end merged-pr-skip
     # edited-reads: base — the checkout below is the PR's MERGE commit, which a retarget moves
     # (a job that runs on `edited` must read something `edited` changes).
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       # The interpreter the install step and the predicate run under.
       RATCHET_PYTHON: python3
@@ -146,10 +155,13 @@ jobs:
         run: |
           # --- quality-ratchet-install
           set -euo pipefail
-          tools="$RUNNER_TEMP/quality-ratchet-tools"
+          # A directory no earlier job has used: pip's `--target` keeps any package directory it finds
+          # already there, so a leftover a self-hosted runner did not clean up would be imported in
+          # place of the pinned, hash-checked install.
+          tools="$(mktemp -d "$RUNNER_TEMP/quality-ratchet-tools.XXXXXX")"
           mkdir -p "$tools/pylib" "$tools/node"
           cat > "$tools/requirements.txt" <<'REQUIREMENTS'
-          lizard==1.25.1 --hash=sha256:789e7103875cb15aac273e1701cd72d4b9d5fa521790e258fe071dbf79dbc4ee
+          lizard==1.26.2 --hash=sha256:0c479896a9042a016dbc6696532ccb14a4c9331be2378eb8bea5f1d2f0cef182
           pathspec==1.1.1 --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
           pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
           REQUIREMENTS
