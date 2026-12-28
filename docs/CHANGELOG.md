@@ -29,6 +29,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - Inbox lines that the bridge writes itself have a new key, `authored_push`. It is `true` when the bridge also pushes the event live.
   - CI messages written before this update do not have the key. An unread one still stops the nudge until the agent reads it or its current idle period ends. There is nothing to do.
 
+### Security
+
+- **card#15949** (#1267) — **The Markdown library `league/commonmark` is updated to 2.12.0, which clears the security notice [GHSA-5gh6-chcf-gvwv](https://github.com/thephpleague/commonmark/security/advisories/GHSA-5gh6-chcf-gvwv) (medium).** The bridge does not use the part it is about, the Embed extension; Laravel brings the package in.
+
 ## [0.117.0] - 2026-12-26
 
 ### Added
