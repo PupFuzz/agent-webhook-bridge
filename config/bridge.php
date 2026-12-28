@@ -600,7 +600,8 @@ return [
     | HMAC-SHA256 over 1 MiB costs single-digit milliseconds, and GitHub itself
     | caps a webhook payload at 25 MB (docs.github.com/en/webhooks/
     | webhook-events-and-payloads), so the cap stays well inside the sender's.
-    | A refusal is logged (EnvelopeSizeLimit) and never retried by the sender.
+    | A refusal is logged, up to a rate limit (App\Bridge\Http\WebhookRefusal),
+    | and never retried by the sender.
     |
     */
 

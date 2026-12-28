@@ -36,7 +36,8 @@ interface WebhookAdapter
      *
      * @throws InvalidEnvelopeException on JSON that does not decode to an array, a
      *                                  missing required field/header, a non-scalar
-     *                                  field, or an over-length delivery_id.
+     *                                  field, or an over-length delivery_id. Its message is
+     *                                  logged, so it must hold no value from the request.
      */
     public function parse(Request $request, string $body): EventDto;
 
