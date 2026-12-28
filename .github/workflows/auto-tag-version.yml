@@ -35,6 +35,7 @@ permissions:
 jobs:
   auto-tag:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout (with tags)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -53,34 +54,43 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Tag merge commit (idempotent)
+        # On a red "did not bump": open a follow-up PR that bumps VERSION + CHANGELOG + docs/recent-changes.md, then re-merge.
         env:
+          TAG_PREFIX: v
           VERSION: ${{ steps.ver.outputs.version }}
           MERGE_SHA: ${{ github.sha }}
         run: |
-          TAG="v${VERSION}"
-          EXISTING=$(git rev-parse --verify "refs/tags/${TAG}" 2>/dev/null || true)
-
-          if [ -z "$EXISTING" ]; then
-            # Case 1: tag does not exist — create it at the merge SHA.
+          # --- tag-mint (shared, parameter-free idempotent tag/push logic; compared
+          # --- byte-for-byte against the template copy by workflows-parity.selftest.py)
+          set -euo pipefail
+          TAG="${TAG_PREFIX}${VERSION}"
+          EXISTING_SHA=""
+          if git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            # The COMMIT the tag names: an annotated tag's own id is that of its tag object.
+            EXISTING_SHA=$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}") || {
+              echo "ERROR: ${TAG} exists and names no commit. Delete or correct that tag, then re-run."
+              exit 1
+            }
+          fi
+          if [ -z "$EXISTING_SHA" ]; then
+            # Case 1 — happy path: create + push.
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag "$TAG" "$MERGE_SHA"
-            git push origin "$TAG"
-            echo "Created $TAG at $MERGE_SHA"
-          elif [ "$EXISTING" = "$MERGE_SHA" ]; then
-            # Case 2: tag already exists at this SHA — idempotent no-op.
-            # Happens when I (Claude) hand-tagged before the workflow ran,
-            # which I'll stop doing now that this workflow is in place.
-            echo "Tag $TAG already at $MERGE_SHA; skipping."
+            git tag -- "$TAG" "$MERGE_SHA"
+            git push origin -- "refs/tags/${TAG}"
+            echo "Created ${TAG} at ${MERGE_SHA}"
+          elif [ "$EXISTING_SHA" = "$MERGE_SHA" ]; then
+            # Case 2 — re-run / already tagged at this SHA: idempotent success.
+            echo "Tag ${TAG} already at ${MERGE_SHA}; nothing to do."
           else
-            # Case 3: tag exists at a different SHA — two merges claimed
-            # the same version. The release PR forgot to bump VERSION.
-            # Recovery: bump VERSION + re-run the release flow.
-            echo "ERROR: $TAG exists at $EXISTING but merge is $MERGE_SHA."
-            echo "Two release merges to main have claimed the same version."
-            echo "Open a follow-up PR that bumps VERSION + CHANGELOG + docs/recent-changes.md, then re-merge."
+            # Case 3 — two merges claimed the same version: the release PR did not
+            # bump the version-source file. Fail loudly; the release stays un-tagged
+            # until a follow-up PR bumps (and regenerates versioned artifacts).
+            echo "ERROR: ${TAG} exists at ${EXISTING_SHA}, this merge is ${MERGE_SHA}."
+            echo "The PR that produced this merge did not bump the version-source file."
             exit 1
           fi
+          # --- end tag-mint
 
       - name: Create GitHub Release from the CHANGELOG section (idempotent)
         # The tag alone is invisible on the repo's Releases page — a consumer

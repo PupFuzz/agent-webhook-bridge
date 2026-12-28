@@ -13,10 +13,12 @@
 # ZERO NETWORK IN EVERY LEG. The network seams (`osv_scan`, `advisory_fetch`,
 # `registry_repo_lookup`, `reviewed_advisory_fetch`) live in the yml's CUSTOMIZE zone precisely
 # so they can be replaced here by fixture readers. What that means for coverage, stated plainly
-# rather than implied: the SHIPPED seam bodies (`gh api` calls, a registry `curl`) are NOT
-# executed by this suite — only their contract is asserted (they exist, and the block treats a
-# non-zero exit and a payload of the wrong JSON type as RED). The first live run is what
-# exercises them.
+# rather than implied: of the SHIPPED seam bodies only `registry_repo_lookup` is executed, against a
+# stub `curl`, and only while the workflow carries it unchanged: an adapted one is named as not run,
+# since the stub knows only the shipped body's request. The others (the scanner, the `gh api` calls,
+# the Packagist `curl`) are NOT: only their contract is asserted (they exist, and the block treats a
+# non-zero exit and a payload of the wrong JSON type as RED). The first live run is what exercises
+# them, and the real `curl`.
 #
 # WHAT "RED" MEANS, and where the list of reasons lives: the coord plugin's
 # `docs/DEPENDENCY-AUDIT.md` § "Failure semantics" owns it, per code — this header does not
@@ -65,7 +67,7 @@ REPORT_BLOCK="$(extract "$CALLER" "dep-matrix-report-assert")"
 [ -n "$REPORT_BLOCK" ] || { fail "extraction of 'dep-matrix-report-assert' returned EMPTY — the caller's markers moved"; finish; }
 ok "reporting-job block extracted from the shipped caller ($(printf '%s' "$REPORT_BLOCK" | wc -l) lines)"
 
-# ── §S the SHIPPED seams: not executed here (they are the network), contract asserted ────
+# ── §S the SHIPPED seams: every one the blocks call is defined ────
 SEAMS="$(sed -n '/CUSTOMIZE-BEGIN audit-seams/,/CUSTOMIZE-END audit-seams/p' "$CALLEE")"
 missing=""
 for fn in 'osv_scan()' 'advisory_fetch()' 'registry_repo_lookup()' 'reviewed_advisory_fetch()' 'packagist_fetch()'; do
@@ -74,7 +76,7 @@ done
 if [ -n "$missing" ]; then
   fail "the shipped CUSTOMIZE zone no longer defines:$missing — the blocks below call them, so the template would fail at run time while this suite's stubs kept it green"
 else
-  ok "shipped CUSTOMIZE zone defines every network seam the blocks call (their bodies are NOT run here — no network)"
+  ok "shipped CUSTOMIZE zone defines every network seam the blocks call"
 fi
 
 # ── §W PERMISSIONS ARE GRANTED PER JOB, AND THE AUDIT PAIR GRANTS NO WRITE (card#11434) ────
@@ -152,13 +154,18 @@ missing="$(undeclared "$CALLEE" <(sed 's/^  report:$/    secrets:\n      PLANTED
   || fail "control: the planted undeclared secret was not reported alone (got '$(tr '\n' ';' <<< "$missing")')"
 
 # ── the seams only this suite uses, and the fixture trees ─────────────────────────────────
-OSV_GARBAGE='printf %s "osv-scanner: could not open lockfile"; return 3;'
+OSV_GARBAGE='printf %s "osv-scanner: could not open lockfile"; return 1;'
 OSV_ERR='return 127;'
+# A results object on stdout and an exit code of a scan that did not complete.
+OSV_FAILED_WITH_RESULTS='printf %s "{\"results\":[]}"; return 127;'
+OSV_NO_PACKAGES='printf %s "{\"results\":[]}"; return 128;'
 OSV_FINDING='printf %s "{\"results\":[{\"source\":{\"path\":\"composer.lock\"},\"packages\":[{\"package\":{\"ecosystem\":\"Packagist\",\"name\":\"some/pkg\",\"version\":\"1.0.0\"},\"vulnerabilities\":[{\"id\":\"GHSA-glob-al00-0001\"}]}]}]}";'
 ADV_FAIL_DEP='case "$1" in fixture-org/control-repo) cat "$FIX/advisories/fixture-org@control-repo.json";; *) return 22;; esac'
 ADV_RATELIMIT='case "$1" in fixture-org/control-repo) cat "$FIX/advisories/fixture-org@control-repo.json";; *) printf %s "{\"message\":\"API rate limit exceeded\"}";; esac'
 ADV_EMPTY_CONTROL='printf %s "[]";'
-REG_ONE='case "$1" in resolvable-pkg) printf %s "fixture-org/control-repo";; *) return 1;; esac'
+REG_DOWN='echo "HTTP 503" >&2; return 1;'
+REG_ONE_DOWN='case "$1" in resolvable-pkg) printf %s "fixture-org/control-repo";; *) echo "HTTP 503" >&2; return 1;; esac'
+REG_ONE='case "$1" in resolvable-pkg) printf %s "fixture-org/control-repo";; *) return 0;; esac'
 
 AFFECTED="$(mkrepo affected composer.lock.affected:composer.lock)"
 CLEAN="$(mkrepo clean composer.lock.clean:composer.lock)"
@@ -268,15 +275,32 @@ red_because "the source-2 CONTROL comes back EMPTY (token cannot read another or
 red_because "scanner output that does not parse" \
   "$CLEAN" "$(seam "$OSV_GARBAGE" "$ADV_FIXTURE" "$REG_NONE")" SOURCE1-UNPARSEABLE
 red_because "scanner exits non-zero with NO output at all" \
-  "$CLEAN" "$(seam "$OSV_ERR" "$ADV_FIXTURE" "$REG_NONE")" SOURCE1-UNPARSEABLE
+  "$CLEAN" "$(seam "$OSV_ERR" "$ADV_FIXTURE" "$REG_NONE")" SOURCE1-SCANNER-FAILED
+red_because "scanner exits 127 (its general error) although it printed a results object" \
+  "$CLEAN" "$(seam "$OSV_FAILED_WITH_RESULTS" "$ADV_FIXTURE" "$REG_NONE")" SOURCE1-SCANNER-FAILED
+red_because "scanner exits 128 (it found no packages) although it printed a results object" \
+  "$CLEAN" "$(seam "$OSV_NO_PACKAGES" "$ADV_FIXTURE" "$REG_NONE")" SOURCE1-SCANNER-FAILED
 red_because "a ref carrying NO lockfiles (a green here would be a green over nothing)" \
   "$EMPTY" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")" NO-MANIFESTS
 red_because "a lockfile that does not parse (never read as 'no dependencies')" \
   "$CORRUPT" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")" SOURCE2-LOCKFILE-UNPARSEABLE
 red_because "a readable lockfile that yields ZERO production packages" \
   "$NOPKGS" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")" NO-PACKAGES
-red_because "npm packages present and NOT ONE resolves (the registry hop is broken)" \
+red_because "npm packages present, every lookup answers and NOT ONE names a repository" \
   "$NPM" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")" SOURCE2-NPM-RESOLUTION-EMPTY
+red_because "every npm registry lookup fails" \
+  "$NPM" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_DOWN")" SOURCE2-NPM-LOOKUP-FAILED
+[ "$(pop error_codes)" = '["SOURCE2-NPM-LOOKUP-FAILED"]' ] \
+  && ok "…and a registry that is down is one error, not also SOURCE2-NPM-RESOLUTION-EMPTY" \
+  || fail "a registry that is down should record one code, got '$(pop error_codes)'"
+red_because "ONE npm registry lookup fails and the other resolves" \
+  "$NPM" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_ONE_DOWN")" SOURCE2-NPM-LOOKUP-FAILED
+out="$(cat "$TMP/audit_out")"
+[ "$(pop packages)/$(pop resolved)/$(pop unresolved)" = 2/1/1 ] \
+  && has "$out" 'failed for 1 of 2 npm package(s)' && has "$out" 'unresolvable-pkg (HTTP 503)' \
+  && has "$out" 'without one: 1 package(s)' && has "$out" '1 of them because the registry lookup failed' \
+  && ok "…and the counts still add up (2 = 1 + 1), and the error and the statement both name the failed lookup" \
+  || fail "a failed lookup must be counted once and named (packages/resolved/unresolved=$(pop packages)/$(pop resolved)/$(pop unresolved)): $out"
 # a candidate repo token that is not <owner>/<repo>: NAMED and RED, never quietly demoted to
 # "unresolved", which would shrink source 2's population by exactly one package per bad token
 BADREPO="$(mkrepo badrepo composer.lock.clean:composer.lock)"
@@ -884,7 +908,7 @@ axios_repo() {  # $1 = repo dir name, $2 = axios version -> a repo with an npm l
   jq -n --arg v "$2" '{name: "fixture-app", lockfileVersion: 3, requires: true, packages: {"": {name: "fixture-app", version: "0.0.0"}, "node_modules/axios": {version: $v}}}' > "$d/package-lock.json"
   printf '%s' "$d"
 }
-REG_AXIOS='case "$1" in axios) printf %s "axios/axios";; *) return 1;; esac'
+REG_AXIOS='case "$1" in axios) printf %s "axios/axios";; *) return 0;; esac'
 # card#11604: the three bare-version advisories (GHSA-r4gj-5m52-g5wh "1.17.0", GHSA-654m-c8p4-x5fp
 # "1.15.2", GHSA-rm8p-cx58-hcvx "1.10.0", whose reviewed global record is withdrawn) are each at or
 # below their one fix at 1.20.0, so every reading agrees and no global record is looked up.
@@ -977,7 +1001,7 @@ npm_repo() {  # $1 = repo dir name, then "name@version" pairs -> a repo with an 
   jq -n --argjson p "$pkgs" '{name: "fixture-app", lockfileVersion: 3, requires: true, packages: ({"": {name: "fixture-app", version: "0.0.0"}} + $p)}' > "$d/package-lock.json"
   printf '%s' "$d"
 }
-REG_11604='case "$1" in follow-redirects) printf %s "follow-redirects/follow-redirects";; express) printf %s "expressjs/express";; @hono/node-server) printf %s "honojs/node-server";; *) return 1;; esac'
+REG_11604='case "$1" in follow-redirects) printf %s "follow-redirects/follow-redirects";; express) printf %s "expressjs/express";; @hono/node-server) printf %s "honojs/node-server";; *) return 0;; esac'
 REV_LOGGED_FAIL='printf "%s\n" "$1" >> "'"$TMP"'/rev_calls"; echo "gh: Not Found (HTTP 404)" >&2; return 1;'
 : > "$TMP/rev_calls"
 out="$(run_audit "$(npm_repo live-11604 follow-redirects@1.16.1 express@5.2.1 @hono/node-server@2.1.3)" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_11604" "$REV_LOGGED_FAIL")")"; rc=$?
@@ -1057,7 +1081,7 @@ fr_repo() {  # $1 = repo dir name, $2 = follow-redirects version -> a repo with 
 accept_file() {  # $1 = repo dir, $2 = the file's content -> writes the repo's acceptance file
   mkdir -p "$1/.github"; printf '%s\n' "$2" > "$1/.github/dependency-audit-accept.json"
 }
-REG_FR='case "$1" in follow-redirects) printf %s "follow-redirects/follow-redirects";; *) return 1;; esac'
+REG_FR='case "$1" in follow-redirects) printf %s "follow-redirects/follow-redirects";; *) return 0;; esac'
 FR_SEAM="$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_FR")"; cp "$FR_SEAM" "$TMP/fr-seam.sh"; FR_SEAM="$TMP/fr-seam.sh"
 ACC_8R9P='{"advisory": "GHSA-8r9p-f939-6h3c", "versions": ["1.15.12"], "reason": "follow-redirects is the Node HTTP adapter of axios; the shipped browser bundle uses XHR/fetch", "reviewer": "app-team", "date": "2026-10-07", "expires": "2999-12-31"}'
 ACC_Q3JH='{"advisory": "GHSA-q3jh-wrc6-jgq8", "versions": ["1.15.12"], "reason": "as GHSA-8r9p-f939-6h3c: not reachable from the browser bundle", "reviewer": "app-team", "date": "2026-10-07", "expires": "2999-12-31"}'
@@ -1353,6 +1377,83 @@ else
   fail "a partially-resolving npm population should report, not red (rc=$rc): $out"
 fi
 
+# An npm workspace is a lockfile row keyed by its directory, not by a package name.
+WORKSPACE="$(mkrepo workspace)"
+jq '.packages |= (del(."node_modules/unresolvable-pkg") + {"packages/web": {"version": "1.0.0"}})' \
+  "$FIX/package-lock.json.npm" > "$WORKSPACE/package-lock.json"
+out="$(run_audit "$WORKSPACE" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_ONE_DOWN")" fixture-org/control-repo)"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(pop unresolved)" = 1 ] && has "$out" 'packages/web'; then
+  ok "a workspace directory is unresolved without a registry lookup, and does not red"
+else
+  fail "a workspace directory must not be looked up as a package name (rc=$rc): $out"
+fi
+
+# THE SHIPPED registry seam, run against a stub `curl` that answers the package `resolvable-pkg` with
+# a repository and `unresolvable-pkg` with $CURL_STATUS, $CURL_BODY and $CURL_EXIT. The stub honours
+# the three options the seam's verdict rests on: `-o` (body to a file), `-w` (status on stdout) and
+# `-f` (exit 22 at 400 and above). The repository it names is the control repository run_audit is given.
+# SHIPPED_REG_SHA256 is the digest of the shipped function's lines, indentation included.
+SHIPPED_REG_SHA256=4026e4ad8f61b2c264aea9bc1891851237d50d29edab38688efbc7b093a31dae
+SHIPPED_REG="$TMP/shipped-registry-seam.sh"
+REG_BODY="$(sed -n '/^ *registry_repo_lookup() {/,/^          }$/p' <<< "$SEAMS")"
+REG_SHA256="$({ sha256sum 2>/dev/null || shasum -a 256; } <<< "$REG_BODY")"
+cp "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_NONE")" "$SHIPPED_REG"
+printf '%s\n' "$REG_BODY" >> "$SHIPPED_REG"
+cat >> "$SHIPPED_REG" <<'STUB'
+curl() {
+  local out="" write="" fail_http=0 url="" body="$CURL_BODY" status="$CURL_STATUS" rc="$CURL_EXIT"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o) out="$2"; shift ;;
+      -w) write="$2"; shift ;;
+      --max-time|--retry|--retry-max-time) shift ;;
+      -*f*) fail_http=1 ;;
+      -*) ;;
+      *) url="$1" ;;
+    esac
+    shift
+  done
+  case "$url" in */resolvable-pkg) status=200; rc=0; body="{\"repository\":{\"url\":\"git+https://github.com/$ADVISORY_CONTROL_REPO.git\"}}" ;; esac
+  [ "$rc" -eq 0 ] || return "$rc"
+  if [ "$fail_http" = 1 ] && [ "$status" -ge 400 ]; then return 22; fi
+  if [ -n "$out" ]; then printf '%s' "$body" > "$out"; else printf '%s' "$body"; fi
+  [ -z "$write" ] || printf '%s' "$status"
+}
+STUB
+REG_CONTROL=fixture-org/control-repo
+# registry_answer <label> <http status> <body> <curl exit> <resolved|unresolved|red>
+registry_answer() {
+  local out rc want
+  export CURL_STATUS="$2" CURL_BODY="$3" CURL_EXIT="$4"
+  out="$(run_audit "$NPM" "$SHIPPED_REG" "$REG_CONTROL")"; rc=$?
+  unset CURL_STATUS CURL_BODY CURL_EXIT
+  case "$5" in
+    resolved) want='0 [] 2 0' ;;
+    unresolved) want='0 [] 1 1' ;;
+    red) want='1 ["SOURCE2-NPM-LOOKUP-FAILED"] 1 1' ;;
+  esac
+  [ "$rc $(pop error_codes) $(pop resolved) $(pop unresolved)" = "$want" ] \
+    && ok "shipped registry seam: $1 → $5" \
+    || fail "shipped registry seam: $1 should be $5 (want '$want', got '$rc $(pop error_codes) $(pop resolved) $(pop unresolved)'): $out"
+}
+if [ "${REG_SHA256%% *}" = "$SHIPPED_REG_SHA256" ]; then
+  registry_answer "a package with no repository field" 200 '{"name":"x"}' 0 unresolved
+  registry_answer "a repository that is not on GitHub" 200 '{"repository":{"url":"https://gitlab.com/a/b"}}' 0 unresolved
+  registry_answer "a repository that is a string" 200 "{\"repository\":\"https://github.com/$REG_CONTROL\"}" 0 resolved
+  registry_answer "a repository that is a list" 200 '{"repository":["https://github.com/a/b"]}' 0 unresolved
+  registry_answer "npm's 404" 404 '{"error":"Not found"}' 0 unresolved
+  registry_answer "a 500" 500 '{"error":"down"}' 0 red
+  registry_answer "a 429" 429 '{"error":"slow down"}' 0 red
+  registry_answer "a timeout" 000 '' 28 red
+  registry_answer "an answer that is not JSON" 200 '<html>maintenance</html>' 0 red
+  registry_answer "an empty answer" 200 '' 0 red
+elif [ "$CALLEE" -ef "$HERE/../../templates/security/workflows/dependency-audit.yml" ]; then
+  # The file under test is the plugin's own template, so the difference is a change to the shipped seam.
+  fail "the shipped registry_repo_lookup changed, so its legs did not run: set SHIPPED_REG_SHA256 to ${REG_SHA256%% *}"
+else
+  echo "  not run: registry_repo_lookup in $CALLEE is not the shipped one, so this suite did not test it"
+fi
+
 # an ecosystem source 2 has NO resolver for is NAMED and EXPORTED, never dropped and never
 # red on its own: whether that coverage gap fails the build is the ADOPTER's policy, and it
 # can only be their policy if the fact leaves the run as data rather than as a log line.
@@ -1367,6 +1468,12 @@ if [ "$rc" -eq 0 ] && pop_has unsupported_manifests sub/Gemfile.lock \
 else
   fail "the unsupported-ecosystem manifest must be exported and named (rc=$rc, unsupported='$(pop unsupported_manifests)'): $out"
 fi
+
+# osv-scanner exits 1 when it found something: a completed scan, so its findings count and it is no error.
+out="$(run_audit "$CLEAN" "$(seam "$OSV_FINDING return 1;" "$ADV_FIXTURE" "$REG_NONE")")"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(pop findings)" = 1 ] && [ "$(pop errors)" = 0 ] \
+  && ok "a scanner that exits 1 with findings is read: findings=1, errors=0" \
+  || fail "a scanner exit of 1 is a completed scan (rc=$rc, findings='$(pop findings)', errors='$(pop errors)'): $out"
 
 # ══ §M MUTANTS — prove the two load-bearing fail-closed legs bind the SHIPPED logic ═══════
 MUT_RANGE="$(printf '%s\n' "$BLOCKS" | sed 's/then "RANGE-UNPARSEABLE"/then false/g; s/else "RANGE-UNPARSEABLE"/else false/g')"
@@ -1398,7 +1505,11 @@ range_mutant() {  # $1=label $2=sed program $3=sites expected $4=row source (exa
   elif [ "$mut" = "$LIB_BLOCK" ]; then
     fail "range mutant '$1' changed nothing — that guard is uncontrolled"
   else
-    got="$("$rows" "$(vmatch_prog "$mut")" | awk -F'#' -v s="$4" '$5 == s {print $1}')"
+    # The tables are cut to the one row the verdict is read from: running a whole table takes seconds.
+    got="$(for t in RANGE_TABLE NAME_TABLE PATCHED_TABLE REVIEWED_TABLE; do
+             printf -v "$t" %s "$(awk -F'#' -v s="$4" '$NF == s' <<< "${!t}")"
+           done
+           "$rows" "$(vmatch_prog "$mut")" | awk -F'#' -v s="$4" '$5 == s {print $1}')"
     if [ "$got" = "$5" ]; then
       ok "mutant control: $1 → '$4' reads $got — the guard binds the shipped grammar"
     else
@@ -1744,6 +1855,27 @@ else
   else
     fail "the control-probe mutant should have gone green (rc=$rc): $out"
   fi
+fi
+
+# The two exit statuses this audit judges, each check removed on its own: the leg it holds goes GREEN.
+exit_mutant() {  # $1=label $2=sed program $3=repo $4=seam prelude
+  local out rc
+  block_mutant "$1" "$2" 1 || return 0
+  out="$(run_audit "$3" "$4" fixture-org/control-repo "$MUT")"; rc=$?
+  [ "$rc" -eq 0 ] && ok "mutant control: $1, the run goes GREEN" \
+    || fail "mutant '$1' should have gone GREEN (rc=$rc): $out"
+}
+exit_mutant "the scanner's exit code ignored" 's/^\( *\)0 | 1) ;;$/\1*) ;;/' \
+  "$CLEAN" "$(seam "$OSV_FAILED_WITH_RESULTS" "$ADV_FIXTURE" "$REG_NONE")"
+exit_mutant "the registry lookup's exit code ignored" \
+  's/elif ! repo="\$(registry_repo_lookup \(.*\))"; then/elif ! repo="$(registry_repo_lookup \1 || true)"; then/' \
+  "$NPM" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_ONE_DOWN")"
+if block_mutant "a workspace directory looked up as a package name" \
+     's/if ! \[\[ \$name =~ .* \]\]; then repo=""$/if false; then repo=""/' 1; then
+  run_audit "$WORKSPACE" "$(seam "$OSV_CLEAN" "$ADV_FIXTURE" "$REG_ONE_DOWN")" fixture-org/control-repo "$MUT" > /dev/null
+  pop_has error_codes SOURCE2-NPM-LOOKUP-FAILED \
+    && ok "mutant control: with workspace directories looked up, a repository with workspaces goes RED" \
+    || fail "with workspace directories looked up the workspace leg should red, got '$(pop error_codes)'"
 fi
 
 # The reviewed-record lookup in the caller (card#11106), each guard removed on its own: the

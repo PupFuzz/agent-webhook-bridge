@@ -84,6 +84,7 @@ jobs:
     # THE CHECK NAME IS A CONTRACT: `ci-verdict.sh` pins this exact string. Keep id and name equal.
     name: continue-on-error-guard
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -94,7 +95,7 @@ jobs:
           python-version: '3.x'
 
       - name: Install the one dependency, pinned
-        run: python3 -m pip install --disable-pip-version-check 'PyYAML==6.0.3'
+        run: python3 -I -m pip install --disable-pip-version-check 'PyYAML==6.0.3'
 
       - name: Refuse the continue-on-error key in this repository's workflows
         run: |
