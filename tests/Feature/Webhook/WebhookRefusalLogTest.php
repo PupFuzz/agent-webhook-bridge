@@ -39,17 +39,23 @@ class WebhookRefusalLogTest extends TestCase
         config([
             'bridge.secret_dir' => $this->dir,
             'bridge.config_dir' => $this->dir,
+            'cache.default' => 'file',
+            'cache.stores.file.path' => $this->dir.'/cache',
             'logging.default' => 'single',
             'logging.channels.single.path' => $this->dir.'/bridge.log',
         ]);
         Log::listen(function (MessageLogged $event): void {
-            $this->logged[] = $event;
+            if (str_starts_with($event->message, 'bridge receiver: ')) {
+                $this->logged[] = $event;
+            }
         });
     }
 
     protected function tearDown(): void
     {
         chmod($this->dir.'/kanban', 0o700);
+        File::ensureDirectoryExists($this->dir.'/cache');
+        chmod($this->dir.'/cache', 0o700);
         File::deleteDirectory($this->dir);
         parent::tearDown();
     }
@@ -57,6 +63,7 @@ class WebhookRefusalLogTest extends TestCase
     private function putSecret(string $scope, string $secret): void
     {
         $path = $this->dir.'/kanban/webhook-secret-scope-'.$scope;
+        File::delete($path);
         File::put($path, $secret);
         chmod($path, 0o600);
     }
@@ -280,16 +287,62 @@ class WebhookRefusalLogTest extends TestCase
         $this->assertCount(WebhookRefusal::MAX_LINES, $this->logged);
     }
 
-    public function test_one_failing_subscription_does_not_use_up_anothers_lines(): void
+    public function test_a_flood_of_one_cause_does_not_silence_another(): void
     {
-        $this->putSecret('6', 'another-secret');
         for ($i = 0; $i < WebhookRefusal::MAX_LINES + 1; $i++) {
-            $this->deliver('/webhooks/kanban?b=5', null, 'sha256=deadbeef');
+            $this->deliver("/webhooks/kanban?b=invented-{$i}");
         }
-        $this->deliver('/webhooks/kanban?b=6', null, 'sha256=deadbeef');
+        $this->deliver('/webhooks/kanban?b=..');
 
         $this->assertCount(WebhookRefusal::MAX_LINES + 1, $this->logged);
-        $this->assertSame('6', $this->logged[WebhookRefusal::MAX_LINES]->context['scope']);
+        $this->assertSame('invalid_scope', $this->logged[WebhookRefusal::MAX_LINES]->context['cause']);
+    }
+
+    /** @return iterable<string, array{0: string, 1: Closure(self, string): TestResponse}> */
+    public static function refusalsOfAScopeWithASecretFile(): iterable
+    {
+        $chmod = fn (int $mode) => function (self $t, string $scope) use ($mode): TestResponse {
+            $t->skipWhenRoot();
+            chmod($t->dir.'/kanban/webhook-secret-scope-'.$scope, $mode);
+
+            return $t->deliver('/webhooks/kanban?b='.$scope);
+        };
+        yield 'secret readable by others' => ['secret_perms_insecure', $chmod(0o644)];
+        yield 'secret the receiver cannot read' => ['secret_unreadable', $chmod(0o000)];
+        yield 'empty secret' => ['empty_secret_file', function (self $t, string $scope): TestResponse {
+            $t->putSecret($scope, ' ');
+
+            return $t->deliver('/webhooks/kanban?b='.$scope);
+        }];
+        yield 'wrong signature' => ['sig_mismatch', fn (self $t, string $scope) => $t->deliver('/webhooks/kanban?b='.$scope, null, 'sha256=deadbeef')];
+        yield 'invalid envelope' => ['invalid_envelope', fn (self $t, string $scope) => $t->deliver('/webhooks/kanban?b='.$scope, '{}')];
+        yield 'payload of another scope' => ['scope_mismatch', fn (self $t, string $scope) => $t->deliver('/webhooks/kanban?b='.$scope, $t->body(['board_id' => 7]))];
+    }
+
+    /** @param  Closure(self, string): TestResponse  $refuse */
+    #[DataProvider('refusalsOfAScopeWithASecretFile')]
+    public function test_one_failing_subscription_does_not_use_up_anothers_lines(string $cause, Closure $refuse): void
+    {
+        for ($i = 0; $i < WebhookRefusal::MAX_LINES + 1; $i++) {
+            $this->putSecret('5', self::SECRET);
+            $refuse($this, '5');
+        }
+        $this->putSecret('6', self::SECRET);
+        $refuse($this, '6');
+
+        $this->assertCount(WebhookRefusal::MAX_LINES + 1, $this->logged);
+        $line = $this->logged[WebhookRefusal::MAX_LINES];
+        $this->assertSame([$cause, '6'], [$line->context['cause'], $line->context['scope']]);
+    }
+
+    public function test_a_token_shaped_scope_is_redacted(): void
+    {
+        $token = 'ghp_'.str_repeat('a1B2', 9);
+
+        $this->deliver('/webhooks/kanban?b='.$token)->assertStatus(401);
+
+        $this->assertStringNotContainsString($token, $this->theOneLine()->message.json_encode($this->logged[0]->context).implode('', $this->fileLines()));
+        $this->assertSame('[REDACTED]', $this->logged[0]->context['scope']);
     }
 
     #[DataProvider('refusals', validateArgumentCount: false)]
@@ -301,21 +354,93 @@ class WebhookRefusalLogTest extends TestCase
         $this->assertCount(1, $this->logged);
     }
 
-    /** With no count there is no bound, so nothing is logged either. */
-    #[DataProvider('refusals', validateArgumentCount: false)]
-    public function test_a_failing_cache_leaves_the_answer_unchanged_and_logs_nothing(Closure $refuse, int $status, string $body): void
+    /** @param  Closure(): TestResponse  $refuse */
+    private function assertOneUncountedLinePerWindow(Closure $refuse, string $cause): void
     {
-        config(['cache.default' => 'file', 'cache.stores.file.path' => '/dev/null/cache']);
+        for ($i = 0; $i < 3; $i++) {
+            $refuse();
+        }
 
-        $this->assertRefusedWith($refuse($this), $status, $body);
-        $this->assertSame([], $this->logged);
+        $line = $this->theOneLine();
+        $this->assertSame($cause, $line->context['cause']);
+        $this->assertStringContainsString('THE CACHE STORE FAILED', $line->message);
+        $this->assertNull($line->context['suppressed']);
+        $this->assertNotSame('', $line->context['cache_error']);
+
+        $this->travel(WebhookRefusal::WINDOW_SECONDS + 1)->seconds();
+        $refuse();
+        $refuse();
+        $this->assertCount(2, $this->logged);
     }
 
-    public function test_a_cache_that_keeps_nothing_logs_nothing(): void
+    public function test_a_cache_directory_that_cannot_be_written_leaves_one_line_per_window(): void
     {
-        config(['cache.default' => 'none', 'cache.stores.none' => ['driver' => 'null']]);
+        $this->skipWhenRoot();
+        File::ensureDirectoryExists($this->dir.'/cache');
+        chmod($this->dir.'/cache', 0o500);
 
-        $this->assertRefusedWith($this->deliver('/webhooks/kanban?b=999'), 401, 'unknown_scope');
+        $this->assertOneUncountedLinePerWindow(fn () => $this->deliver('/webhooks/kanban?b=5', null, 'sha256=deadbeef'), 'sig_mismatch');
+        $this->assertStringContainsString($this->dir.'/cache', $this->logged[0]->context['cache_error']);
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>}> */
+    public static function storesThatKeepNoCount(): iterable
+    {
+        yield 'array' => [['cache.default' => 'array']];
+        yield 'null' => [['cache.default' => 'none', 'cache.stores.none' => ['driver' => 'null']]];
+        yield 'array as the limiter store only' => [['cache.limiter' => 'array']];
+        yield 'failover that has fallen back to array' => [[
+            'cache.default' => 'failover',
+            'cache.stores.failover.stores' => ['file', 'array'],
+            'cache.stores.file.path' => '/dev/null/cache',
+        ]];
+    }
+
+    /** @param  array<string, mixed>  $config */
+    #[DataProvider('storesThatKeepNoCount')]
+    public function test_a_store_that_keeps_no_count_leaves_one_line_per_window(array $config): void
+    {
+        config($config);
+
+        $this->assertOneUncountedLinePerWindow(fn () => $this->deliver('/webhooks/kanban?b=999'), 'unknown_scope');
+    }
+
+    public function test_a_stamp_left_in_the_future_by_a_corrected_clock_does_not_silence_the_line(): void
+    {
+        config(['cache.default' => 'array']);
+        File::ensureDirectoryExists($this->dir.'/state');
+        File::put($this->dir.'/state/'.WebhookRefusal::STAMP_FILE, (string) now()->addYear()->getTimestamp());
+
+        $this->deliver('/webhooks/kanban?b=999');
+
+        $this->theOneLine();
+    }
+
+    public function test_a_failover_store_whose_first_member_works_is_counted(): void
+    {
+        config(['cache.default' => 'failover', 'cache.stores.failover.stores' => ['file', 'array']]);
+
+        $this->deliver('/webhooks/kanban?b=999');
+
+        $this->assertSame(0, $this->theOneLine()->context['suppressed']);
+    }
+
+    #[DataProvider('refusals', validateArgumentCount: false)]
+    public function test_a_failing_cache_leaves_the_answer_unchanged(Closure $refuse, int $status, string $body): void
+    {
+        config(['cache.stores.file.path' => '/dev/null/cache']);
+
+        $this->assertRefusedWith($refuse($this), $status, $body);
+        $this->assertCount(1, $this->logged);
+    }
+
+    /** Nothing is left to bound the lines, so there are none. */
+    #[DataProvider('refusals', validateArgumentCount: false)]
+    public function test_a_failing_cache_and_state_directory_leave_the_answer_unchanged_and_no_line(Closure $refuse, int $status, string $body): void
+    {
+        config(['cache.stores.file.path' => '/dev/null/cache', 'bridge.state_dir' => '/dev/null/state']);
+
+        $this->assertRefusedWith($refuse($this), $status, $body);
         $this->assertSame([], $this->logged);
     }
 

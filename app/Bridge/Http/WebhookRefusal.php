@@ -3,15 +3,20 @@
 namespace App\Bridge\Http;
 
 use App\Bridge\Adapters\WebhookAdapterFactory;
+use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\FaultMarker;
+use App\Bridge\Support\FileContents;
+use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretScrubber;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Support\WebhookSecretFailure;
 use App\Bridge\Support\WebhookSecretResolver;
+use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Cache;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -24,10 +29,12 @@ use Throwable;
  * The line is written after the response is sent, and neither the rate limiter nor the log can
  * change that response. It takes nothing from the body, the signature header or the secret. The
  * URL's provider and scope and GitHub's event and delivery headers are the sender's text: each is
- * redacted, escaped to one line and cut to a bound.
+ * escaped to one line and cut to a bound, and the token shapes {@see SecretScrubber} knows are
+ * redacted. Any other secret a sender puts there is logged as it came.
  *
- * ⚠ When the cache store cannot count, the line is dropped: without a count nothing bounds how
- * many lines an unauthenticated sender could write.
+ * When the cache store cannot count, a stamp file in the state directory bounds the lines instead:
+ * one per window for the whole install, saying so. When that fails too, nothing is written,
+ * because nothing would bound how many lines an unauthenticated sender could cause.
  */
 final class WebhookRefusal
 {
@@ -36,7 +43,12 @@ final class WebhookRefusal
 
     public const WINDOW_SECONDS = 300;
 
+    /** Holds the time of the last line written without the cache store. */
+    public const STAMP_FILE = 'webhook-refusal-uncounted.stamp';
+
     private const SUPPRESSED_TTL_SECONDS = 86400;
+
+    private const UNCOUNTED_NOTE = '. THE CACHE STORE FAILED (`cache_error`), so refusals cannot be counted: only one is logged per '.self::WINDOW_SECONDS.' seconds and all others are not, whatever their cause. Repair the cache store';
 
     /**
      * @param  array<string, int|string>  $detail  extra log context; never anything from the body
@@ -80,52 +92,101 @@ final class WebhookRefusal
     private static function write(?string $provider, ?string $scope, WebhookRefusalCause|WebhookSecretFailure $cause, int $status, array $detail): void
     {
         try {
-            $suppressed = self::admit(self::limiterKey($provider, $scope, $cause));
-            if ($suppressed === null) {
-                return;
+            $cacheFault = null;
+            try {
+                $suppressed = self::admit(self::limiterKey($provider, $scope, $cause));
+                if ($suppressed === null) {
+                    return;
+                }
+            } catch (Throwable $e) {
+                if (! self::claimStamp()) {
+                    return;
+                }
+                $suppressed = null;
+                $cacheFault = $e;
             }
 
             [$name, $explanation] = self::isHiddenSecret($provider, $scope, $cause)
                 ? ['secret_not_visible', 'the user the receiver runs as cannot enter the directory that holds the webhook secrets, so it cannot tell whether this scope has one (the sender was told unknown_scope)']
                 : [$cause->value, self::explain($cause)];
 
-            FaultMarker::log("bridge receiver: {$status} {$name} — {$explanation}", array_map(self::printable(...), [
+            $note = $cacheFault === null ? '' : self::UNCOUNTED_NOTE;
+
+            FaultMarker::log("bridge receiver: {$status} {$name} — {$explanation}{$note}", array_map(self::printable(...), [
                 'cause' => $name,
                 'provider' => $provider,
                 'scope' => $scope,
                 ...$detail,
                 'suppressed' => $suppressed,
-            ]));
+            ]) + ($cacheFault === null ? [] : ['cache_error' => RedactedErrorText::note($cacheFault)]));
         } catch (Throwable) {
-            // The cache store failed. The class docblock says why nothing is written then.
+            // Neither the cache store nor the stamp file can bound the lines, so none is written.
         }
     }
 
     /**
      * The number of lines suppressed since the last one written, or null when this one is too.
      * Best effort: a store that does not count atomically can lose some.
+     *
+     * @throws Throwable when the cache store does not keep a count
      */
     private static function admit(string $key): ?int
     {
         $suppressedKey = $key.':suppressed';
-        $hits = RateLimiter::hit($key, self::WINDOW_SECONDS);
+        $limiter = self::limiter();
+        $hits = $limiter->hit($key, self::WINDOW_SECONDS);
 
-        // Below 1 the store did not keep the count (the `null` driver).
         if ($hits < 1) {
-            return null;
+            throw new RuntimeException('the cache store keeps nothing (the `null` driver)');
         }
         if ($hits > self::MAX_LINES) {
-            RateLimiter::hit($suppressedKey, self::SUPPRESSED_TTL_SECONDS);
+            $limiter->hit($suppressedKey, self::SUPPRESSED_TTL_SECONDS);
 
             return null;
         }
 
-        $suppressed = (int) RateLimiter::attempts($suppressedKey);
+        $suppressed = (int) $limiter->attempts($suppressedKey);
         if ($suppressed > 0) {
-            RateLimiter::clear($suppressedKey);
+            $limiter->clear($suppressedKey);
         }
 
         return $suppressed;
+    }
+
+    /**
+     * The framework's limiter over a store that outlives the request. An `array` store starts at
+     * zero in every request, and a `failover` store can fall back to one without saying so, so a
+     * failover store is replaced by its first member.
+     */
+    private static function limiter(): RateLimiter
+    {
+        $store = config('cache.limiter') ?? config('cache.default');
+        while (config("cache.stores.{$store}.driver") === 'failover') {
+            $store = config("cache.stores.{$store}.stores.0");
+        }
+        if (config("cache.stores.{$store}.driver") === 'array') {
+            throw new RuntimeException('the `array` cache store keeps no count between requests');
+        }
+
+        return new RateLimiter(Cache::store($store));
+    }
+
+    /** Whether this refusal may write the one line per window that is allowed without a cache store. */
+    private static function claimStamp(): bool
+    {
+        $path = BridgePaths::stateDir().'/'.self::STAMP_FILE;
+        $claimed = false;
+        BridgePaths::withLockIfFree($path, function () use ($path, &$claimed): void {
+            $now = now()->getTimestamp();
+            // abs(): a stamp left in the future by a clock that was set back must not hold for long.
+            if (abs($now - (int) FileContents::read($path, 'webhook refusal stamp')) < self::WINDOW_SECONDS) {
+                return;
+            }
+            BridgePaths::writeFileAtomic($path, (string) $now);
+            $claimed = true;
+        });
+
+        return $claimed;
     }
 
     /**
