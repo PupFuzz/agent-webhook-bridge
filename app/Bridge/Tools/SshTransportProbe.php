@@ -196,25 +196,7 @@ final class SshTransportProbe
         }
 
         if ($matches === []) {
-            // ABSENCE is a claim about the WHOLE set of files sshd consults for this
-            // account, so one file this run could not LOOK AT (or an entry it could not
-            // resolve) unmakes it — the line may be in exactly that one. Root-ness makes
-            // the PATHS authoritative; it does not make a partial search complete.
-            // ⛔ A file that was not THERE does not unmake it, and reading it as though it
-            // did is what put this FAIL out of reach on the two-file OpenSSH default: sshd
-            // takes no keys from a file that does not exist, so that file is searched, and
-            // the search over it came back empty.
-            if ($unreadable !== [] || $unresolvable !== []) {
-                $findings[] = Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} — this run consulted ".implode(' ', $consulted).' and did NOT consult every file sshd names for that account: it '.$this->unconsulted($unreadable, $unresolvable).'. The line may be in one of those, so this is UNVERIFIED, not absent');
-
-                return $findings;
-            }
-
-            $findings[] = $authoritative
-                ? Finding::fail("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' — the ssh transport for this agent is not wired')
-                : Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' (assumed default; may be at a relocated AuthorizedKeysFile) — UNVERIFIED, re-run as root');
-
-            return $findings;
+            return [$this->absentLine($agentName, $paths, $authoritative, $consulted, $unreadable, $unresolvable)];
         }
         if (count($matches) > 1) {
             $in = implode(' ', array_values(array_unique(array_map(fn (array $m) => $m['path'], $matches))));
@@ -248,15 +230,48 @@ final class SshTransportProbe
         }
 
         if ($this->env->fipsEnabled()) {
-            $algorithm = $this->keyAlgorithmForMessage($line->keyAlgorithm);
-            if (! $line->keyAlgorithmIsFipsApproved()) {
-                $findings[] = Finding::fail("FIPS mode is enabled but the pinned key for agent {$agentName} is {$algorithm} — a FIPS sshd rejects it (use an ECDSA P-256 key: ssh-keygen -t ecdsa -b 256)");
-            } else {
-                $findings[] = Finding::ok("the pinned key for agent {$agentName} ({$algorithm}) is FIPS-approved");
-            }
+            $findings[] = $this->fipsKey($agentName, $line);
         }
 
         return $findings;
+    }
+
+    /**
+     * No file this run read forces the command for this agent.
+     *
+     * @param  list<string>  $paths
+     * @param  list<string>  $consulted
+     * @param  list<string>  $unreadable
+     * @param  list<string>  $unresolvable
+     */
+    private function absentLine(string $agentName, array $paths, bool $authoritative, array $consulted, array $unreadable, array $unresolvable): Finding
+    {
+        // ABSENCE is a claim about the WHOLE set of files sshd consults for this
+        // account, so one file this run could not LOOK AT (or an entry it could not
+        // resolve) unmakes it — the line may be in exactly that one. Root-ness makes
+        // the PATHS authoritative; it does not make a partial search complete.
+        // ⛔ A file that was not THERE does not unmake it, and reading it as though it
+        // did is what put this FAIL out of reach on the two-file OpenSSH default: sshd
+        // takes no keys from a file that does not exist, so that file is searched, and
+        // the search over it came back empty.
+        if ($unreadable !== [] || $unresolvable !== []) {
+            return Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} — this run consulted ".implode(' ', $consulted).' and did NOT consult every file sshd names for that account: it '.$this->unconsulted($unreadable, $unresolvable).'. The line may be in one of those, so this is UNVERIFIED, not absent');
+        }
+
+        return $authoritative
+            ? Finding::fail("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' — the ssh transport for this agent is not wired')
+            : Finding::unvalidated("no authorized_keys line forces bridge:tools-call --agent={$agentName} at ".implode(' ', $paths).' (assumed default; may be at a relocated AuthorizedKeysFile) — UNVERIFIED, re-run as root');
+    }
+
+    /** Whether a FIPS sshd accepts the pinned key. */
+    private function fipsKey(string $agentName, AuthorizedKeysLine $line): Finding
+    {
+        $algorithm = $this->keyAlgorithmForMessage($line->keyAlgorithm);
+        if (! $line->keyAlgorithmIsFipsApproved()) {
+            return Finding::fail("FIPS mode is enabled but the pinned key for agent {$agentName} is {$algorithm} — a FIPS sshd rejects it (use an ECDSA P-256 key: ssh-keygen -t ecdsa -b 256)");
+        }
+
+        return Finding::ok("the pinned key for agent {$agentName} ({$algorithm}) is FIPS-approved");
     }
 
     /**

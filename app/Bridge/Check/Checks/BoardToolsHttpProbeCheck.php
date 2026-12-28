@@ -7,6 +7,8 @@ use App\Bridge\Check\CheckDisposition;
 use App\Bridge\Check\OptInCheck;
 use App\Bridge\ClientUpdate\ExemptCaller;
 use App\Bridge\Exceptions\UnreadableSecretException;
+use App\Bridge\Support\AgentConfig;
+use App\Bridge\Support\BoardToolsConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\RedactedErrorText;
@@ -94,128 +96,146 @@ final class BoardToolsHttpProbeCheck implements OptInCheck
         }
 
         foreach ($ctx->boardToolsEnabled as $cfg) {
-            $bt = $cfg->boardTools;
-            $name = $cfg->agentName;
-            if ($bt !== null && $bt->transport === 'ssh') {
-                yield Finding::warn("board_tools probe: agent {$name}: uses the ssh transport — --probe-tools (HTTP) cannot certify it; run --probe-tools-ssh=<user@host> instead.");
-
-                continue;
-            }
-            if ($bt === null || $bt->tokenPath === null) {
-                // Defensive: an enabled HTTP agent ⇒ tokenPath non-null by construction
-                // (ssh agents handled above). DELIBERATELY LEFT UNDECLARED (card#5596) —
-                // it is the only way past this loop without yielding, and it is
-                // unreachable, so if every enabled agent took it the run SHOULD disclose
-                // an undeclared silence rather than have a declaration vouch for a state
-                // that cannot happen.
-                continue;
-            }
-            $shownBearer = PastedSecretShape::displayPathSetting($bt->tokenPath);
-            // An enabled agent whose bearer can't be presented IS a broken enablement —
-            // the probe certifies before the operator flips traffic on, so these fail
-            // (unlike the offline checks, which never do).
-            try {
-                $token = SecretFile::read($bt->tokenPath);
-            } catch (UnreadableSecretException $e) {
-                // STAYS `fail` on the same ground as the no-usable-bearer arm below — this
-                // probe asserts about its OWN certification, which the operator explicitly
-                // asked for — but it must not inherit the sibling arm's `chmod 600`: the
-                // mode is very likely already correct and the fault is ownership, so that
-                // remedy would send the operator to loosen perms on a healthy bearer.
-                yield Finding::fail("board_tools probe: agent {$name}: bearer not readable — {$e->getMessage()}; re-run bridge:check as a user that can read it. Cannot certify this agent.");
-
-                continue;
-            } catch (Throwable $e) {
-                yield Finding::fail("board_tools probe: agent {$name}: bearer not readable — ".RedactedErrorText::of($e).' (chmod 600); cannot certify this agent.');
-
-                continue;
-            }
-            if ($token === null) {
-                // STAYS `fail`, and does NOT adopt PathVisibility the way the resolver's
-                // twin read of this same file did (DL-254) — the InstallConfigDirCheck
-                // precedent, not the BoardToolAgentResolver one (DL-259, card#5698).
-                // The resolver asserts about the RUNTIME's enablement while running as
-                // the wrong OS user, so an unseeable token makes its claim false. This
-                // leg asserts about its OWN certification, which the operator explicitly
-                // asked for with --probe-tools: in BOTH worlds — absent, or present and
-                // unseeable — THIS PROBE certified nothing for this agent, a fact about
-                // the run known with certainty. Only the CLAIM was wrong: `is_file()`
-                // (via SecretFile::read) is false for EACCES exactly as for ENOENT, so
-                // naming just one sent the operator to re-mint a token that may already
-                // be there and readable by the web user the runtime actually serves as.
-                yield Finding::fail("board_tools probe: agent {$name}: no usable bearer at {$shownBearer} — it is absent, or a directory above it denies this process traversal (the read cannot distinguish them; the bridge commonly runs as a different OS user than the agent). Run bridge:provision-tools if it is missing, or re-run bridge:check as a user that can read it; cannot certify this agent.");
-
-                continue;
-            }
-
-            try {
-                $resp = Http::withToken($token)->acceptJson()->timeout(10)
-                    ->post($endpoint, $bt->isScopeless() ? ExemptCaller::scopelessProbeBody() : ExemptCaller::probeBody());
-            } catch (ConnectionException $e) {
-                // ESCAPED PRECAUTIONARILY (card#9200, DL-366), and the reason is stated
-                // rather than claimed: this message is composed by the HTTP client, but
-                // `$endpoint` is an arbitrary operator-supplied URL and what a transport
-                // failure against it puts in the string is NOT established locally. The two
-                // bearer-read arms above are the contrast and stay UNESCAPED — their
-                // subject is this operator's own token file, which this install vouches for.
-                yield Finding::fail("board_tools probe: agent {$name}: could NOT connect to {$endpoint} (".UntrustedText::forOperator(RedactedErrorText::of($e)).") — the bridge vhost/endpoint is wrong or not answering. Verify the channel server's BRIDGE_TOOLS_ENDPOINT and that the bridge vhost serves /agent-tools/call.");
-
-                continue;
-            }
-
-            $status = $resp->status();
-            if ($status === 403) {
-                $remedy = 'Point the endpoint at Apache directly: use the /etc/hosts recipe (127.0.0.1 <bridge-hostname> + BRIDGE_TOOLS_ENDPOINT=https://<bridge-hostname>/agent-tools/call) — see docs/board-tools.md § Same-box enablement.';
-                $header = $this->refusedForwardingHeader($resp);
-                yield Finding::fail(match (true) {
-                    $header !== null => "board_tools probe: agent {$name}: {$endpoint} → 403 (loopback gate refused): the request arrived carrying the forwarding header {$header}, which this probe does not send, so a reverse proxy or tunnel in front of the endpoint added it. {$remedy}",
-                    str_contains($resp->body(), LoopbackOnly::PEER_REFUSAL) => "board_tools probe: agent {$name}: {$endpoint} → 403 (loopback gate refused): the request's TCP peer is not loopback — an https://<public-host>/… endpoint makes the kernel pick the box's PUBLIC IP as the source. {$remedy}",
-                    default => "board_tools probe: agent {$name}: {$endpoint} → 403 from something other than the bridge's loopback gate (its refusal text is not in the response): a web-server access rule, or a proxy, tunnel or firewall in front of the endpoint refused the call ({$this->probeErrorDetail($resp)}). {$remedy}",
-                });
-
-                continue;
-            }
-            if ($status === 401) {
-                yield Finding::fail("board_tools probe: agent {$name}: {$endpoint} → 401 (bearer rejected). The presented token resolves to no agent — verify the bearer at {$shownBearer} matches what the channel server presents (BRIDGE_TOOLS_TOKEN / _FILE), and that it does not collide with another agent's.");
-
-                continue;
-            }
-            if (! $resp->successful()) {
-                yield Finding::fail("board_tools probe: agent {$name}: {$endpoint} → HTTP {$status} — the tool call did not succeed ({$this->probeErrorDetail($resp)}).");
-
-                continue;
-            }
-
-            $result = $resp->json('result');
-            $probed = $bt->isScopeless() ? 'ci_await_cancel' : 'board_my_cards';
-            if (! is_array($result)) {
-                yield Finding::fail("board_tools probe: agent {$name}: 200 but the response carries no `result` object — cannot confirm {$probed} ran ({$this->probeErrorDetail($resp)}).");
-
-                continue;
-            }
-            if ($bt->isScopeless()) {
-                // card#11283: a scope-less agent has no board window to echo; the bearer is
-                // per-agent, so a 200 from the dispatcher's CI-tool path IS this agent's door.
-                yield Finding::ok("board_tools probe: agent {$name}: {$endpoint} → 200; scope-less (CI tools only) — ci_await_cancel answered through this agent's bearer and wrote nothing (no await existed on the probe head). There is no board window to match.");
-
-                continue;
-            }
-            $header = BoardToolsScopeHeader::read($result);
-            $gotBoard = $header->boardId;
-            $gotSwimlane = $header->swimlaneId;
-            if ($gotBoard !== $bt->boardId || $gotSwimlane !== $bt->swimlaneId) {
-                yield Finding::fail("board_tools probe: agent {$name}: IDENTITY MISMATCH — board_my_cards answered for board=".($gotBoard ?? 'null').' swimlane='.($gotSwimlane ?? 'null').", but this agent is configured for board {$bt->boardId} / swimlane {$bt->swimlaneId}. ".$header->boardSpelling->mismatchCause(
-                    credential: 'the presented bearer',
-                    credentialFix: "look for a token collision or a mis-pinned bearer at {$shownBearer}",
-                    routeFix: 'check what '.$endpoint.' actually reached; a wrong vhost, a relay, or any JSON service answering `{"ok":true,"result":{}}` answers a probe exactly this way',
-                ).' It says nothing about the bridge-side lane filter, which this response has no observable for. '.$header->boardSpelling->note());
-
-                continue;
-            }
-            $stageGroups = is_array($result['cards_by_stage'] ?? null) ? count($result['cards_by_stage']) : 0;
-
-            yield Finding::ok("board_tools probe: agent {$name}: {$endpoint} → 200; window scoped to board {$bt->boardId} / swimlane {$bt->swimlaneId} ({$stageGroups} stage group(s)). The scope header is an identity echo — matching it certifies that this bearer resolved to THIS agent, not that the bridge-side lane filter ran (config matching config is true whatever the rows held); the measured half is the response's own board_id/board_observed. ".$header->boardSpelling->note());
+            yield from $this->probeAgent($endpoint, $cfg);
         }
+    }
+
+    /**
+     * @return iterable<Finding>
+     */
+    private function probeAgent(string $endpoint, AgentConfig $cfg): iterable
+    {
+        $bt = $cfg->boardTools;
+        $name = $cfg->agentName;
+        if ($bt !== null && $bt->transport === 'ssh') {
+            yield Finding::warn("board_tools probe: agent {$name}: uses the ssh transport — --probe-tools (HTTP) cannot certify it; run --probe-tools-ssh=<user@host> instead.");
+
+            return;
+        }
+        if ($bt === null || $bt->tokenPath === null) {
+            // Defensive: an enabled HTTP agent ⇒ tokenPath non-null by construction
+            // (ssh agents handled above). DELIBERATELY LEFT UNDECLARED (card#5596) —
+            // it is the only way past this method without yielding, and it is
+            // unreachable, so if every enabled agent took it the run SHOULD disclose
+            // an undeclared silence rather than have a declaration vouch for a state
+            // that cannot happen.
+            return;
+        }
+        $token = $this->bearerOf($name, $bt->tokenPath);
+        if ($token instanceof Finding) {
+            yield $token;
+
+            return;
+        }
+
+        try {
+            $resp = Http::withToken($token)->acceptJson()->timeout(10)
+                ->post($endpoint, $bt->isScopeless() ? ExemptCaller::scopelessProbeBody() : ExemptCaller::probeBody());
+        } catch (ConnectionException $e) {
+            // ESCAPED PRECAUTIONARILY (card#9200, DL-366), and the reason is stated
+            // rather than claimed: this message is composed by the HTTP client, but
+            // `$endpoint` is an arbitrary operator-supplied URL and what a transport
+            // failure against it puts in the string is NOT established locally. The two
+            // bearer-read arms above are the contrast and stay UNESCAPED — their
+            // subject is this operator's own token file, which this install vouches for.
+            yield Finding::fail("board_tools probe: agent {$name}: could NOT connect to {$endpoint} (".UntrustedText::forOperator(RedactedErrorText::of($e)).") — the bridge vhost/endpoint is wrong or not answering. Verify the channel server's BRIDGE_TOOLS_ENDPOINT and that the bridge vhost serves /agent-tools/call.");
+
+            return;
+        }
+
+        yield $this->refusal($endpoint, $name, PastedSecretShape::displayPathSetting($bt->tokenPath), $resp)
+            ?? $this->answer($endpoint, $name, $bt, $resp);
+    }
+
+    /** The agent's bearer, or the finding that says why this probe has none to present. */
+    private function bearerOf(string $name, string $path): string|Finding
+    {
+        $shownBearer = PastedSecretShape::displayPathSetting($path);
+        // An enabled agent whose bearer can't be presented IS a broken enablement —
+        // the probe certifies before the operator flips traffic on, so these fail
+        // (unlike the offline checks, which never do).
+        try {
+            $token = SecretFile::read($path);
+        } catch (UnreadableSecretException $e) {
+            // STAYS `fail` on the same ground as the no-usable-bearer arm below — this
+            // probe asserts about its OWN certification, which the operator explicitly
+            // asked for — but it must not inherit the sibling arm's `chmod 600`: the
+            // mode is very likely already correct and the fault is ownership, so that
+            // remedy would send the operator to loosen perms on a healthy bearer.
+            return Finding::fail("board_tools probe: agent {$name}: bearer not readable — {$e->getMessage()}; re-run bridge:check as a user that can read it. Cannot certify this agent.");
+        } catch (Throwable $e) {
+            return Finding::fail("board_tools probe: agent {$name}: bearer not readable — ".RedactedErrorText::of($e).' (chmod 600); cannot certify this agent.');
+        }
+        if ($token === null) {
+            // STAYS `fail`, and does NOT adopt PathVisibility the way the resolver's
+            // twin read of this same file did (DL-254) — the InstallConfigDirCheck
+            // precedent, not the BoardToolAgentResolver one (DL-259, card#5698).
+            // The resolver asserts about the RUNTIME's enablement while running as
+            // the wrong OS user, so an unseeable token makes its claim false. This
+            // leg asserts about its OWN certification, which the operator explicitly
+            // asked for with --probe-tools: in BOTH worlds — absent, or present and
+            // unseeable — THIS PROBE certified nothing for this agent, a fact about
+            // the run known with certainty. Only the CLAIM was wrong: `is_file()`
+            // (via SecretFile::read) is false for EACCES exactly as for ENOENT, so
+            // naming just one sent the operator to re-mint a token that may already
+            // be there and readable by the web user the runtime actually serves as.
+            return Finding::fail("board_tools probe: agent {$name}: no usable bearer at {$shownBearer} — it is absent, or a directory above it denies this process traversal (the read cannot distinguish them; the bridge commonly runs as a different OS user than the agent). Run bridge:provision-tools if it is missing, or re-run bridge:check as a user that can read it; cannot certify this agent.");
+        }
+
+        return $token;
+    }
+
+    /** The finding for a non-2xx answer, or null for a 2xx. */
+    private function refusal(string $endpoint, string $name, string $shownBearer, Response $resp): ?Finding
+    {
+        $status = $resp->status();
+        if ($status === 403) {
+            $remedy = 'Point the endpoint at Apache directly: use the /etc/hosts recipe (127.0.0.1 <bridge-hostname> + BRIDGE_TOOLS_ENDPOINT=https://<bridge-hostname>/agent-tools/call) — see docs/board-tools.md § Same-box enablement.';
+            $header = $this->refusedForwardingHeader($resp);
+
+            return Finding::fail(match (true) {
+                $header !== null => "board_tools probe: agent {$name}: {$endpoint} → 403 (loopback gate refused): the request arrived carrying the forwarding header {$header}, which this probe does not send, so a reverse proxy or tunnel in front of the endpoint added it. {$remedy}",
+                str_contains($resp->body(), LoopbackOnly::PEER_REFUSAL) => "board_tools probe: agent {$name}: {$endpoint} → 403 (loopback gate refused): the request's TCP peer is not loopback — an https://<public-host>/… endpoint makes the kernel pick the box's PUBLIC IP as the source. {$remedy}",
+                default => "board_tools probe: agent {$name}: {$endpoint} → 403 from something other than the bridge's loopback gate (its refusal text is not in the response): a web-server access rule, or a proxy, tunnel or firewall in front of the endpoint refused the call ({$this->probeErrorDetail($resp)}). {$remedy}",
+            });
+        }
+        if ($status === 401) {
+            return Finding::fail("board_tools probe: agent {$name}: {$endpoint} → 401 (bearer rejected). The presented token resolves to no agent — verify the bearer at {$shownBearer} matches what the channel server presents (BRIDGE_TOOLS_TOKEN / _FILE), and that it does not collide with another agent's.");
+        }
+        if (! $resp->successful()) {
+            return Finding::fail("board_tools probe: agent {$name}: {$endpoint} → HTTP {$status} — the tool call did not succeed ({$this->probeErrorDetail($resp)}).");
+        }
+
+        return null;
+    }
+
+    /** What a 2xx answer certifies. */
+    private function answer(string $endpoint, string $name, BoardToolsConfig $bt, Response $resp): Finding
+    {
+        $shownBearer = PastedSecretShape::displayPathSetting((string) $bt->tokenPath);
+        $result = $resp->json('result');
+        $probed = $bt->isScopeless() ? 'ci_await_cancel' : 'board_my_cards';
+        if (! is_array($result)) {
+            return Finding::fail("board_tools probe: agent {$name}: 200 but the response carries no `result` object — cannot confirm {$probed} ran ({$this->probeErrorDetail($resp)}).");
+        }
+        if ($bt->isScopeless()) {
+            // card#11283: a scope-less agent has no board window to echo; the bearer is
+            // per-agent, so a 200 from the dispatcher's CI-tool path IS this agent's door.
+            return Finding::ok("board_tools probe: agent {$name}: {$endpoint} → 200; scope-less (CI tools only) — ci_await_cancel answered through this agent's bearer and wrote nothing (no await existed on the probe head). There is no board window to match.");
+        }
+        $header = BoardToolsScopeHeader::read($result);
+        $gotBoard = $header->boardId;
+        $gotSwimlane = $header->swimlaneId;
+        if ($gotBoard !== $bt->boardId || $gotSwimlane !== $bt->swimlaneId) {
+            return Finding::fail("board_tools probe: agent {$name}: IDENTITY MISMATCH — board_my_cards answered for board=".($gotBoard ?? 'null').' swimlane='.($gotSwimlane ?? 'null').", but this agent is configured for board {$bt->boardId} / swimlane {$bt->swimlaneId}. ".$header->boardSpelling->mismatchCause(
+                credential: 'the presented bearer',
+                credentialFix: "look for a token collision or a mis-pinned bearer at {$shownBearer}",
+                routeFix: 'check what '.$endpoint.' actually reached; a wrong vhost, a relay, or any JSON service answering `{"ok":true,"result":{}}` answers a probe exactly this way',
+            ).' It says nothing about the bridge-side lane filter, which this response has no observable for. '.$header->boardSpelling->note());
+        }
+        $stageGroups = is_array($result['cards_by_stage'] ?? null) ? count($result['cards_by_stage']) : 0;
+
+        return Finding::ok("board_tools probe: agent {$name}: {$endpoint} → 200; window scoped to board {$bt->boardId} / swimlane {$bt->swimlaneId} ({$stageGroups} stage group(s)). The scope header is an identity echo — matching it certifies that this bearer resolved to THIS agent, not that the bridge-side lane filter ran (config matching config is true whatever the rows held); the measured half is the response's own board_id/board_observed. ".$header->boardSpelling->note());
     }
 
     /**
