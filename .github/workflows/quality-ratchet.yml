@@ -155,7 +155,10 @@ jobs:
         run: |
           # --- quality-ratchet-install
           set -euo pipefail
-          tools="$RUNNER_TEMP/quality-ratchet-tools"
+          # A directory no earlier job has used: pip's `--target` keeps any package directory it finds
+          # already there, so a leftover a self-hosted runner did not clean up would be imported in
+          # place of the pinned, hash-checked install.
+          tools="$(mktemp -d "$RUNNER_TEMP/quality-ratchet-tools.XXXXXX")"
           mkdir -p "$tools/pylib" "$tools/node"
           cat > "$tools/requirements.txt" <<'REQUIREMENTS'
           lizard==1.26.2 --hash=sha256:0c479896a9042a016dbc6696532ccb14a4c9331be2378eb8bea5f1d2f0cef182
