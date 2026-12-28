@@ -163,7 +163,7 @@ class CheckJsonContractTest extends TestCase
             $this->assertSame(['id', 'disposition', 'not_run_reason', 'findings'], array_keys($entry));
             $this->assertContains($entry['disposition'], ['reported', 'silent', 'not-requested', 'not-run']);
             foreach ($entry['findings'] as $finding) {
-                $this->assertSame(['severity', 'agent', 'message'], array_keys($finding));
+                $this->assertSame(['severity', 'agent', 'message', 'summary', 'remedy', 'detail'], array_keys($finding));
                 $this->assertContains($finding['severity'], ['fail', 'warn', 'unvalidated', 'ok']);
             }
         }
@@ -283,9 +283,44 @@ class CheckJsonContractTest extends TestCase
 
         $this->assertFalse($doc['ok']);
         $this->assertCount(1, $doc['findings_outside_registry']);
-        $this->assertSame(['severity', 'agent', 'message'], array_keys($doc['findings_outside_registry'][0]));
+        $this->assertSame(['severity', 'agent', 'message', 'summary', 'remedy', 'detail'], array_keys($doc['findings_outside_registry'][0]));
         $this->assertSame('fail', $doc['findings_outside_registry'][0]['severity']);
         $this->assertStringContainsString('is not valid YAML', $doc['findings_outside_registry'][0]['message']);
+    }
+
+    public function test_a_finding_carries_its_parts_and_null_for_a_part_it_lacks(): void
+    {
+        $doc = (new CheckJsonRenderer)->document(
+            false,
+            [new CheckResult('some.check', [
+                Finding::fail('absent')->withRemedy('place it')->withDetail('looked once'),
+                Finding::warn('one sentence'),
+            ], 'alpha')],
+            new CheckInventory(['some.check' => CheckDisposition::Reported], []),
+            [],
+            new EventConsumerReconciliation,
+            new AgentScopeCoverage,
+            [],
+        );
+
+        $this->assertSame([
+            [
+                'severity' => 'fail',
+                'agent' => 'alpha',
+                'message' => "absent\n  fix: place it\n  detail: looked once",
+                'summary' => 'absent',
+                'remedy' => 'place it',
+                'detail' => 'looked once',
+            ],
+            [
+                'severity' => 'warn',
+                'agent' => 'alpha',
+                'message' => 'one sentence',
+                'summary' => 'one sentence',
+                'remedy' => null,
+                'detail' => null,
+            ],
+        ], $doc['checks'][0]['findings']);
     }
 
     public function test_a_fail_anywhere_forces_ok_false(): void

@@ -11,9 +11,16 @@ namespace App\Bridge\Support;
  * The named constructors replace those per-probe helpers 1:1, so construction stays
  * as cheap as the array literal was, while {@see Severity} makes an unknown severity
  * unrepresentable rather than something the renderer decides how to print.
+ *
+ * Its text has up to three parts: the summary (what was found and what it breaks), the
+ * remedy (what to do) and the detail (how the verdict was reached, and its caveats).
+ * `$message` is those parts in the operator's layout. Line breaks inside a part are kept:
+ * making foreign text safe is the job of the check that interpolates it.
  */
 final class Finding
 {
+    public readonly string $message;
+
     /**
      * PRIVATE SINCE DL-251, so the four named factories are the only door.
      *
@@ -27,32 +34,48 @@ final class Finding
      */
     private function __construct(
         public readonly Severity $severity,
-        public readonly string $message,
-    ) {}
-
-    public static function ok(string $message): self
-    {
-        return new self(Severity::Ok, $message);
+        public readonly string $summary,
+        public readonly ?string $remedy = null,
+        public readonly ?string $detail = null,
+    ) {
+        $this->message = $summary
+            .($remedy === null ? '' : "\n  fix: {$remedy}")
+            .($detail === null ? '' : "\n  detail: {$detail}");
     }
 
-    public static function warn(string $message): self
+    public static function ok(string $summary): self
     {
-        return new self(Severity::Warn, $message);
+        return new self(Severity::Ok, $summary);
     }
 
-    public static function unvalidated(string $message): self
+    public static function warn(string $summary): self
     {
-        return new self(Severity::Unvalidated, $message);
+        return new self(Severity::Warn, $summary);
     }
 
-    public static function fail(string $message): self
+    public static function unvalidated(string $summary): self
     {
-        return new self(Severity::Fail, $message);
+        return new self(Severity::Unvalidated, $summary);
+    }
+
+    public static function fail(string $summary): self
+    {
+        return new self(Severity::Fail, $summary);
+    }
+
+    public function withRemedy(string $remedy): self
+    {
+        return new self($this->severity, $this->summary, $remedy, $this->detail);
+    }
+
+    public function withDetail(string $detail): self
+    {
+        return new self($this->severity, $this->summary, $this->remedy, $detail);
     }
 
     /**
-     * The same finding, re-scoped for the operator's line — `<scope>: <message>`, severity
-     * untouched.
+     * The same finding, re-scoped for the operator's line — `<scope>: <summary>`; severity,
+     * remedy and detail untouched.
      *
      * A finding carries no scope field (stage 1 folded the render-time prefix into the
      * message), so a `Check` wrapping a probe's output has to re-prefix it. Three checks did
@@ -68,6 +91,6 @@ final class Finding
      */
     public function scoped(string $scope): self
     {
-        return new self($this->severity, $scope.': '.$this->message);
+        return new self($this->severity, $scope.': '.$this->summary, $this->remedy, $this->detail);
     }
 }
