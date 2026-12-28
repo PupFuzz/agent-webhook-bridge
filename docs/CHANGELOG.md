@@ -31,6 +31,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Security
 
+- **card#15985** (#1272) — **The email address library `egulias/email-validator` is updated to 4.0.7, which clears two security notices, both high: [GHSA-8fc8-4g95-gg3h](https://github.com/egulias/EmailValidator/security/advisories/GHSA-8fc8-4g95-gg3h) and [GHSA-gqww-hx7q-rvqm](https://github.com/egulias/EmailValidator/security/advisories/GHSA-gqww-hx7q-rvqm).** The bridge checks no email addresses and sends no mail; Laravel brings the package in.
 - **card#15949** (#1267) — **The Markdown library `league/commonmark` is updated to 2.12.0, which clears the security notice [GHSA-5gh6-chcf-gvwv](https://github.com/thephpleague/commonmark/security/advisories/GHSA-5gh6-chcf-gvwv) (medium).** The bridge does not use the part it is about, the Embed extension; Laravel brings the package in.
 
 ## [0.117.0] - 2026-12-26
