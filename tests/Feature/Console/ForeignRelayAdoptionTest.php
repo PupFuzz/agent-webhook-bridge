@@ -139,6 +139,16 @@ class ForeignRelayAdoptionTest extends TestCase
                 .'owed GitHub-write record\'s own path: the path plus the fixed permissions-fault sentence, or the path plus a fixed phrase; '
                 .'and a config fault on this install\'s own writeback.json, read to ask whether an owed comment\'s repo is still mapped.',
         ],
+        'Bridge/InitCommand.php' => [
+            'relays' => 2, 'escaped' => 0,
+            'ruling' => '✔ NOT FOREIGN ×2 — a `ConfigException`: this command\'s own refusals, over option values the '
+                .'operator typed and this install\'s paths, account names and subscriptions, or `AgentConfig::load()`\'s '
+                .'fault over the agent\'s own YAML, whose parse error quotes the broken line. That file is meant to hold '
+                .'paths and never a secret value; a credential pasted into it is removed only when `SecretScrubber` '
+                .'knows its key or shape. Not escaped: the refusals are the operator\'s instructions, and the escape\'s '
+                .'length bound would cut them. And a local fault from creating a directory or file: a path with PHP\'s '
+                .'own reason, or `random_bytes()`\'s, never the content that was being written.',
+        ],
         'Bridge/JobsCommand.php' => [
             'relays' => 1, 'escaped' => 0,
             'ruling' => '✔ NOT FOREIGN ×1 — a `JobSpecException` over options the operator typed.',

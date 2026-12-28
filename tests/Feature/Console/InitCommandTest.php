@@ -190,6 +190,15 @@ class InitCommandTest extends TestCase
         $this->assertRefusedUntouched(['--agent' => 'prod-agent'], 'bridge:init: subscriptions must be a list');
     }
 
+    public function test_a_credential_in_the_broken_line_of_a_yaml_is_not_printed(): void
+    {
+        $this->install->agent('prod-agent', "api_token: abc0123456789 : not yaml\n");
+
+        $output = $this->assertRefusedUntouched(['--agent' => 'prod-agent'], 'is not valid YAML', 'at line 1');
+
+        $this->assertStringNotContainsString('abc0123456789', $output);
+    }
+
     public function test_a_failure_part_way_keeps_and_names_what_was_created(): void
     {
         $this->skipAsRoot();
