@@ -443,10 +443,10 @@ class WritebackMappingConfigCheckTest extends TestCase
 
     public function test_the_create_family_on_a_mapping_that_never_opted_in_is_warned_as_an_inert_leg(): void
     {
-        // The cell the gate1/gate2 matrix was missing. `coordCardCreateFamily()` dispatches
-        // on the family and then returns null at its own mapping gate, so the family runs
-        // and cards nothing — the same deadness the mirror above reports from the other
-        // side, and the same deadness the DL-204 pair reports for the move family.
+        // The cell the gate1/gate2 matrix was missing. `CoordCardFamilies::create()` returns
+        // null at its own mapping gate, so the family runs and cards nothing — the same
+        // deadness the mirror above reports from the other side, and the same deadness the
+        // DL-204 pair reports for the move family.
         $findings = $this->findings($this->mapping(), families: ['coord-card-create']);
 
         $this->assertCount(1, $this->warnings($findings));
