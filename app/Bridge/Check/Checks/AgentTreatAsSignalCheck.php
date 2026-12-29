@@ -6,9 +6,8 @@ use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\Finding;
-use App\Bridge\Support\RedactedErrorText;
+use App\Bridge\Support\SecretScrubber;
 use App\Bridge\Support\SignalAllowlist;
-use Throwable;
 
 /**
  * Validate every agent's `echo_suppression.treat_as_signal` against the agent roster,
@@ -16,9 +15,8 @@ use Throwable;
  *
  * A name with no matching agent config is fail-closed at dispatch — the classify path
  * throws and the receiver 5xxs — so an operator who fixes it at runtime discovers it as
- * an outage. Preflight is where it can still be a typo. `SignalAllowlist::default()` is
- * the code that decides; this check calls it as the dispatch path will and reports what it
- * throws.
+ * an outage. Preflight is where it can still be a typo. The names reported are
+ * {@see SignalAllowlist::unknownNames()}'s, the same ones the dispatch path refuses.
  *
  * A NAME WHOSE CONFIG FILE EXISTS BUT DID NOT LOAD is left out of that call. The config
  * scan has already failed the run for that file, and "add the <name>.yml" is the wrong fix
@@ -36,13 +34,9 @@ use Throwable;
  * (rename an identity vs correct a name here). One check would hand stage 8's inventory
  * a row that means two things.
  *
- * THE `catch` IS THIS CHECK'S OWN, in the narrow form the plan allows: it wraps ONE call
- * and no derivation, so one bad agent surfaces as one error line instead of aborting the
- * run and skipping every remaining agent — `CheckRunner` deliberately does not catch.
- *
- * NO GOLDEN FIXTURE REACHES THE THROW — every fixture's `treat_as_signal` resolves, so
+ * NO GOLDEN FIXTURE REACHES THE FAIL — every fixture's `treat_as_signal` resolves, so
  * the golden harness cannot tell this walk's two branches apart and a green run is not
- * evidence for it. THE SUITE AT LARGE IS NOT SILENT ON IT: mutating the throw also reds
+ * evidence for it. THE SUITE AT LARGE IS NOT SILENT ON IT: dropping the fail also reds
  * `BridgeCommandsTest::test_check_fails_on_unknown_treat_as_signal_name`, which drives an
  * unresolvable name through the command and asserts the substring plus the exit flip. What
  * `AgentTreatAsSignalCheckTest` adds is the severity and the composed message. (Named,
@@ -69,13 +63,16 @@ final class AgentTreatAsSignalCheck implements Check
         $presentButNotLoaded = array_diff($ctx->agentNames, $ctx->registry->names());
 
         foreach ($ctx->configs as $config) {
-            try {
-                SignalAllowlist::default(
-                    array_values(array_diff($config->echoSuppression->treatAsSignal, $presentButNotLoaded)),
-                    $ctx->registry,
-                );
-            } catch (Throwable $e) {
-                yield Finding::fail("agent {$config->agentName}: ".RedactedErrorText::of($e));
+            $unknown = SignalAllowlist::unknownNames(
+                array_diff($config->echoSuppression->treatAsSignal, $presentButNotLoaded),
+                $ctx->registry,
+            );
+            if ($unknown !== []) {
+                $names = SecretScrubber::text(implode(', ', $unknown));
+
+                yield Finding::fail("agent {$config->agentName}: treat_as_signal references name(s) with no matching agent config: {$names}, so a delivery for this agent ends in a 5xx answer")
+                    ->withRemedy("correct the name in echo_suppression.treat_as_signal of {$config->agentName}.yml, or add the <name>.yml it means: for an agent of another install an author-only one, with no subscriptions (docs/multi-agent.md)")
+                    ->withDetail('do not empty the list to clear this: an empty treat_as_signal lets the events of every other actor through');
             }
         }
 

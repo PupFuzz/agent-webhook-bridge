@@ -86,7 +86,7 @@ class UntrustedFindingDetailTest extends TestCase
         // The rest of the sentence — the bridge's own prose — is untouched, so this is
         // measuring the span and not a mangled line.
         $this->assertStringContainsString('channel bind-FAILURE marker at', $buffer);
-        $this->assertStringContainsString('rm the marker once resolved.', $buffer);
+        $this->assertStringContainsString('came up DEAF: its connector could not bind the channel', $buffer);
     }
 
     public function test_the_same_bytes_pass_through_when_no_producer_escaped_them(): void
@@ -164,7 +164,7 @@ class UntrustedFindingDetailTest extends TestCase
 
         $this->assertSame(
             "agent prod-agent: channel bind-FAILURE marker at {$marker} (".UntrustedText::forOperator(self::PAYLOAD).')'.$tail,
-            $document['findings_outside_registry'][0]['message'],
+            $document['findings_outside_registry'][0]['summary'],
         );
         // Spelled out separately, because the composed literal above is easy to read past:
         // NO raw control byte is in the document any more, and the escaped form IS.

@@ -111,7 +111,9 @@ class ChannelTransportCheckTest extends TestCase
             "channel.socket parent dir {$this->dir}/no-such-dir does not exist — live-wake will silently no-op",
             $findings[0]->message,
         );
-        $this->assertStringContainsString('${XDG_RUNTIME_DIR}', $findings[0]->message);
+        $this->assertStringContainsString('${XDG_RUNTIME_DIR}', (string) $findings[0]->detail);
+        $this->assertStringContainsString('correct channel.socket in prod-agent.yml', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('removes it after its last logout', (string) $findings[0]->remedy);
         // The dir does not exist, so the liveness gate cannot be reached either — a
         // regression that probed anyway would report a verdict about a path with no
         // channel at all.
@@ -144,7 +146,7 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertStringContainsString('is not visible to this user', $findings[0]->message);
         $this->assertStringNotContainsString('does not exist', $findings[0]->message);
-        $this->assertStringNotContainsString('Repoint channel.socket', $findings[0]->message);
+        $this->assertStringNotContainsString('correct channel.socket', $findings[0]->message);
         $this->assertSame([], $probe->dsns);
     }
 
@@ -175,8 +177,10 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString(
             "channel.socket parent dir {$dir} is not writable by this user (uid ".posix_getuid().')',
-            $findings[0]->message,
+            $findings[0]->summary,
         );
+        $this->assertStringContainsString("if this is not the receiver's user, run `sudo -u <pool user> php artisan bridge:check`", (string) $findings[0]->remedy);
+        $this->assertStringContainsString('give the agent the loopback HTTP transport', (string) $findings[0]->remedy);
     }
 
     public function test_a_bind_failure_marker_is_surfaced_with_the_connectors_own_detail(): void
@@ -203,16 +207,17 @@ class ChannelTransportCheckTest extends TestCase
      *
      * ⭐ IT ALSO DOES NOT SUMMARISE THE MARKER. The connector that wrote it may be an older
      * snapshot whose body names only "another session" (DL-237: snapshots reconcile only
-     * on a role-b run, and only upward), so the tail points at the doc that owns the cause
+     * on a role-b run, and only upward), so the fix points at the doc that owns the cause
      * list rather than restating a list that may contradict the body beside it.
      *
      * Seen red: put either old tail back on either leg and this exact-match fails.
      */
     private function markerTail(): string
     {
-        return ' — a Claude Code session came up DEAF: its connector could not bind the channel. '
-            .'Causes and remedies: docs/board-tools-enablement.md § Activating on a running seat. '
-            .'rm the marker once resolved.';
+        return ' — a Claude Code session came up DEAF: its connector could not bind the channel'
+            ."\n  fix: read the reason the marker gives; for an address in use, do what the matching row of the cause table in "
+            .'docs/board-tools-enablement.md § Activating on a running seat says; then have the operator restart the session. '
+            .'A connector that binds removes the marker itself';
     }
 
     /** Everything from the tail's opening em dash on — the part this card owns. */
@@ -265,7 +270,8 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertStringNotContainsString('PLANTED-BYTES-9121', $findings[0]->message);
         $this->assertStringContainsString("channel bind-FAILURE marker at {$socket}.FAILED was NOT read", $findings[0]->message);
         // The marker still EXISTS, so the operator still gets the sentence about it.
-        $this->assertSame($this->markerTail(), $this->tailOf($findings[0]->message));
+        $this->assertStringStartsWith($this->markerTail(), $this->tailOf($findings[0]->message));
+        $this->assertStringContainsString('a connector writes a plain file here', (string) $findings[0]->detail);
     }
 
     /**
@@ -309,7 +315,8 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringNotContainsString('OVERSIZE-BYTES-9121', $findings[0]->message);
         $this->assertStringContainsString("channel bind-FAILURE marker at {$marker} was NOT read", $findings[0]->message);
-        $this->assertSame($this->markerTail(), $this->tailOf($findings[0]->message));
+        $this->assertStringStartsWith($this->markerTail(), $this->tailOf($findings[0]->message));
+        $this->assertStringContainsString('a connector writes a plain file here', (string) $findings[0]->detail);
         // Unchanged: the marker never short-circuits the liveness probe.
         $this->assertStringContainsString('not answering', $findings[1]->message);
     }
@@ -338,6 +345,8 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString("channel socket {$socket} exists but nothing is listening", $findings[0]->message);
+        $this->assertStringContainsString("start one with the seat's launcher, which removes a socket nobody listens on", (string) $findings[0]->remedy);
+        $this->assertStringContainsString('a user who may not open the socket gets this same line for a live one', (string) $findings[0]->detail);
     }
 
     /**
@@ -401,6 +410,8 @@ class ChannelTransportCheckTest extends TestCase
             $findings[0]->message,
         );
         $this->assertStringContainsString('channel name may not match this agent config', $findings[0]->message);
+        $this->assertStringContainsString('set channel.socket in prod-agent.yml to the path', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('then nothing is wrong', (string) $findings[0]->detail);
         $this->assertStringContainsString('BRIDGE_CHANNEL_SOCKET', $findings[0]->message);
         $this->assertSame([], $probe->dsns);
     }
@@ -486,9 +497,10 @@ class ChannelTransportCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertSame(
-            'agent prod-agent: channel.url http://127.0.0.1/push has no explicit port — cannot liveness-probe the HTTP channel.',
-            $findings[0]->message,
+            'agent prod-agent: channel.url http://127.0.0.1/push has no explicit port — cannot liveness-probe the HTTP channel',
+            $findings[0]->summary,
         );
+        $this->assertStringContainsString('write the port into channel.url in prod-agent.yml', (string) $findings[0]->remedy);
         $this->assertSame([], $probe->dsns);
     }
 
@@ -529,6 +541,8 @@ class ChannelTransportCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertStringContainsString('127.0.0.1:8765 not answering — no live session', $findings[0]->message);
+        $this->assertStringContainsString("start the seat's session", (string) $findings[0]->remedy);
+        $this->assertStringContainsString('bring its reverse tunnel up', (string) $findings[0]->remedy);
     }
 
     /**
@@ -596,7 +610,7 @@ class ChannelTransportCheckTest extends TestCase
         // the leg SAYS it did not run, names the cause, and names the remedy.
         $this->assertStringContainsString('marker leg NOT RUN', $findings[0]->message);
         $this->assertStringContainsString('XDG_RUNTIME_DIR is unset', $findings[0]->message);
-        $this->assertStringContainsString('set XDG_RUNTIME_DIR for the context the connector runs in', $findings[0]->message);
+        $this->assertStringContainsString('on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-<port>.FAILED (<port> is the seat\'s BRIDGE_CHANNEL_PORT: '.$port.' unless a tunnel maps it)', (string) $findings[0]->remedy);
         // The refusal bounds ONE leg, never the check: a deaf connector and a dead endpoint
         // are different diagnoses and the operator still gets the second one.
         $this->assertStringContainsString('not answering', $findings[1]->message);

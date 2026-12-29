@@ -65,7 +65,7 @@ final class AgentRegistry
     /** @var array<string, bool> dedup guard so a drifted login warns once per registry instance */
     private array $driftWarned = [];
 
-    /** @var list<string> id-collision warnings accumulated at construction, for bridge:check to surface */
+    /** @var list<array{fault: string, guidance: string}> id collisions accumulated at construction, for bridge:check to surface */
     private array $collisions = [];
 
     /**
@@ -109,7 +109,7 @@ final class AgentRegistry
         $this->byGithubUid = $this->buildIntLookup(
             fn (RegisteredAgent $a) => isset($this->sharedGithubIds[$a->githubUserId]) ? null : $a->githubUserId,
             'github_user_id',
-            'Give each agent a distinct identity.github_user_id, or declare the shared account once in shared-identities.json.',
+            'If these agents post under one GitHub account, declare it once in shared-identities.json and remove identity.github_user_id from each of them. If they do not, correct the id of the agent that has the wrong one.',
         );
         foreach ($agents as $a) {
             if ($a->githubUserId !== null && $a->githubLogin !== null && ! isset($this->driftLogins[$a->githubUserId])) {
@@ -154,7 +154,7 @@ final class AgentRegistry
         $this->byKanbanUid = $this->buildIntLookup(
             fn (RegisteredAgent $a) => $ids[$a->name] ?? null,
             'kanban_user_id',
-            'Each agent\'s kanban user id is its coord roster seat\'s (identity.coord_seat, else the agent name), so two agents resolving to one id are two agents on one seat, or two seats the roster gives one id: keep one bridge agent per seat, and one kanban user per seat.',
+            'Each agent\'s kanban user id is its coord roster seat\'s (identity.coord_seat, else the agent name), or identity.peer_kanban_user_id for an agent that is no seat. Keep one bridge agent per seat and one kanban user per seat: correct a copied identity.coord_seat or peer_kanban_user_id, or the roster entry that repeats the id.',
         );
     }
 
@@ -282,27 +282,26 @@ final class AgentRegistry
                 }
             }
             sort($shared);
-            $message = sprintf(
+            $fault = sprintf(
                 'agent registry: %s %s is shared by multiple agents (%s); attribution '.
                 'will be bypassed for events from this identity — Actor.name will be null '.
-                'and the raw id surfaces. %s',
+                'and the raw id surfaces.',
                 $axis,
                 (string) $value,
                 implode(', ', $shared),
-                $guidance,
             );
-            $this->collisions[] = $message;
-            Log::warning($message);
+            $this->collisions[] = ['fault' => $fault, 'guidance' => $guidance];
+            Log::warning("{$fault} {$guidance}");
         }
     }
 
     /**
-     * Id-collision warnings accumulated as each axis was built (empty when every
+     * Id collisions, each with what to do about it, accumulated as each axis was built (empty when every
      * kanban/github id is distinct); asking for them builds a deferred kanban axis.
      * bridge:check renders these to the operator console — they otherwise only reach
      * the log, where a silent mis-attribution misconfig goes unnoticed.
      *
-     * @return list<string>
+     * @return list<array{fault: string, guidance: string}>
      */
     public function collisions(): array
     {

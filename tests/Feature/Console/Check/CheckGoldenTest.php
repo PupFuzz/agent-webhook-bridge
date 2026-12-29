@@ -862,7 +862,7 @@ class CheckGoldenTest extends TestCase
                 'github API token not readable at',
             ],
             'agent-channel-socket-parent-missing' => ['channel.socket parent dir'],
-            'agent-channel-http-no-port' => ['has no explicit port — cannot liveness-probe the HTTP channel.'],
+            'agent-channel-http-no-port' => ['has no explicit port — cannot liveness-probe the HTTP channel'],
             'agent-ci-failure-patterns-and-wake-membership' => [
                 'classifier.config.ci_failure_workflow_patterns',
                 'classifier.config.wake_membership',

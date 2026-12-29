@@ -40,7 +40,7 @@ final class SignalAllowlist
         }
 
         if ($registry !== null) {
-            $unknown = array_values(array_diff($allowlist, $registry->names()));
+            $unknown = self::unknownNames($allowlist, $registry);
             if ($unknown !== []) {
                 throw new ConfigException(sprintf(
                     'treat_as_signal references name(s) with no matching agent config: %s — they would '.
@@ -53,5 +53,16 @@ final class SignalAllowlist
         return new self(
             fn (Actor $actor): bool => $actor->name !== null && in_array($actor->name, $allowlist, true)
         );
+    }
+
+    /**
+     * The names no agent config has — the ones {@see self::default()} refuses.
+     *
+     * @param  array<int, string>  $names
+     * @return list<string>
+     */
+    public static function unknownNames(array $names, AgentRegistry $registry): array
+    {
+        return array_values(array_unique(array_diff($names, $registry->names())));
     }
 }
