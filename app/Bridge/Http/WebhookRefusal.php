@@ -248,7 +248,7 @@ final class WebhookRefusal
             WebhookSecretFailure::ConfigSecretDirMissing => 'bridge.secret_dir is not configured, so no delivery can be verified (set BRIDGE_SECRET_DIR or BRIDGE_DIR)',
             WebhookSecretFailure::ConfigSecretDirNotAbsolute => 'bridge.secret_dir is not an absolute path, so no delivery can be verified (correct BRIDGE_SECRET_DIR or BRIDGE_DIR)',
             WebhookSecretFailure::SecretPermsInsecure => 'this scope\'s secret file is readable by other users, so it is not trusted (chmod 600)',
-            WebhookSecretFailure::UnknownScope => 'this install has no secret file for the scope (run bridge:provision if it should have one)',
+            WebhookSecretFailure::UnknownScope => 'this install has no secret file for the scope (if it should have one: bridge:provision for a kanban board, bridge:init for a GitHub repository)',
             WebhookSecretFailure::SecretUnreadable => 'this scope\'s secret file exists, but the user the receiver runs as cannot read it (make that user its owner, mode 600; the sender was told unknown_scope)',
             WebhookSecretFailure::EmptySecretFile => 'this scope\'s secret file is empty',
         };

@@ -262,6 +262,16 @@ class WebhookRefusalLogTest extends TestCase
         $this->assertLessThan(300, strlen($this->theOneLine()->context['scope']));
     }
 
+    public function test_a_scope_with_no_secret_names_the_command_for_each_provider(): void
+    {
+        $this->assertRefusedWith($this->deliver('/webhooks/github?b=acme/app'), 401, 'unknown_scope');
+
+        $this->assertSame(
+            'bridge receiver: 401 unknown_scope — this install has no secret file for the scope (if it should have one: bridge:provision for a kanban board, bridge:init for a GitHub repository)',
+            $this->theOneLine()->message,
+        );
+    }
+
     public function test_a_flood_of_invented_scopes_shares_one_bounded_run_of_lines(): void
     {
         for ($i = 0; $i < WebhookRefusal::MAX_LINES + 7; $i++) {

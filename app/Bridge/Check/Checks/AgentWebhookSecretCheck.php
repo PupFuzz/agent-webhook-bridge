@@ -11,6 +11,7 @@ use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
+use App\Bridge\Support\SubscriptionConfig;
 
 /**
  * Per-subscription webhook-secret presence and perms, migrated out of
@@ -60,7 +61,7 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
         foreach ($config->subscriptions as $sub) {
             $secretPath = SecretPath::for($secretDir, $sub->provider, $sub->scopeId);
             $finding = match (SecretFile::state($secretPath)) {
-                SecretFileState::Missing => Finding::warn("agent {$name}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath} — run bridge:provision"),
+                SecretFileState::Missing => self::missing($name, $sub, $secretPath),
                 SecretFileState::NotVisible => PathVisibility::notVisibleFinding("agent {$name}: {$sub->provider}:{$sub->scopeId} secret at {$secretPath}"),
                 SecretFileState::Insecure => Finding::warn("agent {$name}: ".SecretFile::permsFault($secretPath).' — the receiver will 500 (secret_perms_insecure) until fixed')
                     ->withRemedy(SecretFile::permsRemedy($secretPath)),
@@ -74,5 +75,17 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
         }
 
         yield Silence::because('every subscription this agent declares has a present, readable, securely-permissioned webhook secret — and an agent with no subscriptions has no secret to check');
+    }
+
+    private static function missing(string $agent, SubscriptionConfig $sub, string $secretPath): Finding
+    {
+        $fault = "agent {$agent}: {$sub->provider}:{$sub->scopeId} has no secret at {$secretPath}";
+        if ($sub->provider !== 'github') {
+            return Finding::warn("{$fault} — run bridge:provision");
+        }
+
+        // A new secret file alone leaves the repo's webhook signing with another value.
+        return Finding::warn($fault)
+            ->withRemedy("run `php artisan bridge:init --agent={$agent}` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook");
     }
 }

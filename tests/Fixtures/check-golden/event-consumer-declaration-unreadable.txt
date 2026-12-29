@@ -13,7 +13,8 @@ UNVALIDATED: retention: could NOT determine whether the receiver ends the reques
 WARN: standup: ON (the default since DL-441) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed; the gate logs this once a day and backs off. Name the seat to receive the digest in BRIDGE_STANDUP_AGENT, or decline the digest with BRIDGE_STANDUP_ENABLED=false; then re-run `php artisan config:cache`.
 WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it. Insert one with `php artisan bridge:jobs add … --handler=idle_nudge` (docs/periodic-jobs.md § The idle nudge), or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false.
 OK: agent config ok: wb
-WARN: agent wb: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo — run bridge:provision
+WARN: agent wb: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo
+  fix: run `php artisan bridge:init --agent=wb` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
 WARN: agent wb: github API token not readable at <INSTALL>/github/token — bridge:provision will SKIP github scopes
 WARN: event-consumer: scope github:owner/repo has an enabled classifier Tests\Fixtures\UnreadableDeclarationClassifier (agent wb) that implements App\Bridge\Contracts\DeclaresConsumedEvents but threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed
   fix: make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check
