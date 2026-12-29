@@ -14,7 +14,8 @@ WARN: standup: ON (the default since DL-441) but NOT SET UP — BRIDGE_STANDUP_A
 WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it. Insert one with `php artisan bridge:jobs add … --handler=idle_nudge` (docs/periodic-jobs.md § The idle nudge), or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false.
 OK: agent config ok: prod-agent
 WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
-WARN: agent prod-agent: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo — run bridge:provision
+WARN: agent prod-agent: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo
+  fix: run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
 WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes
 FAIL: agent roster: BRIDGE_COORD_CONFIG_PATH is not set in this install's .env, so board_take_card refuses every call and a kanban delivery that needs attribution answers 5xx
   fix: add BRIDGE_COORD_CONFIG_PATH=<absolute path to coordination.config.json> to this install's .env (the file itself, not a symlink to it), make sure the receiver's PHP-FPM pool user can read the file, then run `php artisan config:cache` if this install caches its config
