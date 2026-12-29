@@ -1,0 +1,57 @@
+# The dependency audit's selftests and their fixtures, which this directory VENDORS, pinned.
+# `.github/workflows/shared-files.yml` checks every `sha256` line below on every pull request and
+# fails when one does not match.
+#
+# SOURCE. `templates/security/` of the `coord` plugin (agent-board-framework), at the `version`
+# below, copied byte for byte. Left out: `npm-shipped-imports.selftest.sh` and its
+# `fixtures/shipped-imports/` trees, which `fixtures/README.md` still describes because it is an
+# unedited copy too. The workflows that these suites test are not pinned: they carry this repo's
+# own values.
+#
+# TO MOVE THE PIN: copy the files from the new plugin version, refresh the workflows from the same
+# version (`CLAUDE_TESTING.md` § CI lists the differences to keep), run each suite as
+# `.github/workflows/dependency-audit-selftest.yml` does, and replace the `version` and every
+# `sha256` line with `sha256sum` output for the new bytes. A new file needs its own line: a file
+# that no line names is not checked. Never edit a vendored file in place.
+
+version 0.90.0
+sha256  2e2ba50b489ff10be8c477e3f136c9cfd0deb75640ff70108751763f11a09e68  dependency-advisory-notices-shape.selftest.sh
+sha256  9e27e52acb21de1c5e6e2d34e7f3e692bf292b79d2a7893da6a1275f998379ab  dependency-advisory-notices.selftest.sh
+sha256  e3ce05e2bb2ff5a3c751ddc504f40b69361a4c8c759a9f8f8ddce09b22f5a291  dependency-audit-sources.selftest.sh
+sha256  06c6b1de6ae82696cf1e76dfa4999418e2cac820ac9fd55a831ab2cf51c5da92  dependency-audit.selftest.sh
+sha256  f3cac514ae1cae73f218f729831d00b6a2eaf2e32d6c22f43eecfa770a0b021f  dependency-selftest-lib.sh
+sha256  1d997ca9c59eb5371b186eb76800b1912cd557dbd14abd5fbee3e91cf7206c7f  fixtures/README.md
+sha256  84680f1e6d7a8cdc73f13ce9b9d40e9f21fc35fceb4d5f21b9957e783e5e1347  fixtures/advisories/axios@axios.json
+sha256  26ecbebdca3fdf30249f9c145001fb4226f27e9a66dd963a5fd022cf7829d2b2  fixtures/advisories/expressjs@express.json
+sha256  b77d6ed02c8e5541884db3bab7be5528e6cba7d4d2f9cf663af3145f2bbba9e3  fixtures/advisories/fixture-org@control-repo.json
+sha256  d6b2e0ea8d8a19da14c0ce1162efb868a388760776bd62d494ce853b64ae5e5e  fixtures/advisories/follow-redirects@follow-redirects.json
+sha256  f21a63797b3e1129d512637e1a5ad4d1762fc3fcb7caddd546f57df54dbcb48d  fixtures/advisories/honojs@node-server.json
+sha256  80df5007bf6d9f026e0721151e4def928f270d82e6e458dec0a3cd94503b1c1f  fixtures/advisories/laravel@framework.json
+sha256  37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570  fixtures/advisories/php-fig@log.json
+sha256  37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570  fixtures/advisories/symfony@mailer.json
+sha256  2f4d45dead169d2eb7a57ab2b31cb14baaeff4f59a06bbb47970b67f3efbadfe  fixtures/advisories/thephpleague@commonmark.json
+sha256  37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570  fixtures/advisories/web-auth@webauthn-lib.json
+sha256  8fcf0d9a155de1943c21226094dcbd6e75d14e3f308556d07ffdc10df5d446ae  fixtures/affected/zod-source1.json
+sha256  97f66241ef1018fa5e192f3a52b80fe3f5b4993b799cc8d7ce5eda6f4620c792  fixtures/composer.lock.affected
+sha256  6f20558d07517785dcab7d222c824fd1ba5a4a72d4b1c6f24c59ed0a02108709  fixtures/composer.lock.clean
+sha256  3ed6a6205719fb20a0bc3ef8b2e78de99ec3c0cb979c2e113b9aedcbbaaa9fea  fixtures/composer.lock.corrupt
+sha256  0eb29b1ef8da6a97023e9a1af28a7df7eac03e0a13ffb84a3944b2098c9c2991  fixtures/composer.lock.empty
+sha256  5f1ef7477cfafc7c05f559a514599e4747d7f341ac1831b8a43055dad4ba5f64  fixtures/composer.lock.packagist-affected
+sha256  26c44c74b3c53d60170fd90efc19d04832f7cbb199475f282cf1b5afc03c92c8  fixtures/composer.lock.packagist-clean
+sha256  7475b6d7a8f47be0bf4411985dbd683202084a227ad21efb4662e586e5209dd4  fixtures/osv/synthetic-ranges.json
+sha256  b8b9beb145f88776f541c466fda1b85fdb7c37d075ab2abec81285becbf02f77  fixtures/osv/zod-global-only.json
+sha256  63602164cfdaf157cd3cf2563776a21fc35380a15d9a432d021eff644fe5e121  fixtures/package-lock.json.npm
+sha256  d9c3528dab544018937b0391053089bcbee43e5711dc44dabc2d0aabea025f5f  fixtures/packagist/advisories.json
+sha256  33ff2610d935503c22bc2e12f4c748cfaf4bf77eaea8b78006b82558f67df13e  fixtures/packagist/identity.json
+sha256  1abf5db5ebb2a4b8e27c8fd72d3c14657b4d161b06630bd0b7acb4a384281150  fixtures/reviewed/GHSA-2mjp-6q6p-2qxm.json
+sha256  f8fb044920eda97ce5e46efbfe2bf5a469375771848a58b3b13b7cc571e9841b  fixtures/reviewed/GHSA-3p32-j457-pg5x.json
+sha256  30bf6acae76d3bf9b296535643a381136443366f7a756b28523e207825996b78  fixtures/reviewed/GHSA-4mg9-vhxq-vm7j.json
+sha256  f3cfe824b97bfefb8b6a8c4e32a1f73c2d7a6b940d296fd1d5d4356ee6b7aaf4  fixtures/reviewed/GHSA-654m-c8p4-x5fp.json
+sha256  72efb23e41e5e92fd54afdc12c50526be243646759fffff766416aa7375b2b2d  fixtures/reviewed/GHSA-66hf-2p6w-jqfw.json
+sha256  636643dd0b20fe023027b88ce42ef661e6034bf001fa140098f3cb40f3def9be  fixtures/reviewed/GHSA-78fx-h6xr-vch4.json
+sha256  d5b8e41fe07b3c12422eb88db771d30d1690b222181f5444635e7694796cec33  fixtures/reviewed/GHSA-fjxv-7rqg-78g4.json
+sha256  e21a22fcb46b3bc6e635c0f90956e62635471462cabce6938f59c2cee5abc770  fixtures/reviewed/GHSA-g9mf-h72j-4rw9.json
+sha256  46a80e1406f4818b0ff5f7d4d3afe44fa6dda69cd7726635a0464e3cad9099e4  fixtures/reviewed/GHSA-gv7v-rgg6-548h.json
+sha256  a89f173329cd54e9919c0f29320b3f83e686e91a31c894a17c195a1d96a2bb80  fixtures/reviewed/GHSA-r4gj-5m52-g5wh.json
+sha256  6d4148a26206538fbd48f1f8c914a9afa3a37e46b902cc5f768fa7a8090e9e60  fixtures/reviewed/GHSA-rm8p-cx58-hcvx.json
+sha256  900afe60cb3bf63c9a8054c958ccca560e00bf0cca3dc71d42aa260f1b5833a3  fixtures/reviewed/GHSA-x7p5-p2c9-phvg.json

@@ -15,6 +15,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - It refuses to run as root, or as a user who does not own the agent files that exist.
   - It reports a GitHub webhook secret file that exists but is blank, and exits 1.
   - The new page `docs/install.md` gives the whole install in order. On an install that already runs there is nothing to do.
+- **card#15966** — **A pull request that changes a file copied from the agent framework, and not its recorded checksum, now gets a red check: `pin-check`.** The files are the self-tests of the dependency audit and of the card traceability check, with their test data, and the pull request description check. Each folder has a `PIN` file with the version and the checksums. The check also fails when a listed file or a `PIN` is missing. It does not block a merge, because it is not a required check.
+  - Not caught: a `PIN` that is itself out of date, a change that edits a file and its checksum together, and a file that no `PIN` lists.
+  - The other checks from agent-board-toolkit move from v0.57.2 to v0.61.0. The changelog check now fails when it cannot read the changelog or the list of changed files; it could pass before. The release job that moves cards now refuses a card when it could not work out which pull requests are not in the release; it could move such a card before. When a request of that job fails, its log shows only `curl`'s exit status, because `curl`'s own text could contain a proxy password.
+  - Only CI and its docs change. There is nothing to do on an install.
 
 ### Changed
 
