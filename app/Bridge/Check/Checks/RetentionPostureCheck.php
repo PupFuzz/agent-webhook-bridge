@@ -83,6 +83,13 @@ final class RetentionPostureCheck implements Check
 
         yield from $this->cost($retention);
 
+        yield from $this->earlyFinish();
+        yield from $this->lastFailure();
+    }
+
+    /** @return iterable<Finding> */
+    private function earlyFinish(): iterable
+    {
         // The whole no-latency claim rests on the response being FINISHED before
         // the terminating callback runs. Under PHP-FPM that is
         // fastcgi_finish_request(); without it (mod_php) Symfony only flushes, so
@@ -100,7 +107,11 @@ final class RetentionPostureCheck implements Check
         if (! $this->earlyFinishIndicated()) {
             yield Finding::unvalidated('retention: could NOT determine whether the receiver ends the request early — bridge:check is a console command, so the SAPI running it is not the receiver\'s and does not define fastcgi_finish_request(), and no php-fpm binary was findable on the PATH this process sees (a healthy FPM install can keep it in /usr/sbin, off a non-root PATH), so this run is no evidence either way. If the receiver is NOT served under PHP-FPM, retention runs AFTER the response is flushed but BEFORE the request ends, so a keep-alive client may wait for it. Confirm how the receiver is served (see CLAUDE_DEPLOYMENT.md); if it is not PHP-FPM, either serve it under PHP-FPM or set BRIDGE_RETENTION_ENABLED=false and run bridge:prune on a schedule.');
         }
+    }
 
+    /** @return iterable<Finding> */
+    private function lastFailure(): iterable
+    {
         // Config being valid does NOT mean retention is RUNNING. A pass that throws
         // (unwritable inbox, ENOSPC, a DB fault) backs off a full interval and drains
         // nothing, leaving the posture line above reading healthy — the DL-012 blind

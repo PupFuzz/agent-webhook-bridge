@@ -18,6 +18,7 @@ use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Throwable;
 
@@ -76,43 +77,7 @@ final class IdleNudgePostureCheck implements Check
         // only the loaded YAMLs can say — so with `$sources` null both legs are skipped, and the
         // unvalidated line above already says that question is unanswered.
         if ($sources?->mezzanineNeeded() === true) {
-            $cfg = IdleNudgeConfig::fromConfig($sources);
-            // ⚑ NOT SET UP IS A `warn`, SET WRONGLY STAYS A `fail` (card#10918 / DL-441). The
-            // nudge is on by default, so unset keys are where every install with a push-routed
-            // agent starts — a `fail` there would red the deploy gate of an install nobody
-            // touched, for a feature nobody set up. The two are one either/or about the same
-            // keys; neither gates the token-file leg below, nor anything after it.
-            if ($cfg->unsetKeys !== []) {
-                yield Finding::warn('idle_nudge: ON (the default since DL-441) but NOT SET UP for the agents it reads from Mezzanine (those with `channel.route_intents: true` and no `idle_nudge.seat_record`) — '
-                    .$cfg->problem.'. None of them is nudged. Set '.implode(', ', $cfg->unsetKeys)
-                    .', give each such agent an `idle_nudge.seat_record` instead, or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false (docs/periodic-jobs.md § The idle nudge).');
-            } elseif ($cfg->problem !== null) {
-                yield Finding::fail('idle_nudge: enabled but MISCONFIGURED — '.$cfg->problem.'. Every Mezzanine-sourced agent is unmeasured and none is nudged.');
-            }
-
-            if ($cfg->roomProblem !== null) {
-                $message = 'idle_nudge: NOT NUDGED — '.$cfg->roomProblem.'. An agent that declares its `seat_id` does not need the key.';
-                yield $cfg->explicitlyEnabled ? Finding::fail($message) : Finding::warn($message);
-            }
-
-            yield from $this->roomSetting($cfg, $sources->nameMatched());
-
-            // Its one input is the path somebody set: a file that is missing or readable by
-            // others is its own fault, whatever the OTHER keys are.
-            if ($cfg->tokenPath !== null) {
-                $shown = PastedSecretShape::displayPathSetting($cfg->tokenPath);
-                $finding = match (SecretFile::state($cfg->tokenPath)) {
-                    SecretFileState::Missing,
-                    SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured."),
-                    SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured."),
-                    // The nudge may run as another user, who can read the file.
-                    SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableMessage($cfg->tokenPath, 'the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick)').'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
-                    SecretFileState::Usable => null,
-                };
-                if ($finding !== null) {
-                    yield $finding;
-                }
-            }
+            yield from $this->mezzanineSettings($sources);
         }
 
         $instances = null;
@@ -122,18 +87,87 @@ final class IdleNudgePostureCheck implements Check
             yield Finding::unvalidated('idle_nudge: could not read the periodic-job registry ('.RedactedErrorText::of($e).') — whether anything runs the nudge is unknown.');
         }
 
-        if ($instances !== null && $instances->isEmpty()) {
+        if ($instances !== null) {
+            yield from $this->instances($instances);
+        }
+
+        // ⚑ A MISSING RECORD IS A FINDING ONLY WHERE A PASS WAS EXPECTED TO WRITE ONE. With the
+        // registry read and no enabled instance ever having run, its absence is what the warns
+        // above already say, not a measurement the install stopped; a record that IS there (an
+        // earlier instance's) is still reported. An unread registry cannot rule a pass out.
+        $noPassExpected = $instances !== null && $instances->every(fn (ScheduledJob $i): bool => $i->last_run_at === null);
+
+        yield from $this->lastPass($sources, $noPassExpected);
+    }
+
+    /**
+     * The Mezzanine keys and the token file, for an install where some agent needs them.
+     *
+     * @return iterable<Finding>
+     */
+    private function mezzanineSettings(IdleNudgeSources $sources): iterable
+    {
+        $cfg = IdleNudgeConfig::fromConfig($sources);
+        // ⚑ NOT SET UP IS A `warn`, SET WRONGLY STAYS A `fail` (card#10918 / DL-441). The
+        // nudge is on by default, so unset keys are where every install with a push-routed
+        // agent starts — a `fail` there would red the deploy gate of an install nobody
+        // touched, for a feature nobody set up. The two are one either/or about the same
+        // keys; neither gates the token-file leg below, nor anything after it.
+        if ($cfg->unsetKeys !== []) {
+            yield Finding::warn('idle_nudge: ON (the default since DL-441) but NOT SET UP for the agents it reads from Mezzanine (those with `channel.route_intents: true` and no `idle_nudge.seat_record`) — '
+                .$cfg->problem.'. None of them is nudged. Set '.implode(', ', $cfg->unsetKeys)
+                .', give each such agent an `idle_nudge.seat_record` instead, or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false (docs/periodic-jobs.md § The idle nudge).');
+        } elseif ($cfg->problem !== null) {
+            yield Finding::fail('idle_nudge: enabled but MISCONFIGURED — '.$cfg->problem.'. Every Mezzanine-sourced agent is unmeasured and none is nudged.');
+        }
+
+        if ($cfg->roomProblem !== null) {
+            $message = 'idle_nudge: NOT NUDGED — '.$cfg->roomProblem.'. An agent that declares its `seat_id` does not need the key.';
+            yield $cfg->explicitlyEnabled ? Finding::fail($message) : Finding::warn($message);
+        }
+
+        yield from $this->roomSetting($cfg, $sources->nameMatched());
+
+        if ($cfg->tokenPath !== null && ($finding = $this->tokenFile($cfg->tokenPath)) !== null) {
+            yield $finding;
+        }
+    }
+
+    /** Its one input is the path somebody set: a file that is missing or readable by others is its own fault, whatever the OTHER keys are. */
+    private function tokenFile(string $path): ?Finding
+    {
+        $shown = PastedSecretShape::displayPathSetting($path);
+
+        return match (SecretFile::state($path)) {
+            SecretFileState::Missing,
+            SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured."),
+            SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured."),
+            // The nudge may run as another user, who can read the file.
+            SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableMessage($path, 'the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick)').'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
+            SecretFileState::Usable => null,
+        };
+    }
+
+    /**
+     * Whether ONE enabled instance runs the nudge, and ran in time.
+     *
+     * @param  Collection<int, ScheduledJob>  $instances
+     * @return iterable<Finding>
+     */
+    private function instances(Collection $instances): iterable
+    {
+        if ($instances->isEmpty()) {
             yield Finding::warn('idle_nudge: enabled, but no ENABLED `'.IdleNudgeJob::NAME.'` job instance exists, so nothing runs it. Insert one with `php artisan bridge:jobs add … --handler='.IdleNudgeJob::NAME.'` (docs/periodic-jobs.md § The idle nudge), '
                 .'or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false.');
         }
-        if ($instances !== null && $instances->count() > 1) {
+        if ($instances->count() > 1) {
             yield Finding::fail('idle_nudge: '.$instances->count().' ENABLED `'.IdleNudgeJob::NAME.'` instances ('.$instances->pluck('name')->implode(', ')
                 .') — exactly one is supported. Each reads the fleet on its own cadence against one shared dedupe record; disable all but one.');
         }
 
         // The run and staleness legs judge ONE instance's row; with none, or several, there is
         // no single row to judge.
-        $instance = $instances !== null && $instances->count() === 1 ? $instances->first() : null;
+        $instance = $instances->count() === 1 ? $instances->first() : null;
         if ($instance !== null && $instance->last_run_at === null) {
             yield Finding::warn("idle_nudge: instance '{$instance->name}' has NOT RUN yet, so nothing has been measured.");
         }
@@ -145,14 +179,6 @@ final class IdleNudgePostureCheck implements Check
                     .TickPosture::graceS($instance->interval_s).'s — the result below is old, and idle seats since then have not been looked at.');
             }
         }
-
-        // ⚑ A MISSING RECORD IS A FINDING ONLY WHERE A PASS WAS EXPECTED TO WRITE ONE. With the
-        // registry read and no enabled instance ever having run, its absence is what the warns
-        // above already say, not a measurement the install stopped; a record that IS there (an
-        // earlier instance's) is still reported. An unread registry cannot rule a pass out.
-        $noPassExpected = $instances !== null && $instances->every(fn (ScheduledJob $i): bool => $i->last_run_at === null);
-
-        yield from $this->lastPass($sources, $noPassExpected);
     }
 
     /**
@@ -224,6 +250,17 @@ final class IdleNudgePostureCheck implements Check
         yield from $this->fleetSeatFaults($agents, is_array($record['outside_room'] ?? null) ? $record['outside_room'] : []);
         yield from $this->seatRecordFaults($agents, $record, $sources);
 
+        yield from $this->measurability($agents, $sources, $tally, $fleetUnmeasured !== null, $failed !== []);
+    }
+
+    /**
+     * What the last pass measured over all agents, and the causes that left every one unmeasured.
+     *
+     * @param  array<mixed>  $agents
+     * @return iterable<Finding>
+     */
+    private function measurability(array $agents, ?IdleNudgeSources $sources, string $tally, bool $fleetUnmeasured, bool $pushFailed): iterable
+    {
         $routed = array_filter($agents, fn (mixed $code): bool => $code !== 'not_push_routed');
         $measured = array_filter($routed, fn (mixed $code): bool => ! in_array($code, AgentVerdict::UNMEASURED, true));
 
@@ -251,14 +288,14 @@ final class IdleNudgePostureCheck implements Check
         }
         if ($measured === []) {
             // The fleet and per-seat lines above already said why, where they speak for every agent.
-            if ($fleetUnmeasured === null && array_diff($routed, AgentVerdict::FLEET_SEAT_FAULTS) !== []) {
+            if (! $fleetUnmeasured && array_diff($routed, AgentVerdict::FLEET_SEAT_FAULTS) !== []) {
                 yield Finding::warn('idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass ('.$tally.').');
             }
 
             return;
         }
 
-        if ($failed === []) {
+        if (! $pushFailed) {
             yield Finding::ok('idle_nudge: last pass measured '.count($measured).' of '.count($routed).' push-routed or seat-record agent(s) ('.$tally.')');
         }
     }
