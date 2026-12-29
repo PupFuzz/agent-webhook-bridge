@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\CiAwait\CiAwaitConfig;
 use App\Bridge\CiAwait\CiAwaitService;
@@ -46,8 +47,6 @@ use Throwable;
  */
 final class CiAwaitsCheck implements Check
 {
-    private const RELOAD = 'run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
-
     public function id(): string
     {
         return 'ci_await.awaits';
@@ -74,7 +73,7 @@ final class CiAwaitsCheck implements Check
                 $read();
             } catch (ConfigException $e) {
                 yield Finding::fail('ci_await: '.$e->getMessage().' — every ci_await call refuses (install_fault.ci_await_config_invalid)')
-                    ->withRemedy('correct that value in .env, '.self::RELOAD);
+                    ->withRemedy('correct that value in .env, '.EnvRemedy::RELOAD);
             }
         }
     }
@@ -91,7 +90,7 @@ final class CiAwaitsCheck implements Check
             RateLimiter::attempts(CiAwaitService::SEAT_READ_LIMITER_PREFIX.'bridge-check-probe');
         } catch (Throwable $e) {
             yield Finding::warn('ci_await: the per-agent read limiter\'s cache store did not answer, so every ci_await registration skips its own runs read')
-                ->withRemedy('make the cache store that CACHE_STORE in .env names answer (its server, table or directory), then re-run bridge:check')
+                ->withRemedy(EnvRemedy::CACHE_STORE)
                 ->withDetail('the store answered: '.RedactedErrorText::of($e).'. Awaits are still stored, and the sweep and workflow_run deliveries settle them');
         }
     }
@@ -136,7 +135,7 @@ final class CiAwaitsCheck implements Check
         $gap = CiAwaitSweepJob::clockGap();
         if ($gap !== null) {
             yield Finding::warn("ci_await: {$awaits} await(s) stored and nothing reads or expires them on a clock — {$gap->cause}")
-                ->withRemedy($gap->command !== null ? "run `{$gap->command}`, then re-run bridge:check" : 'remove what stops the ci-await-sweep (the first line names it after the dash: a setting in .env, a periodic job or an error), '.self::RELOAD)
+                ->withRemedy($gap->command !== null ? "run `{$gap->command}`, then re-run bridge:check" : 'remove what stops the ci-await-sweep (the first line names it after the dash: a setting in .env, a periodic job or an error), '.EnvRemedy::RELOAD)
                 ->withDetail('until then only a completed-run delivery on its head can settle an await: one whose final delivery is lost, or whose CI never finishes, waits silently');
         }
 
@@ -295,7 +294,7 @@ final class CiAwaitsCheck implements Check
         }
         if ($hasRuns) {
             yield Finding::warn("ci_await: {$repo} is declared to have no CI (BRIDGE_CI_AWAIT_NO_CI_REPOS), but this install holds a workflow_run delivery from it: it does run CI, and every ci_await there is refused as repo_not_ci")
-                ->withRemedy("if seats should wait on its CI, remove {$repo} from BRIDGE_CI_AWAIT_NO_CI_REPOS in .env, ".self::RELOAD)
+                ->withRemedy("if seats should wait on its CI, remove {$repo} from BRIDGE_CI_AWAIT_NO_CI_REPOS in .env, ".EnvRemedy::RELOAD)
                 ->withDetail('bridge:check then reads its workflow runs');
 
             return;

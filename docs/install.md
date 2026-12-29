@@ -136,7 +136,7 @@ Every new install shows these, from step 4 on:
 
 | Warning | When it goes away |
 |---|---|
-| `standup: ON (the default since DL-441) but NOT SET UP` | when `BRIDGE_STANDUP_AGENT` in `.env` names the agent that gets the daily digest, or `BRIDGE_STANDUP_ENABLED=false` declines it; then run `php artisan optimize` |
+| `standup: ON (the default) but NOT SET UP` | when `BRIDGE_STANDUP_AGENT` in `.env` names the agent that gets the daily digest, or `BRIDGE_STANDUP_ENABLED=false` declines it; then run `php artisan optimize` |
 | ``idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists`` | when you add the job ([`periodic-jobs.md`](periodic-jobs.md) § *The idle nudge*), or `BRIDGE_IDLE_NUDGE_ENABLED=false` declines it; then run `php artisan optimize` |
 | `this install has recorded NO delivery for the scope spelled exactly <owner/name>`, for each GitHub repo | when the first real event of that repo arrives, such as a push. The ping of step 12 does not count |
 

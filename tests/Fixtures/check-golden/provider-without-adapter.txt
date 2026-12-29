@@ -1,18 +1,26 @@
 exit: 1
 --- output ---
 OK: config dir: <INSTALL>
-WARN: config dir <INSTALL> is group/world-accessible (mode 0755) — chmod 700 (it holds secrets)
+WARN: config dir <INSTALL> is group/world-accessible (mode 0755), and it holds secrets
+  fix: chmod 700 <INSTALL>, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it in .env (then `php artisan config:cache` if cached) if other OS users read inboxes there (docs/multi-agent.md)
 OK: secret dir: <INSTALL>
-UNVALIDATED: receiver post_max_size: UNMEASURED — the web PHP that serves the receiver records its limits on the first webhook it serves after this update, and has not yet (this command's own PHP is the CLI, a different ini, and does not answer it). It must be at least 1M (bridge.max_body_bytes is 1048576 B). Read it now: `php-fpm8.5 -i | grep -E '^(Loaded Configuration File|post_max_size)'` (use the php-fpmX.Y your pool runs), then `sudo grep -rn post_max_size /etc/php/*/fpm/pool.d/` — a pool's php_admin_value/php_value overrides the ini (Apache mod_php: the apache2 php.ini and the vhost's php_value). Or re-run this after the next delivery.
+UNVALIDATED: receiver post_max_size: UNMEASURED — the web PHP has not recorded its limits yet; it must be at least 1M
+  fix: re-run bridge:check after the next webhook; if this line stays, the log says why (`could not record the web PHP limits`)
+  detail: read it now: `php-fpmX.Y -i | grep -E '^(Loaded Configuration File|post_max_size)'` (X.Y: your pool), then `sudo grep -rn post_max_size /etc/php/*/fpm/`, where a pool's php_admin_value or php_value wins (mod_php: apache2's php.ini and the vhost)
 OK: database: connected
 OK: install-suffix DSN check: ok
 OK: inbox surfacing config: ok (layout=shared)
 OK: retention: on (delete >30d + null payloads >7d, every 86400s, 500 rows/pass)
 OK: retention: database 1.2 GiB · webhook_events 12345 rows, 11987 still carry a payload holding 894.0 MiB (~73% of the database) · oldest row 12.4d old, inside the 30d delete window.
-UNVALIDATED: retention: could NOT determine whether the receiver ends the request early — bridge:check is a console command, so the SAPI running it is not the receiver's and does not define fastcgi_finish_request(), and no php-fpm binary was findable on the PATH this process sees (a healthy FPM install can keep it in /usr/sbin, off a non-root PATH), so this run is no evidence either way. If the receiver is NOT served under PHP-FPM, retention runs AFTER the response is flushed but BEFORE the request ends, so a keep-alive client may wait for it. Confirm how the receiver is served (see CLAUDE_DEPLOYMENT.md); if it is not PHP-FPM, either serve it under PHP-FPM or set BRIDGE_RETENTION_ENABLED=false and run bridge:prune on a schedule.
-WARN: standup: ON (the default since DL-441) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed; the gate logs this once a day and backs off. Name the seat to receive the digest in BRIDGE_STANDUP_AGENT, or decline the digest with BRIDGE_STANDUP_ENABLED=false; then re-run `php artisan config:cache`.
-WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it. Insert one with `php artisan bridge:jobs add … --handler=idle_nudge` (docs/periodic-jobs.md § The idle nudge), or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false.
-FAIL: bridge.providers.gitlab is configured but has no adapter (WebhookAdapterFactory::SUPPORTED = kanban, github)
+UNVALIDATED: retention: could NOT determine whether the receiver ends a request before retention runs; without PHP-FPM, a client may wait for a pass
+  fix: `fpm-fcgi` on the `receiver post_max_size:` line (there after a webhook) is PHP-FPM: nothing to do. Else move to it, or schedule bridge:prune as the user the receiver runs as and set BRIDGE_RETENTION_ENABLED=false in .env (then `php artisan config:cache` if cached)
+  detail: no php-fpm is on this run's PATH (it can be in /usr/sbin)
+WARN: standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed
+  fix: set BRIDGE_STANDUP_AGENT in .env to the agent that gets the digest (its `<agent>.yml` name), or BRIDGE_STANDUP_ENABLED=false to decline it; run `php artisan config:cache` again if the config is cached, and re-run bridge:check
+WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it
+  fix: run `php artisan bridge:jobs add idle-nudge --handler=idle_nudge --interval=600 --owner='operator' --docs-ref='docs/periodic-jobs.md' --justification='only a clock can notice an idle seat'` as the user the receiver runs as, or decline it: BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if cached)
+FAIL: bridge.providers.gitlab is configured but has no adapter (WebhookAdapterFactory::SUPPORTED = kanban, github), so the receiver refuses every webhook for it
+  fix: remove `gitlab` from `providers` in config/bridge.php, run `php artisan config:cache` again if the config is cached, and re-run bridge:check; or add its adapter (docs/provider-adapters.md)
 OK: agent config ok: prod-agent
 WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
 WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes

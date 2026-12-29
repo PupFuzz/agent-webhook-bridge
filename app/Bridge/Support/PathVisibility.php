@@ -60,7 +60,7 @@ final class PathVisibility
      *                           the file (a secret, a token) names the file. Both shapes
      *                           are live and both read correctly, because the message
      *                           below supplies the cause and the remedy itself — it says
-     *                           a directory ABOVE denies traversal and asks for traversal,
+     *                           a directory ABOVE is closed and asks for another user,
      *                           never for a chmod of whatever is named here.
      */
     public static function unverifiedUnlessVisible(string $path, string $display): ?Finding
@@ -85,7 +85,9 @@ final class PathVisibility
      */
     public static function notVisibleFinding(string $display): Finding
     {
-        return Finding::unvalidated("{$display} is not visible to this user — a directory above it denies this process traversal (the bridge commonly runs as a different OS user than the agent, and an agent's own directories are often 0700), so this leg could NOT be validated and \"absent\" is NOT a conclusion this run is entitled to draw; re-run bridge:check as the owning user, or grant it traversal");
+        return Finding::unvalidated("{$display} is not visible to this user, because a directory above it is closed to this process, so this leg could NOT be validated and \"absent\" is NOT a conclusion")
+            ->withRemedy('re-run bridge:check as the user that owns it')
+            ->withDetail("the bridge commonly runs as a different OS user than the agent, and an agent's own directories are often 0700. Do not open a directory that holds secrets to answer this");
     }
 
     /**

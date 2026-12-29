@@ -70,7 +70,8 @@ class InstallSecretDirCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute', $findings[0]->message);
+        $this->assertStringStartsWith('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute, so no webhook secret', $findings[0]->summary);
+        $this->assertStringContainsString('BRIDGE_DIR in .env to an absolute path', (string) $findings[0]->remedy);
     }
 
     /**
@@ -87,7 +88,8 @@ class InstallSecretDirCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute', $findings[0]->message);
+        $this->assertStringStartsWith('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute, so no webhook secret', $findings[0]->summary);
+        $this->assertStringContainsString('BRIDGE_DIR in .env to an absolute path', (string) $findings[0]->remedy);
     }
 
     public function test_a_split_layout_with_a_group_accessible_secret_dir_warns_about_that_dir(): void
@@ -101,10 +103,8 @@ class InstallSecretDirCheckTest extends TestCase
         $this->assertSame(Severity::Ok, $findings[0]->severity);
         $this->assertSame("secret dir: {$this->secretDir}", $findings[0]->message);
         $this->assertSame(Severity::Warn, $findings[1]->severity);
-        $this->assertSame(
-            "secret dir {$this->secretDir} is group/world-accessible (mode 0755) — chmod 700 (it holds secrets)",
-            $findings[1]->message,
-        );
+        $this->assertSame("secret dir {$this->secretDir} is group/world-accessible (mode 0755), and it holds secrets", $findings[1]->summary);
+        $this->assertStringStartsWith("chmod 700 {$this->secretDir}, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it in .env (then `php artisan config:cache` if cached)", (string) $findings[1]->remedy);
     }
 
     /**
@@ -153,10 +153,8 @@ class InstallSecretDirCheckTest extends TestCase
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Ok, $findings[0]->severity);
         $this->assertSame(Severity::Warn, $findings[1]->severity);
-        $this->assertSame(
-            "secret dir {$absent} does not exist, so its mode could not be checked and nothing can be read from it — create it (chmod 700), or correct the setting that points here",
-            $findings[1]->message,
-        );
+        $this->assertSame("secret dir {$absent} does not exist, so nothing can be read from it", $findings[1]->summary);
+        $this->assertSame('correct the setting that points here in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check; or create it with mode 700, owned by the user the receiver runs as', $findings[1]->remedy);
     }
 
     /**
@@ -210,10 +208,8 @@ class InstallSecretDirCheckTest extends TestCase
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Ok, $findings[0]->severity);
         $this->assertSame(Severity::Fail, $findings[1]->severity);
-        $this->assertSame(
-            "secret dir {$file} exists but is not a directory, so no secret or token can be read from it — correct the setting that points here, or replace that path with a directory (chmod 700)",
-            $findings[1]->message,
-        );
+        $this->assertSame("secret dir {$file} exists but is not a directory, so no secret or token can be read from it", $findings[1]->summary);
+        $this->assertStringStartsWith('correct the setting that points here in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check; or replace that path with a directory of mode 700', (string) $findings[1]->remedy);
         $this->assertStringNotContainsString('group/world-accessible', $findings[1]->message);
     }
 

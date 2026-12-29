@@ -79,7 +79,7 @@
 > an empty result is the no-exceptions fact (`-l` in place of `-L`, piped to `wc -l`, counts
 > the ones with it):
 >
-> - `command grep -L 'standup: ON (the default since DL-441) but NOT SET UP' tests/Fixtures/check-golden/*.txt`
+> - `command grep -L 'standup: ON (the default) but NOT SET UP' tests/Fixtures/check-golden/*.txt`
 > - `command grep -L 'no ENABLED .idle_nudge. job instance exists' tests/Fixtures/check-golden/*.txt`
 >
 > Both slots' own predicates are already in the never-measured list in the banner above, so no

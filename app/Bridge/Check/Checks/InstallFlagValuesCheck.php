@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\BoolEnv;
 use App\Bridge\Support\Finding;
@@ -42,7 +43,9 @@ final class InstallFlagValuesCheck implements Check
     {
         $unreadable = config('bridge.unreadable_flags');
         if (! is_array($unreadable)) {
-            yield Finding::unvalidated('on/off settings: bridge.unreadable_flags is not in the loaded config, so no on/off value was checked — a config cache built before this release; run `php artisan config:cache` again');
+            yield Finding::unvalidated('on/off settings: bridge.unreadable_flags is not in the loaded config, so no on/off value was checked')
+                ->withRemedy('run `php artisan config:cache`, then re-run bridge:check')
+                ->withDetail('the config cache was built before the release that added it');
 
             return;
         }
@@ -55,10 +58,10 @@ final class InstallFlagValuesCheck implements Check
 
         foreach ($unreadable as $key => $value) {
             yield Finding::fail(sprintf(
-                "%s='%s' is not an on/off value, so the bridge is running with that setting's default — write true/false, 1/0, yes/no or on/off (docs/config-schema.md § 1), then run `php artisan config:cache` again if the config is cached",
+                "%s='%s' is not an on/off value, so the bridge is running with that setting's default",
                 (string) $key,
                 UntrustedText::forOperator((string) $value),
-            ));
+            ))->withRemedy('write true/false, 1/0, yes/no or on/off in .env (docs/config-schema.md § 1), '.EnvRemedy::RELOAD);
         }
     }
 }

@@ -46,6 +46,9 @@ class InstallSuffixDsnCheckTest extends TestCase
         $this->assertStringContainsString("BRIDGE_INSTALL_SUFFIX is '-prod'", $findings[0]->message);
         $this->assertStringContainsString("the database name 'agent_webhook_bridge_dev'", $findings[0]->message);
         $this->assertStringContainsString("does not contain '_prod'", $findings[0]->message);
+        // The guard keeps dev events out of the prod database: the fix must not offer to switch it off.
+        $this->assertStringStartsWith('correct DB_DATABASE in .env', (string) $findings[0]->remedy);
+        $this->assertStringNotContainsString('unset', $findings[0]->message);
     }
 
     public function test_a_matching_install_reports_ok(): void

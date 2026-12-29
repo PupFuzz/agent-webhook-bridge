@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\InstallGuard;
 
@@ -23,9 +24,10 @@ use App\Bridge\Support\InstallGuard;
  * {@see WritebackMappingConfigCheck}, where it does), and separate ids give stage 8's
  * inventory the finer granularity for free.
  *
- * THE VERDICT TEXT IS `InstallGuard`'s, NOT THIS CLASS'S. It composes the mismatch
- * message from the configured suffix and database name, and duplicating that here would
- * be a second copy to keep in step with the guard that decides.
+ * THE FAULT IS `InstallGuard`'s TEXT, NOT THIS CLASS'S. It composes the mismatch from the
+ * configured suffix and database name, and duplicating that here would be a second copy to
+ * keep in step with the guard that decides. The fix is this class's: the guard's own also
+ * offers to unset the suffix, which switches the guard off.
  *
  * NO GOLDEN FIXTURE REACHES THE MISMATCH BRANCH — every fixture prints the `ok` line, so a
  * green golden run is not evidence for the failing side. Mutating that branch reds
@@ -45,8 +47,9 @@ final class InstallSuffixDsnCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
-        if (($crosstalk = InstallGuard::dsnCrosstalk()) !== null) {
-            yield Finding::fail($crosstalk);
+        if (($crosstalk = InstallGuard::dsnCrosstalkFault()) !== null) {
+            yield Finding::fail($crosstalk.', so every delivery is refused to prevent dev/prod crosstalk')
+                ->withRemedy('correct DB_DATABASE in .env to the database of this install, '.EnvRemedy::RELOAD.'; change BRIDGE_INSTALL_SUFFIX only after you made sure that this database is the one this install must write to');
 
             return;
         }

@@ -151,7 +151,7 @@ final class EventFollowsConsumerCheck implements Check
         if ($scope->unreadable !== []) {
             yield from $this->unreadableDisclosure($scope);
 
-            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' with no consumer among the declarations this run could read, but a classifier that did not answer could consume them (see the \"event-consumer: scope github:{$scope->scope}\" WARN line)")
+            yield Finding::unvalidated("event-consumer: github:{$scope->scope} has received '".implode("', '", $unconsumed)."' and no declaration this run could read consumes it, but a classifier that did not answer could (see the \"event-consumer: scope github:{$scope->scope}\" WARN line)")
                 ->withDetail('whether these arrivals are being silently dropped could not be determined');
 
             return;
@@ -270,8 +270,9 @@ final class EventFollowsConsumerCheck implements Check
         foreach ($scope->unreadable as $u) {
             $desc = $u['class'].' (agent '.$u['agent'].')';
 
-            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that implements App\\Bridge\\Contracts\\DeclaresConsumedEvents but threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed")
-                ->withRemedy('make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check');
+            yield Finding::warn("event-consumer: scope github:{$scope->scope} has an enabled classifier {$desc} that threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed")
+                ->withRemedy('make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check')
+                ->withDetail('it implements App\Bridge\Contracts\DeclaresConsumedEvents');
         }
     }
 }

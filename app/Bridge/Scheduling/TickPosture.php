@@ -89,41 +89,43 @@ final class TickPosture
     /** One line, operator vocabulary. */
     public function summary(): string
     {
+        $explanation = $this->explanation();
+
+        return $this->headline().($explanation === null ? '.' : '. '.$explanation);
+    }
+
+    /** The state in one clause: the summary of the `bridge:check` line. */
+    public function headline(): string
+    {
         return match ($this->state) {
             TickState::Unmeasured => $this->adopted
-                ? 'tick: NEVER OBSERVED — this install declares a tick every '.$this->expectedEveryS
-                    .'s and the bridge has no record of one. UNMEASURED, not dead: either the crontab line was never added, or nothing it runs has reached this install\'s cache store yet.'
-                : 'tick: not adopted, and none recorded — the registry runs from the after-response event gate only.',
-            TickState::Undeclared => 'tick: last seen '.$this->ageS.'s ago, but this install declares no expected interval (BRIDGE_JOBS_TICK_EXPECTED_EVERY), so no freshness verdict is claimed.',
-            TickState::Fresh => 'tick: fresh — last seen '.$this->ageS.'s ago, expected every '.$this->expectedEveryS.'s.',
-            TickState::Stale => $this->staleSummary(),
+                ? 'tick: NEVER OBSERVED — this install declares a tick every '.$this->expectedEveryS.'s and the bridge has no record of one'
+                : 'tick: not adopted, and none recorded — the registry runs from the after-response event gate only',
+            TickState::Undeclared => 'tick: last seen '.$this->ageS.'s ago, but this install declares no expected interval (BRIDGE_JOBS_TICK_EXPECTED_EVERY), so no freshness verdict is claimed',
+            TickState::Fresh => 'tick: fresh — last seen '.$this->ageS.'s ago, expected every '.$this->expectedEveryS.'s',
+            TickState::Stale => 'tick: STALE — last seen '.$this->ageS.'s ago against a declared '.(int) $this->expectedEveryS
+                .'s interval, so every periodic job on this install has stopped running on the clock',
         };
     }
 
-    /**
-     * ⛔ AND THE REMEDIATION NAMES A CHANNEL THAT HAS SOMETHING IN IT. It used to end *"check the
-     * crontab line and its account's mail"* — but the line this repo now offers ends `2>&1` into a
-     * log file ({@see TickAdoptionNotice::crontabLine()}), so cron mails NOTHING, ever. A
-     * remediation step that sends the reader to a guaranteed-empty inbox spends the one action a
-     * `stale` verdict buys.
-     *
-     * ⭐ THE GRACE IS PRINTED WHERE THE VERDICT IS READ (rt#341, sola-pm). A reader who sees
-     * `stale` should not have to open this file to learn what was assumed on their behalf —
-     * an assumption nobody can see is one nobody re-examines, and the slack is a judgement
-     * rather than a measurement. Both figures come out of {@see self::graceS()}, the same
-     * derivation {@see self::resolve()} compares the age against, so the sentence cannot
-     * describe a threshold the code no longer applies.
-     */
-    private function staleSummary(): string
+    /** What the headline rests on and where to look, for the two states with a fault to find. */
+    public function explanation(): ?string
+    {
+        return match (true) {
+            $this->state === TickState::Unmeasured && $this->adopted => 'UNMEASURED, not dead: either the crontab line was never added, or nothing it runs has reached this install\'s cache store yet.',
+            $this->state === TickState::Stale => $this->staleExplanation(),
+            default => null,
+        };
+    }
+
+    private function staleExplanation(): string
     {
         $expected = (int) $this->expectedEveryS;
         $grace = self::graceS($expected);
 
-        return 'tick: STALE — last seen '.$this->ageS.'s ago against a declared '.$expected
-            .'s interval, which this verdict allows '.$grace.'s of jitter grace on top of (one extra interval + '
+        return 'This verdict allows '.$grace.'s of jitter grace on top of the interval (one extra interval + '
             .self::GRACE_S.'s), so a tick older than '.($expected + $grace)
-            .'s reads as stale. Every periodic job on this install has stopped running on the clock; '
-            .'read `php artisan bridge:jobs` for what the registry last managed to do, then the crontab line itself '
+            .'s reads as stale. Read `php artisan bridge:jobs` for what the registry last managed to do, then the crontab line itself '
             .'and whatever its redirect writes (the offered line truncates storage/logs/tick.log on every run).';
     }
 

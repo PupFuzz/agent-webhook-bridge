@@ -61,10 +61,9 @@ class InboxSurfacingConfigCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame(
-            "inbox surfacing config: BRIDGE_INBOX_LAYOUT 'bogus' is invalid — use one of: shared, per-agent, both",
-            $findings[0]->message,
-        );
+        $this->assertStringStartsWith('inbox surfacing config: a BRIDGE_INBOX_* setting is refused', $findings[0]->summary);
+        $this->assertSame("BRIDGE_INBOX_LAYOUT 'bogus' is invalid — use one of: shared, per-agent, both", $findings[0]->detail);
+        $this->assertStringContainsString('correct the setting the detail names in .env', (string) $findings[0]->remedy);
     }
 
     /**
@@ -82,10 +81,10 @@ class InboxSurfacingConfigCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringStartsWith(
-            "inbox surfacing config: BRIDGE_INBOX_GROUP is set (cross-user read) but BRIDGE_INBOX_LAYOUT is 'both'.",
-            $findings[0]->message,
+            "BRIDGE_INBOX_GROUP is set (cross-user read) but BRIDGE_INBOX_LAYOUT is 'both'.",
+            (string) $findings[0]->detail,
         );
-        $this->assertStringContainsString('Set BRIDGE_INBOX_LAYOUT=per-agent.', $findings[0]->message);
+        $this->assertStringContainsString('Set BRIDGE_INBOX_LAYOUT=per-agent.', (string) $findings[0]->detail);
     }
 
     /**
@@ -109,8 +108,8 @@ class InboxSurfacingConfigCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertSame(
-            "inbox surfacing config: BRIDGE_INBOX_FILE_MODE '{$mode}' must be an octal file mode like 0640.",
-            $findings[0]->message,
+            "BRIDGE_INBOX_FILE_MODE '{$mode}' must be an octal file mode like 0640.",
+            $findings[0]->detail,
         );
     }
 
