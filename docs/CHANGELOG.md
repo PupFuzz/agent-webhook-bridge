@@ -18,6 +18,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#15973** — **When the webhook secret file of a GitHub repo is missing, `bridge:check` and the receiver's log now name a command that can create it.** Both told you to run `bridge:provision`, which skips GitHub.
+  - `bridge:check` now has a `fix:` line for a GitHub repo: run `php artisan bridge:init --agent=<name>`, then have a person enter the content of the new file as the secret of the repo's webhook. If you know the secret that the webhook has now, you can put that in the file instead. In `--format=json` the fix is in `remedy`.
+  - The log line for `401 unknown_scope` now names `bridge:provision` for a kanban board and `bridge:init` for a GitHub repository.
+  - The `bridge:check` line for a kanban board, the severities, the exit status and the HTTP answers do not change. If a script searches for the old text, check it.
 - **card#15974** (#1284) — **`bridge:check` now shows the fix on its own line for the checks of GitHub deliveries, events and CI.** This covers the repo webhooks, the delivery history, events that no classifier consumes, `ci_await`, the CI tools of an agent, `ci_failure_workflow_patterns` and `wake_membership`. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - The next steps about a GitHub webhook no longer repeat the whole fix. They name the line of the report that holds it.
