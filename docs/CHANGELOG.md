@@ -18,7 +18,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
-- **card#15974** — **`bridge:check` now shows the fix on its own line for the checks of agents, their identities and their channels.** This covers the kanban user of each agent, shared GitHub accounts, `treat_as_signal`, `BRIDGE_DEFAULT_AGENT`, the channel socket or URL, and the channel server a seat runs. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
+- **card#15974** (#1288) — **`bridge:check` now shows the fix on its own line for the checks of agents, their identities and their channels.** This covers the kanban user of each agent, shared GitHub accounts, `treat_as_signal`, `BRIDGE_DEFAULT_AGENT`, the channel socket or URL, and the channel server a seat runs. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - Some fixes were wrong in some cases and are corrected. A damaged client root now gets the full bootstrap command, with the options it requires. For a session that could not open its channel, the fix no longer says to delete the marker file, because the next session that opens the channel removes it. For a channel server path that does not exist, it says to remove `channel.server_path` when the seat runs on another host.
   - A fix never puts the path of a seat's channel server into a command to paste. That path belongs to another account.
