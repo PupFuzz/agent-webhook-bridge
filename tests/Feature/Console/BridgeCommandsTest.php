@@ -475,7 +475,7 @@ class BridgeCommandsTest extends TestCase
         $this->bindSshEnv('command="php artisan bridge:tools-call --agent=me",restrict ssh-ed25519 AAAA me');
 
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('the kanban writeback client is unavailable')
+            ->expectsOutputToContain('fix: correct what the detail names: BRIDGE_KANBAN_API_BASE_URL in .env, or the token file, which a person, never an agent, places')
             ->expectsOutputToContain('board_tools ssh:')
             ->assertExitCode(0);   // a GOOD pinned line: the ssh legs ran and found nothing wrong
         Http::assertNothingSent();
@@ -2520,7 +2520,7 @@ class BridgeCommandsTest extends TestCase
         // With no kanban host the roster's ids cannot be keyed, which the roster leg FAILS on
         // (DL-450) — the probe's own skip is what this test is about, and it is unchanged.
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('skipped board-visibility probe')
+            ->expectsOutputToContain("skipped board-visibility probe, so whether the writeback token sees the mapped boards is NOT known\n  fix: correct what the detail names (a person, never an agent, places a token), then re-run bridge:check as the user the receiver runs as")
             ->expectsOutputToContain('names no kanban host')
             ->assertExitCode(1);
 
