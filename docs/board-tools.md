@@ -3315,7 +3315,8 @@ Audit trail: one structured log line per call (agent, tool, outcome). A queryabl
 > (owner: `NextStepState`'s docblock) — not restated here. How they map onto the steps
 > below: `no_block` → steps 3–4; `bridge_side_incomplete` → the `bridge:provision-tools`
 > line the entry prints, then re-run; `bridge_side_unverified` → **re-run as the account
-> that can read** (`sudo`), and do **not** re-provision on that line alone — nothing was
+> that can read** (`sudo`; for an ssh agent, set `board_tools.ssh_account` first, or that run
+> looks at the files of root), and do **not** re-provision on that line alone — nothing was
 > measured; `seat_side_unreported` → steps 5 and 7, on the seat. ⛔ **The last one cannot
 > be cleared with `--probe-tools`** — step 6 explains why: that probe stamps the very
 > ledger row the state is read from, *from this box*, so it would silence the line without

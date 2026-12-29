@@ -252,7 +252,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('403 (loopback gate refused): the request arrived carrying the forwarding header x-real-ip, so a reverse proxy or tunnel stands in front of the endpoint', $findings[0]->summary);
         // The hosts recipe cannot help where the proxy is on this box, and a proxy that drops the header opens the gate.
-        $this->assertSame('point the endpoint past the proxy, at a vhost of this bridge that listens on loopback only: `http://127.0.0.1:<port>/agent-tools/call` (docs/board-tools.md § Same-box enablement, step 1, the loopback-port vhost)', $findings[0]->remedy);
+        $this->assertSame('point the endpoint past the proxy, here and in the seat\'s BRIDGE_TOOLS_ENDPOINT, at a vhost of this bridge that listens on loopback only: `http://127.0.0.1:<port>/agent-tools/call` (docs/board-tools.md § Same-box enablement, step 1, the loopback-port vhost)', $findings[0]->remedy);
         $this->assertStringContainsString('Do not make the proxy drop it', (string) $findings[0]->detail);
         $this->assertStringNotContainsString('TCP peer is not loopback', $findings[0]->message);
     }

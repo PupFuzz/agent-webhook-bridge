@@ -164,7 +164,7 @@ class BoardToolsBearerCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('the same auth token is shared by multiple agents (alpha, beta)', $findings[0]->summary);
-        $this->assertStringContainsString('set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`, which writes a new token where the file is missing, as the user the receiver runs as', (string) $findings[0]->remedy);
     }
 
     /** `bridge:provision-tools` mints nothing for a reused channel token, so neither fix may name it. */

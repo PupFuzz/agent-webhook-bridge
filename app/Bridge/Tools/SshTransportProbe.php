@@ -398,9 +398,10 @@ final class SshTransportProbe
     }
 
     /**
-     * The round trip did not complete, or the command on the other side exited non-zero. Exit 255 is
-     * ssh's own failure; every other code was returned by the remote command, or by this host when it
-     * could not start ssh.
+     * The round trip did not complete, or the command on the other side exited non-zero. Exit 255 has
+     * two causes that the code cannot tell apart: ssh itself failed, or PHP died of a fatal error on the
+     * other host, whose status ssh passes on. Stderr usually tells which, and it can be empty. Every
+     * other code was returned by the remote command, or by this host when it could not start ssh.
      *
      * @param  array{exit: int, stdout: string, stderr: string}  $r
      */
@@ -408,9 +409,9 @@ final class SshTransportProbe
     {
         $stderr = trim($r['stderr']);
 
-        return Finding::fail("ssh {$target} exited {$r['exit']}{$probe} — ".($r['exit'] === 255 ? 'ssh could not connect or log in' : 'the forced command failed, or ssh did not run here'))
+        return Finding::fail("ssh {$target} exited {$r['exit']}{$probe} — ".($r['exit'] === 255 ? 'ssh could not connect or log in, or PHP stopped with a fatal error on that host' : 'the forced command failed, or ssh did not run here'))
             ->withRemedy($r['exit'] === 255
-                ? 'act on the ssh error in the detail. `Permission denied`: run this probe as the user, and on the machine, that holds the agent\'s pinned key (BRIDGE_TOOLS_SSH_KEY names the key file); do not copy the key and do not pin a second one. `Host key verification failed`: a person compares the host\'s key fingerprint with the one its administrator gives, and only then puts it in known_hosts; a changed host key can be an attack, so never switch the check off. Any other error: correct the host, the port or the network'
+                ? 'act on the error in the detail. A PHP error, or no error text at all: run `php artisan bridge:check` in the bridge install on that host, and correct what it reports or stops on. `Permission denied`: run this probe as the user, and on the machine, that holds the agent\'s pinned key (BRIDGE_TOOLS_SSH_KEY names the key file); do not copy the key and do not pin a second one. `Host key verification failed`: a person compares the host\'s key fingerprint with the one its administrator gives, and only then puts it in known_hosts; a changed host key can be an attack, so never switch the check off. Any other ssh error: correct the host, the port or the network'
                 : 'if the error in the detail is about ssh on this machine (not found, timed out), correct that; if not, run `php artisan bridge:check` in the bridge install on that host and read that bridge\'s log')
             ->withDetail('stderr: '.($stderr === '' ? '(empty)' : UntrustedText::forOperator($stderr)));
     }

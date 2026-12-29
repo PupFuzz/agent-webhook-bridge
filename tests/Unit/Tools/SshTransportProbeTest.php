@@ -1089,18 +1089,30 @@ class SshTransportProbeTest extends TestCase
         $this->assertStringStartsWith('on the seat, make a key pair with `ssh-keygen -t ecdsa -b 256 -N \'\' -f <new key file>`; run STEP 1 of `php artisan bridge:provision-tools --agent=me` there with `--ssh-key <new key file>` added', (string) $findings[1]->remedy);
     }
 
-    /** ssh's own failure (255) and a failed remote command are different faults with different fixes, on both probes. */
+    /** 255 is ssh's own failure or a PHP fatal error on the other host; any other code is a failed command. Both probes say so. */
     public function test_a_failed_round_trip_is_told_apart_by_its_exit_code(): void
     {
         foreach ([[10, 4, ''], [null, null, ' on the scope-less (ci_await_cancel) probe']] as [$board, $lane, $probe]) {
             $live = static fn (int $exit): Finding => (new SshTransportProbe(new FakeSshProbeEnvironment(sshExit: $exit)))->probeLive('me@host', [['agent' => 'me', 'board_id' => $board, 'swimlane_id' => $lane]])[0];
 
-            $this->assertSame("ssh me@host exited 255{$probe} — ssh could not connect or log in", $live(255)->summary);
+            $this->assertSame("ssh me@host exited 255{$probe} — ssh could not connect or log in, or PHP stopped with a fatal error on that host", $live(255)->summary);
             $this->assertStringContainsString('never switch the check off', (string) $live(255)->remedy);
             $this->assertStringContainsString('do not copy the key', (string) $live(255)->remedy);
             $this->assertSame("ssh me@host exited 1{$probe} — the forced command failed, or ssh did not run here", $live(1)->summary);
             $this->assertSame('if the error in the detail is about ssh on this machine (not found, timed out), correct that; if not, run `php artisan bridge:check` in the bridge install on that host and read that bridge\'s log', $live(1)->remedy);
             $this->assertSame('stderr: (empty)', $live(1)->detail);
+        }
+    }
+
+    /** PHP's fatal exit code is ssh's own, so the fix has to name the bridge install, with or without an error text. */
+    public function test_a_php_fatal_error_on_the_other_host_points_to_its_bridge_install(): void
+    {
+        foreach (['PHP Fatal error: Uncaught Error: Failed opening required vendor/autoload.php' => null, '' => '(empty)'] as $stderr => $shown) {
+            $finding = (new SshTransportProbe(new FakeSshProbeEnvironment(sshExit: 255, sshStderr: $stderr)))->probeLive('me@host', [['agent' => 'me', 'board_id' => 10, 'swimlane_id' => 4]])[0];
+
+            $this->assertStringContainsString('or PHP stopped with a fatal error on that host', (string) $finding->summary);
+            $this->assertStringContainsString('A PHP error, or no error text at all: run `php artisan bridge:check` in the bridge install on that host', (string) $finding->remedy);
+            $this->assertSame('stderr: '.($shown ?? $stderr), $finding->detail);
         }
     }
 
