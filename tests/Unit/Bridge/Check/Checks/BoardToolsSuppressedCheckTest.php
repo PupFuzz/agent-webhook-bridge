@@ -39,16 +39,18 @@ class BoardToolsSuppressedCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringStartsWith('board_tools: agent prod-agent: ', $findings[0]->message);
         $this->assertStringContainsString('board tools are OFF for this agent (a default-on block could not be satisfied)', $findings[0]->summary);
-        $this->assertSame('correct the board_tools block in prod-agent.yml (docs/config-schema.md § board_tools), or, to keep the tools off on purpose, make `enabled: false` its only key; then re-run bridge:check', $findings[0]->remedy);
+        $this->assertSame('correct the board_tools block in prod-agent.yml (docs/config-schema.md § board_tools), or, to keep the tools off on purpose, set `enabled: false` in it (the other keys can stay, but a `retired:` key must be a text with the date and the reason, or go); then re-run bridge:check', $findings[0]->remedy);
     }
 
     /** The block the fix offers for keeping the tools off is one the parser accepts and reads as off. */
     public function test_the_block_that_keeps_the_tools_off_is_accepted(): void
     {
-        $block = AgentConfig::fromArray('prod-agent', ['subscriptions' => [], 'board_tools' => ['enabled' => false]])->boardTools;
+        $suppressed = static fn (array $extra): ?string => AgentConfig::fromArray('prod-agent', ['subscriptions' => [], 'board_tools' => ['board_id' => 10, ...$extra]])->boardTools?->suppressedReason;
 
-        $this->assertFalse($block?->enabled);
-        $this->assertNull($block->suppressedReason);
+        $this->assertNotNull($suppressed([]));
+        $this->assertNull($suppressed(['enabled' => false]));
+        $this->assertNull($suppressed(['enabled' => false, 'retired' => '2026-09-08: seat decommissioned']));
+        $this->assertNotNull($suppressed(['enabled' => false, 'retired' => '']));
     }
 
     /**

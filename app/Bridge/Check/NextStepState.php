@@ -82,7 +82,8 @@ enum NextStepState: string
      * SOURCE; what this list is for is saying that the state is not one claim.
      *
      * ⛔ NOT A FAULT, AND THE REMEDY IS THE OPPOSITE OF ONE: re-run `bridge:check` as the
-     * account that can read (`sudo`), and do not re-provision on this line alone. The leg
+     * account that can read (`sudo`; for an ssh agent with `board_tools.ssh_account` set first, or
+     * root's own files are read), and do not re-provision on this line alone. The leg
      * above names what it could not consult — a file, an `AuthorizedKeysFile` entry, or the
      * account itself.
      *

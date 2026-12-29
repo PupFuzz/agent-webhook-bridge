@@ -132,7 +132,7 @@ final class BoardToolAgentResolver
             $this->problems[] = Finding::fail($shared)
                 ->withRemedy(($allFromChannel
                     ? 'give each agent a DISTINCT channel token file (channel.auth.token_path): a person writes the new value, never an agent'
-                    : 'give each agent a DISTINCT token file: in the YAML of all of them but one, set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`, which writes a new token where the file is missing')
+                    : 'give each agent a DISTINCT token file: in the YAML of all of them but one, set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`, which writes a new token where the file is missing, as the user the receiver runs as')
                     .'. Then point each seat\'s channel server at its own file, restart its session, and re-run bridge:check')
                 ->withDetail('an ambiguous bearer cannot authenticate');
             Log::warning($message);

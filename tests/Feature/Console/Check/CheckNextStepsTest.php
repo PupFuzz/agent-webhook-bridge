@@ -121,6 +121,8 @@ class CheckNextStepsTest extends TestCase
         $this->assertStringContainsString('COULD NOT BE VERIFIED FROM HERE', $lines[4]);
         $this->assertStringContainsString('Do NOT re-provision on the strength of this line alone', $lines[4]);
         $this->assertStringNotContainsString('provision-tools', $lines[4]);
+        // The account comes before the command: without it a run as root reads the files of root.
+        $this->assertMatchesRegularExpression('/`board_tools\.ssh_account` is set in agent-e\.yml: .*`sudo php artisan bridge:check`/', $lines[4]);
         $this->assertStringNotContainsString('not usable yet', $lines[4]);
     }
 

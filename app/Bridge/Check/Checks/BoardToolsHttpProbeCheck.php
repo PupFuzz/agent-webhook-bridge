@@ -206,7 +206,7 @@ final class BoardToolsHttpProbeCheck implements OptInCheck
 
             return match (true) {
                 $header !== null => Finding::fail("{$at} (loopback gate refused): the request arrived carrying the forwarding header {$header}, so a reverse proxy or tunnel stands in front of the endpoint")
-                    ->withRemedy('point the endpoint past the proxy, at a vhost of this bridge that listens on loopback only: `http://127.0.0.1:<port>/agent-tools/call` (docs/board-tools.md § Same-box enablement, step 1, the loopback-port vhost)')
+                    ->withRemedy('point the endpoint past the proxy, here and in the seat\'s BRIDGE_TOOLS_ENDPOINT, at a vhost of this bridge that listens on loopback only: `http://127.0.0.1:<port>/agent-tools/call` (docs/board-tools.md § Same-box enablement, step 1, the loopback-port vhost)')
                     ->withDetail('this probe does not send that header, so the proxy added it. Do not make the proxy drop it: the gate would then let every caller of that proxy in'),
                 str_contains($resp->body(), LoopbackOnly::PEER_REFUSAL) => Finding::fail("{$at} (loopback gate refused): the request's TCP peer is not loopback")
                     ->withRemedy(self::HOSTS_RECIPE)
