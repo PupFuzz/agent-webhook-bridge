@@ -548,7 +548,7 @@ class ChannelSnapshotProbeTest extends TestCase
             }
         }
 
-        $this->assertStringContainsString('<that directory>/`', $fixes);
+        $this->assertStringContainsString('<that directory>/`; that user must be able to read this checkout)', $fixes);
         $this->assertStringContainsString('if it is part of another bridge checkout, update that checkout instead', $fixes);
         $this->assertStringContainsString('run `npm ci` in that directory as the OS user who owns it', $fixes);
         $this->assertStringNotContainsString('$(id)', $fixes);

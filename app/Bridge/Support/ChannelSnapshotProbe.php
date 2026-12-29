@@ -355,7 +355,7 @@ final class ChannelSnapshotProbe
      */
     private static function resyncRemedy(string $bundledDir): string
     {
-        return "if that directory is a copy, re-copy the WHOLE directory as the OS user who owns it (`cp -R {$bundledDir}/. <that directory>/`), run `npm ci` in it, and restart the seat's session; if it is part of another bridge checkout, update that checkout instead";
+        return "if that directory is a copy, re-copy the WHOLE directory as the OS user who owns it (`cp -R {$bundledDir}/. <that directory>/`; that user must be able to read this checkout), run `npm ci` in it, and restart the seat's session; if it is part of another bridge checkout, update that checkout instead";
     }
 
     /**

@@ -250,7 +250,7 @@ final class ChannelTransportCheck implements PerAgentCheck
         $xdg = getenv('XDG_RUNTIME_DIR');
         if (! is_string($xdg) || $xdg === '') {
             yield Finding::unvalidated("agent {$name}: channel bind-FAILURE marker leg NOT RUN for the HTTP channel — XDG_RUNTIME_DIR is unset in this process, so whether the connector bound port {$port} was not checked")
-                ->withRemedy("on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-{$port}.FAILED in \$XDG_RUNTIME_DIR, or in \$TMPDIR or /tmp where the session has no XDG_RUNTIME_DIR; the seat's launcher also prints it at the next start")
+                ->withRemedy("on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-<port>.FAILED (<port> is the seat's BRIDGE_CHANNEL_PORT: {$port} unless a tunnel maps it) in \$XDG_RUNTIME_DIR, or in \$TMPDIR or /tmp where the session has no XDG_RUNTIME_DIR; the seat's launcher also prints it at the next start")
                 ->withDetail('without XDG_RUNTIME_DIR there is no per-user runtime dir that could hold a marker attributable to the connector, and one in a world-writable directory proves nothing to this process. The liveness line below is unaffected.');
         } else {
             yield from $this->markerLeg($name, $xdg.'/agent-webhook-bridge-channel-'.$name.'.http-'.$port.'.FAILED');

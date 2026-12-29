@@ -610,7 +610,7 @@ class ChannelTransportCheckTest extends TestCase
         // the leg SAYS it did not run, names the cause, and names the remedy.
         $this->assertStringContainsString('marker leg NOT RUN', $findings[0]->message);
         $this->assertStringContainsString('XDG_RUNTIME_DIR is unset', $findings[0]->message);
-        $this->assertStringContainsString('on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-<port>.FAILED (<port> is the seat\'s BRIDGE_CHANNEL_PORT: '.$port.' unless a tunnel maps it)', (string) $findings[0]->remedy);
         // The refusal bounds ONE leg, never the check: a deaf connector and a dead endpoint
         // are different diagnoses and the operator still gets the second one.
         $this->assertStringContainsString('not answering', $findings[1]->message);
