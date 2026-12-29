@@ -12,6 +12,7 @@ use App\Bridge\Scheduling\JobHandlerRegistry;
 use App\Bridge\Scheduling\JobRefusal;
 use App\Bridge\Scheduling\JobScheduler;
 use App\Bridge\Scheduling\JobsConfig;
+use App\Bridge\Scheduling\TickAdoptionNotice;
 use App\Bridge\Scheduling\TickAssertRecord;
 use App\Bridge\Scheduling\TickPosture;
 use App\Bridge\Scheduling\TickRecord;
@@ -189,7 +190,7 @@ final class JobsPostureCheck implements Check
         $problem = TickRecord::declarationProblem();
         if ($problem !== null) {
             yield Finding::warn('jobs: '.rtrim($problem, '.'))
-                ->withRemedy('set it in .env to the seconds between two runs of the bridge:tick crontab line (600 for the line `php artisan bridge:jobs install-tick` offers), or remove it on an install with no such line; then '.EnvRemedy::RELOAD);
+                ->withRemedy('set it in .env to the seconds between two runs of the bridge:tick crontab line ('.TickAdoptionNotice::horizonS().' for the line `php artisan bridge:jobs install-tick` offers), or remove it on an install with no such line; then '.EnvRemedy::RELOAD);
         }
 
         $posture = TickRecord::posture();
@@ -216,7 +217,7 @@ final class JobsPostureCheck implements Check
             if ($exposed->isNotEmpty()) {
                 yield Finding::warn('jobs: this install holds '.$exposed->count().' ENABLED periodic instance(s) and has adopted NO tick, so without deliveries none of them ever runs, while `bridge:jobs` lists them as healthy')
                     ->withRemedy($problem === null
-                        ? 'run `php artisan bridge:jobs install-tick` as the account that owns the checkout, never root (it prints the crontab line, asks, and installs on yes); then set BRIDGE_JOBS_TICK_EXPECTED_EVERY=600 in .env, '.EnvRemedy::RELOAD
+                        ? 'run `php artisan bridge:jobs install-tick` as the account that owns the checkout, never root (it prints the crontab line, asks, and installs on yes); then set BRIDGE_JOBS_TICK_EXPECTED_EVERY='.TickAdoptionNotice::horizonS().' in .env, '.EnvRemedy::RELOAD
                         : 'correct BRIDGE_JOBS_TICK_EXPECTED_EVERY first, as its own WARN line says; if the crontab has no bridge:tick line, `php artisan bridge:jobs install-tick` adds it')
                     ->withDetail('the instances: '.$exposed->pluck('name')->implode(', ').'. Their only ingress is the inbound webhook\'s after-response gate, which is enough on an install known to be busy. This does NOT move the exit code');
             }
