@@ -849,8 +849,8 @@ class CheckGoldenTest extends TestCase
 
             // ---- standup posture (card#8683 / DL-345) ----
             'standup-enabled' => ['standup: on (push to prod-agent, every 86400s (on the first delivery after))'],
-            'standup-last-pass-failed' => ['standup: the LAST PASS FAILED and no digest has been pushed since (App\\Bridge\\Exceptions\\HandlerException: channel_push: connection refused at 2026-01-01T00:00:00+00:00)'],
-            'standup-misconfigured' => ["standup: enabled but MISCONFIGURED — standup.agent '../pm' is not an agent name"],
+            'standup-last-pass-failed' => ['standup: the LAST PASS FAILED and no digest has been pushed since', 'App\\Bridge\\Exceptions\\HandlerException: channel_push: connection refused at 2026-01-01T00:00:00+00:00'],
+            'standup-misconfigured' => ['standup: enabled but MISCONFIGURED, so NOTHING is pushed', "standup.agent '../pm' is not an agent name"],
 
             // ---- per-agent legs ----
             'agent-yaml-malformed' => ['is not valid YAML'],

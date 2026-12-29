@@ -111,8 +111,8 @@ final class RetentionPostureCheck implements Check
         // line rather than an `ok` disclosing its own blindness (`Severity` corollary (A)).
         if (! $this->earlyFinishIndicated()) {
             yield Finding::unvalidated('retention: could NOT determine whether the receiver ends a request before retention runs; without PHP-FPM, a client may wait for a pass')
-                ->withRemedy('read the SAPI on the `receiver post_max_size:` line, there once a webhook was served: `fpm-fcgi` is PHP-FPM, nothing to do. For another SAPI, serve the receiver under PHP-FPM, or schedule bridge:prune'.EnvRemedy::AS_RECEIVER_USER.', then set BRIDGE_RETENTION_ENABLED=false')
-                ->withDetail('no php-fpm is on the PATH of this run; a healthy install can keep it in /usr/sbin');
+                ->withRemedy('read the SAPI on the `receiver post_max_size:` line, there after a webhook: `fpm-fcgi` is PHP-FPM, nothing to do. For another SAPI, move to PHP-FPM, or schedule bridge:prune'.EnvRemedy::AS_RECEIVER_USER.', then set BRIDGE_RETENTION_ENABLED=false')
+                ->withDetail('no php-fpm is on the PATH of this run (it can be in /usr/sbin)');
         }
     }
 
