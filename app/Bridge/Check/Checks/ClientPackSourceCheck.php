@@ -7,6 +7,7 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\ClientUpdate\BridgeRelease;
 use App\Bridge\ClientUpdate\ClientPackRefused;
 use App\Bridge\ClientUpdate\ClientPackStore;
+use App\Bridge\ClientUpdate\PublishedClientPack;
 use App\Bridge\Support\ChannelSnapshotManifest;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\RedactedErrorText;
@@ -71,7 +72,9 @@ final class ClientPackSourceCheck implements Check
     {
         $release = BridgeRelease::of($this->versionFile);
         if ($release === null) {
-            yield Finding::unvalidated("client_pack_source: this checkout's VERSION file ({$this->versionFile}) is missing or is not bare X.Y.Z, so which release's client pack this bridge should publish is unknown — whether its seats can get this release's channel server was not checked.");
+            yield Finding::unvalidated("client_pack_source: this checkout's VERSION file ({$this->versionFile}) is missing or is not bare X.Y.Z, so whether its seats can get this release's channel server was not checked")
+                ->withRemedy('put the VERSION file of the release that is checked out back (git tracks it), then re-run bridge:check')
+                ->withDetail('which release\'s client pack this bridge should publish is unknown');
 
             return;
         }
@@ -80,52 +83,66 @@ final class ClientPackSourceCheck implements Check
         try {
             $published = $store->published();
         } catch (ClientPackRefused $e) {
-            yield Finding::warn('client_pack_source: the published client pack record cannot be read ('.UntrustedText::forOperator(RedactedErrorText::of($e)).'), so the client-update door answers every seat 503 and no seat can install or update its channel server. To recover, '.$store->recordRecovery().'.');
+            yield Finding::warn('client_pack_source: the published client pack record cannot be read, so the client-update door answers every seat 503 and no seat can install or update its channel server')
+                ->withRemedy('re-run bridge:check as the user the receiver runs as, the only one that can read the record; if that run cannot read it either, '.$store->recordRecovery())
+                ->withDetail(UntrustedText::forOperator(RedactedErrorText::of($e)).'. If only this run\'s user cannot read the record, the door is not affected');
 
             return;
         }
 
-        $publish = 'Run `php artisan bridge:client-pack:install` as the receiver\'s user. If it answers that the release carries no client pack: on a release built before DL-442, no re-run attaches one — ship a newer release; otherwise the release\'s pack build failed — re-run that release\'s `'.self::RELEASE_WORKFLOW.'` workflow run, which attaches a missing pack, then run the command again.';
-
         if ($published === null) {
-            yield Finding::warn("client_pack_source: this bridge publishes no client pack, so no seat can install or update its channel server from it. {$publish}");
+            yield self::publish(Finding::warn('client_pack_source: this bridge publishes no client pack, so no seat can install or update its channel server from it'));
 
             return;
         }
 
         $order = ChannelSnapshotManifest::compareVersions($published->bridgeRelease, $release);
         if ($order < 0) {
-            $own = $this->ownCapabilities();
-            $clientLags = $own !== null && ChannelSnapshotManifest::compareVersions($published->clientVersion, $own->currentClientVersion) < 0;
-            $lacks = '';
-            if ($clientLags) {
-                $gap = $own->gapFor($published->clientVersion, $own->currentClientVersion);
-                $lacks = $gap === null || $gap === []
-                    ? ''
-                    : ' — it lacks '.ClientCapabilities::describeGap($gap).', which this checkout\'s client declares';
-            }
-            $noPackAt = $this->noPackRecordedFor($store, $release);
-            if ($noPackAt !== null) {
-                yield Finding::warn("client_pack_source: release {$release} published no client pack — `bridge:client-pack:install` found none on its GitHub release at ".UntrustedText::forOperator($noPackAt).", so this bridge still publishes release {$published->bridgeRelease}'s client pack (client {$published->clientVersion}) and seats stay on that client{$lacks}. The maintainer must re-run release {$release}'s `".self::RELEASE_WORKFLOW.'` workflow run, which attaches a missing pack (a release built before DL-442 gets none from a re-run — ship a newer release); then run `php artisan bridge:client-pack:install` again. The update may proceed: no command on this box can publish a pack the release does not carry.');
-
-                return;
-            }
-            if ($clientLags) {
-                yield Finding::fail("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack (client {$published->clientVersion}), but this checkout is release {$release} with client {$own->currentClientVersion}, so every seat that installs or updates from this bridge gets client {$published->clientVersion}{$lacks}. {$publish}");
-
-                return;
-            }
-            yield Finding::warn("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack, but this checkout is release {$release}, so seats stay on release {$published->bridgeRelease}'s client. {$publish}");
+            yield $this->releaseLag($store, $published, $release);
 
             return;
         }
         if ($order > 0) {
-            yield Finding::warn("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack, newer than release {$release} this checkout is. Publication never moves down, so rolling this bridge back did not roll its seats' client back: they keep release {$published->bridgeRelease}'s. This clears when this checkout is release {$published->bridgeRelease} or later.");
+            yield Finding::warn("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack, newer than release {$release} this checkout is, so rolling this bridge back did not roll its seats' client back")
+                ->withDetail("publication never moves down: seats keep release {$published->bridgeRelease}'s client. This clears when this checkout is release {$published->bridgeRelease} or later");
 
             return;
         }
 
         yield Finding::ok("client_pack_source: this bridge publishes release {$release}'s client pack (client {$published->clientVersion}), the release this checkout is.");
+    }
+
+    /** The finding with the one command that publishes this release's pack, and what its refusal means. */
+    private static function publish(Finding $finding): Finding
+    {
+        return $finding
+            ->withRemedy('run `php artisan bridge:client-pack:install` as the receiver\'s user, then re-run bridge:check')
+            ->withDetail('if it answers that the release carries no client pack: on a release built before DL-442, no re-run attaches one — ship a newer release; otherwise the release\'s pack build failed — re-run that release\'s `'.self::RELEASE_WORKFLOW.'` workflow run, which attaches a missing pack, then run the command again');
+    }
+
+    /** The published pack is an older release's: a fail when its client lags too, unless this release carries no pack. */
+    private function releaseLag(ClientPackStore $store, PublishedClientPack $published, string $release): Finding
+    {
+        $own = $this->ownCapabilities();
+        $clientLags = $own !== null && ChannelSnapshotManifest::compareVersions($published->clientVersion, $own->currentClientVersion) < 0;
+        $lacks = '';
+        if ($clientLags) {
+            $gap = $own->gapFor($published->clientVersion, $own->currentClientVersion);
+            $lacks = $gap === null || $gap === []
+                ? ''
+                : ' — it lacks '.ClientCapabilities::describeGap($gap).', which this checkout\'s client declares';
+        }
+        $noPackAt = $this->noPackRecordedFor($store, $release);
+        if ($noPackAt !== null) {
+            return Finding::warn("client_pack_source: release {$release} published no client pack, so this bridge still publishes release {$published->bridgeRelease}'s client pack (client {$published->clientVersion}) and seats stay on that client{$lacks}")
+                ->withRemedy("The maintainer must re-run release {$release}'s `".self::RELEASE_WORKFLOW.'` workflow run, which attaches a missing pack (a release built before DL-442 gets none from a re-run — ship a newer release); then run `php artisan bridge:client-pack:install` again as the receiver\'s user')
+                ->withDetail('`bridge:client-pack:install` found none on its GitHub release at '.UntrustedText::forOperator($noPackAt).'. The update may proceed: no command on this box can publish a pack the release does not carry');
+        }
+        if ($clientLags) {
+            return self::publish(Finding::fail("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack (client {$published->clientVersion}), but this checkout is release {$release} with client {$own->currentClientVersion}, so every seat that installs or updates from this bridge gets client {$published->clientVersion}{$lacks}"));
+        }
+
+        return self::publish(Finding::warn("client_pack_source: this bridge publishes release {$published->bridgeRelease}'s client pack, but this checkout is release {$release}, so seats stay on release {$published->bridgeRelease}'s client"));
     }
 
     /**

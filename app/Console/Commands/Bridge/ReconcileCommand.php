@@ -10,6 +10,7 @@ use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\RevertGrammar;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Writeback\BoardMoverScope;
+use App\Bridge\Writeback\GitHubReadLeg;
 use App\Bridge\Writeback\GitHubRepoProbe;
 use App\Bridge\Writeback\GitHubRepoProbeKind;
 use App\Bridge\Writeback\GitHubTokenResolver;
@@ -197,8 +198,8 @@ class ReconcileCommand extends BridgeCommand
                     }
                     break;
                 case GitHubRepoProbeKind::Unresolvable:
-                    $remedy = $resolver->writeTokenPathRemedyFor((string) $repo, ' holding a read-only token') ?? "place a token file (chmod 600), map the repo in the coordination store's [git-credential-map], or export GH_TOKEN";
-                    $this->error("github token for {$repo}: {$result->problem} — bridge:reconcile reads PR state from GitHub (the repo is private, so a read-only token is required); its cards will be SKIPPED. ".ucfirst($remedy).'.');
+                    $remedy = $resolver->writeTokenPathRemedyFor((string) $repo, ' holding a token that can read its pull requests') ?? "place a token that can read its pull requests (chmod 600), map the repo in the coordination store's [git-credential-map], or export GH_TOKEN";
+                    $this->error("github token for {$repo}: {$result->problem} — bridge:reconcile reads PR state from GitHub (the repo is private, so a token that can read it is required); its cards will be SKIPPED. ".ucfirst($remedy).'. '.GitHubTokenResolver::givenTokenNote((string) $repo, GitHubReadLeg::Pulls->permission()).'.');
                     $this->repoUsable[$canon] = false;
                     $this->hadError = true;
                     break;

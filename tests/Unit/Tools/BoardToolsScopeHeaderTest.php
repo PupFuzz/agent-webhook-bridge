@@ -152,21 +152,17 @@ class BoardToolsScopeHeaderTest extends TestCase
      */
     public function test_the_mismatch_cause_follows_the_spelling(): void
     {
-        $args = ['the presented bearer', 'look at the token path', 'look at the endpoint'];
+        $fixes = ['look at the token path', 'look at the endpoint'];
 
         foreach ([ScopeHeaderSpelling::Configured, ScopeHeaderSpelling::Legacy] as $identified) {
-            $cause = $identified->mismatchCause(...$args);
-
-            $this->assertStringContainsString("resolved to a DIFFERENT agent's window", $cause);
-            $this->assertStringContainsString('look at the token path', $cause);
-            $this->assertStringNotContainsString('look at the endpoint', $cause);
+            $this->assertStringContainsString("resolved to a DIFFERENT agent's window", $identified->mismatchCause('the presented bearer'));
+            $this->assertSame('look at the token path', $identified->mismatchRemedy(...$fixes));
         }
 
-        $absent = ScopeHeaderSpelling::Absent->mismatchCause(...$args);
+        $absent = ScopeHeaderSpelling::Absent->mismatchCause('the presented bearer');
 
         $this->assertStringNotContainsString('DIFFERENT agent', $absent);
-        $this->assertStringNotContainsString('look at the token path', $absent);
-        $this->assertStringContainsString('look at the endpoint', $absent);
+        $this->assertSame('look at the endpoint', ScopeHeaderSpelling::Absent->mismatchRemedy(...$fixes));
         $this->assertStringContainsString('the presented bearer', $absent);
     }
 }

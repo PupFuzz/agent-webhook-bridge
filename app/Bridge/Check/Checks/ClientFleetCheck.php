@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\LedgerRemedy;
 use App\Bridge\ClientUpdate\ClientFleet;
 use App\Bridge\ClientUpdate\ClientPackStore;
 use App\Bridge\Support\Finding;
@@ -40,20 +41,25 @@ final class ClientFleetCheck implements Check
         try {
             $fleet = ClientFleet::read($ctx->boardToolsEnabled, new ClientPackStore, $now);
         } catch (Throwable $e) {
-            yield Finding::unvalidated('client_fleet: the fleet ledger could not be read ('.RedactedErrorText::of($e).') — whether any seat runs an unapproved client, failed to update or is off the update path is unknown. An install that has not run `php artisan migrate` is the usual cause.');
+            yield Finding::unvalidated('client_fleet: the fleet ledger could not be read, so whether any seat runs an unapproved client, failed to update or is off the update path is unknown')
+                ->withRemedy(LedgerRemedy::migrate('seat_client_states'))
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
 
         $doc = $fleet->toArray();
         $warned = 0;
-        foreach ($doc['seats'] as $seat) {
+        foreach ($doc['seats'] as $i => $seat) {
             if (! $seat['warn']) {
                 continue;
             }
             $warned++;
             if ($seat['state_warns']) {
-                yield Finding::warn("client_fleet: seat {$seat['agent']} is {$seat['label']} — {$seat['reason']}. `php artisan bridge:client-fleet` shows every seat.");
+                $verdict = $fleet->verdicts[$i];
+                $finding = Finding::warn("client_fleet: seat {$seat['agent']} is {$seat['label']}")
+                    ->withDetail("{$verdict->cause}. `php artisan bridge:client-fleet` shows every seat");
+                yield $verdict->remedy === null ? $finding : $finding->withRemedy(lcfirst($verdict->remedy));
             }
             foreach ($seat['caveats'] as $caveat) {
                 yield Finding::warn("client_fleet: {$caveat}.");

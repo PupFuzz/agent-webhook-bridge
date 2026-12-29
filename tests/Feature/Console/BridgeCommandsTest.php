@@ -4450,7 +4450,7 @@ class BridgeCommandsTest extends TestCase
 
         $this->assertSame(1, $exit);
         $this->assertStringContainsString('board_tools: agent impl: block LOST', $out);
-        $this->assertStringContainsString('recreate impl.yml holding only that block', $out);
+        $this->assertStringContainsString('recreate impl.yml holding only `board_tools: {retired:', $out);
     }
 
     /**

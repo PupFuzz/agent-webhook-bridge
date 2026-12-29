@@ -213,7 +213,7 @@ final class InstallEndpointUrlsCheck implements Check
             .'the receiver URL this install composes from it — <BRIDGE_RECEIVER_BASE_URL>/<provider>?b=<scope> — matches no receiver route here, '
             .'so a delivery to it is refused before the receiver ever reads the scope, and NO webhook composed from this value for those provider(s) — which is how .env.example and docs/writeback.md tell you to compose one — can deliver here. '
             .'This key is the receiver\'s PUBLIC BASE and ALREADY ENDS IN the receiver path (see .env.example, and docs/writeback.md section The repo webhook) — '
-            .'a bare host, or one with that path doubled, is what this looks like. Fix BRIDGE_RECEIVER_BASE_URL in this install\'s .env and re-run bridge:check. '
+            .'a bare host, or one with that path doubled, is what this looks like. Fix BRIDGE_RECEIVER_BASE_URL in this install\'s .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check. '
             .'⚠ This leg asked this app\'s own router about the PATH and QUERY the value composes, with a canonical authority substituted for its userinfo, host and port, '
             .'so that a host this app\'s URI parser refuses cannot by itself decide the verdict. It establishes NOTHING about that value\'s scheme, host, port or userinfo, '
             .'and nothing about whether any provider\'s network can reach this install — a base that passes it is not evidence that a delivery arrives. '

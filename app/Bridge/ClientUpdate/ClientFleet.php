@@ -37,6 +37,9 @@ final class ClientFleet
     /** A restart owed for longer than this since publication warns (design §2.6). */
     public const RESTART_OWED_WARN_DAYS = 7;
 
+    /** The remedy of a restart owed: only {@see SeatVerdict::$remedy} carries it, the state's own words already say it. */
+    private const RESTART = 'restart that seat\'s session when its agent has finished its current work; the line clears once that session has made a board-tools call';
+
     /**
      * The first client whose update check runs in the background of a session and reports from
      * there (DL-476). An older one updates only at launch, before its first call, and reports
@@ -47,11 +50,13 @@ final class ClientFleet
 
     /**
      * @param  list<array<string, mixed>>  $seats
+     * @param  list<SeatVerdict>  $verdicts  the verdict behind each of `$seats`, at the same index
      */
     private function __construct(
         public readonly ?PublishedClientPack $published,
         public readonly ?string $publishedError,
         public readonly array $seats,
+        public readonly array $verdicts,
     ) {}
 
     /**
@@ -102,6 +107,7 @@ final class ClientFleet
     public static function derive(array $agents, array $rows, ?PublishedClientPack $published, ?string $publishedError, array $approvals, array $installedDigests, array $installsReportedAt, array $stagedReleases, ?ClientCapabilities $caps, Carbon $now): self
     {
         $seats = [];
+        $verdicts = [];
         foreach ($agents as $agent => $bt) {
             $row = $rows[$agent] ?? new SeatClientState(['agent' => $agent]);
             $approved = $approvals[$agent] ?? [];
@@ -112,26 +118,26 @@ final class ClientFleet
 
                 return $installedDigests[$agent][$release] ?? ($published !== null && $published->bridgeRelease === $release ? $published->filesJsonSha256 : null);
             };
-            [$state, $reason] = self::stateOf($agent, $bt, $row, $installsReportedAt[$agent] ?? null, $stagedReleases[$agent] ?? null, $published, $publishedError, $approved, $digestOf, $now);
-            $seats[] = self::seat($agent, $bt, $row, $state, $reason, $published, $approved, $digestOf, $caps, $now);
+            $verdict = self::stateOf($agent, $bt, $row, $installsReportedAt[$agent] ?? null, $stagedReleases[$agent] ?? null, $published, $publishedError, $approved, $digestOf, $now);
+            $verdicts[] = $verdict;
+            $seats[] = self::seat($agent, $bt, $row, $verdict, $published, $approved, $digestOf, $caps, $now);
         }
 
-        return new self($published, $publishedError, $seats);
+        return new self($published, $publishedError, $seats, $verdicts);
     }
 
     /**
      * @param  list<string>  $approved
      * @param  callable(?string): ?string  $digestOf
-     * @return array{0: FleetState, 1: string}
      */
-    public static function stateOf(string $agent, BoardToolsConfig $bt, SeatClientState $row, ?Carbon $installReportedAt, ?string $staged, ?PublishedClientPack $published, ?string $publishedError, array $approved, callable $digestOf, Carbon $now): array
+    public static function stateOf(string $agent, BoardToolsConfig $bt, SeatClientState $row, ?Carbon $installReportedAt, ?string $staged, ?PublishedClientPack $published, ?string $publishedError, array $approved, callable $digestOf, Carbon $now): SeatVerdict
     {
         $running = $row->running_bridge_release;
         $installed = $row->installed_bridge_release;
         $isApproved = static fn (?string $release): bool => ($d = $digestOf($release)) !== null && in_array($d, $approved, true);
 
         if ($row->log_discontinuity) {
-            return [FleetState::LogDiscontinuity, 'its install log broke — '.UntrustedText::forOperator((string) $row->log_discontinuity_reason).'. The entries were stored as received. A gap clears if the missing lines arrive and the chain is whole again; a line that does not chain to the one before it, or a seq re-sent with different content, keeps this install marked for good (a corrected re-send of that seq is itself a re-send with different content), and only re-bootstrapping the seat\'s client into a new install clears either'];
+            return new SeatVerdict(FleetState::LogDiscontinuity, 'its install log broke — '.UntrustedText::forOperator((string) $row->log_discontinuity_reason).'. The entries were stored as received. A gap clears if the missing lines arrive and the chain is whole again; a line that does not chain to the one before it, or a seq re-sent with different content, keeps this install marked for good (a corrected re-send of that seq is itself a re-send with different content), and only re-bootstrapping the seat\'s client into a new install clears either');
         }
 
         if ($bt->clientUpdateApprovalRequired) {
@@ -146,16 +152,16 @@ final class ClientFleet
                     ? ". If it is wanted, `php artisan bridge:client-approve {$agent} {$release} --reason=\"…\"` records the approval"
                     : '';
 
-                return [FleetState::UnapprovedInstall, "it requires approval (board_tools.client_update.approval_required) and {$verb} release {$release}, whose client content has no approval for this agent — it did not come through `bridge:client-approve`. Approval is detected here, never enforced on the seat: find out how that build got there{$remedy}"];
+                return new SeatVerdict(FleetState::UnapprovedInstall, "it requires approval (board_tools.client_update.approval_required) and {$verb} release {$release}, whose client content has no approval for this agent — it did not come through `bridge:client-approve`. Approval is detected here, never enforced on the seat", "find out how that build got there{$remedy}", ': ');
             }
         }
 
         if ($row->last_launch_result === 'failed' && ! self::laterLaunchSeen($row)) {
-            return [FleetState::UpdateFailed, 'its last update failed — its background check, or its launch\'s install of the staged release ('.UntrustedText::forOperator((string) $row->last_launch_error).'); it keeps running what it had'.($running !== null ? " (release {$running})" : '')];
+            return new SeatVerdict(FleetState::UpdateFailed, 'its last update failed — its background check, or its launch\'s install of the staged release ('.UntrustedText::forOperator((string) $row->last_launch_error).'); it keeps running what it had'.($running !== null ? " (release {$running})" : ''));
         }
 
         if ($bt->clientUpdateApprovalRequired && $published !== null && ! in_array($published->filesJsonSha256, $approved, true) && $installed !== $published->bridgeRelease) {
-            return [FleetState::ApprovalOwed, "it requires approval and published release {$published->bridgeRelease} (content ".substr($published->filesJsonSha256, 0, 12).') is not approved for it, so the update door offers it nothing. Approve it with `php artisan bridge:client-approve '.$agent.' '.$published->bridgeRelease.' --reason="…"`, or leave the seat where it is'];
+            return new SeatVerdict(FleetState::ApprovalOwed, "it requires approval and published release {$published->bridgeRelease} (content ".substr($published->filesJsonSha256, 0, 12).') is not approved for it, so the update door offers it nothing', 'A person approves it with `php artisan bridge:client-approve '.$agent.' '.$published->bridgeRelease.' --reason="…"`, or leaves the seat where it is', '. ');
         }
 
         $offPathCall = null;
@@ -165,7 +171,7 @@ final class ClientFleet
         }
         $superseded = self::offPathCallSupersededBy($row, $installReportedAt);
         if ($offPathCall !== null && $superseded === null) {
-            return [FleetState::OffUpdatePath, $offPathCall." — a channel server not started by the client updater, so it will not update itself until its client is bootstrapped from this bridge's published pack: ".self::bootstrapRemedy($agent)];
+            return new SeatVerdict(FleetState::OffUpdatePath, $offPathCall." — a channel server not started by the client updater, so it will not update itself until its client is bootstrapped from this bridge's published pack", self::bootstrapRemedy($agent), ': ');
         }
         if ($superseded !== null) {
             // The running fields are older than the off-path call (a call without a launch never
@@ -175,68 +181,68 @@ final class ClientFleet
 
         if ($row->last_call_at === null && $installed === null) {
             if ($row->last_report_at !== null) {
-                return [FleetState::NeedsBootstrap, 'its install log has reached this bridge but records no successful install, and no call from its client has arrived — its bootstrap did not complete; bootstrap its client again: '.self::bootstrapRemedy($agent)];
+                return new SeatVerdict(FleetState::NeedsBootstrap, 'its install log has reached this bridge but records no successful install, and no call from its client has arrived — its bootstrap did not complete', 'bootstrap its client again: '.self::bootstrapRemedy($agent), '; ');
             }
             $probed = $row->last_exempt_call_at !== null
                 ? '. Only a '.$row->last_exempt_caller.' call has reached the door for it ('.HumanAge::floored((int) $row->last_exempt_call_at->diffInSeconds($now, true)).' ago), which says nothing about its client'
                 : '';
 
-            return [FleetState::NeedsBootstrap, 'no board-tools call from its client and no install report has reached this bridge since it started its fleet ledger, so it has no client on the update path that this bridge knows of'.$probed.'. Bootstrap it: '.self::bootstrapRemedy($agent)];
+            return new SeatVerdict(FleetState::NeedsBootstrap, 'no board-tools call from its client and no install report has reached this bridge since it started its fleet ledger, so it has no client on the update path that this bridge knows of'.$probed, 'Bootstrap it: '.self::bootstrapRemedy($agent), '. ');
         }
 
         $lastSeen = self::lastSeen($row);
         if ($lastSeen !== null && $lastSeen->lt($now->copy()->subDays(self::STALE_AFTER_DAYS))) {
-            return [FleetState::Stale, 'nothing from it — no call, no report — for more than '.self::STALE_AFTER_DAYS.' days (last seen '.HumanAge::floored((int) $lastSeen->diffInSeconds($now, true)).' ago), so what it last reported is not current evidence'];
+            return new SeatVerdict(FleetState::Stale, 'nothing from it — no call, no report — for more than '.self::STALE_AFTER_DAYS.' days (last seen '.HumanAge::floored((int) $lastSeen->diffInSeconds($now, true)).' ago), so what it last reported is not current evidence');
         }
 
         if ($published !== null) {
             $publishedAt = self::publishedAt($published);
             if ($running !== null && $running === $published->bridgeRelease) {
-                return [FleetState::Current, "runs release {$running}, the published one"];
+                return new SeatVerdict(FleetState::Current, "runs release {$running}, the published one");
             }
             $launchSeen = self::launchFirstSeen($row);
             if ($running !== null && ChannelSnapshotManifest::compareVersions($running, $published->bridgeRelease) < 0 && $publishedAt !== null && $launchSeen !== null) {
                 if ($installed === $published->bridgeRelease) {
-                    return [FleetState::AppliesNextLaunch, "runs release {$running}; published release {$published->bridgeRelease} reaches it at its next launch, because it is already installed"];
+                    return new SeatVerdict(FleetState::AppliesNextLaunch, "runs release {$running}; published release {$published->bridgeRelease} reaches it at its next launch, because it is already installed", self::RESTART);
                 }
                 if ($staged === $published->bridgeRelease) {
-                    return [FleetState::AppliesNextLaunch, "runs release {$running}; published release {$published->bridgeRelease} reaches it at its next launch, because its background update check has staged it"];
+                    return new SeatVerdict(FleetState::AppliesNextLaunch, "runs release {$running}; published release {$published->bridgeRelease} reaches it at its next launch, because its background update check has staged it", self::RESTART);
                 }
                 if ($launchSeen->lte($publishedAt)) {
-                    return [FleetState::AppliesNextLaunch, "runs release {$running}; the session it runs started before release {$published->bridgeRelease} was published, so that session's first background update check did not see it: a client from 0.9.59 stages it at its next periodic re-check (every few hours by default; never, if the seat set AWB_CLIENT_RECHECK_HOURS=0), an older one, or one whose re-check is off, in its next session, and the launch after the stage runs it (a client older than DL-476 installs it at its next launch)"];
+                    return new SeatVerdict(FleetState::AppliesNextLaunch, "runs release {$running}; the session it runs started before release {$published->bridgeRelease} was published, so that session's first background update check did not see it: a client from 0.9.59 stages it at its next periodic re-check (every few hours by default; never, if the seat set AWB_CLIENT_RECHECK_HOURS=0), an older one, or one whose re-check is off, in its next session, and the launch after the stage runs it (a client older than DL-476 installs it at its next launch)", self::RESTART.'. If the line is still there after the first restart, restart once more: the first session may only have staged the release');
                 }
 
                 $launched = "it launched after release {$published->bridgeRelease} was published (that launch first seen ".HumanAge::floored((int) $launchSeen->diffInSeconds($now, true))." ago) and still runs release {$running}";
                 $client = $row->running_client_version;
                 // A version that does not start with digits (`v0.9.50`, `abc`) is not evidence of an old client: versionTuple reads its first chunk as 0, so without this guard it would compare below every release.
                 if ($client !== null && preg_match('/^[0-9]+(\.[0-9]+)*/', $client) === 1 && ChannelSnapshotManifest::compareVersions($client, self::FIRST_BACKGROUND_CHECK_CLIENT) < 0) {
-                    return [FleetState::Behind, "{$launched} on client {$client}, which updates only at launch, before its first call — so that launch's update did not install the published release. This bridge holds no failure for it, because a client before ".self::FIRST_BACKGROUND_CHECK_CLIENT.' reports one only when the bridge answered that launch in time — and a launch that began before the publication and first called after it reads the same. Tell them apart on the seat first: if the last `launch` lines of `<client-root>/install-log.jsonl` are `fail` lines, its launch-time update fails, and it tries again only at each launch under the same limit, so bootstrap its client: '.self::bootstrapRemedy($agent).'. If they are not, restart the session once, and bootstrap only if it is still BEHIND after that restart'];
+                    return new SeatVerdict(FleetState::Behind, "{$launched} on client {$client}, which updates only at launch, before its first call — so that launch's update did not install the published release. This bridge holds no failure for it, because a client before ".self::FIRST_BACKGROUND_CHECK_CLIENT.' reports one only when the bridge answered that launch in time — and a launch that began before the publication and first called after it reads the same', 'Tell them apart on the seat first: if the last `launch` lines of `<client-root>/install-log.jsonl` are `fail` lines, its launch-time update fails, and it tries again only at each launch under the same limit, so bootstrap its client: '.self::bootstrapRemedy($agent).'. If they are not, restart the session once, and bootstrap only if it is still BEHIND after that restart', '. ');
                 }
 
-                return [FleetState::Behind, "{$launched}, with no stage, failure or approval reported — its background update check has not reported yet, or did not stage the published release and did not say why"];
+                return new SeatVerdict(FleetState::Behind, "{$launched}, with no stage, failure or approval reported — its background update check has not reported yet, or did not stage the published release and did not say why");
             }
         }
 
         // No launch has called yet: the needs_bootstrap branch above already took the seat with no install.
         if ($running === null && $row->last_call_at === null) {
-            return [FleetState::AppliesNextLaunch, "it installed release {$installed} and no launch of that client has called the bridge yet"];
+            return new SeatVerdict(FleetState::AppliesNextLaunch, "it installed release {$installed} and no launch of that client has called the bridge yet", self::RESTART);
         }
         if ($superseded !== null) {
             [$what, $at] = $superseded;
 
-            return [FleetState::AppliesNextLaunch, "{$offPathCall}, but the client updater reported {$what} after it (".HumanAge::floored((int) $at->diffInSeconds($now, true))." ago), so that call no longer says which client the seat starts: it installed release {$installed} and no launch of that client has called the bridge since"];
+            return new SeatVerdict(FleetState::AppliesNextLaunch, "{$offPathCall}, but the client updater reported {$what} after it (".HumanAge::floored((int) $at->diffInSeconds($now, true))." ago), so that call no longer says which client the seat starts: it installed release {$installed} and no launch of that client has called the bridge since", self::RESTART);
         }
 
         if ($running !== null && $published === null) {
-            return [FleetState::Unverified, $publishedError !== null
-                ? "it runs release {$running}, but this bridge's published client pack record cannot be read (".UntrustedText::forOperator($publishedError).'), so that release cannot be compared with anything; repair the record or run `php artisan bridge:client-pack:install` again'
-                : "it runs release {$running}, installed through a client-update door, but this bridge publishes no client pack to compare it with — the publication it came from is gone from this bridge, or it came from another bridge"];
+            return new SeatVerdict(FleetState::Unverified, $publishedError !== null
+                ? "it runs release {$running}, but this bridge's published client pack record cannot be read (".UntrustedText::forOperator($publishedError).'), so that release cannot be compared with anything; the `client_pack_source:` line of bridge:check says how to recover the record'
+                : "it runs release {$running}, installed through a client-update door, but this bridge publishes no client pack to compare it with — the publication it came from is gone from this bridge, or it came from another bridge");
         }
         if ($running !== null && ChannelSnapshotManifest::compareVersions($running, $published->bridgeRelease) > 0) {
-            return [FleetState::Unverified, "it runs release {$running}, newer than the published {$published->bridgeRelease}, so that build did not come from this bridge's current publication"];
+            return new SeatVerdict(FleetState::Unverified, "it runs release {$running}, newer than the published {$published->bridgeRelease}, so that build did not come from this bridge's current publication");
         }
 
-        return [FleetState::Unverified, 'the ledger holds a combination the fleet derivation names no state for (running '.($running ?? 'unknown').', installed '.($installed ?? 'unknown').', published '.($published->bridgeRelease ?? 'nothing').'). This is a gap in the derivation, not in the seat: report it'];
+        return new SeatVerdict(FleetState::Unverified, 'the ledger holds a combination the fleet derivation names no state for (running '.($running ?? 'unknown').', installed '.($installed ?? 'unknown').', published '.($published->bridgeRelease ?? 'nothing').'). This is a gap in the derivation, not in the seat: report it');
     }
 
     /**
@@ -308,7 +314,7 @@ final class ClientFleet
      * @param  callable(?string): ?string  $digestOf
      * @return array<string, mixed>
      */
-    private static function seat(string $agent, BoardToolsConfig $bt, SeatClientState $row, FleetState $state, string $reason, ?PublishedClientPack $published, array $approved, callable $digestOf, ?ClientCapabilities $caps, Carbon $now): array
+    private static function seat(string $agent, BoardToolsConfig $bt, SeatClientState $row, SeatVerdict $verdict, ?PublishedClientPack $published, array $approved, callable $digestOf, ?ClientCapabilities $caps, Carbon $now): array
     {
         $iso = static fn (?Carbon $t): ?string => $t?->copy()->utc()->toIso8601ZuluString();
         $approvedFlag = static function (?string $release) use ($bt, $digestOf, $approved): ?bool {
@@ -333,6 +339,7 @@ final class ClientFleet
             }
         }
 
+        $state = $verdict->state;
         $stateWarns = self::stateWarns($state, $published, $now);
         $caveats = self::caveatsOf($agent, $bt);
 
@@ -341,7 +348,7 @@ final class ClientFleet
             'transport' => $bt->transport,
             'state' => $state->value,
             'label' => $state->label(),
-            'reason' => $reason,
+            'reason' => $verdict->reason(),
             // ONE verdict per seat, read by bridge:check and bridge:client-fleet alike.
             'warn' => $stateWarns || $caveats !== [],
             'state_warns' => $stateWarns,

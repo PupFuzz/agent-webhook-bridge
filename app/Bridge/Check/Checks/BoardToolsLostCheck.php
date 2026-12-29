@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckResult;
+use App\Bridge\Check\LedgerRemedy;
 use App\Bridge\Check\NextSteps;
 use App\Bridge\Check\NextStepState;
 use App\Bridge\Check\Silence;
@@ -89,6 +90,9 @@ final class BoardToolsLostCheck implements Check
      */
     public const DOC = 'docs/board-tools.md § Retiring a seat';
 
+    /** One line of YAML, so it can be pasted as it stands. */
+    private const RETIRED_BLOCK = 'board_tools: {retired: "<ISO date> — <reason>"}';
+
     /**
      * The one declaration for both zero-finding paths, and they are one statement rather than
      * two laundered into one: an install with NOTHING recorded and an install where everything
@@ -132,7 +136,9 @@ final class BoardToolsLostCheck implements Check
             // also where the retirement leg's tombstone lives, so a `retired:` key in config
             // goes unanswered on this path too and the operator must not read the silence as
             // "no retirement to report".
-            yield Finding::unvalidated('board_tools: could NOT read the config-seen ledger ('.RedactedErrorText::of($e).') — a LOST block cannot be detected on this run, and a retired: key in config cannot be confirmed against its tombstone. If this install has not run `php artisan migrate` since the upgrade that added board_tools_config_seen, run it and re-run bridge:check.');
+            yield Finding::unvalidated('board_tools: could NOT read the config-seen ledger, so a LOST block cannot be detected on this run, and a retired: key in config cannot be confirmed against its tombstone')
+                ->withRemedy(LedgerRemedy::migrate('board_tools_config_seen'))
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
@@ -159,7 +165,7 @@ final class BoardToolsLostCheck implements Check
                 // seats ARE recorded, so this run had a subject and could not look at it.
                 // Reporting nothing would be indistinguishable from reporting them all
                 // present.
-                yield Finding::unvalidated('board_tools: the config dir could not be scanned this run, so '.count($recorded).' recorded seat(s) cannot be checked for a LOST block — see the config-dir line above');
+                yield Finding::unvalidated('board_tools: the config dir could not be scanned this run, so '.count($recorded).' recorded seat(s) cannot be checked for a LOST block (see the finding about the config dir)');
 
                 return;
             }
@@ -204,7 +210,7 @@ final class BoardToolsLostCheck implements Check
                 }
 
                 $ctx->boardToolsLost[] = $name;
-                yield Finding::fail($this->lostMessage($name, $seen[$name], $calls[$name] ?? null, $config === null, $callsUnreadable));
+                yield $this->lost($name, $seen[$name], $calls[$name] ?? null, $config === null, $callsUnreadable);
             }
         }
 
@@ -248,7 +254,8 @@ final class BoardToolsLostCheck implements Check
             // Not `fail` either: nothing is broken yet, the config still states the decision,
             // and a best-effort audit row that lost a race must not flip the exit code of an
             // otherwise clean install.
-            yield Finding::warn("board_tools: agent {$name}: retired in config but the tombstone could NOT be recorded (see the log) — do not delete {$name}.yml until a run prints RETIRED");
+            yield Finding::warn("board_tools: agent {$name}: retired in config but the tombstone could NOT be recorded")
+                ->withRemedy("do not delete {$name}.yml until a run prints RETIRED: correct the error the bridge's log gives for it, then re-run bridge:check");
         }
     }
 
@@ -282,7 +289,7 @@ final class BoardToolsLostCheck implements Check
      *
      * @param  array{first: ?string, last: ?string, transport: ?string, board: ?int, swimlane: ?int, retired_reason: ?string}  $row
      */
-    private function lostMessage(string $name, array $row, ?ClientHalfRecord $call, bool $yamlAbsent, ?string $callsUnreadable): string
+    private function lost(string $name, array $row, ?ClientHalfRecord $call, bool $yamlAbsent, ?string $callsUnreadable): Finding
     {
         $window = $row['first'] === null
             ? "was seen at {$row['last']}"
@@ -293,20 +300,16 @@ final class BoardToolsLostCheck implements Check
         $scope = $row['board'] === null && $row['swimlane'] === null
             ? 'scope-less — CI tools only'
             : "board {$row['board']}, swimlane {$row['swimlane']}";
-        $message = "board_tools: agent {$name}: block LOST — an enabled board_tools block {$window} (transport {$row['transport']}, {$scope})";
+        $evidence = match (true) {
+            $call !== null => '; last successful tools call '.$call->lastSuccessAt->toIso8601String().' over '.$call->transport,
+            $callsUnreadable !== null => "; whether this seat ever completed a tools call could NOT be read this run ({$callsUnreadable}), so no call evidence is quoted either way",
+            default => '',
+        };
 
-        if ($call !== null) {
-            $message .= '; last successful tools call '.$call->lastSuccessAt->toIso8601String().' over '.$call->transport;
-        } elseif ($callsUnreadable !== null) {
-            $message .= "; whether this seat ever completed a tools call could NOT be read this run ({$callsUnreadable}), so no call evidence is quoted either way";
-        }
-
-        $message .= ', and the current config has no board_tools block. Re-add the block from the deploy\'s source of truth, or retire the seat explicitly: board_tools: {retired: "<ISO date> — <reason>"}';
-
-        if ($yamlAbsent) {
-            $message .= " — recreate {$name}.yml holding only that block, run bridge:check once (it prints RETIRED), then delete it";
-        }
-
-        return $message.' — '.self::DOC;
+        return Finding::fail("board_tools: agent {$name}: block LOST — an enabled board_tools block {$window}, and the current config has no board_tools block, so this seat has no board tools")
+            ->withRemedy("if the seat is still in use, re-add the block to {$name}.yml from the deploy's source of truth; if it is gone, retire the seat explicitly: ".($yamlAbsent
+                ? "recreate {$name}.yml holding only `".self::RETIRED_BLOCK.'`, run bridge:check once (it prints RETIRED), then delete it'
+                : 'put `'.self::RETIRED_BLOCK."` in {$name}.yml").' — '.self::DOC)
+            ->withDetail("transport {$row['transport']}, {$scope}{$evidence}");
     }
 }

@@ -132,6 +132,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString('CLIENT VERSION 0.9.12 IS OLDER THAN THE 0.9.40 THIS BRIDGE PUBLISHES', $findings[0]['message']);
         $this->assertStringContainsString('--bootstrap-client --agent prod-agent', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: RESTART that session once `php artisan bridge:client-fleet` shows the seat as `restart owed`', $findings[0]['message']);
         $this->assertStringContainsString('RESTART that session', $findings[0]['message']);
         $this->assertStringNotContainsString('Re-copy', $findings[0]['message']);
         $this->assertStringNotContainsString('npm ci', $findings[0]['message']);
@@ -399,7 +400,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         $findings = $this->findings(['client_update' => ['approval_required' => true]]);
 
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString('bridge:client-approve prod-agent 1.0.0', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: a person decides whether that seat may run release 1.0.0, and if so approves it: `php artisan bridge:client-approve prod-agent 1.0.0 --reason="…"`', $findings[0]['message']);
         $this->assertStringContainsString('is not approved for it', $findings[0]['message']);
 
         SeatClientLedger::approve('prod-agent', (new ClientPackStore)->published(), 'tester', 'test');
@@ -520,7 +521,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         // operator read a bridge-side absence as a client-side fault and burned a
         // privileged remediation window on it.
         $this->assertStringContainsString('NOT EVIDENCE THE SEAT IS UNWIRED', $findings[0]['message']);
-        $this->assertStringContainsString('ASK THE SEAT', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: ASK THE SEAT to make one board-tools call', $findings[0]['message']);
         $this->assertStringContainsString('do NOT re-provision', $findings[0]['message']);
     }
 
@@ -538,6 +539,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('client half UNREPORTED', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: ASK THE SEAT to make one board-tools call', $findings[0]['message']);
         $this->assertStringContainsString('was 22d ago (over ssh), older than the 7d freshness window', $findings[0]['message']);
         $this->assertStringContainsString('NOT EVIDENCE THE SEAT IS UNWIRED', $findings[0]['message']);
     }
@@ -604,6 +606,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('could NOT read the client-half record', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: if this install has not run `php artisan migrate --force`', $findings[0]['message']);
         $this->assertStringContainsString('board_tools_client_calls', $findings[0]['message']);
         $this->assertStringContainsString('says nothing about the seat', $findings[0]['message']);
     }
@@ -796,6 +799,7 @@ class BoardToolsClientHalfCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('could NOT read the client-half record', $findings[0]['message']);
+        $this->assertStringContainsString('  fix: if this install has not run `php artisan migrate --force`', $findings[0]['message']);
         $this->assertStringNotContainsString('THROUGH THE SSH DOOR', $findings[0]['message']);
     }
 
@@ -903,6 +907,8 @@ class BoardToolsClientHalfCheckTest extends TestCase
         // The remedy is BOTH halves. A re-deploy with no restart leaves the running server
         // on the old files, so this line would still report the old version and an operator
         // would conclude the re-deploy failed.
+        $this->assertStringContainsString('  fix: for a seat that runs a copied snapshot: copy this checkout', $findings[0]['message']);
+        $this->assertStringContainsString('A seat that runs from a client root must not be copied over', $findings[0]['message']);
         $this->assertStringContainsString('npm ci', $findings[0]['message']);
         $this->assertStringContainsString('RESTART that session', $findings[0]['message']);
         // It is still the same finding, so the seat's own report is not displaced by it.

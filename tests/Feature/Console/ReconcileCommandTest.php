@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Console;
 
+use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\KanbanClient;
 use App\Models\WritebackBoardDivergence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -610,7 +611,8 @@ class ReconcileCommandTest extends TestCase
 
         $this->artisan('bridge:reconcile')
             ->expectsOutputToContain('mapping for owner/repo write_token_path must be an absolute path')
-            ->expectsOutputToContain("its cards will be SKIPPED. Set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a read-only token (chmod 600, owned by the config dir's owner), or remove it.")
+            ->expectsOutputToContain("its cards will be SKIPPED. Set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a token that can read its pull requests (chmod 600, owned by the config dir's owner), or remove it. ".GitHubTokenResolver::givenTokenNote('owner/repo', 'Pull requests READ').'.')
+            ->doesntExpectOutputToContain('read-only token')
             ->doesntExpectOutputToContain('[git-credential-map]')
             ->doesntExpectOutputToContain('relative/write-token')
             ->assertExitCode(1);

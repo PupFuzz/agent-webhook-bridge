@@ -7,6 +7,7 @@ use App\Bridge\Check\Checks\BoardToolsHttpProbeCheck;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
+use App\Bridge\Tools\ScopeHeaderSpelling;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
@@ -34,6 +35,8 @@ use Tests\TestCase;
  */
 class BoardToolsHttpProbeCheckTest extends TestCase
 {
+    private const HOSTS_RECIPE = 'use the /etc/hosts recipe: pin the bridge\'s own host name to loopback (`127.0.0.1 <bridge-hostname>`) and use https://<bridge-hostname>/agent-tools/call here and in BRIDGE_TOOLS_ENDPOINT; or use the loopback-port vhost, which changes no name lookup (docs/board-tools.md § Same-box enablement, step 1)';
+
     use AssertsNoLiveControlByte;
     use MaterializesChecks;
 
@@ -107,13 +110,15 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $findings = $this->findingsFor([$this->httpAgent('prod-agent')]);
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('IDENTITY MISMATCH — board_my_cards answered for board=99 swimlane=4, but this agent is configured for board 10 / swimlane 4.', $findings[0]->message);
+        $this->assertStringContainsString('IDENTITY MISMATCH — board_my_cards answered for board=99 swimlane=4, but this agent is configured for board 10 / swimlane 4', $findings[0]->summary);
         // The responder DID identify itself, as somebody else — so the credential cause
         // and the token-path remediation are the right ones HERE. The presence witness
         // for the split in `test_an_absent_scope_header_fails_as_a_mismatch`: without it,
         // collapsing both branches onto the absent wording would go green there.
         $this->assertStringContainsString("resolved to a DIFFERENT agent's window", $findings[0]->message);
         $this->assertStringContainsString('mis-pinned bearer at '.$this->dir.'/prod-agent', $findings[0]->message);
+        $this->assertStringStartsWith('make sure that this install answers the endpoint and not another one on the machine', (string) $findings[0]->remedy);
+        $this->assertStringEndsWith(ScopeHeaderSpelling::Configured->note(), (string) $findings[0]->detail);
     }
 
     /**
@@ -215,7 +220,8 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('board=null swimlane=null', $findings[0]->message);
-        $this->assertStringContainsString('does not show which agent the presented bearer reached — check what '.self::ENDPOINT.' actually reached', $findings[0]->message);
+        $this->assertStringContainsString('does not show which agent the presented bearer reached', (string) $findings[0]->detail);
+        $this->assertSame('check what '.self::ENDPOINT.' actually reached, and correct it to this bridge\'s /agent-tools/call', $findings[0]->remedy);
         $this->assertStringNotContainsString('DIFFERENT agent', $findings[0]->message);
         $this->assertStringNotContainsString($this->dir.'/prod-agent', $findings[0]->message);
     }
@@ -227,7 +233,9 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $findings = $this->findingsFor([$this->httpAgent('prod-agent')]);
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('200 but the response carries no `result` object — cannot confirm board_my_cards ran (error: no such tool).', $findings[0]->message);
+        $this->assertStringContainsString('200 but the response carries no `result` object — cannot confirm board_my_cards ran', $findings[0]->summary);
+        $this->assertSame('error: no such tool', $findings[0]->detail);
+        $this->assertNull($findings[0]->remedy);
     }
 
     /**
@@ -242,8 +250,10 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $findings = $this->findingsFor([$this->httpAgent('prod-agent')]);
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('403 (loopback gate refused): the request arrived carrying the forwarding header x-real-ip, which this probe does not send, so a reverse proxy or tunnel in front of the endpoint added it.', $findings[0]->message);
-        $this->assertStringContainsString('/etc/hosts recipe', $findings[0]->message);
+        $this->assertStringContainsString('403 (loopback gate refused): the request arrived carrying the forwarding header x-real-ip, so a reverse proxy or tunnel stands in front of the endpoint', $findings[0]->summary);
+        // The hosts recipe cannot help where the proxy is on this box, and a proxy that drops the header opens the gate.
+        $this->assertSame('point the endpoint past the proxy, here and in the seat\'s BRIDGE_TOOLS_ENDPOINT, at a vhost of this bridge that listens on loopback only: `http://127.0.0.1:<port>/agent-tools/call` (docs/board-tools.md § Same-box enablement, step 1, the loopback-port vhost)', $findings[0]->remedy);
+        $this->assertStringContainsString('Do not make the proxy drop it', (string) $findings[0]->detail);
         $this->assertStringNotContainsString('TCP peer is not loopback', $findings[0]->message);
     }
 
@@ -256,7 +266,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("403 (loopback gate refused): the request's TCP peer is not loopback", $findings[0]->message);
-        $this->assertStringContainsString('/etc/hosts recipe', $findings[0]->message);
+        $this->assertSame(self::HOSTS_RECIPE, $findings[0]->remedy);
         $this->assertStringNotContainsString('forwarding header', $findings[0]->message);
     }
 
@@ -272,7 +282,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("403 from something other than the bridge's loopback gate", $findings[0]->message);
-        $this->assertStringContainsString('/etc/hosts recipe', $findings[0]->message);
+        $this->assertSame(self::HOSTS_RECIPE, $findings[0]->remedy);
         $this->assertStringNotContainsString('loopback gate refused', $findings[0]->message);
         $this->assertStringNotContainsString('TCP peer is not loopback', $findings[0]->message);
     }
@@ -294,6 +304,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('401 (bearer rejected)', $findings[0]->message);
+        $this->assertSame("make sure that this install answers the endpoint and not another one on the machine, and that the user the receiver runs as can read {$this->dir}/prod-agent; if a `the same auth token is shared` FAIL line names this agent, follow its fix", $findings[0]->remedy);
     }
 
     public function test_another_non_2xx_reports_the_body(): void
@@ -303,7 +314,8 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $findings = $this->findingsFor([$this->httpAgent('prod-agent')]);
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('→ HTTP 502 — the tool call did not succeed (body: gateway exploded).', $findings[0]->message);
+        $this->assertStringContainsString('→ HTTP 502 — the tool call did not succeed', $findings[0]->summary);
+        $this->assertSame('body: gateway exploded', $findings[0]->detail);
     }
 
     public function test_a_connection_failure_fails(): void
@@ -314,6 +326,8 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('could NOT connect to '.self::ENDPOINT.' (cURL error 7: connection refused)', $findings[0]->message);
+        $this->assertStringStartsWith('correct the endpoint so that the bridge\'s vhost answers /agent-tools/call on it', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('never turn verification off', (string) $findings[0]->remedy);
     }
 
     /**
@@ -331,7 +345,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('bearer not readable — ', $findings[0]->message);
-        $this->assertStringContainsString('(chmod 600); cannot certify this agent.', $findings[0]->message);
+        $this->assertSame("chmod 600 {$path}, then re-run bridge:check", $findings[0]->remedy);
         Http::assertNothingSent();
     }
 
@@ -357,7 +371,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $findings = $this->findingsFor([$this->httpAgent('prod-agent', $path)]);
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('could not be read by this process', $findings[0]->message);
+        $this->assertStringContainsString('exists but the user running bridge:check cannot read it', $findings[0]->summary);
         $this->assertStringContainsString('re-run bridge:check as a user that can read it', $findings[0]->message);
         $this->assertStringNotContainsString('chmod 600', $findings[0]->message);
         Http::assertNothingSent();
@@ -377,6 +391,7 @@ class BoardToolsHttpProbeCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("no usable bearer at {$this->dir}/absent", $findings[0]->message);
         $this->assertStringContainsString('denies this process traversal', $findings[0]->message);
+        $this->assertStringStartsWith('re-run bridge:check as a user that can read it (the user the receiver runs as); if the file is missing or empty, remove the file if it is empty', (string) $findings[0]->remedy);
         // The old single-cause claim, pinned as an ABSENCE: asserting only the new
         // sentence would stay green if the fix appended it alongside the wrong one.
         $this->assertStringNotContainsString("no bearer at {$this->dir}/absent — run bridge:provision-tools", $findings[0]->message);
@@ -395,7 +410,8 @@ class BoardToolsHttpProbeCheckTest extends TestCase
 
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertSame('board_tools probe: agent ssh-agent: uses the ssh transport — --probe-tools (HTTP) cannot certify it; run --probe-tools-ssh=<user@host> instead.', $findings[0]->message);
+        $this->assertSame('board_tools probe: agent ssh-agent: uses the ssh transport — --probe-tools (HTTP) cannot certify it', $findings[0]->summary);
+        $this->assertSame('run `php artisan bridge:check --probe-tools-ssh=<user@host>` as a user that holds the agent\'s pinned key, or have the seat make one board-tools call', $findings[0]->remedy);
         $this->assertSame(Severity::Ok, $findings[1]->severity);
         $this->assertStringContainsString('agent http-agent', $findings[1]->message);
     }
@@ -463,7 +479,9 @@ class BoardToolsHttpProbeCheckTest extends TestCase
             $this->assertStringContainsString('\x{202E}', $rendered);
             $this->assertStringContainsString('agent prod-agent: channel socket live', $rendered);
             $this->assertStringNotContainsString("\x1b", $rendered);
-            $this->assertStringNotContainsString("\n", $rendered);
+            // The parts are the only line breaks: the responder's own newline adds none.
+            $this->assertStringNotContainsString("\n", (string) $finding->detail);
+            $this->assertStringNotContainsString("\n", $finding->summary);
         }
     }
 
