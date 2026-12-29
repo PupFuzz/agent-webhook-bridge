@@ -10,10 +10,13 @@ use App\Bridge\Scheduling\TickRecord;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Models\ScheduledJob;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -156,6 +159,7 @@ class JobsPostureCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('STALE', $findings[0]->message);
+        $this->assertStringStartsWith('look in the crontab of the account that owns the checkout for the bridge:tick line', (string) $findings[0]->remedy);
         $this->assertStringContainsString('bridge:jobs --assert-tick', $findings[0]->message);
     }
 
@@ -308,6 +312,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('MISCONFIGURED', $findings[0]->message);
         $this->assertStringContainsString('min_pass_interval', $findings[0]->message);
+        $this->assertStringStartsWith('correct the setting the detail names in .env', (string) $findings[0]->remedy);
     }
 
     /**
@@ -354,6 +359,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertStringContainsString('owed_write_retyr', $findings[0]->message);
         $this->assertStringContainsString('owed_write_watchdog', $findings[0]->message);
         $this->assertStringContainsString('switches nothing off', $findings[0]->message);
+        $this->assertStringStartsWith('correct or remove that entry in .env', (string) $findings[0]->remedy);
     }
 
     /** The control: a disarm list naming a real mutator is a decision, and says nothing. */
@@ -383,6 +389,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Warn, $findings[1]->severity);
         $this->assertStringContainsString('failed 3 times in a row', $findings[1]->message);
+        $this->assertStringStartsWith('correct what the last error names; docs/periodic-jobs.md describes the job', (string) $findings[1]->remedy);
     }
 
     public function test_rows_that_nothing_will_ever_run_are_reported(): void
@@ -395,6 +402,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('DISABLED', $findings[0]->message);
         $this->assertStringContainsString('NONE of them runs', $findings[0]->message);
+        $this->assertStringStartsWith('to run them, remove BRIDGE_JOBS_ENABLED from .env', (string) $findings[0]->remedy);
     }
 
     public function test_a_disabled_registry_with_no_rows_is_silent(): void
@@ -436,6 +444,29 @@ class JobsPostureCheckTest extends TestCase
 
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('LAST SCHEDULER PASS FAILED', $findings[0]->message);
+        $this->assertStringStartsWith('correct what the detail names; then wait for the next pass, or run `php artisan bridge:jobs run` as the user the receiver runs as', (string) $findings[0]->remedy);
+    }
+
+    public function test_an_unreadable_failure_marker_is_unvalidated_and_names_the_cache_store(): void
+    {
+        Cache::swap(new Repository(new class extends ArrayStore
+        {
+            public function get($key)
+            {
+                if ($key === JobScheduler::ERROR_KEY) {
+                    throw new RuntimeException('no connection to localhost:6379');
+                }
+
+                return parent::get($key);
+            }
+        }));
+
+        $findings = $this->findingsOf(new JobsPostureCheck);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
+        $this->assertStringContainsString('CACHE_STORE', (string) $findings[0]->remedy);
+        $this->assertSame('no connection to localhost:6379', $findings[0]->detail);
     }
 
     public function test_an_unreadable_registry_is_unvalidated_rather_than_an_all_clear(): void
