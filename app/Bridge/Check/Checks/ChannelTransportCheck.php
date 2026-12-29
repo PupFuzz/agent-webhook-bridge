@@ -158,7 +158,7 @@ final class ChannelTransportCheck implements PerAgentCheck
         } elseif (! is_writable($dir)) {
             $uid = function_exists('posix_getuid') ? (string) posix_getuid() : '?';
             $earlier[] = Finding::warn("agent {$name}: channel.socket parent dir {$dir} is not writable by this user (uid {$uid}) — live-wake will fail if the receiver runs as this user")
-                ->withRemedy("if this is not the receiver's user, run `sudo -u <pool user> php artisan bridge:check` to measure that one. If it is: where {$dir} names a uid the account no longer has (a host restore), correct channel.socket in {$name}.yml; where the session runs as another OS user, give the agent the loopback HTTP transport with a token instead (docs/multi-agent.md)");
+                ->withRemedy("if this is not the receiver's user, run `sudo -u <pool user> php artisan bridge:check` to measure that one. If it is: where {$dir} names a uid the account no longer has (a host restore), correct channel.socket in {$name}.yml; where the session runs as another OS user, give the agent the loopback HTTP transport with a token instead, in {$name}.yml and in the seat's .mcp.json (docs/multi-agent.md)");
         }
 
         array_push($earlier, ...$this->markerLeg($name, $socket.'.FAILED'));

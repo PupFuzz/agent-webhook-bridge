@@ -516,6 +516,22 @@ class ChannelSnapshotProbeTest extends TestCase
         }
     }
 
+    public function test_each_deployment_state_carries_the_fix_that_repairs_it(): void
+    {
+        $reference = $this->reference('1.2.3');
+        $wrapper = $this->tree('wrapper-dir', ['launch.js' => "//\n"]);
+
+        foreach ([
+            [$wrapper.'/launch.js', 'names a file, not', 'to the deployed DIRECTORY'],
+            [$this->danglingLink(), 'does not resolve', 'If the seat runs on another host, remove channel.server_path'],
+            [$wrapper, 'does not point at a channel-server deployment', 'deploy the whole channel-server directory there again'],
+            [$this->deployment('1.0.0'), 'is STALE', 're-copy the WHOLE directory as the OS user who owns it'],
+        ] as [$path, $fault, $fix]) {
+            $finding = $this->findingWith(ChannelSnapshotProbe::probe($path, $reference), $fault);
+            $this->assertStringContainsString($fix, (string) $finding->remedy);
+        }
+    }
+
     /** The deployed path is another account's to choose, so no command to paste may hold it. */
     public function test_no_fix_holds_the_deployed_path(): void
     {
