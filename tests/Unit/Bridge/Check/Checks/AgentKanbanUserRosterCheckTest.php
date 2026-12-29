@@ -61,7 +61,9 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('BRIDGE_COORD_CONFIG_PATH is not set', $findings[0]->message);
-        $this->assertStringContainsString('BRIDGE_COORD_CONFIG_PATH=<absolute path to coordination.config.json>', $findings[0]->message);
+        $this->assertStringContainsString('php artisan config:cache', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('the file itself, not a symlink to it', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('add BRIDGE_COORD_CONFIG_PATH=<absolute path to coordination.config.json>', (string) $findings[0]->remedy);
     }
 
     /**
@@ -109,6 +111,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('is not a JSON object', $findings[0]->message);
+        $this->assertStringContainsString('correct the JSON of that file in the coordination project', (string) $findings[0]->remedy);
     }
 
     /**
@@ -128,6 +131,8 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("there is no coord roster at {$this->dir}/absent.json", $findings[0]->message);
+        $this->assertStringContainsString('to where coordination.config.json is, then run `php artisan config:cache`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('if the path is right, put the file back', (string) $findings[0]->remedy);
     }
 
     /**
@@ -170,6 +175,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('is not a file the bridge will read', $findings[0]->message);
         $this->assertStringContainsString($why, $findings[0]->message);
+        $this->assertStringContainsString('to the coordination.config.json file itself, then run `php artisan config:cache`', (string) $findings[0]->remedy);
     }
 
     /**
@@ -191,6 +197,9 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertStringContainsString($path, $findings[0]->message);
+        $this->assertStringContainsString('run `sudo -u <pool user> php artisan bridge:check`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('if that user is refused too, give it read access', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('board_take_card refuses every call', (string) $findings[0]->detail);
         $this->assertStringContainsString('(uid ', $findings[0]->message);
         $this->assertStringContainsString('sudo -u <pool user> php artisan bridge:check', $findings[0]->message);
     }
@@ -205,6 +214,8 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[1]->severity);
         $this->assertStringContainsString('names no kanban host', $findings[1]->message);
+        $this->assertStringContainsString('set BRIDGE_KANBAN_API_BASE_URL', (string) $findings[1]->remedy);
+        $this->assertStringContainsString('php artisan config:cache', (string) $findings[1]->remedy);
     }
 
     public function test_an_install_with_no_agents_is_silent(): void
@@ -248,6 +259,8 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("the coord roster has no seat named 'worker'", $findings[0]->message);
+        $this->assertSame("set identity.coord_seat in worker.yml to the name of this agent's roster seat, or add the seat to the roster with its kanban user id", $findings[0]->remedy);
+        $this->assertStringContainsString('deploy it again', (string) $findings[0]->detail);
         $this->assertStringContainsString('install_fault.roster_seat_absent', $findings[0]->message);
     }
 
@@ -259,6 +272,8 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('`nohost`', $findings[0]->message);
+        $this->assertStringContainsString('add "'.self::HOST.'": <kanban user id> to the `kanban_user_id` of the seat', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('the host of BRIDGE_KANBAN_API_BASE_URL', (string) $findings[0]->detail);
         $this->assertStringContainsString('install_fault.no_kanban_user', $findings[0]->message);
     }
 
@@ -277,6 +292,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString("seat 'impl' carries no kanban user id for this kanban instance ('".self::HOST."')", $findings[0]->message);
         $this->assertStringContainsString('`nofield`', $findings[0]->message);
+        $this->assertStringContainsString('write "kanban_user_id": { "'.self::HOST.'": <kanban user id> } into the seat', (string) $findings[0]->remedy);
         $this->assertStringContainsString('writes it for pm and solo seats only', $findings[0]->message);
         $this->assertStringContainsString('set by hand', $findings[0]->message);
     }
@@ -309,6 +325,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('subscribes to kanban events but is no seat of the coord roster', $findings[0]->message);
+        $this->assertStringContainsString('if its seat belongs to ANOTHER roster, set identity.peer_kanban_user_id', (string) $findings[0]->remedy);
         $this->assertStringContainsString('identity.peer_kanban_user_id', $findings[0]->message);
     }
 
@@ -350,6 +367,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $fails = array_values(array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Fail));
         $this->assertCount(1, $fails);
         $this->assertStringContainsString("identity.peer_kanban_user_id 7 is the kanban user the coord roster gives seat 'impl'", $fails[0]->message);
+        $this->assertStringContainsString('if this agent IS that seat, set identity.coord_seat to it', (string) $fails[0]->remedy);
         $this->assertSame([], array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Ok), 'never reported as a valid attribution-only id');
     }
 
@@ -367,8 +385,10 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $warns = array_values(array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Warn));
         $this->assertCount(1, $fails);
         $this->assertStringContainsString('declares both identity.coord_seat and identity.peer_kanban_user_id', $fails[0]->message);
+        $this->assertStringContainsString('keep one of the two in ', (string) $fails[0]->remedy);
         $this->assertCount(1, $warns);
         $this->assertStringContainsString("declares identity.coord_seat 'typo'", $warns[0]->message);
+        $this->assertStringContainsString('correct identity.coord_seat in ', (string) $warns[0]->remedy);
     }
 
     public function test_a_peer_id_beside_a_coord_seat_that_is_a_seat_fails_once(): void
@@ -379,7 +399,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame([Severity::Fail, Severity::Ok], $this->severities($findings));
         $this->assertStringContainsString("declares identity.peer_kanban_user_id 42, but it IS coord roster seat 'impl' (its identity.coord_seat)", $findings[0]->message);
-        $this->assertStringContainsString('Remove identity.peer_kanban_user_id from me.yml', $findings[0]->message);
+        $this->assertStringContainsString('remove identity.peer_kanban_user_id from me.yml; or, if this agent is a peer', (string) $findings[0]->remedy);
         $this->assertStringContainsString('remove identity.coord_seat instead', $findings[0]->message);
     }
 
@@ -407,7 +427,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $fails = $this->fails($check(['coord_seat' => 'impl', 'peer_kanban_user_id' => $peer]));
 
         $this->assertCount(1, $fails);
-        $this->assertStringContainsString("Remove identity.peer_kanban_user_id from {$name}.yml", $fails[0]->message);
+        $this->assertSame("remove identity.peer_kanban_user_id from {$name}.yml", $fails[0]->remedy);
         $this->assertStringNotContainsString('remove identity.coord_seat', $fails[0]->message);
         $this->assertNotSame([], $this->fails($check(['peer_kanban_user_id' => $peer])), 'the advice withheld here would have failed');
         $this->assertSame([], $this->fails($check(['coord_seat' => 'impl'])), 'the advice given works');
@@ -446,6 +466,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertCount(2, $fails);
         foreach ($fails as $fail) {
             $this->assertStringContainsString('install_fault.shared_kanban_user', $fail->message);
+            $this->assertStringContainsString('if one of them has a copied identity.coord_seat, correct it there', (string) $fail->remedy);
         }
         $this->assertSame([], array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Warn), 'the FAIL replaces the shared-seat warn');
     }
@@ -490,6 +511,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString("to seat 'twin' as well", $findings[0]->message);
+        $this->assertStringContainsString('give each seat its own kanban user', (string) $findings[0]->remedy);
         $this->assertStringContainsString('install_fault.shared_kanban_user', $findings[0]->message);
     }
 
@@ -514,6 +536,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
 
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('is "7", not a positive integer kanban user id (roster verdict `bad`)', $findings[0]->message);
+        $this->assertStringContainsString('the id a bare JSON integer', (string) $findings[0]->remedy);
     }
 
     /** An integral FLOAT is not an id either (toolkit card#10868 comment 7670). */
@@ -571,6 +594,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $warns = array_values(array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Warn));
         $this->assertCount(1, $warns);
         $this->assertStringContainsString("agents kanban, kanban-solo all resolve to coord roster seat 'kanban' (kanban user 7)", $warns[0]->message);
+        $this->assertStringContainsString('keep one bridge agent per seat', (string) $warns[0]->remedy);
     }
 
     // ---- the migration: a retired identity.kanban_user_id still in a YAML ----
@@ -584,7 +608,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $warns = array_values(array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Warn));
         $this->assertCount(1, $warns);
         $this->assertStringContainsString('identity.kanban_user_id 7 is no longer read', $warns[0]->message);
-        $this->assertStringContainsString('remove it from impl.yml', $warns[0]->message);
+        $this->assertStringContainsString('remove identity.kanban_user_id from impl.yml', (string) $warns[0]->remedy);
         $this->assertSame([], array_filter($findings, fn (Finding $f): bool => $f->severity === Severity::Fail));
     }
 
@@ -599,6 +623,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $this->assertStringContainsString("identity.kanban_user_id is 8, but the bridge reads seat 'impl's id in the coord roster", $fails[0]->message);
         $this->assertStringContainsString("which is 7 on '".self::HOST."'", $fails[0]->message);
         $this->assertStringContainsString('the bridge acts as kanban user 7', $fails[0]->message);
+        $this->assertSame("if 7 is not this agent's kanban user, correct seat 'impl's id in the coord roster; then remove identity.kanban_user_id from impl.yml, which nothing reads", $fails[0]->remedy);
     }
 
     /**
@@ -646,7 +671,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         return [
             'the seat has no id' => ['noid', [], "its coord roster seat 'noid' carries no kanban user id", '`nofield`', 'install_fault.no_kanban_user'],
             'the seat has a malformed id' => ['badid', [], "its coord roster seat 'badid' carries no kanban user id", '`bad`', 'install_fault.no_kanban_user'],
-            'the coord_seat is no seat' => ['me', ['coord_seat' => 'typo'], "the coord roster has no seat named 'typo'", 'Correct identity.coord_seat', 'install_fault.roster_seat_absent'],
+            'the coord_seat is no seat' => ['me', ['coord_seat' => 'typo'], "the coord roster has no seat named 'typo'", 'correct identity.coord_seat', 'install_fault.roster_seat_absent'],
             'the agent is no seat' => ['me', [], "no seat named 'me'", 'set identity.coord_seat to that seat (or add the seat to the roster)', 'install_fault.roster_seat_absent'],
         ];
     }
@@ -709,7 +734,7 @@ class AgentKanbanUserRosterCheckTest extends TestCase
         $findings = $this->agentFindings([$agent($name, ['kanban_user_id' => 7] + $identity)]);
 
         $this->assertSame([Severity::Fail], $this->severities($findings));
-        $this->assertStringContainsString("Kanban user 7 is the one the coord roster gives seat 'impl'. If this agent is that seat, set identity.coord_seat to it", $findings[0]->message);
+        $this->assertStringContainsString("kanban user 7 is the one the coord roster gives seat 'impl'. If this agent is that seat, set identity.coord_seat to it", (string) $findings[0]->remedy);
         $this->assertStringNotContainsString('"'.self::HOST.'": 7', $findings[0]->message);
         $this->assertStringNotContainsString('identity.peer_kanban_user_id: 7', $findings[0]->message);
         $this->assertSame($mayBePeer, str_contains($findings[0]->message, 'set identity.peer_kanban_user_id to its own id'));

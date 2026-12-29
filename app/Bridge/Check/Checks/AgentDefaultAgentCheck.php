@@ -56,13 +56,16 @@ final class AgentDefaultAgentCheck implements Check
         }
 
         if (! $ctx->configDirScanned) {
-            yield Finding::unvalidated("config dir {$ctx->configDir} could not be listed (this account needs read + execute on it), so NO agent config was loaded and BRIDGE_DEFAULT_AGENT '{$defaultAgent}' was not checked");
+            yield Finding::unvalidated("config dir {$ctx->configDir} could not be listed, so NO agent config was loaded and BRIDGE_DEFAULT_AGENT '{$defaultAgent}' was not checked")
+                ->withRemedy('run `sudo -u <pool user> php artisan bridge:check`, as the PHP-FPM pool user the receiver runs as; if that user cannot list the directory either, give it read + execute on it')
+                ->withDetail('this account needs read + execute on the directory to list it');
 
             return;
         }
 
         if (! in_array($defaultAgent, $ctx->agentNames, true)) {
-            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml");
+            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml, so a bridge:inbox without --agent surfaces nothing")
+                ->withRemedy("set BRIDGE_DEFAULT_AGENT in this install's .env to the name of a config in that directory, then run `php artisan config:cache` if this install caches its config; or, if the file was moved away, put it back");
 
             return;
         }

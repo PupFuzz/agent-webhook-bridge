@@ -1,4 +1,7 @@
-# fixtures/ — vendored inputs for `dependency-audit.selftest.sh`, `dependency-audit-sources.selftest.sh` and `dependency-advisory-notices.selftest.sh`
+# fixtures/ — vendored inputs for `dependency-audit.selftest.sh`, `dependency-audit-sources.selftest.sh` and `dependency-advisory-notices.selftest.sh` (and, in `shipped-imports/`, for `npm-shipped-imports.selftest.sh`)
+
+`shipped-imports/` holds hand-written fixture trees, not frozen audit inputs; its row in the table
+below says what they are. Everything else in this file is about the audit's inputs.
 
 **Every control leg of the audit's selftest runs with ZERO network.** These files are the reason: they
 are frozen copies of the inputs the audit reads at run time, so a leg's verdict cannot change
@@ -26,6 +29,7 @@ changing is not a check — and the habit an intermittently-red selftest teaches
 | `composer.lock.empty` | A lockfile that PARSES and declares zero production packages — the state that must not read as "this repo has no dependencies". | Hand-written. |
 | `composer.lock.corrupt` | Not JSON. Proves a lockfile that cannot be read reds instead of resolving to an empty population. | Hand-written. |
 | `package-lock.json.npm` | An npm lockfile with two production packages and one dev-only package. | Hand-written. |
+| `shipped-imports/<tree>/` | The fixture trees of `npm-shipped-imports.selftest.sh` (card#5436): one small app per leg — its dependency files plus a few source files (usually under `resources/js/`). Each tree's `package-lock.json` / `package.json` / `yarn.lock` is stored with a `.fixture` suffix and staged under its real name in a temp copy, so the repository's dependency graph never reads these deliberately old pins. Which tree proves what is that selftest's to say. | Hand-written. |
 
 ## Why the pair is a PAIR
 

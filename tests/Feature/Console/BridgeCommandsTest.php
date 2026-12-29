@@ -3459,7 +3459,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
 
         $this->assertStringContainsString("WARN: agent impl: its coord roster seat 'impl' carries no kanban user id for this kanban instance ('kanban.example.com')", $out);
-        $this->assertStringContainsString('kanban events are not attributed to this agent', $out);
+        $this->assertStringContainsString('kanban events are not attributed to it', $out);
         $this->assertSame(0, $code);
     }
 
@@ -3883,7 +3883,8 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('dependencies are not installed', $out);
-        $this->assertStringContainsString('run npm ci in '.$deployed, $out);
+        $this->assertStringContainsString('not installed at '.$deployed, $out);
+        $this->assertStringContainsString('fix: run `npm ci` in that directory', $out);
         // Distinct from the other FAILs, and it must NOT certify the deployment.
         $this->assertStringNotContainsString('does not exist', $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
@@ -3927,6 +3928,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('names a file, not the channel-server directory', $out);
+        $this->assertStringContainsString("fix: set channel.server_path in the agent's YAML to the deployed DIRECTORY", $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
         $this->assertStringNotContainsString('does not resolve', $out);
     }
@@ -3983,7 +3985,8 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(0, $code);
         $this->assertStringContainsString('package.json is not present', $out);
-        $this->assertStringContainsString('cannot tell whether the deployed copy is stale; re-copy the WHOLE directory (cp -R ', $out);
+        $this->assertStringContainsString('cannot tell whether the deployed copy is stale', $out);
+        $this->assertStringContainsString('re-copy the WHOLE directory as the OS user who owns it (`cp -R ', $out);
     }
 
     public function test_check_omits_destructive_advice_when_package_json_is_unreadable(): void
@@ -4159,6 +4162,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('does not point at a channel-server deployment', $out);
+        $this->assertStringContainsString("fix: set channel.server_path to the directory the seat's .mcp.json starts the channel server from", $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
         $this->assertStringNotContainsString('has its entry file and node_modules', $out);
     }
@@ -4221,8 +4225,9 @@ class BridgeCommandsTest extends TestCase
         $this->assertSame(0, $code);
         $this->assertStringNotContainsString('is MISSING', $out);
         $this->assertStringContainsString('was NOT launch-tested', $out);
-        $disclosure = collect(explode("\n", $out))->first(fn (string $line) => str_contains($line, 'was NOT launch-tested'));
-        $this->assertIsString($disclosure);
+        // The finding's own lines: its first line and the indented fix and detail under it.
+        $this->assertSame(1, preg_match('/^UNVALIDATED: .*was NOT launch-tested.*(?:\n  .*)*/m', $out, $block));
+        $disclosure = $block[0];
         $this->assertRemedyIsADeclaredSeatTool($disclosure);
         $this->assertStringContainsString('docs/seat-tools.md', $disclosure);
         $this->assertStringContainsString('ON THAT SEAT', $out);
