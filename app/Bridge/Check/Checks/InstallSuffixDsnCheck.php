@@ -24,9 +24,10 @@ use App\Bridge\Support\InstallGuard;
  * {@see WritebackMappingConfigCheck}, where it does), and separate ids give stage 8's
  * inventory the finer granularity for free.
  *
- * THE VERDICT TEXT IS `InstallGuard`'s, NOT THIS CLASS'S. It composes the mismatch
- * message from the configured suffix and database name, and duplicating that here would
- * be a second copy to keep in step with the guard that decides.
+ * THE FAULT IS `InstallGuard`'s TEXT, NOT THIS CLASS'S. It composes the mismatch from the
+ * configured suffix and database name, and duplicating that here would be a second copy to
+ * keep in step with the guard that decides. The fix is this class's: the guard's own also
+ * offers to unset the suffix, which switches the guard off.
  *
  * NO GOLDEN FIXTURE REACHES THE MISMATCH BRANCH — every fixture prints the `ok` line, so a
  * green golden run is not evidence for the failing side. Mutating that branch reds

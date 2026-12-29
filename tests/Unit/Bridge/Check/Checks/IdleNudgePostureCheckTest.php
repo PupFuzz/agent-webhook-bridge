@@ -217,7 +217,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance('idle-nudge-a');
         $this->nudgeInstance('idle-nudge-b');
 
-        $this->assertOne(Severity::Fail, 'MISCONFIGURED');
+        $this->assertOne(Severity::Fail, 'MISCONFIGURED', 'correct each setting the detail names');
         $this->assertOne(Severity::Fail, $names);
         $this->assertOne(Severity::Fail, 'exactly one is supported');
     }
@@ -247,7 +247,7 @@ class IdleNudgePostureCheckTest extends TestCase
         config(['bridge.idle_nudge.base_url' => 'http://mezzanine.example']);
 
         $this->assertOne(Severity::Fail, 'MISCONFIGURED');
-        $this->assertOne(Severity::Fail, 'is group/world-readable');
+        $this->assertOne(Severity::Fail, 'is group/world-readable', 'chmod 600 '.$this->dir.'/fleet-token, owned by the user the idle nudge runs as');
     }
 
     /** The user the nudge runs as may be able to read the file, so this run did not answer the question. */
@@ -379,7 +379,7 @@ class IdleNudgePostureCheckTest extends TestCase
 
         $this->assertSame(0, Artisan::call(substr(IdleNudgeJob::spec()->addCommand(), strlen('php artisan '))));
 
-        $this->assertOne(Severity::Warn, "instance 'idle-nudge' has NOT RUN yet");
+        $this->assertOne(Severity::Warn, "instance 'idle-nudge' has NOT RUN yet", 'run `php artisan bridge:jobs run` as the user the idle nudge runs as');
     }
 
     /** `add` keeps a disabled instance disabled, so it is told the command that enables it. */
@@ -405,7 +405,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance('one');
         $this->nudgeInstance('two');
 
-        $this->assertOne(Severity::Fail, '2 ENABLED `idle_nudge` instances (one, two)');
+        $this->assertOne(Severity::Fail, '2 ENABLED `idle_nudge` instances (one, two)', 'keep one and run `php artisan bridge:jobs disable <name>` as the user the receiver runs as');
     }
 
     public function test_an_instance_that_never_ran_warns(): void
@@ -424,7 +424,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f) => str_contains($f->message, 'last ran')));
 
         ScheduledJob::query()->update(['last_run_at' => Carbon::now()->subSeconds(700)]);
-        $this->assertOne(Severity::Warn, 'past its interval of 300s plus a grace of 360s');
+        $this->assertOne(Severity::Warn, 'past its interval of 300s plus a grace of 360s', 'run `php artisan bridge:jobs run` as the user the idle nudge runs as');
     }
 
     public function test_an_unmeasured_last_pass_warns_with_its_reason(): void
@@ -439,7 +439,16 @@ class IdleNudgePostureCheckTest extends TestCase
     {
         $this->nudgeInstance(lastRunAt: Carbon::now());
 
-        $this->assertOne(Severity::Unvalidated, 'no readable last-pass record');
+        $this->assertOne(Severity::Unvalidated, 'no readable last-pass record', 'make that directory writable by the user the idle nudge runs as');
+    }
+
+    public function test_a_record_this_user_cannot_read_asks_for_a_run_as_its_writer(): void
+    {
+        $this->nudgeInstance(lastRunAt: Carbon::now());
+        $this->record(['measured' => true, 'agents' => ['pm' => 'not_idle'], 'failed_agents' => []]);
+        chmod(IdleNudgePassRecord::path(), 0);
+
+        $this->assertOne(Severity::Unvalidated, 'the last-pass record could not be read', 're-run bridge:check as the user the idle nudge runs as');
     }
 
     private const ROOM_SETTING = 'Ok: idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL names a Mezzanine ROOM and no longer limits which seats are judged: it only decides between several seats declaring one agent name, for pm. Once each of those YAMLs declares `idle_nudge.seat_id`, the key can be removed.';
@@ -462,7 +471,7 @@ class IdleNudgePostureCheckTest extends TestCase
     {
         $this->agentYaml('pm', "channel:\n  url: http://127.0.0.1:8788/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-pm\n");
 
-        $this->assertOne(Severity::Warn, 'BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here');
+        $this->assertOne(Severity::Warn, 'BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here', 'remove BRIDGE_IDLE_NUDGE_INSTALL from .env');
     }
 
     public function test_no_room_is_asked_for_once_every_agent_declares_its_seat_id(): void
@@ -497,10 +506,10 @@ class IdleNudgePostureCheckTest extends TestCase
     public static function fleetSeatFaults(): array
     {
         return [
-            'declared id absent' => ['seat_not_in_snapshot', 'holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares'],
-            'name declared by no seat' => ['no_declaring_seat', 'one marked `disagreed` (its own roster does not list the name) does not count'],
-            'several answer to it' => ['duplicate_declaration', 'and BRIDGE_IDLE_NUDGE_INSTALL names no room holding exactly one of them'],
-            'two agents, one seat' => ['seat_claimed_twice', 'another agent here resolves to the same seat'],
+            'declared id absent' => ['seat_not_in_snapshot', 'holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares', 'or issue the seat in Mezzanine'],
+            'name declared by no seat' => ['no_declaring_seat', 'one marked `disagreed` (its own roster does not list the name) does not count', 'declare `idle_nudge.seat_id` in the YAML'],
+            'several answer to it' => ['duplicate_declaration', 'and BRIDGE_IDLE_NUDGE_INSTALL names no room holding exactly one of them', 'declare `idle_nudge.seat_id` in the YAML'],
+            'two agents, one seat' => ['seat_claimed_twice', 'another agent here resolves to the same seat', 'give each YAML the `idle_nudge.seat_id` of its own seat'],
         ];
     }
 
@@ -511,13 +520,13 @@ class IdleNudgePostureCheckTest extends TestCase
 
     /** The other agent measured, so no all-unmeasured reading speaks for the one with no seat. */
     #[DataProvider('fleetSeatFaults')]
-    public function test_an_agent_whose_seat_was_not_found_is_named_beside_one_that_measured(string $code, string $says): void
+    public function test_an_agent_whose_seat_was_not_found_is_named_beside_one_that_measured(string $code, string $says, string $remedy): void
     {
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['impl' => $code, 'pm' => 'not_idle'], 'outside_room' => [], 'failed_agents' => []]);
 
         $this->assertOne(Severity::Warn, "NOT NUDGED on the last pass — impl ({$code}): ");
-        $this->assertOne(Severity::Warn, $says);
+        $this->assertOne(Severity::Warn, $says, $remedy);
         $this->assertOne(Severity::Ok, 'last pass measured 1 of 2');
     }
 
@@ -588,7 +597,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $this->assertOne(Severity::Warn, 'no declared agent declares `idle_nudge.seat_record` or sets `channel.route_intents: true`');
+        $this->assertOne(Severity::Warn, 'no declared agent declares `idle_nudge.seat_record` or sets `channel.route_intents: true`', 'declare `idle_nudge.seat_record` in the YAML of each agent to nudge');
     }
 
     public function test_a_push_that_failed_this_pass_warns_and_is_not_also_reported_ok(): void
@@ -596,7 +605,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['pm' => 'nudge'], 'failed_agents' => ['pm']]);
 
-        $this->assertOne(Severity::Warn, 'the last pass FAILED to push to pm');
+        $this->assertOne(Severity::Warn, 'the last pass FAILED to push to pm', 'the channel server of each of those seats is up');
         $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_starts_with($l, 'Ok: ')));
     }
 

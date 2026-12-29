@@ -47,6 +47,7 @@ class DatabaseConnectivityCheckTest extends TestCase
         // wording would red on a dependency bump without telling us anything more.
         $this->assertSame('database: the connection failed, so no webhook can be stored', $findings[0]->summary);
         $this->assertStringContainsString('no-such-driver', (string) $findings[0]->detail);
+        $this->assertStringStartsWith('correct what the detail names (the DB_* settings in .env', (string) $findings[0]->remedy);
     }
 
     public function test_a_connection_that_cannot_be_opened_is_reported_rather_than_aborting_the_check(): void

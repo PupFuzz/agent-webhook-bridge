@@ -136,6 +136,17 @@ class ReceiverPostMaxSizeCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $this->only()->severity);
     }
 
+    public function test_a_record_this_user_cannot_read_asks_for_a_run_as_its_writer(): void
+    {
+        $this->recorded('8M');
+        chmod(ReceiverPhpLimits::path(), 0);
+
+        $f = $this->only();
+
+        $this->assertSame(Severity::Unvalidated, $f->severity);
+        $this->assertStringStartsWith('re-run bridge:check as the user the receiver runs as', (string) $f->remedy);
+    }
+
     public function test_an_unreadable_size_is_unmeasured(): void
     {
         $this->recorded('lots');

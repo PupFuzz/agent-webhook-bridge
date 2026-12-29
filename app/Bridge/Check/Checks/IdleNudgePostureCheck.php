@@ -158,7 +158,7 @@ final class IdleNudgePostureCheck implements Check
             SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is unreachable, because a directory above it is closed to this user; every Mezzanine-sourced agent is unmeasured if the nudge cannot reach it either")
                 ->withRemedy('re-run bridge:check as '.self::NUDGE_USER.'; if that run cannot reach it either, move the token to a directory of that user (mode 700) and correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env'),
             SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable, so the fleet read refuses it and every Mezzanine-sourced agent is unmeasured")
-                ->withRemedy(SecretFile::permsRemedy($path)),
+                ->withRemedy(SecretFile::permsRemedy($path).', owned by '.self::NUDGE_USER),
             // The nudge may run as another user, who can read the file.
             SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableFault($path).'; if the nudge cannot read it either, every Mezzanine-sourced agent is unmeasured')
                 ->withRemedy(SecretFile::unreadableRemedy(self::NUDGE_USER)),

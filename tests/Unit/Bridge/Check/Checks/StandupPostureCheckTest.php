@@ -258,5 +258,6 @@ class StandupPostureCheckTest extends TestCase
             'standup: could not read the last-failure marker, so whether the last pass succeeded is unknown',
             $this->messages($findings),
         );
+        $this->assertStringContainsString('CACHE_STORE', (string) $findings[1]->remedy);
     }
 }

@@ -144,6 +144,7 @@ class GitHubRepoAccessCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $finding->severity);
         $this->assertStringContainsString('NOT measured: create pull-request comments', $finding->message);
         $this->assertStringContainsString('Measured: it can read the repo (HTTP 200)', $finding->message);
+        $this->assertSame('re-run bridge:check, which asks GitHub again', $finding->remedy);
     }
 
     /**

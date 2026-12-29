@@ -69,8 +69,8 @@ use Throwable;
  * ⛔ A REFUSED INSTANCE IS `fail`, and that asymmetry is deliberate. A refusal means the row
  * names a handler this build does not have, or names a state-mutating handler this install
  * has disarmed (DL-441) — a job that CANNOT run, and will not start running by itself. That
- * is a broken install, not a transient one: a disarmed handler's instance wants disabling
- * (`bridge:jobs disable`) too.
+ * is a broken install, not a transient one: a disarmed handler wants re-arming, or its
+ * instance wants removing.
  */
 final class JobsPostureCheck implements Check
 {

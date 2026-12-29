@@ -16,8 +16,8 @@ use Throwable;
  * staged intents are written and who can read them — migrated out of
  * `CheckCommand::handle()` (DL-242 stage 6).
  *
- * THE VERDICT TEXT IS `BridgePaths`', NOT THIS CLASS'S. `validateInboxConfig()` composes
- * each refusal (an invalid layout; a cross-user `BRIDGE_INBOX_GROUP` under a shared
+ * WHICH SETTING IS REFUSED, AND WHY, IS `BridgePaths`' TEXT (the detail). `validateInboxConfig()`
+ * composes each refusal (an invalid layout; a cross-user `BRIDGE_INBOX_GROUP` under a shared
  * layout, where a group-readable state dir would expose every agent's `inbox.jsonl`), and
  * restating any of it here would be a second copy to keep in step with the authority that
  * decides.
@@ -39,8 +39,8 @@ use Throwable;
  * substring plus the exit flip. ⚠ A GREP FOR `validateInboxConfig` OR `BRIDGE_INBOX_GROUP`
  * READS CLEAN AND IS WRONG HERE: those tests reach the refusals through a CONFIG KEY that
  * names neither symbol — which is why a whole-suite coverage claim is only writable from a
- * mutation (CLAUDE_TESTING.md). What `InboxSurfacingConfigCheckTest` adds is the prefix
- * this check composes onto the thrown message, and the ok line's layout interpolation.
+ * mutation (CLAUDE_TESTING.md). What `InboxSurfacingConfigCheckTest` adds is the first
+ * line and the fix this check puts before that text, and the ok line's layout interpolation.
  *
  * @see CheckSlot::Inbox
  */
