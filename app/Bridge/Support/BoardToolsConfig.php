@@ -486,7 +486,7 @@ final class BoardToolsConfig
     {
         if ($transport === 'ssh') {
             if (array_key_exists('auth', $block)) {
-                throw new ConfigException('board_tools.transport: ssh authenticates by the forced-command --agent identity and carries NO bearer — remove board_tools.auth');
+                throw new ConfigException('board_tools.transport: ssh authenticates by the forced-command --agent identity and carries NO bearer — remove board_tools.auth, or set transport: http if the seat presents that bearer');
             }
 
             return [null, false];

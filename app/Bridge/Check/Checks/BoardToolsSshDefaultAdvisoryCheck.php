@@ -63,6 +63,7 @@ final class BoardToolsSshDefaultAdvisoryCheck implements PerAgentCheck
             return;
         }
 
-        yield Finding::warn("board_tools ssh: agent {$config->agentName} is on ssh by the v0.68.0 default (no explicit transport:); its ssh setup is incomplete or could not be verified from here — pin `transport: http` to keep the loopback path, or complete ssh setup and run `sudo bridge:check` to certify.");
+        yield Finding::warn("board_tools ssh: agent {$config->agentName} is on ssh by the v0.68.0 default (no explicit transport:); its ssh setup is incomplete or could not be verified from here")
+            ->withRemedy("say in {$config->agentName}.yml, under board_tools, which one the seat uses: `transport: http` if it calls the loopback endpoint with a bearer, or `transport: ssh` if it calls over ssh, and then follow the fix of the pinned-line finding");
     }
 }

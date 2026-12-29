@@ -6,6 +6,7 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\ReconcileRepoTokensCheck;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
+use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
 use Illuminate\Http\Client\ConnectionException;
@@ -155,10 +156,26 @@ class ReconcileRepoTokensCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString("until you set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a read-only token (chmod 600, owned by the config dir's owner), or remove it;", $findings[0]['message']);
+        $this->assertStringContainsString("until you set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a token that can read its pull requests (chmod 600, owned by the config dir's owner), or remove it;", $findings[0]['message']);
+        // The file serves the bridge's GitHub writes for the repo too: a read-only token there would end them.
+        $this->assertStringNotContainsString('read-only', $findings[0]['message']);
+        $this->assertStringEndsWith(GitHubTokenResolver::givenTokenNote(self::REPO, 'Pull requests READ'), $findings[0]['message']);
         $this->assertStringNotContainsString('[git-credential-map]', $findings[0]['message']);
         $this->assertStringNotContainsString('export GH_TOKEN', $findings[0]['message']);
         Http::assertNothingSent();
+    }
+
+    /** The single file and the store serve the writes as well, so the fix for a repo with no token of its own has the same bound. */
+    public function test_a_repo_with_no_token_is_not_told_to_place_a_read_only_one(): void
+    {
+        putenv('GH_TOKEN');
+        Http::fake();
+
+        $findings = $this->findings();
+
+        $this->assertStringContainsString('until you place a token that can read its pull requests (chmod 600), map it', $findings[0]['message']);
+        $this->assertStringNotContainsString('read-only', $findings[0]['message']);
+        $this->assertStringEndsWith(GitHubTokenResolver::givenTokenNote(self::REPO, 'Pull requests READ'), $findings[0]['message']);
     }
 
     /**
