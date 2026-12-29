@@ -15,7 +15,8 @@ WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so n
 OK: agent config ok: prod-agent
 WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
 WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes
-UNVALIDATED: agent prod-agent: channel.url http://127.0.0.1/push has no explicit port — cannot liveness-probe the HTTP channel.
+UNVALIDATED: agent prod-agent: channel.url http://127.0.0.1/push has no explicit port — cannot liveness-probe the HTTP channel
+  fix: write the port into channel.url in prod-agent.yml: the seat's BRIDGE_CHANNEL_PORT, or the bridge-side port of its reverse tunnel
 UNVALIDATED: agent prod-agent: channel.server_path not declared — snapshot not validated
 OK: agent roster: the coord roster at <INSTALL>/coordination.config.json is readable by this run's OS user (uid <UID>). ⚠ The receiver reads it as its PHP-FPM pool user, which this run does not measure: run sudo -u <pool user> php artisan bridge:check to measure that user (a pool user that cannot read it refuses every take as install_fault.coord_config_unreadable and answers 5xx to kanban deliveries).
 OK: agent prod-agent: kanban user 137 (seat 'prod-agent' on 'kanban.example.com' in the coord roster)
