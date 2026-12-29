@@ -329,7 +329,7 @@ final class GitHubTokenFileCheck implements Check
         if ($unmeasured !== null) {
             return Finding::unvalidated("github token file: write scope UNMEASURED — GitHub accepts the token in {$source}, but this run could not tell whether it has the WRITE rights {$writers} need")
                 ->withRemedy('check on GitHub that the token has Issues and Pull requests WRITE on those repos; `php artisan bridge:github-owed` lists what was refused'.$then)
-                ->withDetail("without them, GitHub refuses every write 403. {$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions, so this line stays for such a token. {$reader}");
+                ->withDetail("without Issues and Pull requests WRITE, GitHub refuses every write 403. {$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions, so this line stays for such a token. {$reader}");
         }
         /** @var list<string> $scopes */
         $carried = $scopes === [] ? 'no scope at all' : 'scopes: '.UntrustedText::forOperator(implode(', ', $scopes));

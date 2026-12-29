@@ -1356,8 +1356,8 @@ class CheckGoldenTest extends TestCase
         $absent = $this->goldenFor('minimal');
         $present = $this->goldenFor('minimal-fpm-present');
 
-        $this->assertStringContainsString('could NOT determine whether the receiver ends the request early', $absent);
-        $this->assertStringNotContainsString('could NOT determine whether the receiver ends the request early', $present);
+        $this->assertStringContainsString('could NOT determine whether the receiver ends a request before retention runs', $absent);
+        $this->assertStringNotContainsString('could NOT determine whether the receiver ends a request before retention runs', $present);
 
         // The retired claim must not come back anywhere in the pair: this is the assertion
         // that would have caught the old wording surviving a partial regen.
