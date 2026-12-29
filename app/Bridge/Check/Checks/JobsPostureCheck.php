@@ -302,11 +302,12 @@ final class JobsPostureCheck implements Check
     private function refused(ScheduledJob $job): Finding
     {
         $name = (string) $job->name;
+        $nextRun = 'its next run'.($job->enabled ? '' : ", which first needs `php artisan bridge:jobs enable {$name}`".EnvRemedy::AS_RECEIVER_USER.', because it is disabled');
 
         return Finding::fail("jobs: instance '{$name}' was REFUSED and nothing ran")
             ->withRemedy($job->last_summary === JobRefusal::DISARMED_MUTATOR
-                ? 'to run it, remove the setting the detail names from .env, '.EnvRemedy::RELOAD." after its next run; to keep the handler off, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER
-                : "if that handler is gone for good, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER.'; otherwise install the build that has it, and this line ends when the job next runs')
+                ? 'to run it, '.JobRefusal::rearm((string) $job->handler).', '.EnvRemedy::RELOAD." after {$nextRun}; to keep the handler off, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER
+                : "if that handler is gone for good, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER."; otherwise install the build that has it, and this line ends with {$nextRun}")
             ->withDetail(JobRefusal::faultOf((string) $job->last_error));
     }
 

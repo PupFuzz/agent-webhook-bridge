@@ -16,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
@@ -270,10 +271,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertSame("no handler named 'gone' exists in this build", $findings[1]->detail);
     }
 
-    /**
-     * The refusal text on the row offers `disable`, which leaves the refused status on the row
-     * and so leaves this line: the check prints the two ways that end it.
-     */
+    /** Disabling leaves the refused status on the row and so leaves this line: only a run or a removal ends it. */
     public function test_a_disarmed_instance_is_told_the_ways_that_end_the_line(): void
     {
         $job = $this->row([
@@ -287,12 +285,53 @@ class JobsPostureCheckTest extends TestCase
         $this->assertStringContainsString('BRIDGE_JOBS_DISARMED_MUTATORS', (string) $refused->detail);
         $this->assertStringNotContainsString('bridge:jobs disable', $refused->message);
         $this->assertStringContainsString('`php artisan bridge:jobs remove a-job`', (string) $refused->remedy);
+        $this->assertStringNotContainsString('bridge:jobs enable', (string) $refused->remedy);
 
         $this->assertSame(0, Artisan::call('bridge:jobs', ['action' => 'disable', 'name' => $job->name]));
-        $this->assertStringContainsString('was REFUSED', $this->messages($this->findingsOf(new JobsPostureCheck)));
+        $disabled = $this->findingsOf(new JobsPostureCheck)[0];
+        $this->assertStringContainsString('was REFUSED', $disabled->summary);
+        $this->assertStringContainsString('after its next run, which first needs `php artisan bridge:jobs enable a-job` as the user the receiver runs as, because it is disabled', (string) $disabled->remedy);
 
         $this->assertSame(0, Artisan::call('bridge:jobs', ['action' => 'remove', 'name' => $job->name]));
         $this->assertStringNotContainsString('was REFUSED', $this->messages($this->findingsOf(new JobsPostureCheck)));
+    }
+
+    public function test_a_disabled_instance_whose_handler_is_missing_is_told_to_enable_it(): void
+    {
+        $this->row([
+            'enabled' => false,
+            'last_status' => ScheduledJob::STATUS_REFUSED,
+            'last_summary' => JobRefusal::UNKNOWN_HANDLER,
+            'last_error' => "no handler named 'gone' exists in this build",
+        ]);
+
+        $findings = $this->findingsOf(new JobsPostureCheck);
+
+        $this->assertCount(1, $findings);
+        $this->assertStringEndsWith('install the build that has it, and this line ends with its next run, which first needs `php artisan bridge:jobs enable a-job` as the user the receiver runs as, because it is disabled', (string) $findings[0]->remedy);
+    }
+
+    /** Following the fix must not arm the other handlers that the same setting switches off. */
+    #[DataProvider('disarmedHandlers')]
+    public function test_the_fix_of_a_disarmed_job_takes_only_its_own_handler_out_of_the_setting(string $handler, string $rearm): void
+    {
+        $this->row([
+            'handler' => $handler,
+            'last_status' => ScheduledJob::STATUS_REFUSED,
+            'last_summary' => JobRefusal::DISARMED_MUTATOR,
+            'last_error' => JobRefusal::disarmedMutator($handler)->message,
+        ]);
+
+        $refused = $this->findingsOf(new JobsPostureCheck)[1];
+
+        $this->assertStringStartsWith("to run it, {$rearm}, run `php artisan config:cache` again if the config is cached, and re-run bridge:check after its next run; to keep the handler off", (string) $refused->remedy);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function disarmedHandlers(): iterable
+    {
+        yield 'a custom handler' => ['custom_mutator', "take 'custom_mutator' out of BRIDGE_JOBS_DISARMED_MUTATORS in .env"];
+        yield 'the handler with its own switch' => ['owed_write_retry', "take 'owed_write_retry' out of BRIDGE_JOBS_DISARMED_MUTATORS and remove BRIDGE_OWED_WRITE_RETRY_DISABLED in .env (whichever is set)"];
     }
 
     /**

@@ -156,7 +156,7 @@ final class IdleNudgePostureCheck implements Check
             SecretFileState::Missing => Finding::fail("idle_nudge: the fleet token file {$shown} is absent, so every Mezzanine-sourced agent is unmeasured")
                 ->withRemedy('a person, never an agent, places the Mezzanine `fleet_read` token there with mode 600, owned by '.self::NUDGE_USER.'; if the token is in another file, correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env and '.EnvRemedy::RELOAD),
             SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is unreachable, because a directory above it is closed to this user; every Mezzanine-sourced agent is unmeasured if the nudge cannot reach it either")
-                ->withRemedy('re-run bridge:check as '.self::NUDGE_USER.'; if that run cannot reach it either, move the token to a directory of that user (mode 700) and correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env'),
+                ->withRemedy('re-run bridge:check as '.self::NUDGE_USER.'; if that run cannot reach it either, move the token to a directory of that user (mode 700) and correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env, '.EnvRemedy::RELOAD),
             SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable, so the fleet read refuses it and every Mezzanine-sourced agent is unmeasured")
                 ->withRemedy(SecretFile::permsRemedy($path).', owned by '.self::NUDGE_USER),
             // The nudge may run as another user, who can read the file.
@@ -176,7 +176,7 @@ final class IdleNudgePostureCheck implements Check
     {
         if ($instances->isEmpty()) {
             yield Finding::warn('idle_nudge: enabled, but no ENABLED `'.IdleNudgeJob::NAME.'` job instance exists, so nothing runs it')
-                ->withRemedy('run `'.($disabled === null ? IdleNudgeJob::spec()->addCommand() : "php artisan bridge:jobs enable {$disabled->name}").'`'.EnvRemedy::AS_RECEIVER_USER.', or decline it with BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if the config is cached)');
+                ->withRemedy('run `'.($disabled === null ? IdleNudgeJob::spec()->addCommand() : "php artisan bridge:jobs enable {$disabled->name}").'`'.EnvRemedy::AS_RECEIVER_USER.', or decline it: BRIDGE_IDLE_NUDGE_ENABLED=false'.EnvRemedy::IN_ENV);
         }
         if ($instances->count() > 1) {
             yield Finding::fail('idle_nudge: '.$instances->count().' ENABLED `'.IdleNudgeJob::NAME.'` instances ('.$instances->pluck('name')->implode(', ').') — exactly one is supported')
@@ -272,7 +272,7 @@ final class IdleNudgePostureCheck implements Check
         $fleetUnmeasured = is_string($record['fleet_unmeasured'] ?? null) ? $record['fleet_unmeasured'] : null;
         if ($fleetUnmeasured !== null) {
             yield Finding::warn('idle_nudge: the last pass could not read the fleet snapshot, so no Mezzanine-sourced agent was judged and the absence of their nudges says nothing about idle seats')
-                ->withRemedy('correct the setting or the token the detail names (a person replaces a token, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass')
+                ->withRemedy('correct the setting the detail names'.EnvRemedy::IN_ENV.', or the token (a person replaces it, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass')
                 ->withDetail("{$fleetUnmeasured}. ({$tally})");
         }
 

@@ -74,7 +74,7 @@ final class InstallConfigDirCheck implements Check
         // directory that may already exist.
         if (! is_dir($configDir)) {
             yield Finding::fail("config dir is not usable: {$configDir}, so NO agent config was loaded and every per-agent check is MISSING, not clean")
-                ->withRemedy('re-run bridge:check as '.EnvRemedy::RECEIVER_USER.'; if that run says the same, correct BRIDGE_CONFIG_DIR (or BRIDGE_DIR) in .env, or create the directory with mode 700, owned by that user')
+                ->withRemedy('re-run bridge:check as '.EnvRemedy::RECEIVER_USER.'; if that run says the same, create the directory with mode 700, owned by that user, or correct BRIDGE_CONFIG_DIR (or BRIDGE_DIR) in .env, '.EnvRemedy::RELOAD)
                 ->withDetail('it does not exist, or is not a directory, or a directory above it is closed to this process (is_dir() cannot distinguish them)');
 
             return;

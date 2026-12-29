@@ -87,7 +87,7 @@ final class DirectoryPermissions
         if (! file_exists($dir)) {
             return PathVisibility::unverifiedUnlessVisible($dir, "{$label} {$dir}")
                 ?? Finding::warn("{$label} {$dir} does not exist, so nothing can be read from it")
-                    ->withRemedy('correct the setting that points here, or create it with mode 700, owned by '.EnvRemedy::RECEIVER_USER);
+                    ->withRemedy('correct the setting that points here in .env, '.EnvRemedy::RELOAD.'; or create it with mode 700, owned by '.EnvRemedy::RECEIVER_USER);
         }
 
         // INSIDE the existence gate, so this arm cannot absorb an absent path (which has
@@ -95,7 +95,7 @@ final class DirectoryPermissions
         // succeeded, so a false answer is the file type, never an unreadable ancestor.
         if (! is_dir($dir)) {
             return Finding::fail("{$label} {$dir} exists but is not a directory, so no secret or token can be read from it")
-                ->withRemedy('correct the setting that points here, or replace that path with a directory of mode 700, owned by '.EnvRemedy::RECEIVER_USER);
+                ->withRemedy('correct the setting that points here in .env, '.EnvRemedy::RELOAD.'; or replace that path with a directory of mode 700, owned by '.EnvRemedy::RECEIVER_USER);
         }
 
         // `!== false` is a type guard, not a reachability one: the gate above already
@@ -103,7 +103,7 @@ final class DirectoryPermissions
         $perms = fileperms($dir);
         if ($perms !== false && ($perms & 0o077) !== 0) {
             return Finding::warn(sprintf('%s %s is group/world-accessible (mode %04o), and it holds secrets', $label, $dir, $perms & 0o777))
-                ->withRemedy("chmod 700 {$dir}, owned by ".EnvRemedy::RECEIVER_USER.'; first move BRIDGE_STATE_DIR out of it if agents of other OS users read inboxes there (docs/multi-agent.md)');
+                ->withRemedy("chmod 700 {$dir}, owned by ".EnvRemedy::RECEIVER_USER.'; first move BRIDGE_STATE_DIR out of it'.EnvRemedy::IN_ENV.' if other OS users read inboxes there (docs/multi-agent.md)');
         }
 
         return null;

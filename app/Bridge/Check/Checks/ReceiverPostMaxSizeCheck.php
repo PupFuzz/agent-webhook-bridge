@@ -55,8 +55,8 @@ final class ReceiverPostMaxSizeCheck implements Check
         $raw = $record['ini']['post_max_size'] ?? null;
         if ($record === null || $raw === null) {
             yield Finding::unvalidated("receiver post_max_size: UNMEASURED — the web PHP has not recorded its limits yet; it must be at least {$minimum}")
-                ->withRemedy('re-run bridge:check after the next webhook delivery; if this line stays, the log says why (`could not record the web PHP limits`)')
-                ->withDetail("to read it now: `php-fpmX.Y -i | grep -E '^(Loaded Configuration File|post_max_size)'` with the version of your pool, then `sudo grep -rn post_max_size /etc/php/*/fpm/`, where a pool's php_admin_value or php_value wins (mod_php: the apache2 php.ini and the vhost)");
+                ->withRemedy('re-run bridge:check after the next webhook; if this line stays, the log says why (`could not record the web PHP limits`)')
+                ->withDetail("read it now: `php-fpmX.Y -i | grep -E '^(Loaded Configuration File|post_max_size)'` (X.Y: your pool), then `sudo grep -rn post_max_size /etc/php/*/fpm/`, where a pool's php_admin_value or php_value wins (mod_php: apache2's php.ini and the vhost)");
 
             return;
         }

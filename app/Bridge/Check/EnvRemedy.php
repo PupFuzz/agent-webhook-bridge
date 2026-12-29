@@ -13,5 +13,8 @@ final class EnvRemedy
     /** An edit to `.env` does nothing on an install whose config is cached. */
     public const RELOAD = 'run `php artisan config:cache` again if the config is cached, and re-run bridge:check';
 
+    /** The same, for a fix that goes on after the setting. */
+    public const IN_ENV = ' in .env (then `php artisan config:cache` if cached)';
+
     public const CACHE_STORE = 'make the cache store that CACHE_STORE in .env names answer (its server, table or directory), then re-run bridge:check';
 }

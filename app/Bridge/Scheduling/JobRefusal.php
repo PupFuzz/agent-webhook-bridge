@@ -59,7 +59,14 @@ final class JobRefusal
             self::DISARMED_MUTATOR,
             "handler '{$handler}' declares the state-mutating capability and this install has DISARMED it — "
                 .'it is named in BRIDGE_JOBS_DISARMED_MUTATORS'.($handler === OwedWriteRetryJob::NAME ? ' or BRIDGE_OWED_WRITE_RETRY_DISABLED=true is set' : '')
-                .self::DISARMED_FIX.'Remove that setting to re-arm it, or `php artisan bridge:jobs disable` this instance to stop it without a refusal (see docs/periodic-jobs.md).',
+                .self::DISARMED_FIX.'To re-arm it, '.self::rearm($handler).' (then `php artisan config:cache` if cached). To keep it off, `php artisan bridge:jobs remove <name>` ends the refusal of an instance; a disabled one keeps it (see docs/periodic-jobs.md).',
         );
+    }
+
+    /** The list can name other handlers, so the edit takes out this one and never drops the setting. */
+    public static function rearm(string $handler): string
+    {
+        return "take '{$handler}' out of BRIDGE_JOBS_DISARMED_MUTATORS"
+            .($handler === OwedWriteRetryJob::NAME ? ' and remove BRIDGE_OWED_WRITE_RETRY_DISABLED in .env (whichever is set)' : ' in .env');
     }
 }

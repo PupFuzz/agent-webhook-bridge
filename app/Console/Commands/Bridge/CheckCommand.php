@@ -510,7 +510,7 @@ class CheckCommand extends BridgeCommand
                         // `RequestException` carrying a response-body summary. An envelope
                         // that cannot name its cause cannot rule that cause out either.
                         $this->emitUnattributed(Finding::unvalidated('writeback: skipped board-visibility probe, so whether the writeback token sees the mapped boards is NOT known')
-                            ->withRemedy('correct what the detail names (a person, never an agent, places a token), then re-run bridge:check as '.EnvRemedy::RECEIVER_USER)
+                            ->withRemedy('correct what the detail names (a person, never an agent, places a token); after a change to .env, '.EnvRemedy::RELOAD.' as '.EnvRemedy::RECEIVER_USER)
                             ->withDetail(UntrustedText::forOperator(RedactedErrorText::of($e))));
                     }
                 } else {
@@ -692,7 +692,7 @@ class CheckCommand extends BridgeCommand
                 } catch (Throwable $e) {
                     $runner->noteNotRun(CheckSlot::BoardToolsState, 'the board-tools kanban client is unavailable (see the warning above)');
                     $this->emitUnattributed(Finding::warn('board_tools: enabled for '.count($scopedAgents).' agent(s) with a board scope but the kanban writeback client is unavailable, so every board tool will fail at call time')
-                        ->withRemedy('correct what the detail names: BRIDGE_KANBAN_API_BASE_URL in .env, or the token file, which a person, never an agent, places with mode 600, owned by '.EnvRemedy::RECEIVER_USER)
+                        ->withRemedy('correct what the detail names: BRIDGE_KANBAN_API_BASE_URL in .env, or the token file, which a person, never an agent, places with mode 600, owned by '.EnvRemedy::RECEIVER_USER.'; after a change to .env, '.EnvRemedy::RELOAD)
                         ->withDetail(RedactedErrorText::of($e).'. The board tools read and write with the least-privilege writeback token'));
                 }
             }

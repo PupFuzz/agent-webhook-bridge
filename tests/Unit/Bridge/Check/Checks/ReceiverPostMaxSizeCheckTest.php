@@ -114,7 +114,7 @@ class ReceiverPostMaxSizeCheckTest extends TestCase
         $this->assertStringContainsString('UNMEASURED', $f->message);
         $this->assertStringContainsString("-i | grep -E '^(Loaded Configuration File|post_max_size)'", $f->message);
         $this->assertStringContainsString('at least 1M', $f->summary);
-        $this->assertSame('re-run bridge:check after the next webhook delivery; if this line stays, the log says why (`could not record the web PHP limits`)', $f->remedy);
+        $this->assertSame('re-run bridge:check after the next webhook; if this line stays, the log says why (`could not record the web PHP limits`)', $f->remedy);
     }
 
     public function test_a_size_the_check_cannot_read_is_unmeasured_and_says_how_to_write_it(): void

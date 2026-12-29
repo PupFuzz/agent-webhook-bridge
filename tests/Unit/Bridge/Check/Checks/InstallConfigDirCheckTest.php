@@ -100,6 +100,7 @@ class InstallConfigDirCheckTest extends TestCase
         $this->assertStringContainsString('it does not exist, or is not a directory, or a directory above it is closed', (string) $findings[0]->detail);
         // Another user may see it, so creating it comes after that run.
         $this->assertStringStartsWith('re-run bridge:check as the user the receiver runs as; if that run says the same', (string) $findings[0]->remedy);
+        $this->assertStringEndsWith('in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', (string) $findings[0]->remedy);
     }
 
     public function test_an_owner_only_dir_reports_ok_and_says_nothing_about_permissions(): void
@@ -128,7 +129,7 @@ class InstallConfigDirCheckTest extends TestCase
         $this->assertSame("config dir: {$this->dir}", $findings[0]->message);
         $this->assertSame(Severity::Warn, $findings[1]->severity);
         $this->assertSame("config dir {$this->dir} is group/world-accessible (mode 0755), and it holds secrets", $findings[1]->summary);
-        $this->assertStringStartsWith("chmod 700 {$this->dir}, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it", (string) $findings[1]->remedy);
+        $this->assertStringStartsWith("chmod 700 {$this->dir}, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it in .env (then `php artisan config:cache` if cached)", (string) $findings[1]->remedy);
     }
 
     /** @return list<Finding> */

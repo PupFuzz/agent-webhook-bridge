@@ -309,6 +309,9 @@ class InstallEndpointUrlsCheckTest extends TestCase
         $this->assertCount(1, $findings, 'the same refused host with NO receiver path is genuinely unreachable and must still fail');
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('reaches NO route in THIS application', $findings[0]->message);
+        // `bridge:provision` registers the new URL beside the old webhook and deletes nothing.
+        $this->assertStringContainsString('`php artisan bridge:provision --list`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('DELETE <BRIDGE_KANBAN_API_BASE_URL>/webhooks/<id>.json', (string) $findings[0]->remedy);
     }
 
     /**

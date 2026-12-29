@@ -278,6 +278,7 @@ class IdleNudgePostureCheckTest extends TestCase
             $this->assertFalse(is_file($token), 'this user traverses a mode 0000 directory — run the suite as a non-root user');
             $this->assertSame(SecretFileState::NotVisible, SecretFile::state($token));
             $this->assertOne(Severity::Fail, "the fleet token file {$token} is unreachable", 're-run bridge:check as the user the idle nudge runs as');
+            $this->assertOne(Severity::Fail, 'the fleet token file', 'correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check');
         } finally {
             chmod($locked, 0o700);
         }
@@ -804,7 +805,7 @@ class IdleNudgePostureCheckTest extends TestCase
     private function fleetNotRead(string $tally): string
     {
         return 'Warn: idle_nudge: the last pass could not read the fleet snapshot, so no Mezzanine-sourced agent was judged and the absence of their nudges says nothing about idle seats'
-            ."\n  fix: correct the setting or the token the detail names (a person replaces a token, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass"
+            ."\n  fix: correct the setting the detail names in .env (then `php artisan config:cache` if cached), or the token (a person replaces it, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass"
             ."\n  detail: the fleet snapshot answered HTTP 401 (token_expired). {$tally}";
     }
 

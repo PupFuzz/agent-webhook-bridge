@@ -79,7 +79,7 @@ final class StandupPostureCheck implements Check
 
         if ($cfg->recipientUnset) {
             yield Finding::warn('standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed')
-                ->withRemedy('set BRIDGE_STANDUP_AGENT in .env to the agent that receives the digest (its `<agent>.yml` name), or BRIDGE_STANDUP_ENABLED=false to decline it; '.EnvRemedy::RELOAD);
+                ->withRemedy('set BRIDGE_STANDUP_AGENT in .env to the agent that gets the digest (its `<agent>.yml` name), or BRIDGE_STANDUP_ENABLED=false to decline it; '.EnvRemedy::RELOAD);
         } elseif (! $cfg->isUsable()) {
             yield Finding::warn('standup: enabled but MISCONFIGURED, so NOTHING is pushed')
                 ->withRemedy('correct each setting the detail names in .env (standup.agent is BRIDGE_STANDUP_AGENT, standup.interval is BRIDGE_STANDUP_INTERVAL), or decline the digest with BRIDGE_STANDUP_ENABLED=false; then '.EnvRemedy::RELOAD)

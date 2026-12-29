@@ -167,7 +167,8 @@ class RetentionPostureCheckTest extends TestCase
         $this->assertStringContainsString('could NOT determine whether the receiver ends a request before retention runs', $findings[3]['message']);
         $this->assertStringNotContainsString('this PHP install has no fastcgi_finish_request()', $findings[3]['message']);
         // An FPM install prints this line too, so the fix starts with the way to tell, not with a change.
-        $this->assertStringContainsString("\n  fix: read the SAPI on the `receiver post_max_size:` line", $findings[3]['message']);
+        $this->assertStringContainsString("\n  fix: `fpm-fcgi` on the `receiver post_max_size:` line", $findings[3]['message']);
+        $this->assertStringContainsString('set BRIDGE_RETENTION_ENABLED=false in .env (then `php artisan config:cache` if cached)', $findings[3]['message']);
     }
 
     /**
