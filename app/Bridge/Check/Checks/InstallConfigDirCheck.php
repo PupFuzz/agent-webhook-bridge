@@ -6,6 +6,7 @@ use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
 use App\Bridge\Check\DirectoryPermissions;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\Finding;
 
 /**
@@ -56,7 +57,8 @@ final class InstallConfigDirCheck implements Check
         $configDir = config('bridge.config_dir');
 
         if (! is_string($configDir) || $configDir === '') {
-            yield Finding::fail('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set');
+            yield Finding::fail('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set, so NO agent config was loaded and every per-agent check is MISSING, not clean')
+                ->withRemedy('set BRIDGE_DIR in .env to the absolute path of the directory that holds the agent YAMLs (BRIDGE_CONFIG_DIR only when it is not BRIDGE_DIR), '.EnvRemedy::RELOAD);
 
             return;
         }
@@ -71,7 +73,9 @@ final class InstallConfigDirCheck implements Check
         // the two causes apart, and naming just one sent the operator to create a
         // directory that may already exist.
         if (! is_dir($configDir)) {
-            yield Finding::fail("config dir is not usable: {$configDir} — it does not exist, or a directory above it denies this process traversal (is_dir() cannot distinguish them). Either way NO agent config was loaded this run, so every per-agent check below is MISSING, not clean; create the directory, or re-run bridge:check as a user that can traverse to it");
+            yield Finding::fail("config dir is not usable: {$configDir}, so NO agent config was loaded and every per-agent check is MISSING, not clean")
+                ->withRemedy('re-run bridge:check as '.EnvRemedy::RECEIVER_USER.'; if that run says the same, correct BRIDGE_CONFIG_DIR (or BRIDGE_DIR) in .env, or create the directory with mode 700, owned by that user')
+                ->withDetail('it does not exist, or is not a directory, or a directory above it is closed to this process (is_dir() cannot distinguish them)');
 
             return;
         }

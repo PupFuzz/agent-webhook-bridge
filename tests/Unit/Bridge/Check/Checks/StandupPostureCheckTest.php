@@ -120,8 +120,8 @@ class StandupPostureCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertStringContainsString('BRIDGE_STANDUP_AGENT', $findings[0]->message);
-        $this->assertStringContainsString('BRIDGE_STANDUP_ENABLED=false', $findings[0]->message);
+        $this->assertStringStartsWith('set BRIDGE_STANDUP_AGENT in .env', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('BRIDGE_STANDUP_ENABLED=false', (string) $findings[0]->remedy);
     }
 
     /**
@@ -255,7 +255,7 @@ class StandupPostureCheckTest extends TestCase
         $this->assertSame(Severity::Ok, $findings[0]->severity);
         $this->assertSame(Severity::Unvalidated, $findings[1]->severity);
         $this->assertStringContainsString(
-            'standup: could not read the last-failure marker (no connection to localhost:6379)',
+            'standup: could not read the last-failure marker, so whether the last pass succeeded is unknown',
             $this->messages($findings),
         );
     }

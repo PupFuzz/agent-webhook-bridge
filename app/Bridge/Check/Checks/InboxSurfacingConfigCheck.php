@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\RedactedErrorText;
@@ -59,7 +60,9 @@ final class InboxSurfacingConfigCheck implements Check
             BridgePaths::validateInboxConfig();
             $message = 'inbox surfacing config: ok (layout='.BridgePaths::inboxLayout().')';
         } catch (Throwable $e) {
-            yield Finding::fail('inbox surfacing config: '.RedactedErrorText::of($e));
+            yield Finding::fail('inbox surfacing config: a BRIDGE_INBOX_* setting is refused, so no event is written to an inbox')
+                ->withRemedy('correct the setting the detail names in .env (docs/config-schema.md § 1), '.EnvRemedy::RELOAD.'; after a change of BRIDGE_INBOX_LAYOUT, give each reader that opens an inbox file itself the new file name')
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }

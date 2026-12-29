@@ -7,6 +7,7 @@ use App\Bridge\IdleNudge\AgentVerdict;
 use App\Bridge\IdleNudge\IdleNudgeConfig;
 use App\Bridge\IdleNudge\IdleNudgePassRecord;
 use App\Bridge\IdleNudge\IdleNudgeSources;
+use App\Bridge\Scheduling\Handlers\IdleNudgeJob;
 use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\Finding;
@@ -18,6 +19,7 @@ use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -101,12 +103,15 @@ class IdleNudgePostureCheckTest extends TestCase
         return $this->findingsOf(new IdleNudgePostureCheck);
     }
 
-    private function assertOne(Severity $severity, string $contains): void
+    private function assertOne(Severity $severity, string $contains, ?string $remedy = null): void
     {
         $findings = $this->findings();
         $matching = array_values(array_filter($findings, fn (Finding $f): bool => str_contains($f->message, $contains)));
         $this->assertCount(1, $matching, implode("\n", array_map(fn (Finding $f) => $f->severity->name.': '.$f->message, $findings)));
         $this->assertSame($severity, $matching[0]->severity);
+        if ($remedy !== null) {
+            $this->assertStringContainsString($remedy, (string) $matching[0]->remedy);
+        }
         foreach ($findings as $f) {
             $this->assertStringNotContainsString('canary', $f->message);
         }
@@ -232,7 +237,7 @@ class IdleNudgePostureCheckTest extends TestCase
         ]);
 
         $this->assertOne(Severity::Warn, 'NOT SET UP');
-        $this->assertOne(Severity::Fail, 'the fleet token file '.$this->dir.'/nonexistent-token is absent or unreachable');
+        $this->assertOne(Severity::Fail, 'the fleet token file '.$this->dir.'/nonexistent-token is absent', 'a person, never an agent, places');
     }
 
     /** The same sibling leg beside the MISCONFIGURED `fail`: the two are different faults. */
@@ -250,7 +255,11 @@ class IdleNudgePostureCheckTest extends TestCase
     {
         $this->makeUnreadable($this->dir.'/fleet-token');
 
-        $this->assertOne(Severity::Unvalidated, 'secret file at '.$this->dir.'/fleet-token exists but the user running bridge:check cannot read it — make the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick) its owner');
+        $this->assertOne(
+            Severity::Unvalidated,
+            'secret file at '.$this->dir.'/fleet-token exists but the user running bridge:check cannot read it',
+            'make the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick) its owner',
+        );
     }
 
     /**
@@ -268,7 +277,7 @@ class IdleNudgePostureCheckTest extends TestCase
         try {
             $this->assertFalse(is_file($token), 'this user traverses a mode 0000 directory — run the suite as a non-root user');
             $this->assertSame(SecretFileState::NotVisible, SecretFile::state($token));
-            $this->assertOne(Severity::Fail, "the fleet token file {$token} is absent or unreachable");
+            $this->assertOne(Severity::Fail, "the fleet token file {$token} is unreachable", 're-run bridge:check as the user the idle nudge runs as');
         } finally {
             chmod($locked, 0o700);
         }
@@ -327,7 +336,7 @@ class IdleNudgePostureCheckTest extends TestCase
             (string) $cfg->problem,
         );
         $this->assertSame([], $cfg->unsetKeys);
-        $this->assertOne(Severity::Fail, 'MISCONFIGURED — BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in 1…30 (refused, not clamped); BRIDGE_IDLE_NUDGE_INSTALL is unset');
+        $this->assertOne(Severity::Fail, 'detail: BRIDGE_IDLE_NUDGE_TIMEOUT must be a whole number of seconds in 1…30 (refused, not clamped); BRIDGE_IDLE_NUDGE_INSTALL is unset');
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f): bool => str_contains($f->message, 'NOT SET UP')));
     }
 
@@ -361,6 +370,28 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->record(['measured' => true, 'agents' => ['pm' => 'not_idle'], 'failed_agents' => []]);
 
         $this->assertOne(Severity::Fail, 'is group/world-readable');
+    }
+
+    /** The fix is pasted into a terminal, so it must run as printed and end the line. */
+    public function test_the_printed_command_adds_the_instance(): void
+    {
+        $this->assertOne(Severity::Warn, 'no ENABLED `idle_nudge` job instance exists', '`'.IdleNudgeJob::spec()->addCommand().'`');
+
+        $this->assertSame(0, Artisan::call(substr(IdleNudgeJob::spec()->addCommand(), strlen('php artisan '))));
+
+        $this->assertOne(Severity::Warn, "instance 'idle-nudge' has NOT RUN yet");
+    }
+
+    /** `add` keeps a disabled instance disabled, so it is told the command that enables it. */
+    public function test_a_disabled_instance_is_told_to_enable_it(): void
+    {
+        $this->nudgeInstance('my-nudge');
+        ScheduledJob::query()->update(['enabled' => false]);
+
+        $this->assertOne(Severity::Warn, 'no ENABLED `idle_nudge` job instance exists', '`php artisan bridge:jobs enable my-nudge`');
+
+        $this->assertSame(0, Artisan::call('bridge:jobs enable my-nudge'));
+        $this->assertOne(Severity::Warn, "instance 'my-nudge' has NOT RUN yet");
     }
 
     public function test_enabled_with_no_instance_warns(): void
@@ -401,7 +432,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => false, 'reason' => 'the fleet snapshot answered HTTP 401 (token_expired)']);
 
-        $this->assertOne(Severity::Warn, 'the last pass was UNMEASURED — the fleet snapshot answered HTTP 401 (token_expired)');
+        $this->assertOne(Severity::Warn, 'detail: the fleet snapshot answered HTTP 401 (token_expired)', 'correct what the detail names');
     }
 
     public function test_no_record_is_unvalidated_not_ok(): void
@@ -449,7 +480,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->agentYaml('impl', "channel:\n  url: http://127.0.0.1:8789/\n  route_intents: true\nidle_nudge:\n  seat_id: seat-impl\n");
         config(['bridge.idle_nudge.install' => null, 'bridge.idle_nudge.enabled_explicit' => $explicit]);
 
-        $this->assertOne($severity, 'NOT NUDGED — BRIDGE_IDLE_NUDGE_INSTALL is unset and no `idle_nudge.seat_id` is declared for pm — one of the two is REQUIRED');
+        $this->assertOne($severity, 'NOT NUDGED — pm: no `idle_nudge.seat_id` in the YAML and BRIDGE_IDLE_NUDGE_INSTALL is unset', 'declare `idle_nudge.seat_id` in each of those YAMLs');
         $this->assertSame([], array_filter($this->lines(), fn (string $l): bool => str_contains($l, 'NOT SET UP') || str_contains($l, 'MISCONFIGURED')));
     }
 
@@ -467,8 +498,8 @@ class IdleNudgePostureCheckTest extends TestCase
     {
         return [
             'declared id absent' => ['seat_not_in_snapshot', 'holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares'],
-            'name declared by no seat' => ['no_declaring_seat', 'or the one the bridge took is marked `disagreed` (its own roster does not list the name): the only one that does, or, of several, the one in the room BRIDGE_IDLE_NUDGE_INSTALL names'],
-            'several answer to it' => ['duplicate_declaration', 'and BRIDGE_IDLE_NUDGE_INSTALL does not name a room holding exactly one of them. Declare `idle_nudge.seat_id`'],
+            'name declared by no seat' => ['no_declaring_seat', 'one marked `disagreed` (its own roster does not list the name) does not count'],
+            'several answer to it' => ['duplicate_declaration', 'and BRIDGE_IDLE_NUDGE_INSTALL names no room holding exactly one of them'],
             'two agents, one seat' => ['seat_claimed_twice', 'another agent here resolves to the same seat'],
         ];
     }
@@ -505,7 +536,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['pm' => 'not_idle'], 'outside_room' => ['pm'], 'failed_agents' => []]);
 
-        $this->assertOne(Severity::Warn, 'found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — pm.');
+        $this->assertOne(Severity::Warn, 'found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — pm; the seat may be another team\'s', 'declare its id as `idle_nudge.seat_id`');
     }
 
     public function test_a_seat_record_only_install_with_nothing_measured_is_not_told_about_mezzanine(): void
@@ -515,7 +546,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->record(['measured' => true, 'seats' => null, 'fleet_unmeasured' => null, 'seat_records' => ['pm' => '/home/seat/.cache/coord/pm-lane-wake-offer.json'],
             'agents' => ['pm' => 'offer_unmeasured', 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $this->assertSame(['Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, offer_unmeasured 1).'], $this->lines());
+        $this->assertSame(['Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, offer_unmeasured 1)'], $this->lines());
     }
 
     public function test_every_agent_unreadable_on_push_time_names_the_migration_and_the_receiver_config(): void
@@ -523,7 +554,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'agents' => ['impl' => 'push_time_unreadable', 'pm' => 'push_time_unreadable', 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $this->assertOne(Severity::Warn, 'every push-routed Mezzanine-sourced agent read push_time_unreadable on the last pass (not_push_routed 1, push_time_unreadable 2)');
+        $this->assertOne(Severity::Warn, 'every push-routed Mezzanine-sourced agent read push_time_unreadable on the last pass', 'put the BRIDGE_IDLE_NUDGE_* settings in .env');
         $message = $this->lines()[0];
         $this->assertStringContainsString('(a) `php artisan migrate` was not run', $message);
         $this->assertStringContainsString("(b) the webhook receiver's resolved config does not have the nudge enabled", $message);
@@ -540,7 +571,7 @@ class IdleNudgePostureCheckTest extends TestCase
             'agents' => ['impl' => 'push_time_unreadable', 'pm' => 'push_time_unreadable', 'quiet' => 'not_push_routed', 'seat' => 'nudge'], 'failed_agents' => []]);
 
         $this->assertOne(Severity::Warn, 'reload PHP-FPM');
-        $this->assertOne(Severity::Warn, 'read push_time_unreadable on the last pass (not_push_routed 1, nudge 1, push_time_unreadable 2)');
+        $this->assertOne(Severity::Warn, '(not_push_routed 1, nudge 1, push_time_unreadable 2)');
     }
 
     public function test_a_mix_of_unmeasured_reasons_keeps_the_generic_warning(): void
@@ -601,22 +632,22 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->seatRecordOnly();
         $this->agentYaml('impl', "channel:\n  url: http://127.0.0.1:8789/\n  route_intents: true\n");
 
-        $this->assertOne(Severity::Warn, 'idle_nudge: ON (the default since DL-441) but NOT SET UP for the agents it reads from Mezzanine');
+        $this->assertOne(Severity::Warn, 'idle_nudge: ON (the default) but NOT SET UP for the agents it reads from Mezzanine');
     }
 
-    /** @return array<string, array{string, string}> */
+    /** @return array<string, array{string, string, string}> */
     public static function seatRecordFaults(): array
     {
         return [
-            'home unresolved' => ['seat_record_home_unresolved', 'the process the pass ran in has no usable home'],
-            'absent' => ['seat_record_absent', "pm's seat record /home/seat/.cache/coord/pm-lane-wake-offer.json was ABSENT on the last pass"],
-            'not visible' => ['seat_record_not_visible', 'a directory above it is not traversable by the OS user the pass ran as'],
-            'unreadable' => ['seat_record_unreadable', 'was present but not read on the last pass'],
-            'malformed' => ['seat_record_malformed', 'is not a valid schema-v1 offer record'],
-            'unknown version' => ['seat_record_unknown_version', 'carries a schema version this build does not read'],
-            'another agent\'s record' => ['seat_record_agent_mismatch', 'was written for another agent: its `agent` is not `pm`, this YAML\'s agent name'],
-            'claimed twice' => ['seat_record_seat_claimed_twice', 'each compare their seat record\'s `agent` against `pm`, and one seat\'s record wakes at most one channel'],
-            'stale' => ['offer_stale', 'has NOT CHANGED for a whole horizon since its notice was pushed'],
+            'home unresolved' => ['seat_record_home_unresolved', 'the process the pass ran in has no usable home', 'write the absolute path of the seat\'s record in `idle_nudge.seat_record` of pm.yml'],
+            'absent' => ['seat_record_absent', "pm's seat record /home/seat/.cache/coord/pm-lane-wake-offer.json was ABSENT on the last pass", 'compare the path with the seat\'s own record'],
+            'not visible' => ['seat_record_not_visible', 'a directory above it is closed to the OS user the pass ran as', 'give that user, and nobody else, +x on each directory'],
+            'unreadable' => ['seat_record_unreadable', 'was present but not read on the last pass', 'give the pass\'s OS user, and nobody else, read on it'],
+            'malformed' => ['seat_record_malformed', 'is not a valid schema-v1 offer record', 'names the seat\'s wake-offer record and no other file'],
+            'unknown version' => ['seat_record_unknown_version', 'carries a schema version this build does not read', 'upgrade the bridge, or pin the seat\'s writer'],
+            'another agent\'s record' => ['seat_record_agent_mismatch', 'was written for another agent (its `agent` is not `pm`)', 'set `idle_nudge.seat_agent` in pm.yml'],
+            'claimed twice' => ['seat_record_seat_claimed_twice', 'one seat\'s record wakes at most one channel', 'in exactly one of those YAMLs'],
+            'stale' => ['offer_stale', 'has NOT CHANGED for a whole horizon since its notice was pushed', 'look at the session of that seat'],
         ];
     }
 
@@ -631,14 +662,26 @@ class IdleNudgePostureCheckTest extends TestCase
     }
 
     #[DataProvider('seatRecordFaults')]
-    public function test_a_declared_seat_record_the_pass_could_not_act_on_is_named_per_agent(string $code, string $says): void
+    public function test_a_declared_seat_record_the_pass_could_not_act_on_is_named_per_agent(string $code, string $says, string $remedy): void
     {
         $this->seatRecordOnly();
         $this->nudgeInstance(lastRunAt: Carbon::now());
         $this->record(['measured' => true, 'seats' => null, 'fleet_unmeasured' => null, 'seat_records' => ['pm' => '/home/seat/.cache/coord/pm-lane-wake-offer.json'], 'record_agents' => ['pm' => 'pm'], 'agents' => ['pm' => $code, 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $this->assertOne(Severity::Warn, $says);
-        $this->assertOne(Severity::Warn, 'This seat is not nudged.');
+        $this->assertOne(Severity::Warn, $says, $remedy);
+        $this->assertOne(Severity::Warn, ', so this seat is not nudged');
+    }
+
+    /** There is no YAML entry left to correct, so no fix may name one. */
+    public function test_a_fault_of_an_agent_no_longer_declared_waits_for_the_next_pass(): void
+    {
+        $this->nudgeInstance(lastRunAt: Carbon::now());
+        foreach (AgentVerdict::SEAT_RECORD_FAULTS as $code) {
+            $this->record(['measured' => true, 'seats' => null, 'fleet_unmeasured' => null, 'seat_records' => ['gone' => null], 'record_agents' => ['gone' => 'gone'], 'agents' => ['gone' => $code], 'failed_agents' => []]);
+
+            $this->assertOne(Severity::Warn, "gone's seat record (no longer declared)", 're-run bridge:check after the next pass, which drops this line');
+            $this->assertStringNotContainsString('gone.yml', $this->lines()[0]);
+        }
     }
 
     /** @param  string|null  $compared  the pass record's `record_agents` member for the agent; null = a record from before it */
@@ -658,9 +701,10 @@ class IdleNudgePostureCheckTest extends TestCase
     public function test_a_mismatch_under_the_yaml_agent_name_names_it_and_the_seat_agent_remedy(): void
     {
         $this->assertSame(
-            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent: its `agent` is not `kanban-solo`, "
-            .'this YAML\'s agent name (no `idle_nudge.seat_agent` is set). If this file is the intended seat\'s record — the seat\'s own agent name differs from the bridge agent name — '
-            .'set `idle_nudge.seat_agent` to the `agent` value inside it; otherwise point `idle_nudge.seat_record` at the intended seat\'s record. This seat is not nudged.',
+            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent (its `agent` is not `kanban-solo`), so this seat is not nudged"
+            ."\n  fix: if this file is the record of kanban-solo's own seat, set `idle_nudge.seat_agent` in kanban-solo.yml to the `agent` value inside it; "
+            .'otherwise point `idle_nudge.seat_record` at the record of its own seat'
+            ."\n  detail: `kanban-solo` is this YAML's agent name (no `idle_nudge.seat_agent` is set)",
             $this->mismatch("idle_nudge:\n  seat_record: /home/seat/.cache/coord/kanban-lane-wake-offer.json\n", 'kanban-solo'),
         );
     }
@@ -668,9 +712,10 @@ class IdleNudgePostureCheckTest extends TestCase
     public function test_a_mismatch_under_a_seat_agent_key_names_the_key_as_the_comparand(): void
     {
         $this->assertSame(
-            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent: its `agent` is not `kanban`, "
-            .'the value of this YAML\'s `idle_nudge.seat_agent`. If this file is the intended seat\'s record, set `idle_nudge.seat_agent` to the `agent` value inside it; '
-            .'otherwise point `idle_nudge.seat_record` at the intended seat\'s record. This seat is not nudged.',
+            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent (its `agent` is not `kanban`), so this seat is not nudged"
+            ."\n  fix: if this file is the record of kanban-solo's own seat, set `idle_nudge.seat_agent` in kanban-solo.yml to the `agent` value inside it; "
+            .'otherwise point `idle_nudge.seat_record` at the record of its own seat'
+            ."\n  detail: `kanban` is the value of this YAML's `idle_nudge.seat_agent`",
             $this->mismatch("idle_nudge:\n  seat_record: /home/seat/.cache/coord/kanban-lane-wake-offer.json\n  seat_agent: kanban\n", 'kanban'),
         );
     }
@@ -682,9 +727,9 @@ class IdleNudgePostureCheckTest extends TestCase
     public function test_a_mismatch_after_the_yaml_changed_names_the_comparand_the_pass_used_and_the_one_it_will_use(): void
     {
         $this->assertSame(
-            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent: its `agent` is not `kanban-solo`, "
-            .'the name the last pass compared it against. This YAML has changed since: the record must now carry `kanban`, the value of this YAML\'s `idle_nudge.seat_agent`, '
-            .'which the next pass judges. This seat is not nudged.',
+            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent (its `agent` is not `kanban-solo`), so this seat is not nudged"
+            ."\n  fix: re-run bridge:check after the next pass"
+            ."\n  detail: this YAML has changed since that pass: the record must now carry `kanban`, the value of this YAML's `idle_nudge.seat_agent`",
             $this->mismatch("idle_nudge:\n  seat_record: /home/seat/.cache/coord/kanban-lane-wake-offer.json\n  seat_agent: kanban\n", 'kanban-solo'),
         );
     }
@@ -692,10 +737,10 @@ class IdleNudgePostureCheckTest extends TestCase
     public function test_a_mismatch_on_a_pass_record_from_before_the_comparand_was_recorded_says_so(): void
     {
         $this->assertSame(
-            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent (the last-pass record predates the recorded comparand, "
-            .'so the name that pass compared against is not known; as declared now it is `kanban`, the value of this YAML\'s `idle_nudge.seat_agent`). '
-            .'If this file is the intended seat\'s record, set `idle_nudge.seat_agent` to the `agent` value inside it; '
-            .'otherwise point `idle_nudge.seat_record` at the intended seat\'s record. This seat is not nudged.',
+            "Warn: idle_nudge: kanban-solo's seat record /home/seat/.cache/coord/kanban-lane-wake-offer.json was written for another agent, so this seat is not nudged"
+            ."\n  fix: if this file is the record of kanban-solo's own seat, set `idle_nudge.seat_agent` in kanban-solo.yml to the `agent` value inside it; "
+            .'otherwise point `idle_nudge.seat_record` at the record of its own seat'
+            ."\n  detail: the last-pass record predates the recorded comparand, so the name that pass compared against is not known. As declared now it is `kanban`, the value of this YAML's `idle_nudge.seat_agent`",
             $this->mismatch("idle_nudge:\n  seat_record: /home/seat/.cache/coord/kanban-lane-wake-offer.json\n  seat_agent: kanban\n", null),
         );
     }
@@ -711,13 +756,13 @@ class IdleNudgePostureCheckTest extends TestCase
             'record_agents' => ['kanban-solo' => 'kanban', 'prod-agent' => 'kanban'],
             'agents' => ['kanban-solo' => 'seat_record_seat_claimed_twice', 'prod-agent' => 'seat_record_seat_claimed_twice', 'quiet' => 'not_push_routed'], 'failed_agents' => []]);
 
-        $line = fn (string $agent): string => "Warn: idle_nudge: {$agent}'s seat record declared as /home/seat/.cache/coord/kanban-lane-wake-offer.json was not read on the last pass: "
-            .'`kanban-solo`, `prod-agent` each compare their seat record\'s `agent` against `kanban`, and one seat\'s record wakes at most one channel, so none of them is sent it. '
-            .'Keep that seat\'s `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) in exactly one of those YAMLs and remove it from the others. This seat is not nudged.';
+        $line = fn (string $agent): string => "Warn: idle_nudge: {$agent}'s seat record declared as /home/seat/.cache/coord/kanban-lane-wake-offer.json was not read on the last pass: `kanban-solo`, `prod-agent` each claim the seat `kanban`, so this seat is not nudged"
+            ."\n  fix: keep `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) for that seat in exactly one of those YAMLs and remove it from the others"
+            ."\n  detail: each compares its record's `agent` against that name, and one seat's record wakes at most one channel, so none of them is sent it";
         $this->assertSame([
             $line('kanban-solo'),
             $line('prod-agent'),
-            'Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, seat_record_seat_claimed_twice 2).',
+            'Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, seat_record_seat_claimed_twice 2)',
         ], $this->lines());
     }
 
@@ -735,16 +780,23 @@ class IdleNudgePostureCheckTest extends TestCase
             'agents' => ['kanban-solo' => 'seat_record_seat_claimed_twice', 'pm-a' => 'seat_record_seat_claimed_twice', 'pm-b' => 'seat_record_seat_claimed_twice', 'prod-agent' => 'seat_record_seat_claimed_twice', 'quiet' => 'not_push_routed'],
             'failed_agents' => []]);
 
-        $line = fn (string $agent, string $seat, string $claimants): string => "Warn: idle_nudge: {$agent}'s seat record declared as /home/seat/.cache/coord/{$seat}-lane-wake-offer.json was not read on the last pass: "
-            ."{$claimants} each compare their seat record's `agent` against `{$seat}`, and one seat's record wakes at most one channel, so none of them is sent it. "
-            .'Keep that seat\'s `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) in exactly one of those YAMLs and remove it from the others. This seat is not nudged.';
+        $line = fn (string $agent, string $seat, string $claimants): string => "Warn: idle_nudge: {$agent}'s seat record declared as /home/seat/.cache/coord/{$seat}-lane-wake-offer.json was not read on the last pass: {$claimants} each claim the seat `{$seat}`, so this seat is not nudged"
+            ."\n  fix: keep `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) for that seat in exactly one of those YAMLs and remove it from the others"
+            ."\n  detail: each compares its record's `agent` against that name, and one seat's record wakes at most one channel, so none of them is sent it";
         $this->assertSame([
             $line('kanban-solo', 'kanban', '`kanban-solo`, `prod-agent`'),
             $line('pm-a', 'pm', '`pm-a`, `pm-b`'),
             $line('pm-b', 'pm', '`pm-a`, `pm-b`'),
             $line('prod-agent', 'kanban', '`kanban-solo`, `prod-agent`'),
-            'Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, seat_record_seat_claimed_twice 4).',
+            'Warn: idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass (not_push_routed 1, seat_record_seat_claimed_twice 4)',
         ], $this->lines());
+    }
+
+    private function fleetNotRead(string $tally): string
+    {
+        return 'Warn: idle_nudge: the last pass could not read the fleet snapshot, so no Mezzanine-sourced agent was judged and the absence of their nudges says nothing about idle seats'
+            ."\n  fix: correct the setting or the token the detail names (a person replaces a token, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass"
+            ."\n  detail: the fleet snapshot answered HTTP 401 (token_expired). {$tally}";
     }
 
     public function test_a_fleet_read_that_did_not_measure_is_named_beside_the_verdicts(): void
@@ -754,7 +806,7 @@ class IdleNudgePostureCheckTest extends TestCase
 
         // The whole output: the `no_declaring_seat` reading would be false guidance here.
         $this->assertSame(
-            ['Warn: idle_nudge: the last pass could not read the fleet snapshot — the fleet snapshot answered HTTP 401 (token_expired). No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. (fleet_unmeasured 1)'],
+            [$this->fleetNotRead('(fleet_unmeasured 1)')],
             $this->lines(),
         );
     }
@@ -767,7 +819,7 @@ class IdleNudgePostureCheckTest extends TestCase
 
         $this->assertSame(
             [
-                'Warn: idle_nudge: the last pass could not read the fleet snapshot — the fleet snapshot answered HTTP 401 (token_expired). No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. (fleet_unmeasured 1, nudge 1)',
+                $this->fleetNotRead('(fleet_unmeasured 1, nudge 1)'),
                 'Ok: idle_nudge: last pass measured 1 of 2 push-routed or seat-record agent(s) (fleet_unmeasured 1, nudge 1)',
             ],
             $this->lines(),
@@ -854,7 +906,7 @@ class IdleNudgePostureCheckTest extends TestCase
 
         $this->assertOne(Severity::Warn, "a's seat record /home/seat/a-offer.json was ABSENT on the last pass");
         $this->assertOne(Severity::Warn, "b's seat record (path not known: the last pass recorded none and the agent YAMLs did not load) could not be resolved");
-        $this->assertOne(Severity::Warn, "c's seat record (path not known: the last pass recorded none and the agent YAMLs did not load) was written for another agent: its `agent` is not `seat-c`, the name the last pass compared it against. If this file is the intended seat's record, set `idle_nudge.seat_agent`");
+        $this->assertOne(Severity::Warn, "c's seat record (path not known: the last pass recorded none and the agent YAMLs did not load) was written for another agent (its `agent` is not `seat-c`)", 'set `idle_nudge.seat_agent` in c.yml');
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f): bool => str_contains($f->message, 'no longer declared')));
     }
 
@@ -865,7 +917,7 @@ class IdleNudgePostureCheckTest extends TestCase
         $this->record(['measured' => false, 'reason' => 'the fleet snapshot answered HTTP 401 (token_expired)']);
 
         $this->assertOne(Severity::Fail, 'exactly one is supported');
-        $this->assertOne(Severity::Warn, 'the last pass was UNMEASURED — the fleet snapshot answered HTTP 401 (token_expired)');
+        $this->assertOne(Severity::Warn, 'detail: the fleet snapshot answered HTTP 401 (token_expired)', 'correct what the detail names');
         $this->assertSame([], array_filter($this->findings(), fn (Finding $f): bool => str_contains($f->message, 'NOT RUN yet') || str_contains($f->message, 'last ran')));
     }
 

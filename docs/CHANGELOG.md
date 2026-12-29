@@ -18,6 +18,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#15974** — **`bridge:check` now shows the fix on its own line for the checks of the install and of its background work.** This covers the config and secret directories, the endpoint URLs, the on/off settings, the database, the inbox settings, the PHP upload limit, retention, the standup digest, periodic jobs, the idle nudge, and the GitHub token of each repo. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
+  - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
+  - When no job runs the idle nudge, the fix is now the whole `bridge:jobs add` command. The one shown before lacked four required options, so it was refused. If the job exists but is switched off, the fix is the command that switches it on.
+  - A refused periodic job no longer says to disable it, because the refusal then stays in the report. The fix now names what ends it: remove the job, or the setting that blocks it.
+  - After you raise `post_max_size`, the report shows the old value until the next webhook arrives. The fix now says so.
+  - A directory with secrets that others can enter: the fix now says who must own it, and to move the inboxes of other users out of it first. A path this user cannot see is no longer a reason to open the directory.
+  - The check that keeps dev and prod databases apart no longer offers to switch itself off.
+  - Fixes that change `.env` now also say to run `php artisan config:cache` again.
 - **card#15974** — **`bridge:check` now shows the fix on its own line for the checks of the board tools, their ssh access and the client pack.** This covers the pinned ssh key line, `--probe-tools` and `--probe-tools-ssh`, the bearer token files, the board and its lanes, a lost `board_tools` block, and the client each seat runs. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - Some fixes were wrong in some cases and are corrected. A run without root now says to set `board_tools.ssh_account` before you run the check with `sudo`; without it the check looks at the files of root and reports a missing key line. An agent that is on ssh only by the default is no longer told to pin `transport: http`, which would break a seat that calls over ssh. A client pack record that cannot be read now says to run the check as the receiver's user first, because no other user can read it.

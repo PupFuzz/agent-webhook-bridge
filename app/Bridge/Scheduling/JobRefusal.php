@@ -28,6 +28,9 @@ final class JobRefusal
 
     public const DISARMED_MUTATOR = 'disarmed_mutating_handler';
 
+    /** Where the fault ends and the fix starts in {@see self::disarmedMutator()}. */
+    private const DISARMED_FIX = '. Nothing was run. ';
+
     private function __construct(
         public readonly string $reason,
         public readonly string $message,
@@ -44,13 +47,19 @@ final class JobRefusal
         );
     }
 
+    /** The fault half of a refusal text as the job row stores it, for a reader that prints its own fix. */
+    public static function faultOf(string $storedMessage): string
+    {
+        return explode(self::DISARMED_FIX, $storedMessage, 2)[0];
+    }
+
     public static function disarmedMutator(string $handler): self
     {
         return new self(
             self::DISARMED_MUTATOR,
             "handler '{$handler}' declares the state-mutating capability and this install has DISARMED it — "
                 .'it is named in BRIDGE_JOBS_DISARMED_MUTATORS'.($handler === OwedWriteRetryJob::NAME ? ' or BRIDGE_OWED_WRITE_RETRY_DISABLED=true is set' : '')
-                .'. Nothing was run. Remove that setting to re-arm it, or `php artisan bridge:jobs disable` this instance to stop it without a refusal (see docs/periodic-jobs.md).',
+                .self::DISARMED_FIX.'Remove that setting to re-arm it, or `php artisan bridge:jobs disable` this instance to stop it without a refusal (see docs/periodic-jobs.md).',
         );
     }
 }

@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\IdleNudge\AgentVerdict;
 use App\Bridge\IdleNudge\IdleNudgeConfig;
@@ -18,6 +19,7 @@ use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\ScheduledJob;
+use Closure;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Throwable;
@@ -49,6 +51,11 @@ use Throwable;
  */
 final class IdleNudgePostureCheck implements Check
 {
+    /** Either ingress of the job registry can run the pass, so both must be this one user. */
+    private const NUDGE_USER = 'the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick)';
+
+    private const RUN_PASS = 'run `php artisan bridge:jobs run` as '.self::NUDGE_USER.', which runs the jobs that are due';
+
     public function id(): string
     {
         return 'idle_nudge.posture';
@@ -70,7 +77,8 @@ final class IdleNudgePostureCheck implements Check
         try {
             $sources = IdleNudgeSources::of((new SubscriptionRegistry((string) config('bridge.config_dir')))->agentConfigs());
         } catch (Throwable $e) {
-            yield Finding::unvalidated('idle_nudge: the agent YAMLs could not be loaded ('.RedactedErrorText::of($e).'), so which agents it judges, and whether any of them needs Mezzanine, is unknown — every pass is unmeasured until they load.');
+            yield Finding::unvalidated('idle_nudge: the agent YAMLs could not be loaded, so which agents it judges is unknown and every pass is unmeasured until they load')
+                ->withDetail(RedactedErrorText::of($e).' (the "agent config" or "config dir" FAIL line has the fix). Whether any agent needs Mezzanine is not known either');
         }
 
         // The Mezzanine keys and the token file bind only while some agent needs Mezzanine, which
@@ -80,15 +88,17 @@ final class IdleNudgePostureCheck implements Check
             yield from $this->mezzanineSettings($sources);
         }
 
-        $instances = null;
+        $declared = $instances = null;
         try {
-            $instances = ScheduledJob::query()->where('handler', IdleNudgeJob::NAME)->where('enabled', true)->get();
+            $declared = ScheduledJob::query()->where('handler', IdleNudgeJob::NAME)->orderBy('name')->get();
+            $instances = $declared->where('enabled', true)->values();
         } catch (Throwable $e) {
-            yield Finding::unvalidated('idle_nudge: could not read the periodic-job registry ('.RedactedErrorText::of($e).') — whether anything runs the nudge is unknown.');
+            yield Finding::unvalidated('idle_nudge: the periodic-job registry could not be read, so whether anything runs the nudge is unknown (see the "jobs: could not read the periodic-job registry" line)')
+                ->withDetail(RedactedErrorText::of($e));
         }
 
         if ($instances !== null) {
-            yield from $this->instances($instances);
+            yield from $this->instances($instances, $declared->firstWhere('enabled', false));
         }
 
         // ⚑ A MISSING RECORD IS A FINDING ONLY WHERE A PASS WAS EXPECTED TO WRITE ONE. With the
@@ -114,16 +124,20 @@ final class IdleNudgePostureCheck implements Check
         // touched, for a feature nobody set up. The two are one either/or about the same
         // keys; neither gates the token-file leg below, nor anything after it.
         if ($cfg->unsetKeys !== []) {
-            yield Finding::warn('idle_nudge: ON (the default since DL-441) but NOT SET UP for the agents it reads from Mezzanine (those with `channel.route_intents: true` and no `idle_nudge.seat_record`) — '
-                .$cfg->problem.'. None of them is nudged. Set '.implode(', ', $cfg->unsetKeys)
-                .', give each such agent an `idle_nudge.seat_record` instead, or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false (docs/periodic-jobs.md § The idle nudge).');
+            yield Finding::warn('idle_nudge: ON (the default) but NOT SET UP for the agents it reads from Mezzanine, so none of them is nudged')
+                ->withRemedy('set '.implode(', ', $cfg->unsetKeys).' in .env, or give each such agent an `idle_nudge.seat_record` in its YAML instead, or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false; after a change to .env, '.EnvRemedy::RELOAD)
+                ->withDetail($cfg->problem.'. These agents have `channel.route_intents: true` and no `idle_nudge.seat_record`; a seat writes that record only while its `lanes.wake.enabled` is exactly `true`. A person places the token file, never an agent (docs/periodic-jobs.md § The idle nudge)');
         } elseif ($cfg->problem !== null) {
-            yield Finding::fail('idle_nudge: enabled but MISCONFIGURED — '.$cfg->problem.'. Every Mezzanine-sourced agent is unmeasured and none is nudged.');
+            yield Finding::fail('idle_nudge: enabled but MISCONFIGURED, so every Mezzanine-sourced agent is unmeasured and none is nudged')
+                ->withRemedy('correct each setting the detail names, or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false; after a change to .env, '.EnvRemedy::RELOAD)
+                ->withDetail($cfg->problem);
         }
 
         if ($cfg->roomProblem !== null) {
-            $message = 'idle_nudge: NOT NUDGED — '.$cfg->roomProblem.'. An agent that declares its `seat_id` does not need the key.';
-            yield $cfg->explicitlyEnabled ? Finding::fail($message) : Finding::warn($message);
+            $summary = 'idle_nudge: NOT NUDGED — '.implode(', ', $sources->nameMatched()).': no `idle_nudge.seat_id` in the YAML and BRIDGE_IDLE_NUDGE_INSTALL is unset, so nothing says which Mezzanine seat is the agent\'s';
+            yield ($cfg->explicitlyEnabled ? Finding::fail($summary) : Finding::warn($summary))
+                ->withRemedy('declare `idle_nudge.seat_id` in each of those YAMLs, with the id in Mezzanine of the agent\'s own seat; or set BRIDGE_IDLE_NUDGE_INSTALL in .env to the room those seats are in, and '.EnvRemedy::RELOAD)
+                ->withDetail('the fleet token reads every team\'s seats, and agent names repeat between teams. An agent that declares its `seat_id` does not need the key');
         }
 
         yield from $this->roomSetting($cfg, $sources->nameMatched());
@@ -139,11 +153,15 @@ final class IdleNudgePostureCheck implements Check
         $shown = PastedSecretShape::displayPathSetting($path);
 
         return match (SecretFile::state($path)) {
-            SecretFileState::Missing,
-            SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is absent or unreachable — every Mezzanine-sourced agent is unmeasured."),
-            SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable — chmod 600; the fleet read refuses it, so every Mezzanine-sourced agent is unmeasured."),
+            SecretFileState::Missing => Finding::fail("idle_nudge: the fleet token file {$shown} is absent, so every Mezzanine-sourced agent is unmeasured")
+                ->withRemedy('a person, never an agent, places the Mezzanine `fleet_read` token there with mode 600, owned by '.self::NUDGE_USER.'; if the token is in another file, correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env and '.EnvRemedy::RELOAD),
+            SecretFileState::NotVisible => Finding::fail("idle_nudge: the fleet token file {$shown} is unreachable, because a directory above it is closed to this user; every Mezzanine-sourced agent is unmeasured if the nudge cannot reach it either")
+                ->withRemedy('re-run bridge:check as '.self::NUDGE_USER.'; if that run cannot reach it either, move the token to a directory of that user (mode 700) and correct BRIDGE_IDLE_NUDGE_TOKEN_PATH in .env'),
+            SecretFileState::Insecure => Finding::fail("idle_nudge: the fleet token file {$shown} is group/world-readable, so the fleet read refuses it and every Mezzanine-sourced agent is unmeasured")
+                ->withRemedy(SecretFile::permsRemedy($path)),
             // The nudge may run as another user, who can read the file.
-            SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableMessage($path, 'the user the idle nudge runs as (the account whose crontab runs bridge:tick, or the receiver\'s user on an install without a tick)').'. While the user the nudge runs as cannot read it, every Mezzanine-sourced agent is unmeasured.'),
+            SecretFileState::Unreadable => Finding::unvalidated('idle_nudge: '.SecretFile::unreadableFault($path).'; if the nudge cannot read it either, every Mezzanine-sourced agent is unmeasured')
+                ->withRemedy(SecretFile::unreadableRemedy(self::NUDGE_USER)),
             SecretFileState::Usable => null,
         };
     }
@@ -151,32 +169,35 @@ final class IdleNudgePostureCheck implements Check
     /**
      * Whether ONE enabled instance runs the nudge, and ran in time.
      *
-     * @param  Collection<int, ScheduledJob>  $instances
+     * @param  Collection<int, ScheduledJob>  $instances  the enabled ones
      * @return iterable<Finding>
      */
-    private function instances(Collection $instances): iterable
+    private function instances(Collection $instances, ?ScheduledJob $disabled): iterable
     {
         if ($instances->isEmpty()) {
-            yield Finding::warn('idle_nudge: enabled, but no ENABLED `'.IdleNudgeJob::NAME.'` job instance exists, so nothing runs it. Insert one with `php artisan bridge:jobs add … --handler='.IdleNudgeJob::NAME.'` (docs/periodic-jobs.md § The idle nudge), '
-                .'or decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false.');
+            yield Finding::warn('idle_nudge: enabled, but no ENABLED `'.IdleNudgeJob::NAME.'` job instance exists, so nothing runs it')
+                ->withRemedy('run `'.($disabled === null ? IdleNudgeJob::spec()->addCommand() : "php artisan bridge:jobs enable {$disabled->name}").'`'.EnvRemedy::AS_RECEIVER_USER.', or decline it with BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if the config is cached)');
         }
         if ($instances->count() > 1) {
-            yield Finding::fail('idle_nudge: '.$instances->count().' ENABLED `'.IdleNudgeJob::NAME.'` instances ('.$instances->pluck('name')->implode(', ')
-                .') — exactly one is supported. Each reads the fleet on its own cadence against one shared dedupe record; disable all but one.');
+            yield Finding::fail('idle_nudge: '.$instances->count().' ENABLED `'.IdleNudgeJob::NAME.'` instances ('.$instances->pluck('name')->implode(', ').') — exactly one is supported')
+                ->withRemedy('keep one and run `php artisan bridge:jobs disable <name>`'.EnvRemedy::AS_RECEIVER_USER.' for each other one')
+                ->withDetail('each reads the fleet on its own cadence against one shared dedupe record');
         }
 
         // The run and staleness legs judge ONE instance's row; with none, or several, there is
         // no single row to judge.
         $instance = $instances->count() === 1 ? $instances->first() : null;
         if ($instance !== null && $instance->last_run_at === null) {
-            yield Finding::warn("idle_nudge: instance '{$instance->name}' has NOT RUN yet, so nothing has been measured.");
+            yield Finding::warn("idle_nudge: instance '{$instance->name}' has NOT RUN yet, so nothing has been measured")
+                ->withRemedy('correct what the `jobs:` lines name, if they report a fault; then wait for the next pass, or '.self::RUN_PASS);
         }
         if ($instance !== null && $instance->last_run_at !== null) {
             $ageS = (int) $instance->last_run_at->diffInSeconds(Carbon::now(), true);
-            $staleAfterS = $instance->interval_s + TickPosture::graceS($instance->interval_s);
-            if ($ageS > $staleAfterS) {
-                yield Finding::warn("idle_nudge: instance '{$instance->name}' last ran {$ageS}s ago, past its interval of {$instance->interval_s}s plus a grace of "
-                    .TickPosture::graceS($instance->interval_s).'s — the result below is old, and idle seats since then have not been looked at.');
+            $graceS = TickPosture::graceS($instance->interval_s);
+            if ($ageS > $instance->interval_s + $graceS) {
+                yield Finding::warn("idle_nudge: instance '{$instance->name}' last ran {$ageS}s ago, past its interval of {$instance->interval_s}s plus a grace of {$graceS}s, so idle seats since then have not been looked at")
+                    ->withRemedy('correct what the `jobs:` lines name (a stopped tick, or no tick on an install that gets few deliveries); to judge the seats now, '.self::RUN_PASS)
+                    ->withDetail('what the other idle_nudge lines say about the last pass is as old as that pass');
             }
         }
     }
@@ -195,7 +216,8 @@ final class IdleNudgePostureCheck implements Check
         }
 
         yield $nameMatched === []
-            ? Finding::warn('idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here — every agent read from Mezzanine declares `idle_nudge.seat_id`, which finds its seat in any room. Remove the key.')
+            ? Finding::warn('idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL is set and does NOTHING here — every agent read from Mezzanine declares `idle_nudge.seat_id`, which finds its seat in any room')
+                ->withRemedy('remove BRIDGE_IDLE_NUDGE_INSTALL from .env, '.EnvRemedy::RELOAD)
             : Finding::ok('idle_nudge: BRIDGE_IDLE_NUDGE_INSTALL names a Mezzanine ROOM and no longer limits which seats are judged: it only decides between several seats declaring one agent name, for '
                 .implode(', ', $nameMatched).'. Once each of those YAMLs declares `idle_nudge.seat_id`, the key can be removed.');
     }
@@ -212,7 +234,9 @@ final class IdleNudgePostureCheck implements Check
         try {
             $record = IdleNudgePassRecord::read();
         } catch (Throwable $e) {
-            yield Finding::unvalidated('idle_nudge: the last-pass record could not be read ('.RedactedErrorText::of($e).').');
+            yield Finding::unvalidated('idle_nudge: the last-pass record could not be read, so what the last pass concluded is unknown')
+                ->withRemedy('re-run bridge:check as '.self::NUDGE_USER.', who writes that record')
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
@@ -221,14 +245,17 @@ final class IdleNudgePostureCheck implements Check
             if ($noPassExpected) {
                 return;
             }
-            yield Finding::unvalidated('idle_nudge: no readable last-pass record at '.IdleNudgePassRecord::path().' — what the last pass concluded is unknown.');
+            yield Finding::unvalidated('idle_nudge: no readable last-pass record at '.IdleNudgePassRecord::path().', so what the last pass concluded is unknown')
+                ->withRemedy('re-run bridge:check after the next pass; if there is still no record, make that directory writable by '.self::NUDGE_USER)
+                ->withDetail('a pass made while the nudge was off writes none. One that could not write it logs `idle nudge: the last-pass record could not be written`');
 
             return;
         }
 
         if ($record['measured'] !== true) {
-            yield Finding::warn('idle_nudge: the last pass was UNMEASURED — '.(string) ($record['reason'] ?? 'no reason recorded')
-                .'. No seat was judged, so the absence of nudges says nothing about idle seats.');
+            yield Finding::warn('idle_nudge: the last pass was UNMEASURED, so no seat was judged and the absence of nudges says nothing about idle seats')
+                ->withRemedy('correct what the detail names (`php artisan bridge:jobs` prints the last error of the job), then re-run bridge:check after the next pass')
+                ->withDetail((string) ($record['reason'] ?? 'no reason recorded'));
 
             return;
         }
@@ -236,15 +263,17 @@ final class IdleNudgePostureCheck implements Check
         $agents = is_array($record['agents'] ?? null) ? $record['agents'] : [];
         $failed = is_array($record['failed_agents'] ?? null) ? $record['failed_agents'] : [];
         if ($failed !== []) {
-            yield Finding::warn('idle_nudge: the last pass FAILED to push to '.implode(', ', $failed)
-                .' — not retried for that idle period. Check the seat\'s channel server.');
+            yield Finding::warn('idle_nudge: the last pass FAILED to push to '.implode(', ', $failed).', so those seats got no nudge for that idle period')
+                ->withRemedy('make sure that the channel server of each of those seats is up: it runs inside the session of the seat, and the channel lines of the agent in this report say what they found')
+                ->withDetail('the push is not retried for that idle period');
         }
 
         $tally = $this->tally($agents);
         $fleetUnmeasured = is_string($record['fleet_unmeasured'] ?? null) ? $record['fleet_unmeasured'] : null;
         if ($fleetUnmeasured !== null) {
-            yield Finding::warn('idle_nudge: the last pass could not read the fleet snapshot — '.$fleetUnmeasured
-                .'. No Mezzanine-sourced agent was judged, so the absence of their nudges says nothing about idle seats. ('.$tally.')');
+            yield Finding::warn('idle_nudge: the last pass could not read the fleet snapshot, so no Mezzanine-sourced agent was judged and the absence of their nudges says nothing about idle seats')
+                ->withRemedy('correct the setting or the token the detail names (a person replaces a token, never an agent); a timeout, an HTTP 429 or an HTTP 5xx ends when Mezzanine answers again. Then re-run bridge:check after the next pass')
+                ->withDetail("{$fleetUnmeasured}. ({$tally})");
         }
 
         yield from $this->fleetSeatFaults($agents, is_array($record['outside_room'] ?? null) ? $record['outside_room'] : []);
@@ -265,7 +294,9 @@ final class IdleNudgePostureCheck implements Check
         $measured = array_filter($routed, fn (mixed $code): bool => ! in_array($code, AgentVerdict::UNMEASURED, true));
 
         if ($routed === []) {
-            yield Finding::warn('idle_nudge: no declared agent declares `idle_nudge.seat_record` or sets `channel.route_intents: true`, so no agent is measurable. ('.$tally.')');
+            yield Finding::warn('idle_nudge: no declared agent declares `idle_nudge.seat_record` or sets `channel.route_intents: true`, so no agent is measurable')
+                ->withRemedy('declare `idle_nudge.seat_record` in the YAML of each agent to nudge; if none should be, decline the nudge with BRIDGE_IDLE_NUDGE_ENABLED=false in .env and '.EnvRemedy::RELOAD)
+                ->withDetail("`channel.route_intents: true` makes an agent measurable too, but it also pushes every intent of that agent to its channel. ({$tally})");
 
             return;
         }
@@ -279,17 +310,18 @@ final class IdleNudgePostureCheck implements Check
         // generic all-unmeasured line below speaks for the whole population instead.
         $mezzanineRouted = $sources === null ? [] : array_diff_key($routed, $sources->seatRecords);
         if ($mezzanineRouted !== [] && array_filter($mezzanineRouted, fn (mixed $code): bool => $code !== 'push_time_unreadable') === []) {
-            yield Finding::warn('idle_nudge: every push-routed Mezzanine-sourced agent read push_time_unreadable on the last pass ('.$tally
-                .'), so no pending work could be aged. Two causes: (a) `php artisan migrate` was not run, so `agent_dispatches.push_attempted_at` does not exist; '
-                .'(b) the webhook receiver\'s resolved config does not have the nudge enabled, so it writes no push time — rebuild the config cache (`php artisan config:cache`) and reload PHP-FPM. '
-                .'Deliveries made before either is fixed stay unreadable until the seat\'s idle period ends.');
+            yield Finding::warn('idle_nudge: every push-routed Mezzanine-sourced agent read push_time_unreadable on the last pass, so no pending work could be aged')
+                ->withRemedy('run `php artisan migrate --force`; put the BRIDGE_IDLE_NUDGE_* settings in .env and not only in the environment of the tick; then rebuild the config cache (`php artisan config:cache`) and reload PHP-FPM')
+                ->withDetail('two causes: (a) `php artisan migrate` was not run, so `agent_dispatches.push_attempted_at` does not exist; '
+                    .'(b) the webhook receiver\'s resolved config does not have the nudge enabled, so it writes no push time. '
+                    ."Deliveries made before either is fixed stay unreadable until the seat's idle period ends. ({$tally})");
 
             return;
         }
         if ($measured === []) {
             // The fleet and per-seat lines above already said why, where they speak for every agent.
             if (! $fleetUnmeasured && array_diff($routed, AgentVerdict::FLEET_SEAT_FAULTS) !== []) {
-                yield Finding::warn('idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass ('.$tally.').');
+                yield Finding::warn('idle_nudge: every push-routed or seat-record agent was UNMEASURED on the last pass ('.$tally.')');
             }
 
             return;
@@ -315,16 +347,23 @@ final class IdleNudgePostureCheck implements Check
             if ($names === []) {
                 continue;
             }
-            yield Finding::warn('idle_nudge: NOT NUDGED on the last pass — '.implode(', ', $names)." ({$fault}): ".match ($fault) {
-                'seat_not_in_snapshot' => 'the fleet snapshot holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares. Correct the id, or issue the seat in Mezzanine.',
-                'no_declaring_seat' => 'no seat in any room of the fleet snapshot declares the agent\'s name as its `protocol_agent_name`, or the one the bridge took is marked `disagreed` (its own roster does not list the name): the only one that does, or, of several, the one in the room BRIDGE_IDLE_NUDGE_INSTALL names. Expected until that seat publishes its name; declaring `idle_nudge.seat_id` in the YAML finds it without one.',
-                'duplicate_declaration' => 'more than one seat in the fleet snapshot answers to it, and BRIDGE_IDLE_NUDGE_INSTALL does not name a room holding exactly one of them. Declare `idle_nudge.seat_id` in the YAML, with the Mezzanine seat_id of the agent\'s own seat.',
-                'seat_claimed_twice' => 'another agent here resolves to the same seat, and one seat\'s idleness nudges at most one agent. Give each YAML its own seat\'s `idle_nudge.seat_id`.',
-            });
+            $of = 'idle_nudge: NOT NUDGED on the last pass — '.implode(', ', $names)." ({$fault}): ";
+            yield match ($fault) {
+                'seat_not_in_snapshot' => Finding::warn($of.'the fleet snapshot holds no seat, in any room, with the `idle_nudge.seat_id` the YAML declares')
+                    ->withRemedy('correct `idle_nudge.seat_id` in the YAML to the id of the agent\'s own seat, or issue the seat in Mezzanine'),
+                'no_declaring_seat' => Finding::warn($of.'no usable seat in the fleet snapshot declares the agent\'s name')
+                    ->withRemedy('declare `idle_nudge.seat_id` in the YAML, with the id in Mezzanine of the agent\'s own seat: the seat is then found without a name')
+                    ->withDetail('a seat declares it as its `protocol_agent_name`, and one marked `disagreed` (its own roster does not list the name) does not count; of several, only the one in the room BRIDGE_IDLE_NUDGE_INSTALL names is looked at. Expected until the seat publishes its name'),
+                'duplicate_declaration' => Finding::warn($of.'more than one seat in the fleet snapshot answers to it, and BRIDGE_IDLE_NUDGE_INSTALL names no room holding exactly one of them')
+                    ->withRemedy('declare `idle_nudge.seat_id` in the YAML, with the id in Mezzanine of the agent\'s own seat'),
+                'seat_claimed_twice' => Finding::warn($of.'another agent here resolves to the same seat, and one seat\'s idleness nudges at most one agent')
+                    ->withRemedy('give each YAML the `idle_nudge.seat_id` of its own seat'),
+            };
         }
         if ($outsideRoom !== []) {
-            yield Finding::warn('idle_nudge: found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — '.implode(', ', $outsideRoom)
-                .'. If that is the agent\'s own seat it was moved or is in no room: declare its `idle_nudge.seat_id` in the YAML. If it is another team\'s seat with the same name, the agent is being judged on that seat\'s idleness until its own `idle_nudge.seat_id` is declared.');
+            yield Finding::warn('idle_nudge: found by NAME outside the room BRIDGE_IDLE_NUDGE_INSTALL names — '.implode(', ', $outsideRoom).'; the seat may be another team\'s with the same name')
+                ->withRemedy('look up the agent\'s own seat in Mezzanine and declare its id as `idle_nudge.seat_id` in the YAML')
+                ->withDetail('if the seat found is the agent\'s own, it was moved or is in no room. If it is another team\'s, the agent is judged on that seat\'s idleness until the id is declared');
         }
     }
 
@@ -354,70 +393,78 @@ final class IdleNudgePostureCheck implements Check
                 $read === null => "declared as {$declared} (the last-pass record predates the resolved path, so the path the tick read is not known)",
                 default => "declared as {$declared}",
             };
-            yield Finding::warn("idle_nudge: {$agent}'s seat record {$path} ".match ($code) {
-                'seat_record_home_unresolved' => 'could not be resolved on the last pass: it starts with `~/` and the process the pass ran in has no usable home (the account database gives its OS user none, and HOME is unset). Write the seat\'s absolute path.',
-                'seat_record_absent' => 'was ABSENT on the last pass. The seat writes it at every turn end only while its `lanes.wake.enabled` is exactly `true`; `~` in the YAML resolves against the home of the OS user the pass ran as, so a tick running as another OS user needs the seat\'s absolute path.',
-                'seat_record_not_visible' => 'could not be looked for on the last pass: a directory above it is not traversable by the OS user the pass ran as. Give that user +x on each directory down to the file (and read on the file).',
-                'seat_record_unreadable' => 'was present but not read on the last pass: not readable by the pass\'s OS user, a symbolic link (refused), or past the size bound.',
-                'seat_record_malformed' => 'is not a valid schema-v1 offer record (not a JSON object, or a member outside its contract).',
-                'seat_record_unknown_version' => 'carries a schema version this build does not read (only `v: 1`) — upgrade the bridge or pin the seat\'s writer.',
-                'seat_record_agent_mismatch' => $this->mismatch($agent, $declared, $compared, $sources),
-                'seat_record_seat_claimed_twice' => $this->claimedTwice($agent, $agents, $compared),
-                'offer_stale' => 'has NOT CHANGED for a whole horizon since its notice was pushed: the notice produced no turn end, or the seat stopped writing the record (its wake switched off, or the Stop hook no longer firing). No further notice is sent for it.',
-            }.' This seat is not nudged.');
+            $fault = fn (string $what): Finding => Finding::warn("idle_nudge: {$agent}'s seat record {$path} {$what}, so this seat is not nudged");
+            $finding = match ($code) {
+                'seat_record_home_unresolved' => $fault('could not be resolved on the last pass')
+                    ->withRemedy("write the absolute path of the seat's record in `idle_nudge.seat_record` of {$agent}.yml")
+                    ->withDetail('it starts with `~/`, and the process the pass ran in has no usable home: the account database gives its OS user none, and HOME is unset'),
+                'seat_record_absent' => $fault('was ABSENT on the last pass')
+                    ->withRemedy("compare the path with the seat's own record (normally `.cache/coord/<seat>-lane-wake-offer.json` in the home of the seat's OS user), and correct `idle_nudge.seat_record` in {$agent}.yml if it differs; if it is right, look whether the seat's `lanes.wake.enabled` is exactly `true`")
+                    ->withDetail('the seat writes the record at every turn end only while that setting is `true`. A `~` in the YAML is the home of the OS user the pass ran as, so a tick that runs as another user than the seat needs the absolute path'),
+                'seat_record_not_visible' => $fault('could not be looked for on the last pass, because a directory above it is closed to the OS user the pass ran as')
+                    ->withRemedy('give that user, and nobody else, +x on each directory down to the file and read on the file (an ACL, for example `setfacl -m u:<user>:x <directory>`)'),
+                'seat_record_unreadable' => $fault('was present but not read on the last pass')
+                    ->withRemedy("look at the file: give the pass's OS user, and nobody else, read on it; if it is a symbolic link, put the path of the real file in `idle_nudge.seat_record`")
+                    ->withDetail('it is not readable by that user, or a symbolic link (refused), or past the size bound'),
+                'seat_record_malformed' => $fault('is not a valid schema-v1 offer record')
+                    ->withRemedy("make sure that `idle_nudge.seat_record` in {$agent}.yml names the seat's wake-offer record and no other file; the seat writes that record again at its next turn end")
+                    ->withDetail('it is not a JSON object, or a member is outside its contract'),
+                'seat_record_unknown_version' => $fault('carries a schema version this build does not read (only `v: 1`)')
+                    ->withRemedy('upgrade the bridge, or pin the seat\'s writer to a version that writes `v: 1`'),
+                'seat_record_agent_mismatch' => $this->mismatch($fault, $agent, $declared, $compared, $sources),
+                'seat_record_seat_claimed_twice' => $this->claimedTwice($fault, $agent, $agents, $compared),
+                'offer_stale' => $fault('has NOT CHANGED for a whole horizon since its notice was pushed')
+                    ->withRemedy('look at the session of that seat: if a turn ends there and the record does not change, its wake is off (`lanes.wake.enabled`) or its Stop hook does not run')
+                    ->withDetail('the notice produced no turn end, or the seat stopped writing the record. No further notice is sent for it'),
+            };
+            yield $sources !== null && $declared === null
+                ? $finding->withRemedy('re-run bridge:check after the next pass, which drops this line')
+                : $finding;
         }
     }
 
     /**
      * What the record's `agent` was compared against, as the last pass RECORDED it — the verdict
-     * is that pass's, so a YAML edited since must not rewrite its reason — then the remedy for
+     * is that pass's, so a YAML edited since must not rewrite its reason — then the fix for
      * each way the two can disagree. A pass record from before the comparand was recorded falls
      * back to the YAMLs as they are now, and says so.
      *
+     * @param  Closure(string): Finding  $fault
      * @param  array<mixed>|null  $compared  the pass record's `record_agents`
      */
-    private function mismatch(string $agent, ?string $declared, ?array $compared, ?IdleNudgeSources $sources): string
+    private function mismatch(Closure $fault, string $agent, ?string $declared, ?array $compared, ?IdleNudgeSources $sources): Finding
     {
-        $remedy = "set `idle_nudge.seat_agent` to the `agent` value inside it; otherwise point `idle_nudge.seat_record` at the intended seat's record.";
         $then = is_string($compared[$agent] ?? null) ? $compared[$agent] : null;
-        if ($sources === null) {
-            return $then === null
-                ? 'was written for another agent; the last-pass record predates the recorded comparand and the agent YAMLs did not load, so the name it was compared against is not known.'
-                : "was written for another agent: its `agent` is not `{$then}`, the name the last pass compared it against. If this file is the intended seat's record, {$remedy}";
+        $finding = $fault('was written for another agent'.($then === null ? '' : " (its `agent` is not `{$then}`)"));
+        $legacy = 'the last-pass record predates the recorded comparand, so the name that pass compared against is not known';
+        $remedy = "if this file is the record of {$agent}'s own seat, set `idle_nudge.seat_agent` in {$agent}.yml to the `agent` value inside it; otherwise point `idle_nudge.seat_record` at the record of its own seat";
+
+        if ($sources === null || $declared === null) {
+            return $then === null ? $finding->withDetail($legacy) : $finding->withRemedy($remedy);
         }
-        if ($declared === null) {
-            return $then === null
-                ? 'was written for another agent; the agent is no longer declared, so the name it was compared against is not known.'
-                : "was written for another agent: its `agent` is not `{$then}`, the name the last pass compared it against. The agent is no longer declared.";
-        }
+
         $now = $sources->recordAgentOf($agent);
         $source = array_key_exists($agent, $sources->seatAgents)
             ? "the value of this YAML's `idle_nudge.seat_agent`"
             : "this YAML's agent name (no `idle_nudge.seat_agent` is set)";
-        $ifIntended = array_key_exists($agent, $sources->seatAgents)
-            ? "If this file is the intended seat's record, {$remedy}"
-            : "If this file is the intended seat's record — the seat's own agent name differs from the bridge agent name — {$remedy}";
 
-        if ($then === null) {
-            return 'was written for another agent (the last-pass record predates the recorded comparand, so the name that pass compared against is not known; '
-                ."as declared now it is `{$now}`, {$source}). {$ifIntended}";
-        }
-        if ($then !== $now) {
-            return "was written for another agent: its `agent` is not `{$then}`, the name the last pass compared it against. "
-                ."This YAML has changed since: the record must now carry `{$now}`, {$source}, which the next pass judges.";
-        }
-
-        return "was written for another agent: its `agent` is not `{$then}`, {$source}. {$ifIntended}";
+        return match (true) {
+            $then === null => $finding->withRemedy($remedy)->withDetail("{$legacy}. As declared now it is `{$now}`, {$source}"),
+            $then !== $now => $finding->withRemedy('re-run bridge:check after the next pass')
+                ->withDetail("this YAML has changed since that pass: the record must now carry `{$now}`, {$source}"),
+            default => $finding->withRemedy($remedy)->withDetail("`{$now}` is {$source}"),
+        };
     }
 
     /**
      * Every agent claiming the same seat as `$agent` on the last pass, from the comparands that
      * pass recorded — the one pass that wrote this verdict wrote `record_agents` beside it.
      *
+     * @param  Closure(string): Finding  $fault
      * @param  array<mixed>  $agents
      * @param  array<mixed>|null  $compared  the pass record's `record_agents`
      */
-    private function claimedTwice(string $agent, array $agents, ?array $compared): string
+    private function claimedTwice(Closure $fault, string $agent, array $agents, ?array $compared): Finding
     {
         $seat = (string) ($compared[$agent] ?? '');
         $claimants = array_keys(array_filter(
@@ -427,9 +474,9 @@ final class IdleNudgePostureCheck implements Check
         ));
         $names = implode(', ', array_map(fn (int|string $a): string => '`'.$a.'`', $claimants));
 
-        return "was not read on the last pass: {$names} each compare their seat record's `agent` against `{$seat}`, "
-            .'and one seat\'s record wakes at most one channel, so none of them is sent it. '
-            .'Keep that seat\'s `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) in exactly one of those YAMLs and remove it from the others.';
+        return $fault("was not read on the last pass: {$names} each claim the seat `{$seat}`")
+            ->withRemedy('keep `idle_nudge.seat_record` (and `idle_nudge.seat_agent`) for that seat in exactly one of those YAMLs and remove it from the others')
+            ->withDetail("each compares its record's `agent` against that name, and one seat's record wakes at most one channel, so none of them is sent it");
     }
 
     /** @param  array<mixed>  $agents */

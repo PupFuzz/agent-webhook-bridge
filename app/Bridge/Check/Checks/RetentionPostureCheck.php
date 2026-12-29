@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Retention\RetentionConfig;
 use App\Bridge\Retention\RetentionFootprint;
 use App\Bridge\Retention\RetentionGate;
@@ -68,13 +69,17 @@ final class RetentionPostureCheck implements Check
         $retention = RetentionConfig::fromConfig();
 
         if (! $retention->enabled) {
-            yield Finding::warn('retention: DISABLED (BRIDGE_RETENTION_ENABLED=false) — nothing prunes webhook_events/agent_dispatches/inbox lines unless you schedule bridge:prune yourself; the append-only stores grow without bound (DL-012/DL-199).');
+            yield Finding::warn('retention: DISABLED (BRIDGE_RETENTION_ENABLED=false), so webhook_events, agent_dispatches and the inbox lines grow without bound unless you schedule bridge:prune yourself')
+                ->withRemedy('schedule `php artisan bridge:prune --older-than=30d --null-payloads-older-than=7d` as '.EnvRemedy::RECEIVER_USER.', or remove BRIDGE_RETENTION_ENABLED from .env, '.EnvRemedy::RELOAD)
+                ->withDetail('this check cannot see a schedule, so the line stays on an install that has one. Both ways delete rows older than 30 days, and an event whose payload was nulled cannot be replayed');
 
             return;
         }
 
         if (! $retention->isUsable()) {
-            yield Finding::warn('retention: enabled but MISCONFIGURED — '.$retention->problem.'. Nothing is pruned (a bad window never falls back to a default cutoff). The stores grow until fixed.');
+            yield Finding::warn('retention: enabled but MISCONFIGURED, so nothing is pruned and the stores grow')
+                ->withRemedy('correct the setting the detail names in .env (retention.older_than is BRIDGE_RETENTION_OLDER_THAN, and so on), '.EnvRemedy::RELOAD)
+                ->withDetail($retention->problem.'. A bad window never falls back to a default cutoff. The gate looks at the setting again up to a day after it last saw it wrong');
 
             return;
         }
@@ -105,7 +110,9 @@ final class RetentionPostureCheck implements Check
         // operator's attention; a FOUND binary is no answer either, and so earns no green
         // line rather than an `ok` disclosing its own blindness (`Severity` corollary (A)).
         if (! $this->earlyFinishIndicated()) {
-            yield Finding::unvalidated('retention: could NOT determine whether the receiver ends the request early — bridge:check is a console command, so the SAPI running it is not the receiver\'s and does not define fastcgi_finish_request(), and no php-fpm binary was findable on the PATH this process sees (a healthy FPM install can keep it in /usr/sbin, off a non-root PATH), so this run is no evidence either way. If the receiver is NOT served under PHP-FPM, retention runs AFTER the response is flushed but BEFORE the request ends, so a keep-alive client may wait for it. Confirm how the receiver is served (see CLAUDE_DEPLOYMENT.md); if it is not PHP-FPM, either serve it under PHP-FPM or set BRIDGE_RETENTION_ENABLED=false and run bridge:prune on a schedule.');
+            yield Finding::unvalidated('retention: could NOT determine whether the receiver ends a request before retention runs; without PHP-FPM, a client may wait for a pass')
+                ->withRemedy('read the SAPI on the `receiver post_max_size:` line, there once a webhook was served: `fpm-fcgi` is PHP-FPM, nothing to do. For another SAPI, serve the receiver under PHP-FPM, or schedule bridge:prune'.EnvRemedy::AS_RECEIVER_USER.', then set BRIDGE_RETENTION_ENABLED=false')
+                ->withDetail('no php-fpm is on the PATH of this run; a healthy install can keep it in /usr/sbin');
         }
     }
 
@@ -129,11 +136,14 @@ final class RetentionPostureCheck implements Check
                 // install nothing arrives, so nothing grows — the marker can outlive the
                 // condition (webhook-driven clear, ≤30d TTL). State the fact (last pass
                 // failed, nothing pruned since) and let the timestamp speak.
-                yield Finding::warn('retention: the LAST PASS FAILED and nothing has pruned since ('
-                    .$lastError.'). Check DB/file permissions and disk space; if traffic has since resumed, watch the log for a clean `retention pass` (the marker clears itself on the next success).');
+                yield Finding::warn('retention: the LAST PASS FAILED and nothing has pruned since, so the stores grow')
+                    ->withRemedy('correct what the detail names: usually the permissions of the database or of the inbox files, or a full disk')
+                    ->withDetail($lastError.'. The marker clears itself on the next clean pass, which a delivery starts once retention.interval has gone by since the failed one; a bridge:prune by hand prunes and does not clear it');
             }
         } catch (Throwable $e) {
-            yield Finding::unvalidated('retention: could not read the last-failure marker ('.RedactedErrorText::of($e).') — the cache backend the retention gate depends on may be unreachable.');
+            yield Finding::unvalidated('retention: could not read the last-failure marker, so whether the last pass failed is unknown')
+                ->withRemedy(EnvRemedy::CACHE_STORE)
+                ->withDetail(RedactedErrorText::of($e));
         }
     }
 
@@ -155,7 +165,9 @@ final class RetentionPostureCheck implements Check
         try {
             $store = $this->store->measure();
         } catch (Throwable $e) {
-            yield Finding::unvalidated('retention: could NOT measure what the store is holding ('.RedactedErrorText::of($e).') — so this run says nothing about how much retention is holding back, and the posture line above is evidence about the CONFIG only.');
+            yield Finding::unvalidated('retention: could NOT measure what the store is holding, so the "retention: on" line is evidence about the CONFIG only')
+                ->withRemedy('correct the database error the detail names, then re-run bridge:check')
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
@@ -163,12 +175,13 @@ final class RetentionPostureCheck implements Check
         yield $this->storeLine($retention, $store);
 
         if ($retention->olderThanDays === null) {
-            yield Finding::warn('retention: the ROW-DELETE leg is OFF (retention.older_than is empty) — webhook_events rows and their agent_dispatches are NEVER deleted and grow without bound; only the payload leg runs, so an old row keeps its metadata for ever. '
-                .$store->rows.' row(s) retained now. Set BRIDGE_RETENTION_OLDER_THAN (e.g. 30d) and re-run `php artisan config:cache`.');
+            yield Finding::warn('retention: the ROW-DELETE leg is OFF (retention.older_than is empty), so webhook_events rows and their agent_dispatches are NEVER deleted and grow without bound')
+                ->withRemedy('set BRIDGE_RETENTION_OLDER_THAN in .env (30d is the shipped default; older rows are then deleted), '.EnvRemedy::RELOAD)
+                ->withDetail("{$store->rows} row(s) retained now. Only the payload leg runs, so an old row keeps its metadata for ever");
         } elseif ($retention->nullPayloadsOlderThanDays === null) {
-            yield Finding::warn('retention: payload NULLING is OFF (retention.null_payloads_older_than is empty) — '
-                .$this->nullingOffCost($retention->olderThanDays, $store)
-                .' Set BRIDGE_RETENTION_NULL_PAYLOADS_OLDER_THAN (the shipped default is 7d) and re-run `php artisan config:cache`; it IS the bridge:replay window, so choose it for how long you may need to replay.');
+            yield Finding::warn("retention: payload NULLING is OFF (retention.null_payloads_older_than is empty), so each stored payload is kept until the {$retention->olderThanDays}d row-delete window removes the row")
+                ->withRemedy('set BRIDGE_RETENTION_NULL_PAYLOADS_OLDER_THAN in .env (the shipped default is 7d; it IS the bridge:replay window, so choose it for how long you may need to replay), '.EnvRemedy::RELOAD)
+                ->withDetail($this->nullingOffCost($store));
         }
     }
 
@@ -194,8 +207,8 @@ final class RetentionPostureCheck implements Check
             return Finding::ok('retention: '.$size.' · webhook_events is EMPTY ('.$store->rows.' rows) — retention is holding nothing back.');
         }
 
-        $line = 'retention: '.$size.' · webhook_events '.$store->rows.' rows, '.$this->payloadShare($store)
-            .' · oldest row '.self::days($age);
+        $rows = 'retention: '.$size.' · webhook_events '.$store->rows.' rows';
+        $line = $rows.', '.$this->payloadShare($store).' · oldest row '.self::days($age);
 
         if ($retention->olderThanDays === null) {
             return Finding::ok($line.' old (no delete window — see the line below).');
@@ -204,9 +217,9 @@ final class RetentionPostureCheck implements Check
             return Finding::ok($line.' old, inside the '.$retention->olderThanDays.'d delete window.');
         }
 
-        return Finding::warn($line.' old, PAST the '.$retention->olderThanDays.'d delete window — rows the window should have removed are still here. A pass deletes at most '
-            .$retention->batch.' rows, so a backlog drains over successive deliveries; if this age does not fall between runs the delete leg is not running, and `php artisan bridge:prune --older-than='
-            .$retention->olderThanDays.'d` drains it in one unbounded pass.');
+        return Finding::warn($rows.' · oldest row '.self::days($age).' old, PAST the '.$retention->olderThanDays.'d delete window, so rows the window should have removed are still here')
+            ->withRemedy('run `php artisan bridge:prune --older-than='.$retention->olderThanDays.'d` as '.EnvRemedy::RECEIVER_USER.', which drains the backlog in one unbounded pass')
+            ->withDetail($this->payloadShare($store).'. A pass deletes at most '.$retention->batch.' rows, so a backlog drains over successive deliveries by itself; if this age does not fall between runs, the delete leg is not running');
     }
 
     /**
@@ -259,17 +272,15 @@ final class RetentionPostureCheck implements Check
     }
 
     /** The cost half of the nulling-OFF warning — the sentence the 894 MB install never got. */
-    private function nullingOffCost(int $rowWindowDays, RetentionFootprint $store): string
+    private function nullingOffCost(RetentionFootprint $store): string
     {
-        $horizon = 'kept until the '.$rowWindowDays.'d row-delete window removes the row.';
-
         if ($store->rowsWithPayload === 0) {
-            return 'no retained row carries a payload yet, so nothing has accrued — but every payload from the next delivery on is '.$horizon;
+            return 'no retained row carries a payload yet, so nothing has accrued';
         }
 
         return $store->rowsWithPayload.' of '.$store->rows.' retained rows still carry a full webhook payload'
             .($store->payloadBytes === null ? ' (byte size not measurable on this database driver)' : ', holding '.self::bytes($store->payloadBytes))
-            .', and nothing will null them: each is '.$horizon;
+            .', and nothing will null them';
     }
 
     /**

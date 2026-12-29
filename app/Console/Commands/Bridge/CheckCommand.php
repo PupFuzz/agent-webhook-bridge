@@ -66,6 +66,7 @@ use App\Bridge\Check\Checks\WritebackOwedWritesTableCheck;
 use App\Bridge\Check\Checks\WritebackSourceCoverageCheck;
 use App\Bridge\Check\Checks\WritebackTokenCheck;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciler;
 use App\Bridge\Check\NextStep;
 use App\Bridge\Check\NextSteps;
@@ -508,7 +509,9 @@ class CheckCommand extends BridgeCommand
                         // read kanban through `->throw()` — so this arm can relay a
                         // `RequestException` carrying a response-body summary. An envelope
                         // that cannot name its cause cannot rule that cause out either.
-                        $this->emitUnattributed(Finding::unvalidated('writeback: skipped board-visibility probe — '.UntrustedText::forOperator(RedactedErrorText::of($e))));
+                        $this->emitUnattributed(Finding::unvalidated('writeback: skipped board-visibility probe, so whether the writeback token sees the mapped boards is NOT known')
+                            ->withRemedy('correct what the detail names (a person, never an agent, places a token), then re-run bridge:check as '.EnvRemedy::RECEIVER_USER)
+                            ->withDetail(UntrustedText::forOperator(RedactedErrorText::of($e))));
                     }
                 } else {
                     $runner->noteNotRun(CheckSlot::WritebackProbe, 'writeback.json declares no repo mappings, so there is no board to probe');
@@ -688,7 +691,9 @@ class CheckCommand extends BridgeCommand
                     $ctx->boardToolsClient = WritebackClientFactory::make();
                 } catch (Throwable $e) {
                     $runner->noteNotRun(CheckSlot::BoardToolsState, 'the board-tools kanban client is unavailable (see the warning above)');
-                    $this->emitUnattributed(Finding::warn('board_tools: enabled for '.count($scopedAgents).' agent(s) with a board scope but the kanban writeback client is unavailable ('.RedactedErrorText::of($e).') — the board tools read/write via the least-privilege writeback token; place it (chmod 600) or the tools will fail at call time.'));
+                    $this->emitUnattributed(Finding::warn('board_tools: enabled for '.count($scopedAgents).' agent(s) with a board scope but the kanban writeback client is unavailable, so every board tool will fail at call time')
+                        ->withRemedy('correct what the detail names: BRIDGE_KANBAN_API_BASE_URL in .env, or the token file, which a person, never an agent, places with mode 600, owned by '.EnvRemedy::RECEIVER_USER)
+                        ->withDetail(RedactedErrorText::of($e).'. The board tools read and write with the least-privilege writeback token'));
                 }
             }
 

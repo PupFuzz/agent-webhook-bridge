@@ -45,8 +45,8 @@ class DatabaseConnectivityCheckTest extends TestCase
         // framework's prose, so the route is pinned by an input echoed back into it —
         // only the connection RESOLVER names the driver. Asserting the framework's exact
         // wording would red on a dependency bump without telling us anything more.
-        $this->assertStringStartsWith('database: ', $findings[0]->message);
-        $this->assertStringContainsString('no-such-driver', $findings[0]->message);
+        $this->assertSame('database: the connection failed, so no webhook can be stored', $findings[0]->summary);
+        $this->assertStringContainsString('no-such-driver', (string) $findings[0]->detail);
     }
 
     public function test_a_connection_that_cannot_be_opened_is_reported_rather_than_aborting_the_check(): void
@@ -65,8 +65,8 @@ class DatabaseConnectivityCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         // The complementary route, pinned the same way: this connection RESOLVES and
         // fails when PDO is asked for, and only that failure names the database path.
-        $this->assertStringStartsWith('database: ', $findings[0]->message);
-        $this->assertStringContainsString('/nonexistent-directory-for-a-bridge-check-test/bridge.sqlite', $findings[0]->message);
+        $this->assertSame('database: the connection failed, so no webhook can be stored', $findings[0]->summary);
+        $this->assertStringContainsString('/nonexistent-directory-for-a-bridge-check-test/bridge.sqlite', (string) $findings[0]->detail);
     }
 
     /**

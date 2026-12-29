@@ -162,7 +162,7 @@ final class GitHubTokenFileCheck implements Check
                 $single = $resolver->resolveFromFile();
                 yield Finding::unvalidated($single->ok()
                     ? "github token file: a token file resolves ({$single->source}), and writeback.json did not load (".self::WRITEBACK_ERROR.'), so whether a leg switched on by writeback.json needs it — and whether it can serve that leg — was NOT determined'
-                    : "github token file: {$single->problem}, and writeback.json did not load (".self::WRITEBACK_ERROR.'), so whether a leg switched on by writeback.json needs this file on this install was NOT determined');
+                    : "github token file: {$single->problem}, and writeback.json did not load (".self::WRITEBACK_ERROR.'), so whether this install needs the file was NOT determined');
             }
             yield Silence::because('no leg that reaches GitHub with a token file is switched on — nothing on this install would put one to use');
 
@@ -327,9 +327,9 @@ final class GitHubTokenFileCheck implements Check
             default => null,
         };
         if ($unmeasured !== null) {
-            return Finding::unvalidated("github token file: write scope UNMEASURED — GitHub accepts the token in {$source}, but this run could not tell whether it has the Issues and Pull requests WRITE that {$writers} need; without it GitHub refuses every write 403")
+            return Finding::unvalidated("github token file: write scope UNMEASURED — GitHub accepts the token in {$source}, but this run could not tell whether it has the WRITE rights {$writers} need")
                 ->withRemedy('check on GitHub that the token has Issues and Pull requests WRITE on those repos; `php artisan bridge:github-owed` lists what was refused'.$then)
-                ->withDetail("{$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions, so this line stays for such a token. {$reader}");
+                ->withDetail("without them, GitHub refuses every write 403. {$unmeasured}, and no read this bridge makes reports a fine-grained or installation token's own permissions, so this line stays for such a token. {$reader}");
         }
         /** @var list<string> $scopes */
         $carried = $scopes === [] ? 'no scope at all' : 'scopes: '.UntrustedText::forOperator(implode(', ', $scopes));

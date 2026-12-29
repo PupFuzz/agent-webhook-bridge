@@ -114,9 +114,10 @@ class RetentionPostureCheckTest extends TestCase
         $this->assertStringContainsString('retention: on (delete >30d', $messages[0]['message']);
 
         $this->assertStringContainsString(
-            'retention: could not read the last-failure marker (no connection to localhost:6379)',
+            "retention: could not read the last-failure marker, so whether the last pass failed is unknown\n  fix: make the cache store that CACHE_STORE in .env names answer",
             end($messages)['message'],
         );
+        $this->assertStringEndsWith('detail: no connection to localhost:6379', end($messages)['message']);
         $this->assertSame(Severity::Unvalidated, end($messages)['severity']);
     }
 
@@ -163,8 +164,10 @@ class RetentionPostureCheckTest extends TestCase
         $this->assertStringContainsString('retention: on (delete >30d', $findings[0]['message']);
 
         $this->assertSame(Severity::Unvalidated, $findings[3]['severity']);
-        $this->assertStringContainsString('could NOT determine whether the receiver ends the request early', $findings[3]['message']);
+        $this->assertStringContainsString('could NOT determine whether the receiver ends a request before retention runs', $findings[3]['message']);
         $this->assertStringNotContainsString('this PHP install has no fastcgi_finish_request()', $findings[3]['message']);
+        // An FPM install prints this line too, so the fix starts with the way to tell, not with a change.
+        $this->assertStringContainsString("\n  fix: read the SAPI on the `receiver post_max_size:` line", $findings[3]['message']);
     }
 
     /**
@@ -229,6 +232,7 @@ class RetentionPostureCheckTest extends TestCase
         // delivery is the benign reading of this line and the operator has to be able to
         // tell it from the delete leg not running at all.
         $this->assertStringContainsString('at most 500 rows', $line['message']);
+        $this->assertStringContainsString("\n  fix: run `php artisan bridge:prune --older-than=30d` as the user the receiver runs as", $line['message']);
     }
 
     /**
@@ -333,7 +337,9 @@ class RetentionPostureCheckTest extends TestCase
         // Reached through the HEALTHY posture path and the check ran on afterwards.
         $this->assertStringContainsString('retention: on (delete >30d', $messages[0]['message']);
         $this->assertSame(Severity::Unvalidated, $messages[1]['severity']);
-        $this->assertStringContainsString('could NOT measure what the store is holding (SQLSTATE[HY000]: no such table: webhook_events)', $messages[1]['message']);
+        $this->assertStringContainsString('could NOT measure what the store is holding, so', $messages[1]['message']);
+
+        $this->assertStringEndsWith('detail: SQLSTATE[HY000]: no such table: webhook_events', $messages[1]['message']);
 
         foreach ($messages as $finding) {
             $this->assertStringNotContainsString('is EMPTY', $finding['message']);

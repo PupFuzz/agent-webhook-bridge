@@ -31,7 +31,8 @@ class InstallFlagValuesCheckTest extends TestCase
         $this->assertSame([Severity::Fail, Severity::Fail], array_map(static fn (Finding $f): Severity => $f->severity, $findings));
         $this->assertStringStartsWith("APP_DEBUG='maybe' is not an on/off value", $findings[0]->message);
         $this->assertStringStartsWith("BRIDGE_SPAWN_ENABLED='nope' is not an on/off value", $findings[1]->message);
-        $this->assertStringContainsString("running with that setting's default", $findings[1]->message);
+        $this->assertStringContainsString("running with that setting's default", $findings[1]->summary);
+        $this->assertStringStartsWith('write true/false, 1/0, yes/no or on/off in .env', (string) $findings[1]->remedy);
     }
 
     public function test_a_control_byte_in_the_value_is_escaped(): void

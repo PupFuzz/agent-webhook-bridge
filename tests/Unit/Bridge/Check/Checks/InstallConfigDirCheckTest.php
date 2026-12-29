@@ -57,7 +57,8 @@ class InstallConfigDirCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set', $findings[0]->message);
+        $this->assertStringStartsWith('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set, so NO agent config was loaded', $findings[0]->summary);
+        $this->assertStringContainsString('BRIDGE_DIR in .env', (string) $findings[0]->remedy);
     }
 
     /**
@@ -79,7 +80,8 @@ class InstallConfigDirCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set', $findings[0]->message);
+        $this->assertStringStartsWith('bridge.config_dir (BRIDGE_CONFIG_DIR) is not set, so NO agent config was loaded', $findings[0]->summary);
+        $this->assertStringContainsString('BRIDGE_DIR in .env', (string) $findings[0]->remedy);
     }
 
     public function test_a_configured_dir_that_does_not_exist_is_named_in_the_failure(): void
@@ -94,10 +96,10 @@ class InstallConfigDirCheckTest extends TestCase
         // Both causes, because `is_dir()` cannot tell them apart (card#5698). The severity
         // stays `fail` on purpose — see the check's own comment: the agent loop is gated on
         // this same stat, so either cause means this run loaded no agent config.
-        $this->assertSame(
-            "config dir is not usable: {$missing} — it does not exist, or a directory above it denies this process traversal (is_dir() cannot distinguish them). Either way NO agent config was loaded this run, so every per-agent check below is MISSING, not clean; create the directory, or re-run bridge:check as a user that can traverse to it",
-            $findings[0]->message,
-        );
+        $this->assertSame("config dir is not usable: {$missing}, so NO agent config was loaded and every per-agent check is MISSING, not clean", $findings[0]->summary);
+        $this->assertStringContainsString('it does not exist, or is not a directory, or a directory above it is closed', (string) $findings[0]->detail);
+        // Another user may see it, so creating it comes after that run.
+        $this->assertStringStartsWith('re-run bridge:check as the user the receiver runs as; if that run says the same', (string) $findings[0]->remedy);
     }
 
     public function test_an_owner_only_dir_reports_ok_and_says_nothing_about_permissions(): void
@@ -125,10 +127,8 @@ class InstallConfigDirCheckTest extends TestCase
         $this->assertSame(Severity::Ok, $findings[0]->severity);
         $this->assertSame("config dir: {$this->dir}", $findings[0]->message);
         $this->assertSame(Severity::Warn, $findings[1]->severity);
-        $this->assertSame(
-            "config dir {$this->dir} is group/world-accessible (mode 0755) — chmod 700 (it holds secrets)",
-            $findings[1]->message,
-        );
+        $this->assertSame("config dir {$this->dir} is group/world-accessible (mode 0755), and it holds secrets", $findings[1]->summary);
+        $this->assertStringStartsWith("chmod 700 {$this->dir}, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it", (string) $findings[1]->remedy);
     }
 
     /** @return list<Finding> */

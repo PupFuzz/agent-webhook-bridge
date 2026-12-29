@@ -60,7 +60,10 @@ class PathVisibilityTest extends TestCase
         $this->assertNotNull($finding);
         $this->assertSame(Severity::Unvalidated, $finding->severity);
         $this->assertStringContainsString('the token', $finding->message);
-        $this->assertStringContainsString('is not visible to this user', $finding->message);
+        $this->assertStringContainsString('is not visible to this user', $finding->summary);
+        $this->assertSame('re-run bridge:check as the user that owns it', $finding->remedy);
+        // The path is often a secret behind a 0700 directory.
+        $this->assertStringContainsString('Do not open a directory that holds secrets', (string) $finding->detail);
     }
 
     public function test_the_two_worlds_are_indistinguishable_to_a_bare_stat(): void

@@ -15,6 +15,15 @@ final class InstallGuard
 {
     public static function dsnCrosstalk(): ?string
     {
+        $fault = self::dsnCrosstalkFault();
+
+        return $fault === null ? null : $fault.'. Refusing to prevent dev/prod crosstalk. '
+            .'Fix DB_DATABASE in .env, or unset BRIDGE_INSTALL_SUFFIX to skip this check.';
+    }
+
+    /** {@see self::dsnCrosstalk()} without its fix. */
+    public static function dsnCrosstalkFault(): ?string
+    {
         $suffix = (string) config('bridge.install_suffix');
         if ($suffix !== '-prod' && $suffix !== '-dev') {
             return null;   // not opted in
@@ -27,8 +36,7 @@ final class InstallGuard
         if (! str_contains($database, $expected)) {
             return sprintf(
                 "DSN safety check failed: BRIDGE_INSTALL_SUFFIX is '%s' but the database name '%s' "
-                ."does not contain '%s'. Refusing to prevent dev/prod crosstalk. "
-                .'Fix DB_DATABASE in .env, or unset BRIDGE_INSTALL_SUFFIX to skip this check.',
+                ."does not contain '%s'",
                 $suffix,
                 $database,
                 $expected,

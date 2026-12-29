@@ -74,10 +74,8 @@ class InstallEndpointUrlsCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame(
-            "bridge.receiver_base_url 'ftp://bridge.example.com' must use http or https",
-            $findings[0]->message,
-        );
+        $this->assertSame("bridge.receiver_base_url 'ftp://bridge.example.com' must use http or https", $findings[0]->summary);
+        $this->assertSame('correct BRIDGE_RECEIVER_BASE_URL in .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $findings[0]->remedy);
         // ⛔ THE CONTROL ON THE ROUTE LEG'S GATE, and it is not implied by the count above
         // on its own reading. `ftp://bridge.example.com` composes a receiver URL this app
         // routes NOWHERE, so an ungated route leg would answer `false` and add a SECOND fail
@@ -97,7 +95,8 @@ class InstallEndpointUrlsCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringStartsWith("bridge.providers.kanban.api_base_url 'http://example.com' must use https", $findings[0]->message);
+        $this->assertStringStartsWith("bridge.providers.kanban.api_base_url 'http://example.com' must use https", $findings[0]->summary);
+        $this->assertStringContainsString('correct BRIDGE_KANBAN_API_BASE_URL in .env', (string) $findings[0]->remedy);
         // That the receiver leg stayed silent is carried by the count plus the prefix
         // above, not by this line. What this adds is narrower: the refusal names only the
         // field it is about, so a validator call given the wrong label would not slip
@@ -171,7 +170,9 @@ class InstallEndpointUrlsCheckTest extends TestCase
             $findings[0]->message,
         );
         // On a cached config, a re-run right after the .env edit would print the same line again.
-        $this->assertStringContainsString('.env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check', $findings[0]->message);
+        $this->assertStringContainsString('run `php artisan config:cache` again if the config is cached, and re-run bridge:check', (string) $findings[0]->remedy);
+        // Behind a rewriting proxy the value is right, and an edit to it would end the deliveries.
+        $this->assertStringStartsWith('unless this install is behind something that rewrites the request path', (string) $findings[0]->remedy);
         // ⭐ THE DISCLOSURE HALF (canon #7). A router answers about path and query; this leg
         // must not leave an operator reading it as a verdict on whether deliveries arrive,
         // and must name the one install shape it can be WRONG about. Asserted, not trusted

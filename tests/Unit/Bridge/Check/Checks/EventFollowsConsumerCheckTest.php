@@ -387,11 +387,11 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertSame('event-consumer: scope github:owner/repo has an enabled classifier App\\Bridge\\Classifiers\\Custom (agent wb) that implements App\\Bridge\\Contracts\\DeclaresConsumedEvents but threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed', $findings[0]->summary);
+        $this->assertSame('event-consumer: scope github:owner/repo has an enabled classifier App\\Bridge\\Classifiers\\Custom (agent wb) that threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed', $findings[0]->summary);
         $this->assertSame('make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check', $findings[0]->remedy);
-        $this->assertNull($findings[0]->detail);
+        $this->assertSame('it implements App\Bridge\Contracts\DeclaresConsumedEvents', $findings[0]->detail);
         $this->assertSame(Severity::Unvalidated, $findings[1]->severity);
-        $this->assertSame('event-consumer: github:owner/repo has received \'issues\' with no consumer among the declarations this run could read, but a classifier that did not answer could consume them (see the "event-consumer: scope github:owner/repo" WARN line)', $findings[1]->summary);
+        $this->assertSame('event-consumer: github:owner/repo has received \'issues\' and no declaration this run could read consumes it, but a classifier that did not answer could (see the "event-consumer: scope github:owner/repo" WARN line)', $findings[1]->summary);
         $this->assertNull($findings[1]->remedy);
         $this->assertSame('whether these arrivals are being silently dropped could not be determined', $findings[1]->detail);
         // The two claims that were WRONG before, pinned as absences: pinning only the new

@@ -26,6 +26,7 @@ use App\Bridge\Scheduling\JobCapability;
 use App\Bridge\Scheduling\JobContext;
 use App\Bridge\Scheduling\JobHandler;
 use App\Bridge\Scheduling\JobOutcome;
+use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\AuthoredIntentPush;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\DbClock;
@@ -72,6 +73,19 @@ final class IdleNudgeJob implements JobHandler
     public function name(): string
     {
         return self::NAME;
+    }
+
+    /** The instance `bridge:check` offers: nothing declares it by itself, an operator inserts it. */
+    public static function spec(): JobSpec
+    {
+        return new JobSpec(
+            name: 'idle-nudge',
+            handler: self::NAME,
+            intervalS: 600,
+            owner: 'operator',
+            docsRef: 'docs/periodic-jobs.md',
+            justification: 'only a clock can notice an idle seat',
+        );
     }
 
     public function capability(): JobCapability

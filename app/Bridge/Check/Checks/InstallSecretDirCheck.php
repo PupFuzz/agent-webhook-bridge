@@ -6,6 +6,7 @@ use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
 use App\Bridge\Check\DirectoryPermissions;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\Finding;
 
 /**
@@ -53,7 +54,8 @@ final class InstallSecretDirCheck implements Check
         $secretDir = config('bridge.secret_dir');
 
         if (! is_string($secretDir) || ! str_starts_with($secretDir, '/')) {
-            yield Finding::fail('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute');
+            yield Finding::fail('bridge.secret_dir (BRIDGE_SECRET_DIR) is not set or not absolute, so no webhook secret and no token can be read')
+                ->withRemedy('set BRIDGE_DIR in .env to an absolute path (or BRIDGE_SECRET_DIR, when the secrets are in another directory than the agent YAMLs), '.EnvRemedy::RELOAD);
 
             return;
         }

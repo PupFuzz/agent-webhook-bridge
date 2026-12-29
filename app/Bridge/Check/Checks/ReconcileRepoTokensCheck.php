@@ -71,10 +71,16 @@ final class ReconcileRepoTokensCheck implements Check
             switch ($result->kind) {
                 case GitHubRepoProbeKind::Unresolvable:
                     $remedy = $resolver->writeTokenPathRemedyFor((string) $repo, ' holding a token that can read its pull requests') ?? "place a token that can read its pull requests (chmod 600), map it in the coordination store's [git-credential-map], or export GH_TOKEN";
-                    yield Finding::warn("reconcile: {$repo}: {$result->problem} — bridge:reconcile will FAIL for this repo until you {$remedy}; the event-driven writeback is unaffected. ".GitHubTokenResolver::givenTokenNote((string) $repo, GitHubReadLeg::Pulls->permission()));
+                    yield Finding::warn("reconcile: {$repo}: {$result->problem}, so bridge:reconcile will FAIL for this repo")
+                        ->withRemedy($remedy.', then re-run bridge:check')
+                        ->withDetail('the event-driven writeback is unaffected. '.GitHubTokenResolver::givenTokenNote((string) $repo, GitHubReadLeg::Pulls->permission()));
                     break;
                 case GitHubRepoProbeKind::Http:
-                    yield Finding::warn("reconcile: {$repo}: token from {$result->source} → HTTP {$result->status}{$result->hint} — bridge:reconcile will SKIP this repo. Fix or replace the token at that source: it is the one this repo resolves (a write_token_path in writeback.json, then the coord credential store's key for the repo, then the single token file, then GH_TOKEN).");
+                    yield Finding::warn("reconcile: {$repo}: token from {$result->source} → HTTP {$result->status}{$result->hint}, so bridge:reconcile will SKIP this repo")
+                        ->withRemedy($result->hint === ''
+                            ? 're-run bridge:check later: this answer of GitHub says nothing about the token'
+                            : 'fix or replace the token at that source (a person, never an agent), then re-run bridge:check')
+                        ->withDetail("it is the source this repo resolves: a write_token_path in writeback.json, then the coord credential store's key for the repo, then the single token file, then GH_TOKEN. ".GitHubTokenResolver::givenTokenNote((string) $repo, GitHubReadLeg::Pulls->permission()));
                     break;
                 case GitHubRepoProbeKind::Network:
                     // DL-251: this arm shared `Ok`'s silence, so "the token is valid" and
@@ -82,7 +88,9 @@ final class ReconcileRepoTokensCheck implements Check
                     // answer its question (limb (a): the probe did not complete). It stays
                     // out of the token-problem vocabulary, because a blip is still not a
                     // token-validity signal; what it reports is the ABSENCE of a verdict.
-                    yield Finding::unvalidated("reconcile: {$repo}: could NOT reach GitHub to probe the token from {$result->source} ({$result->networkMessage}) — the token was NOT validated for this repo, so this run says nothing about whether bridge:reconcile will work here (it is not evidence the token is bad). Re-run bridge:check once connectivity to api.github.com is restored.");
+                    yield Finding::unvalidated("reconcile: {$repo}: could NOT reach GitHub to probe the token from {$result->source}, so whether bridge:reconcile will work for this repo is unknown")
+                        ->withRemedy('re-run bridge:check once this host reaches api.github.com')
+                        ->withDetail("{$result->networkMessage}. The token was NOT validated, which is not evidence that it is bad");
                     break;
                 case GitHubRepoProbeKind::Ok:
                     // Measured and clean — the one arm with nothing to report.

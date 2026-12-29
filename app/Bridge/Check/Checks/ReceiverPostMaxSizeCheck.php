@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\Http\WebhookRefusalCause;
 use App\Bridge\Support\Finding;
@@ -45,20 +46,26 @@ final class ReceiverPostMaxSizeCheck implements Check
         try {
             $record = ReceiverPhpLimits::read();
         } catch (UnreadableFileException $e) {
-            yield Finding::unvalidated('receiver post_max_size: UNMEASURED — '.RedactedErrorText::of($e));
+            yield Finding::unvalidated('receiver post_max_size: UNMEASURED — this user cannot read the record that the web PHP writes of its limits')
+                ->withRemedy('re-run bridge:check as '.EnvRemedy::RECEIVER_USER.', who writes that record')
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
         $raw = $record['ini']['post_max_size'] ?? null;
         if ($record === null || $raw === null) {
-            yield Finding::unvalidated("receiver post_max_size: UNMEASURED — the web PHP that serves the receiver records its limits on the first webhook it serves after this update, and has not yet (this command's own PHP is the CLI, a different ini, and does not answer it). It must be at least {$minimum} (bridge.max_body_bytes is {$cap} B). Read it now: `php-fpm".PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION." -i | grep -E '^(Loaded Configuration File|post_max_size)'` (use the php-fpmX.Y your pool runs), then `sudo grep -rn post_max_size /etc/php/*/fpm/pool.d/` — a pool's php_admin_value/php_value overrides the ini (Apache mod_php: the apache2 php.ini and the vhost's php_value). Or re-run this after the next delivery.");
+            yield Finding::unvalidated("receiver post_max_size: UNMEASURED — the web PHP has not recorded its limits yet; it must be at least {$minimum}")
+                ->withRemedy('re-run bridge:check after the next webhook delivery')
+                ->withDetail("to read it now: `php-fpmX.Y -i | grep -E '^(Loaded Configuration File|post_max_size)'` with the version of your pool, then `sudo grep -rn post_max_size /etc/php/*/fpm/`, because a pool's php_admin_value or php_value wins (mod_php: the apache2 php.ini and the vhost). If this line stays after a delivery, the log says why (`could not record the web PHP limits`)");
 
             return;
         }
 
         $where = "{$record['sapi']}, PHP {$record['php_version']}, recorded {$record['recorded_at']}";
         if (preg_match('/\A\s*[+-]?\d+\s*[kKmMgG]?\s*\z/', $raw) !== 1) {
-            yield Finding::unvalidated("receiver post_max_size: UNMEASURED — the web PHP ({$where}) reported post_max_size '{$raw}', which this check cannot read as a size. It must be at least {$minimum} (bridge.max_body_bytes is {$cap} B).");
+            yield Finding::unvalidated("receiver post_max_size: UNMEASURED — the web PHP reported post_max_size '{$raw}', which this check cannot read as a size")
+                ->withRemedy("write post_max_size as a whole number of bytes, K, M or G, at least {$minimum}, {$this->remedy($record)}")
+                ->withDetail($where);
 
             return;
         }
@@ -75,7 +82,9 @@ final class ReceiverPostMaxSizeCheck implements Check
         }
 
         $refusal = WebhookRefusalCause::PostMaxSizeExceeded->value;
-        yield Finding::warn("receiver post_max_size: {$raw} ({$bytes} B) in the web PHP ({$where}) is below bridge.max_body_bytes {$cap} B. A delivery over post_max_size is refused with 413 before the bridge reads it, and the sender does not retry it. The receiver's log names such refusals, up to a rate limit, as `bridge receiver: 413 {$refusal}`. Raise post_max_size to at least {$minimum} {$this->remedy($record)}");
+        yield Finding::warn("receiver post_max_size: {$raw} ({$bytes} B) in the web PHP is below bridge.max_body_bytes {$cap} B, so a delivery over it is refused with 413 before the bridge reads it, and the sender does not retry it")
+            ->withRemedy("raise post_max_size to at least {$minimum} {$this->remedy($record)}")
+            ->withDetail("{$where}. The receiver's log names such refusals, up to a rate limit, as `bridge receiver: 413 {$refusal}`");
     }
 
     /**
@@ -88,10 +97,11 @@ final class ReceiverPostMaxSizeCheck implements Check
         $ini = $record['ini_file'] ?? 'the php.ini that SAPI loads';
         $v = $record['php_version'];
 
+        // The finding judges the record, and only a served webhook rewrites it.
         return match ($record['sapi']) {
-            'fpm-fcgi' => "in {$ini} — or in this install's FPM pool file if it sets php_admin_value[post_max_size] or php_value[post_max_size] (`sudo grep -rn post_max_size /etc/php/{$v}/fpm/pool.d/`), which overrides the ini — then `sudo systemctl reload php{$v}-fpm`.",
-            'apache2handler' => "in {$ini} — or in the vhost / .htaccess if it sets php_value post_max_size, which overrides the ini — then `sudo systemctl reload apache2`.",
-            default => "in {$ini} (SAPI {$record['sapi']}), or wherever that SAPI overrides it, then reload that server.",
-        };
+            'fpm-fcgi' => "in {$ini}, or in the file that overrides it (`sudo grep -rn post_max_size /etc/php/{$v}/fpm/` lists every place; a pool's php_admin_value or php_value wins), then `sudo systemctl reload php{$v}-fpm`",
+            'apache2handler' => "in {$ini}, or in the vhost or .htaccess if one sets php_value post_max_size, which overrides the ini, then `sudo systemctl reload apache2`",
+            default => "in {$ini} (SAPI {$record['sapi']}), or wherever that SAPI overrides it, then reload that server",
+        }.'; re-run bridge:check after the next webhook delivery, which records the new limit';
     }
 }

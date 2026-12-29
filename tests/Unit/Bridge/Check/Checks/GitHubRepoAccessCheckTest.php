@@ -381,7 +381,7 @@ class GitHubRepoAccessCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $finding->severity);
         $this->assertStringContainsString('belongs to an account whose role on acme/widget cannot add labels to issues and pull requests', $finding->message);
         $this->assertStringContainsString('inferred from the repo read, not a request GitHub refused', $finding->message);
-        $this->assertStringContainsString("Give the token's ACCOUNT at least the Triage role on acme/widget", $finding->message);
+        $this->assertStringContainsString("\n  fix: give the token's ACCOUNT at least the Triage role on acme/widget", $finding->message);
         $this->assertStringContainsString('protocol:invalid labels (DL-408) — will be refused', $finding->message);
         $this->assertStringNotContainsString('GitHub REFUSES', $finding->message);
     }

@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\InstallGuard;
 
@@ -45,8 +46,9 @@ final class InstallSuffixDsnCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
-        if (($crosstalk = InstallGuard::dsnCrosstalk()) !== null) {
-            yield Finding::fail($crosstalk);
+        if (($crosstalk = InstallGuard::dsnCrosstalkFault()) !== null) {
+            yield Finding::fail($crosstalk.', so every delivery is refused to prevent dev/prod crosstalk')
+                ->withRemedy('correct DB_DATABASE in .env to the database of this install, '.EnvRemedy::RELOAD.'; change BRIDGE_INSTALL_SUFFIX only after you made sure that this database is the one this install must write to');
 
             return;
         }

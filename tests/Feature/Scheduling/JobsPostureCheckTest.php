@@ -3,6 +3,7 @@
 namespace Tests\Feature\Scheduling;
 
 use App\Bridge\Check\Checks\JobsPostureCheck;
+use App\Bridge\Scheduling\JobRefusal;
 use App\Bridge\Scheduling\JobScheduler;
 use App\Bridge\Scheduling\TickAssertRecord;
 use App\Bridge\Scheduling\TickRecord;
@@ -10,6 +11,7 @@ use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Models\ScheduledJob;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Tests\Support\MaterializesChecks;
@@ -103,7 +105,9 @@ class JobsPostureCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('1 ENABLED periodic instance(s)', $findings[0]->message);
         $this->assertStringContainsString('prune-somethings', $findings[0]->message);
-        $this->assertStringContainsString('bridge:jobs install-tick', $findings[0]->message);
+        $this->assertStringStartsWith('run `php artisan bridge:jobs install-tick` as the account that owns the checkout, never root', (string) $findings[0]->remedy);
+        // The line stays until the horizon is declared: "adopted" is read from the setting, not from the crontab.
+        $this->assertStringContainsString('BRIDGE_JOBS_TICK_EXPECTED_EVERY=600', (string) $findings[0]->remedy);
         // The claim it must NOT make: that these jobs are dead. On a busy install they run.
         $this->assertStringContainsString('after-response gate', $findings[0]->message);
     }
@@ -257,7 +261,34 @@ class JobsPostureCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('ENABLED periodic instance(s)', $findings[0]->message);
         $this->assertSame(Severity::Fail, $findings[1]->severity);
-        $this->assertStringContainsString("instance 'a-job' was REFUSED", $findings[1]->message);
+        $this->assertStringContainsString("instance 'a-job' was REFUSED", $findings[1]->summary);
+        $this->assertStringStartsWith('run `php artisan bridge:jobs remove a-job` if that handler is gone for good', (string) $findings[1]->remedy);
+        $this->assertSame("no handler named 'gone' exists in this build", $findings[1]->detail);
+    }
+
+    /**
+     * The refusal text on the row offers `disable`, which leaves the refused status on the row
+     * and so leaves this line: the check prints the two ways that end it.
+     */
+    public function test_a_disarmed_instance_is_told_the_ways_that_end_the_line(): void
+    {
+        $job = $this->row([
+            'last_status' => ScheduledJob::STATUS_REFUSED,
+            'last_summary' => JobRefusal::DISARMED_MUTATOR,
+            'last_error' => JobRefusal::disarmedMutator('owed_write_retry')->message,
+        ]);
+
+        $refused = $this->findingsOf(new JobsPostureCheck)[1];
+
+        $this->assertStringContainsString('BRIDGE_JOBS_DISARMED_MUTATORS', (string) $refused->detail);
+        $this->assertStringNotContainsString('bridge:jobs disable', $refused->message);
+        $this->assertStringContainsString('`php artisan bridge:jobs remove a-job`', (string) $refused->remedy);
+
+        $this->assertSame(0, Artisan::call('bridge:jobs', ['action' => 'disable', 'name' => $job->name]));
+        $this->assertStringContainsString('was REFUSED', $this->messages($this->findingsOf(new JobsPostureCheck)));
+
+        $this->assertSame(0, Artisan::call('bridge:jobs', ['action' => 'remove', 'name' => $job->name]));
+        $this->assertStringNotContainsString('was REFUSED', $this->messages($this->findingsOf(new JobsPostureCheck)));
     }
 
     /**
@@ -387,7 +418,8 @@ class JobsPostureCheckTest extends TestCase
 
             $this->assertNotSame([], $findings, 'an unreadable horizon must not be silent');
             $this->assertSame(Severity::Warn, $findings[0]->severity);
-            $this->assertStringContainsString('the tick freshness alarm is OFF', $findings[0]->message);
+            $this->assertStringContainsString('the tick freshness alarm is OFF', $findings[0]->summary);
+            $this->assertStringStartsWith('set it in .env to the seconds between two runs', (string) $findings[0]->remedy);
         }
 
         // The control: a readable declaration produces no such line.
@@ -413,6 +445,7 @@ class JobsPostureCheckTest extends TestCase
         $findings = $this->findingsOf(new JobsPostureCheck);
 
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
-        $this->assertStringContainsString('could not read the periodic-job registry', $findings[0]->message);
+        $this->assertStringContainsString('could not read the periodic-job registry', $findings[0]->summary);
+        $this->assertStringContainsString('php artisan migrate', (string) $findings[0]->remedy);
     }
 }
