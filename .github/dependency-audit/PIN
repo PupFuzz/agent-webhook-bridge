@@ -5,8 +5,10 @@
 # SOURCE. `templates/security/` of the `coord` plugin (agent-board-framework), at the `version`
 # below, copied byte for byte. Left out: `npm-shipped-imports.selftest.sh` and its
 # `fixtures/shipped-imports/` trees, which `fixtures/README.md` still describes because it is an
-# unedited copy too. The workflows that these suites test are not pinned: they carry this repo's
-# own values.
+# unedited copy too. The workflows that these suites test are not checked against a PIN:
+# `dependency-audit.yml` and `dependency-ref-matrix.yml` carry this repo's own values, and
+# `dependency-advisory-notices.yml` is an unedited copy that no PIN covers, so a change to it here
+# is not reported.
 #
 # TO MOVE THE PIN: copy the files from the new plugin version, refresh the workflows from the same
 # version (`CLAUDE_TESTING.md` § CI lists the differences to keep), run each suite as
