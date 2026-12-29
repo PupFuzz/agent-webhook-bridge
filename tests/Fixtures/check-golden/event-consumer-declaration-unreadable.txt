@@ -20,7 +20,8 @@ WARN: standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no
 WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it
   fix: run `php artisan bridge:jobs add idle-nudge --handler=idle_nudge --interval=600 --owner='operator' --docs-ref='docs/periodic-jobs.md' --justification='only a clock can notice an idle seat'` as the user the receiver runs as, or decline it with BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if the config is cached)
 OK: agent config ok: wb
-WARN: agent wb: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo — run bridge:provision
+WARN: agent wb: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo
+  fix: run `php artisan bridge:init --agent=wb` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
 WARN: agent wb: github API token not readable at <INSTALL>/github/token — bridge:provision will SKIP github scopes
 WARN: event-consumer: scope github:owner/repo has an enabled classifier Tests\Fixtures\UnreadableDeclarationClassifier (agent wb) that threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed
   fix: make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check

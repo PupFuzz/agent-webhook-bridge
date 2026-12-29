@@ -20,7 +20,8 @@ WARN: standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no
 WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it
   fix: run `php artisan bridge:jobs add idle-nudge --handler=idle_nudge --interval=600 --owner='operator' --docs-ref='docs/periodic-jobs.md' --justification='only a clock can notice an idle seat'` as the user the receiver runs as, or decline it with BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if the config is cached)
 OK: agent config ok: gh-agent
-WARN: agent gh-agent: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo — run bridge:provision
+WARN: agent gh-agent: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo
+  fix: run `php artisan bridge:init --agent=gh-agent` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
 OK: github token source: source single token file; file <INSTALL>/github/token; repos none of the repos this install maps; authenticates as gh-bot
 FAIL: github webhook: owner/repo has NO repo webhook delivering to this install's receiver, so nothing upstream wakes this install for that scope (subscribed by gh-agent)
   fix: add a webhook by hand in the repo's Settings then Webhooks (someone with admin:repo_hook on owner/repo): payload URL <BRIDGE_RECEIVER_BASE_URL>/github?b=owner/repo, content type application/json, secret = the content of the per-scope HMAC secret file at <INSTALL>/github/webhook-secret-scope-owner%2Frepo (a person copies it at a terminal, never an agent); tick the events that docs/writeback.md section The repo webhook names, and any other in the consumed list that `php artisan bridge:check --format=json` prints for owner/repo under event_consumers. Then re-run bridge:check

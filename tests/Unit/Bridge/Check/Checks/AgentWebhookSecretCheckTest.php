@@ -62,6 +62,22 @@ class AgentWebhookSecretCheckTest extends TestCase
         );
     }
 
+    public function test_a_missing_github_secret_names_the_command_that_creates_it_and_the_webhook_to_set(): void
+    {
+        $findings = $this->findingsFor([['provider' => 'github', 'scopes' => ['acme/app']]]);
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Warn, $findings[0]->severity);
+        $this->assertSame(
+            "agent prod-agent: github:acme/app has no secret at {$this->dir}/github/webhook-secret-scope-acme%2Fapp",
+            $findings[0]->summary,
+        );
+        $this->assertSame(
+            'run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo\'s webhook; or, if that webhook\'s present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook',
+            $findings[0]->remedy,
+        );
+    }
+
     /**
      * The arm no fixture reaches. The mode is asserted verbatim rather than as "is insecure": the
      * operator's next action is `chmod 600`, and a message that lost the mode would still
