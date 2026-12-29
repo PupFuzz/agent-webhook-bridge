@@ -103,7 +103,6 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Handlers/KanbanMoveCardHandler.php::dlNumberOf#1' => 'mixed $value is a card payload dl_number; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCardProjection.php::capDescription#1' => 'mixed $raw is a board row\'s description; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCallRefusal.php::errorEntries#1' => 'mixed $value is a value decoded from a board 422 body\'s `errors`; the array literal holds it only behind is_string()',
-        'Bridge/Check/Checks/BoardToolsHttpProbeCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Check/Checks/ChannelTransportCheck.php::markerLeg#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         // card#11200 / DL-452: a ConfigException naming the BRIDGE_CI_AWAIT_TTL value read (the check and the
         // tool), an agent-config ConfigException (the tool), and a CiRunsReadException whose message the
@@ -144,8 +143,6 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Tools/BoardSearchTool.php::homeLanes#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardTakeCardTool.php::inProgressColumn#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardTakeCardTool.php::refuseIfFinished#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Tools/BoardToolAgentResolver.php::readToken#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Tools/BoardToolAgentResolver.php::readToken#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#3' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

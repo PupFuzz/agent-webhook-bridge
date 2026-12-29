@@ -45,7 +45,8 @@ final class BoardToolsSuppressedCheck implements Check
                 continue;
             }
 
-            yield Finding::fail("board_tools: agent {$config->agentName}: {$bt->suppressedReason} — board tools are OFF for this agent (a default-on block could not be satisfied). Fix the config, or set enabled: false to stage it silently.");
+            yield Finding::fail("board_tools: agent {$config->agentName}: {$bt->suppressedReason} — board tools are OFF for this agent (a default-on block could not be satisfied)")
+                ->withRemedy("correct the board_tools block in {$config->agentName}.yml (docs/config-schema.md § board_tools), or, to keep the tools off on purpose, set `enabled: false` in it (the other keys can stay, but a `retired:` key must be a text with the date and the reason, or go); then re-run bridge:check");
         }
 
         yield Silence::because('no config carries a default-on board_tools block that could not satisfy itself — the scan covers every config, including a fleet with no board_tools at all');

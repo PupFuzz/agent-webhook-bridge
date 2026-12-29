@@ -3,6 +3,7 @@
 namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\LedgerRemedy;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
 use App\Bridge\ClientUpdate\ClientFleet;
@@ -159,6 +160,8 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
         $this->supersededFor = $supersededFor ?? ClientFleet::callSupersededFor(...);
     }
 
+    private const ITS_COPY = 'A tool the seat does not offer may be missing from ITS copy rather than from this bridge, and reading that as a bridge fault sends the remedy to the wrong side.';
+
     private readonly Closure $isApproved;
 
     private readonly Closure $supersededFor;
@@ -206,7 +209,9 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
             // failure rather than the seat's silence. An unmigrated install is the live
             // cause — `bridge:check` must not ABORT on it (CheckRunner deliberately does
             // not catch), and must not report a green or a red it did not measure.
-            yield Finding::unvalidated("board_tools: agent {$name}: could NOT read the client-half record — ".RedactedErrorText::of($e).". This run says nothing about the seat's board-tools client half in either direction. If this install has not run `php artisan migrate` since the upgrade that added board_tools_client_calls, run it and re-run bridge:check.");
+            yield Finding::unvalidated("board_tools: agent {$name}: could NOT read the client-half record, so this run says nothing about the seat's board-tools client half in either direction")
+                ->withRemedy(LedgerRemedy::migrate('board_tools_client_calls'))
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
@@ -222,31 +227,28 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
         // seat told to call board_my_cards would be refused `not_served` and report nothing.
         $call = ServedTools::make()->reportingCall($bt);
         $remedy = $call === null
-            ? 'This agent is served NO tool (its ci_tools line says why), so the seat has no call to report with — fix the block, then ask the seat to make one call.'
-            : "ASK THE SEAT to make one board-tools call ({$call}) and re-run bridge:check — do NOT re-provision the seat on the strength of this line.";
-        $blind = 'the bridge cannot tell a seat that was never wired from one that is simply idle — it may not read the seat\'s own keypair or .mcp.json (an account may only read its own files), so the seat has to tell it, and calling IS the telling.';
+            ? 'follow the fix of this agent\'s ci_tools line, then ask the seat to make one call: it is served NO tool now, so it has no call to report with'
+            : "ASK THE SEAT to make one board-tools call ({$call}) and re-run bridge:check — do NOT re-provision the seat on the strength of this line";
+        $blind = 'THIS IS NOT EVIDENCE THE SEAT IS UNWIRED: the bridge cannot tell a seat that was never wired from one that is simply idle — it may not read the seat\'s own keypair or .mcp.json (an account may only read its own files), so the seat has to tell it, and calling IS the telling';
 
         if ($record === null) {
-            yield Finding::unvalidated("board_tools: agent {$name}: client half UNREPORTED — this install has recorded no successful board-tools call from that seat. THIS IS NOT EVIDENCE THE SEAT IS UNWIRED: {$blind} {$remedy}");
+            yield Finding::unvalidated("board_tools: agent {$name}: client half UNREPORTED — this install has recorded no successful board-tools call from that seat")
+                ->withRemedy($remedy)
+                ->withDetail($blind);
 
             return;
         }
 
         $age = HumanAge::secondsSince($record->lastSuccessAt);
         if ($age > $ttl) {
-            yield Finding::unvalidated("board_tools: agent {$name}: client half UNREPORTED — the seat's last successful board-tools call was ".HumanAge::floored($age).' ago (over '.$record->transport.'), older than the '.HumanAge::floored($ttl)." freshness window, so this run says nothing about whether it still works. THIS IS NOT EVIDENCE THE SEAT IS UNWIRED: {$blind} {$remedy}");
+            yield Finding::unvalidated("board_tools: agent {$name}: client half UNREPORTED — the seat's last successful board-tools call was ".HumanAge::floored($age).' ago (over '.$record->transport.'), older than the '.HumanAge::floored($ttl).' freshness window, so this run says nothing about whether it still works')
+                ->withRemedy($remedy)
+                ->withDetail($blind);
 
             return;
         }
 
-        // ⚑ THE PREDICATE IS THE PROVENANCE ALONE, not provenance-AND-transport. Only
-        // `bridge:tools-call` can write `sshd` — the HTTP controller states `NotSshd` as a
-        // constant — and that command refuses any agent whose transport is not `ssh`, so
-        // `transport === 'ssh'` is already implied and re-asserting it here would be a guard
-        // over a state no writer can produce. NULL falls through with `not_sshd`: an
-        // unmeasured row is not a measured negative, and neither is proven. `$provenance`
-        // was resolved inside the fail-soft envelope above, for the reason stated there.
-        // ONE clause, appended to BOTH green lines, so the two arms cannot drift into
+        // ONE clause for BOTH doors, so the two arms cannot drift into
         // reporting the seat's version differently — they differ in what they claim about
         // the CALLER, and nothing about the version depends on that.
         // DL-478: the version compared is the fleet ledger's time-ordered evidence, by the one rule
@@ -259,30 +261,38 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
             $superseded = null;
             $fleetFault = RedactedErrorText::of($e);
         }
-        [$stale, $versionClause] = $superseded === null
+        $version = $superseded === null
             ? $this->versionClause($record->clientVersion, $name, $bt->clientUpdateApprovalRequired)
             : $this->supersededClause($record->clientVersion, $superseded, $name, $bt->clientUpdateApprovalRequired);
-        if ($stale && $fleetFault !== null) {
-            $versionClause .= ' Whether a launch or install the client updater reported after this call supersedes it could not be read (the fleet ledger did not answer: '.UntrustedText::forOperator($fleetFault).'), so the call\'s own version was compared; bridge:client-fleet names the seat\'s state.';
-        }
 
-        if ($record->provenance === CallProvenance::Sshd) {
-            $sshd = ("board_tools: agent {$name}: client half REPORTED THROUGH THE SSH DOOR — a successful board-tools call for this agent was recorded ".HumanAge::floored($age).' ago, over '.$record->transport.", and the process that served it carried sshd's session environment, had NO CONTROLLING TERMINAL, and carried no SSH_TTY — the shape of the pinned pty-less forced command. THAT RULES OUT what a bare record could not: the `bridge:check --probe-tools` HTTP probe and every other http call, since that door states its provenance as a constant and never measures; EVERY hand-run FROM A TERMINAL — an ssh login shell, a tmux pane, a screen window, this host's own console — because a terminal hand-run keeps its controlling terminal even when stdin is a pipe, and this process had none; a hand-run whose lineage held a pty and still carried SSH_TTY; and anything running with no ssh session environment at all. TWO THINGS IT DOES NOT RULE OUT, so it STILL DOES NOT NAME THE CALLER: ANY OTHER PTY-LESS ssh INVOCATION of this command, `ssh <host> '<command>'` included — `bridge:check --probe-tools-ssh` and `provision-board-tools.py --self-cert` drive exactly that and are INDISTINGUISHABLE from the seat here, so if either has been run since, this line may be that run; and a hand-run from a TERMINAL-LESS context carrying SSH_CONNECTION — a cron entry or a systemd user unit after `systemctl --user import-environment`, an agent tool harness, or a setsid wrapper.").' '.$versionClause;
+        // ⚑ THE PREDICATE IS THE PROVENANCE ALONE, not provenance-AND-transport. Only
+        // `bridge:tools-call` can write `sshd` — the HTTP controller states `NotSshd` as a
+        // constant — and that command refuses any agent whose transport is not `ssh`, so
+        // `transport === 'ssh'` is already implied and re-asserting it here would be a guard
+        // over a state no writer can produce. NULL falls through with `not_sshd`: an
+        // unmeasured row is not a measured negative, and neither is proven. `$provenance`
+        // was resolved inside the fail-soft envelope above, for the reason stated there.
+        [$door, $said] = $record->provenance === CallProvenance::Sshd
+            ? [' THROUGH THE SSH DOOR', 'a successful board-tools call for this agent was recorded '.HumanAge::floored($age).' ago, over '.$record->transport.", and the process that served it carried sshd's session environment, had NO CONTROLLING TERMINAL, and carried no SSH_TTY — the shape of the pinned pty-less forced command. THAT RULES OUT what a bare record could not: the `bridge:check --probe-tools` HTTP probe and every other http call, since that door states its provenance as a constant and never measures; EVERY hand-run FROM A TERMINAL — an ssh login shell, a tmux pane, a screen window, this host's own console — because a terminal hand-run keeps its controlling terminal even when stdin is a pipe, and this process had none; a hand-run whose lineage held a pty and still carried SSH_TTY; and anything running with no ssh session environment at all. TWO THINGS IT DOES NOT RULE OUT, so it STILL DOES NOT NAME THE CALLER: ANY OTHER PTY-LESS ssh INVOCATION of this command, `ssh <host> '<command>'` included — `bridge:check --probe-tools-ssh` and `provision-board-tools.py --self-cert` drive exactly that and are INDISTINGUISHABLE from the seat here, so if either has been run since, this line may be that run; and a hand-run from a TERMINAL-LESS context carrying SSH_CONNECTION — a cron entry or a systemd user unit after `systemctl --user import-environment`, an agent tool harness, or a setsid wrapper."]
+            : ['', 'a successful board-tools call for this agent was recorded '.HumanAge::floored($age).' ago, over '.$record->transport.". THAT IS THE CALL, NOT THE CALLER: `bridge:check --probe-tools`, `provision-board-tools.py --self-cert` and a hand-run `bridge:tools-call --agent={$name}` on this host stamp the same row, so a recorded call means the door OPENED — not necessarily that the seat opened it."];
+        $reported = "board_tools: agent {$name}: client half REPORTED{$door} — ";
 
-            yield $stale ? Finding::warn($sshd) : Finding::ok($sshd);
+        if ($version['remedy'] === null) {
+            yield Finding::ok($reported."{$said} {$version['clause']}");
 
             return;
         }
-
-        $reported = "board_tools: agent {$name}: client half REPORTED — a successful board-tools call for this agent was recorded ".HumanAge::floored($age).' ago, over '.$record->transport.". THAT IS THE CALL, NOT THE CALLER: `bridge:check --probe-tools`, `provision-board-tools.py --self-cert` and a hand-run `bridge:tools-call --agent={$name}` on this host stamp the same row, so a recorded call means the door OPENED — not necessarily that the seat opened it. ".$versionClause;
-
-        yield $stale ? Finding::warn($reported) : Finding::ok($reported);
+        yield Finding::warn($reported."but {$version['clause']}, so that seat runs a STALE channel server")
+            ->withRemedy($version['remedy'])
+            ->withDetail($version['note']
+                .($fleetFault === null ? '' : ' Whether a launch or install the client updater reported after this call supersedes it could not be read (the fleet ledger did not answer: '.UntrustedText::forOperator($fleetFault).'), so the call\'s own version was compared; bridge:client-fleet names the seat\'s state.')
+                .' The call: '.rtrim($said, '.'));
     }
 
     /**
-     * The version half of a green line: `[isStale, clause]` (card#8974 / DL-364).
+     * The version half of a REPORTED line (card#8974 / DL-364): the clause, and for a stale seat the fix and a note.
      *
-     * ⛔ `isStale` IS TRUE ON EXACTLY ONE INPUT — a reported version that COMPARED older
+     * ⛔ A FIX IS RETURNED, AND THE LINE IS A `warn`, ON EXACTLY ONE INPUT — a reported version that COMPARED older
      * than the operand (the published client once one is published, else the bundled
      * snapshot). Every other shape (no report, an operand that could not be read, a current or
      * newer client) is a green line, because none of them measured a stale seat and a `warn`
@@ -295,7 +305,7 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
      * pre-release and build tags — so this leg would report STALE on a snapshot the
      * provisioner calls current, and re-deploying would never clear the line.
      *
-     * @return array{0: bool, 1: string}
+     * @return array{clause: string, remedy: ?string, note: string}
      */
     private function versionClause(?string $reported, string $agent, bool $approvalRequired = false): array
     {
@@ -323,7 +333,7 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
                 default => 'Re-deploy the seat\'s channel server to get the comparison.',
             };
 
-            return [false, 'CLIENT VERSION NOT REPORTED (client < '.ClientVersion::FIRST_REPORTING_SNAPSHOT.') — the reference channel server sends its own snapshot version from '.ClientVersion::FIRST_REPORTING_SNAPSHOT.' onward, so this call came from an older copy, or from a caller that is not a channel server at all (`bridge:check --probe-tools`, `provision-board-tools.py --self-cert`, a hand-run `bridge:tools-call`). THAT IS NOT EVIDENCE THE SEAT IS STALE — nothing was compared. '.$toCompare];
+            return self::notStale('CLIENT VERSION NOT REPORTED (client < '.ClientVersion::FIRST_REPORTING_SNAPSHOT.') — the reference channel server sends its own snapshot version from '.ClientVersion::FIRST_REPORTING_SNAPSHOT.' onward, so this call came from an older copy, or from a caller that is not a channel server at all (`bridge:check --probe-tools`, `provision-board-tools.py --self-cert`, a hand-run `bridge:tools-call`). THAT IS NOT EVIDENCE THE SEAT IS STALE — nothing was compared. '.$toCompare);
         }
 
         // ⚑ THE BUNDLED MANIFEST IS THE BRIDGE'S OWN TRACKED FILE, which is why this reads
@@ -351,19 +361,20 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
         // agrees with the tool that acts on it and CLEARS when the operator follows it. A
         // leading non-digit is the case where the whole tuple is a fabrication.
         if (preg_match('/^[0-9]/', $reported) !== 1) {
-            return [false, self::notCompared($reported, "`{$reported}` does not begin with a digit, so it is not a version the staleness comparator can order — that comparator matches `bin/provision-board-tools.py`, the tool that actually decides whether a deployed snapshot is replaced, and it reads each dot-separated chunk's leading digits. Comparing it would rank a fabricated 0 rather than the seat's version. Ask that seat what it is running")];
+            return self::notStale(self::notCompared($reported, "`{$reported}` does not begin with a digit, so it is not a version the staleness comparator can order — that comparator matches `bin/provision-board-tools.py`, the tool that actually decides whether a deployed snapshot is replaced, and it reads each dot-separated chunk's leading digits. Comparing it would rank a fabricated 0 rather than the seat's version. Ask that seat what it is running"));
         }
 
         if ($publishedFault !== null) {
             // Not compared against the BUNDLED copy instead: that is the stale question this
             // leg stopped asking once a pack is published, and a record that will not read does
             // not establish that none is published. board_tools.client_pack_source names it.
-            return [false, self::notCompared($reported, 'this bridge\'s published client pack record cannot be read ('.UntrustedText::forOperator($publishedFault).'), so the client its seats take could not be established; board_tools.client_pack_source names the recovery')];
+            return self::notStale(self::notCompared($reported, 'this bridge\'s published client pack record cannot be read ('.UntrustedText::forOperator($publishedFault).'), so the client its seats take could not be established; board_tools.client_pack_source names the recovery'));
         }
 
         if ($published instanceof PublishedClientPack) {
             if (ChannelSnapshotManifest::compareVersions($reported, $published->clientVersion) < 0) {
-                $behind = "CLIENT VERSION {$reported} IS OLDER THAN THE {$published->clientVersion} THIS BRIDGE PUBLISHES — that seat runs a STALE channel server, so a tool it does not offer may be missing from ITS copy rather than from this bridge, and reading that as a bridge fault sends the remedy to the wrong side.";
+                $older = "CLIENT VERSION {$reported} IS OLDER THAN THE {$published->clientVersion} THIS BRIDGE PUBLISHES";
+                $onACopy = "for a seat still on a copied snapshot, bootstrap it first ({$bootstrap}, from a bridge checkout at this bridge's release tag)";
                 // An agent that requires approval is offered nothing until the published content is
                 // approved for it (DL-433), so neither a restart nor a bootstrap can clear this until
                 // then (review r2). A ledger that will not answer is said, never read as either.
@@ -374,18 +385,25 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
                         $approved = null;
                     }
                     if ($approved !== true) {
-                        $approve = "`php artisan bridge:client-approve {$agent} {$published->bridgeRelease} --reason=…`";
-
-                        return [true, $behind.($approved === false
-                            ? " This agent requires approval and release {$published->bridgeRelease}'s client is not approved for it, so the bridge offers it nothing: approve it ({$approve}); a session of that seat then stages it in the background and the launch after installs it (a seat still on a copied snapshot bootstraps instead: {$bootstrap})."
-                            : " This agent requires approval, and whether release {$published->bridgeRelease}'s client is approved for it could not be read (the fleet ledger did not answer): if it is not, approve it ({$approve}); a seat is offered nothing until then. bridge:client-fleet names the seat's state.")];
+                        return [
+                            'clause' => $older,
+                            'remedy' => ($approved === null ? 'read the seat\'s state in `php artisan bridge:client-fleet`; if the client is not approved, ' : '')
+                                ."a person decides whether that seat may run release {$published->bridgeRelease}, and if so approves it: `php artisan bridge:client-approve {$agent} {$published->bridgeRelease} --reason=\"…\"`; then restart its session until it runs that release; {$onACopy}",
+                            'note' => self::ITS_COPY.' This agent requires approval, and '.($approved === null
+                                ? "whether release {$published->bridgeRelease}'s client is approved for it could not be read (the fleet ledger did not answer); a seat is offered nothing until then."
+                                : "release {$published->bridgeRelease}'s client is not approved for it, so the bridge offers it nothing. Once it is, a session of that seat stages it in the background and the launch after installs it."),
+                        ];
                     }
                 }
 
-                return [true, $behind." A seat on its client root stages the published release in the background of a session and installs it at the launch after (DL-476): RESTART that session once bridge:client-fleet shows it `restart owed` (it also shows an update that failed). A seat still on a copied snapshot does not: bootstrap it onto the published client ({$bootstrap}), then restart that session. The version is read when the channel server starts, so neither changes what this line reports until the restart."];
+                return [
+                    'clause' => $older,
+                    'remedy' => "RESTART that session once `php artisan bridge:client-fleet` shows the seat as `restart owed`; {$onACopy}",
+                    'note' => self::ITS_COPY.' A seat on its client root stages the published release in the background of a session and installs it at the launch after (DL-476); bridge:client-fleet also shows an update that failed. The version is read when the channel server starts, so nothing changes what this line reports until the restart.',
+                ];
             }
 
-            return [false, "Client version {$reported} is at or ahead of the {$published->clientVersion} this bridge publishes."];
+            return self::notStale("Client version {$reported} is at or ahead of the {$published->clientVersion} this bridge publishes.");
         }
 
         $bundled = ChannelSnapshotManifest::readManifest($this->bundledDir.'/package.json');
@@ -394,14 +412,18 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
                 ? ChannelSnapshotManifest::manifestReason($bundled['status'])
                 : 'declares no version';
 
-            return [false, self::notCompared($reported, "this checkout's {$this->bundledDir}/package.json {$why}, so there was no bundled version to compare it against. That file is tracked in this checkout: restore or repair it, and check that this process can read it")];
+            return self::notStale(self::notCompared($reported, "this checkout's {$this->bundledDir}/package.json {$why}, so there was no bundled version to compare it against. That file is tracked in this checkout: restore or repair it, and check that this process can read it"));
         }
 
         if (ChannelSnapshotManifest::compareVersions($reported, $bundled['version']) < 0) {
-            return [true, "CLIENT VERSION {$reported} IS OLDER THAN THE {$bundled['version']} THIS BRIDGE BUNDLES — that seat runs a STALE channel server, so a tool it does not offer may be missing from ITS copy rather than from this bridge, and reading that as a bridge fault sends the remedy to the wrong side. Re-copy this checkout's {$this->bundledDir} over the seat's deployed directory, run npm ci in it, and RESTART that session: the version is read when the channel server starts, so a re-deploy on its own does not change what this line reports."];
+            return [
+                'clause' => "CLIENT VERSION {$reported} IS OLDER THAN THE {$bundled['version']} THIS BRIDGE BUNDLES",
+                'remedy' => "for a seat that runs a copied snapshot: copy this checkout's {$this->bundledDir} over the seat's deployed directory, run `npm ci` in it, and RESTART that session. A seat that runs from a client root must not be copied over: publish this release's client pack (`php artisan bridge:client-pack:install`), and it updates itself",
+                'note' => self::ITS_COPY.' The version is read when the channel server starts, so a new copy on its own does not change what this line reports.',
+            ];
         }
 
-        return [false, "Client version {$reported} is at or ahead of the {$bundled['version']} this bridge bundles."];
+        return self::notStale("Client version {$reported} is at or ahead of the {$bundled['version']} this bridge bundles.");
     }
 
     /**
@@ -409,18 +431,29 @@ final class BoardToolsClientHalfCheck implements PerAgentCheck
      * client the seat installed after it is what is compared, through {@see self::versionClause()}.
      *
      * @param  array{what: string, at: Carbon, installed_release: string, installed_client_version: ?string}  $superseded
-     * @return array{0: bool, 1: string}
+     * @return array{clause: string, remedy: ?string, note: string}
      */
     private function supersededClause(?string $reported, array $superseded, string $agent, bool $approvalRequired): array
     {
         $lead = 'That call came from '.($reported !== null ? "client {$reported}" : 'a client that reports no version').", but the client updater reported {$superseded['what']} after it (".HumanAge::floored((int) $superseded['at']->diffInSeconds(now(), true))." ago), so that call no longer says which client the seat starts: it installed release {$superseded['installed_release']}";
         $installed = $superseded['installed_client_version'];
         if ($installed === null) {
-            return [false, $lead.', and its install line names no client version, so nothing was compared.'];
+            return self::notStale($lead.', and its install line names no client version, so nothing was compared.');
         }
-        [$stale, $clause] = $this->versionClause($installed, $agent, $approvalRequired);
+        $version = $this->versionClause($installed, $agent, $approvalRequired);
+        $lead .= " (client {$installed}), and that client is what is compared. ";
 
-        return [$stale, $lead." (client {$installed}), and that client is what is compared. ".$clause];
+        return $version['remedy'] === null
+            ? self::notStale($lead.$version['clause'])
+            : ['note' => $lead.$version['note']] + $version;
+    }
+
+    /**
+     * @return array{clause: string, remedy: null, note: string}
+     */
+    private static function notStale(string $clause): array
+    {
+        return ['clause' => $clause, 'remedy' => null, 'note' => ''];
     }
 
     /**
