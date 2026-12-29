@@ -50,7 +50,7 @@ class SeverityMarkerTest extends TestCase
         $this->assertMatchesRegularExpression('/^OK: database: connected$/m', $output);
         $this->assertMatchesRegularExpression('/^OK: install-suffix DSN check: ok$/m', $output);
         $this->assertMatchesRegularExpression(
-            '/^UNVALIDATED: retention: could NOT determine whether the receiver ends the request early/m',
+            '/^UNVALIDATED: retention: could NOT determine whether the receiver ends a request before retention runs/m',
             $output,
         );
 

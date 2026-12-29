@@ -262,7 +262,7 @@ class JobsPostureCheckTest extends TestCase
         $this->assertStringContainsString('ENABLED periodic instance(s)', $findings[0]->message);
         $this->assertSame(Severity::Fail, $findings[1]->severity);
         $this->assertStringContainsString("instance 'a-job' was REFUSED", $findings[1]->summary);
-        $this->assertStringStartsWith('run `php artisan bridge:jobs remove a-job` if that handler is gone for good', (string) $findings[1]->remedy);
+        $this->assertStringStartsWith('if that handler is gone for good, run `php artisan bridge:jobs remove a-job` as the user the receiver runs as; otherwise install the build that has it', (string) $findings[1]->remedy);
         $this->assertSame("no handler named 'gone' exists in this build", $findings[1]->detail);
     }
 

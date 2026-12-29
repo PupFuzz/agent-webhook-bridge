@@ -305,7 +305,7 @@ final class JobsPostureCheck implements Check
         return Finding::fail("jobs: instance '{$name}' was REFUSED and nothing ran")
             ->withRemedy($job->last_summary === JobRefusal::DISARMED_MUTATOR
                 ? 'to run it, remove the setting the detail names from .env, '.EnvRemedy::RELOAD." after its next run; to keep the handler off, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER
-                : "run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER.' if that handler is gone for good; otherwise install the build that has it, and this line ends when the job next runs')
+                : "if that handler is gone for good, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER.'; otherwise install the build that has it, and this line ends when the job next runs')
             ->withDetail(JobRefusal::faultOf((string) $job->last_error));
     }
 
