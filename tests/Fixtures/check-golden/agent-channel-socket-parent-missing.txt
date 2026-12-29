@@ -15,7 +15,9 @@ WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so n
 OK: agent config ok: prod-agent
 WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
 WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes
-WARN: agent prod-agent: channel.socket parent dir <INSTALL>/no-such-dir does not exist — live-wake will silently no-op. On systemd Linux this is /run/user/<uid>; a uid change (host restore) breaks it. Repoint channel.socket, or write it uid-agnostically as ${XDG_RUNTIME_DIR}/…
+WARN: agent prod-agent: channel.socket parent dir <INSTALL>/no-such-dir does not exist — live-wake will silently no-op
+  fix: if <INSTALL>/no-such-dir is the /run/user/<uid> of the account the session runs as, start the session: systemd makes that directory when the account logs in and removes it after its last logout. If the account's uid changed (a host restore) or the path is wrong, correct channel.socket in prod-agent.yml
+  detail: channel.socket may be written uid-agnostically as ${XDG_RUNTIME_DIR}/…, which expands to the runtime directory of the user that READS the config: use it only where the receiver and the session run as the same OS user
 UNVALIDATED: agent prod-agent: channel.server_path not declared — snapshot not validated
 OK: agent roster: the coord roster at <INSTALL>/coordination.config.json is readable by this run's OS user (uid <UID>). ⚠ The receiver reads it as its PHP-FPM pool user, which this run does not measure: run sudo -u <pool user> php artisan bridge:check to measure that user (a pool user that cannot read it refuses every take as install_fault.coord_config_unreadable and answers 5xx to kanban deliveries).
 OK: agent prod-agent: kanban user 137 (seat 'prod-agent' on 'kanban.example.com' in the coord roster)

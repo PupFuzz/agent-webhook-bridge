@@ -101,6 +101,13 @@ final class ChannelSnapshotProbe
     private const LAUNCH_ASSERT = 'check-channel-snapshot.py';
 
     /**
+     * How a damaged client root is repaired. The command is `ClientFleet::bootstrapCommand()`'s,
+     * spelled here because this class may reach only classes that cannot execute anything; a test
+     * holds the two together.
+     */
+    private const REBOOTSTRAP = 're-bootstrap the client: on the seat, as its own OS user, from a bridge checkout at this bridge\'s release tag, run `python3 bin/provision-board-tools.py --role b --bootstrap-client --agent <agent> --project-dir <its-claude-project-dir> --channel-name <its-mcp-servers-key>`, then restart its session';
+
+    /**
      * @param  ?string  $serverPath  the agent's resolved `channel.server_path` (already
      *                               normalized to a directory), or null when undeclared
      * @param  string  $bundledDir  this checkout's `examples/channel-servers`
@@ -139,10 +146,13 @@ final class ChannelSnapshotProbe
                 return self::probe(dirname($resolved), $bundledDir);
             }
             if (file_exists($resolved)) {
-                return [Finding::fail("channel server path {$where} names a file, not the channel-server directory — point channel.server_path at the deployed DIRECTORY (only the ".self::ENTRY_FILE.' entry form is normalized to its directory for you)')];
+                return [Finding::fail("channel server path {$where} names a file, not the channel-server directory")
+                    ->withRemedy('set channel.server_path in the agent\'s YAML to the deployed DIRECTORY')
+                    ->withDetail('only the '.self::ENTRY_FILE.' entry form is normalized to its directory for you')];
             }
 
-            return [Finding::fail("channel server path does not resolve (dangling symlink or removed directory): {$where} — the MCP server will not launch at next session start; the link target moved, repoint the symlink (or re-deploy the directory)")];
+            return [Finding::fail("channel server path does not resolve (dangling symlink or removed directory): {$where} — a session that starts its channel server from there will not get one")
+                ->withRemedy('set channel.server_path to the directory the seat\'s .mcp.json starts the channel server from. If it is this one, repoint the symlink, or deploy the directory again (examples/channel-servers/README.md § Install). If the seat runs on another host, remove channel.server_path: this check cannot see that host (docs/multi-host.md)')];
         }
 
         $deployedDir = realpath($resolved) ?: $resolved;
@@ -250,7 +260,10 @@ final class ChannelSnapshotProbe
     {
         $echo = UntrustedText::forOperator($deployedDir);
 
-        return Finding::unvalidated("channel server snapshot at {$echo} was NOT launch-tested — bridge:check never executes node, so a green run here is not evidence the entry will LOAD at the next session start (every leg above is stat-derived: a deployment missing a module the entry imports satisfies all of them and still dies on ERR_MODULE_NOT_FOUND). Run ".self::LAUNCH_ASSERT." {$echo} ON THAT SEAT, as the OS user whose session launches the channel server — launching it from here would only prove it for the bridge's user, a different PATH and a different node. Not on that seat's PATH? It is a bridge seat tool shipped in the client pack: a seat on the self-updating client has it in its client root's bin/, and docs/seat-tools.md describes the PATH install and how a seat still on a copied channel server gets it");
+        return Finding::unvalidated("channel server snapshot at {$echo} was NOT launch-tested, so a green run here is not evidence the entry will LOAD at the next session start")
+            ->withRemedy('Run '.self::LAUNCH_ASSERT.' <that directory> ON THAT SEAT, as the OS user whose session launches the channel server')
+            ->withDetail('bridge:check never executes node: every leg is stat-derived, and a deployment missing a module the entry imports satisfies all of them and still dies on ERR_MODULE_NOT_FOUND. Launching it from here would only prove it for the bridge\'s user, a different PATH and a different node. '
+                .self::LAUNCH_ASSERT.' is a bridge seat tool shipped in the client pack: a seat on the self-updating client has it in its client root\'s bin/, and docs/seat-tools.md describes the PATH install and how a seat still on a copied channel server gets it.');
     }
 
     /**
@@ -276,7 +289,7 @@ final class ChannelSnapshotProbe
      */
     private static function versionLeg(string $deployedDir, string $bundledDir): array
     {
-        $resync = self::resyncCommand($deployedDir, $bundledDir);
+        $resync = self::resyncRemedy($bundledDir);
         $echo = UntrustedText::forOperator($deployedDir);
         $deployed = ChannelSnapshotManifest::readManifest($deployedDir.'/package.json');
         if ($deployed['status'] !== 'ok') {
@@ -287,17 +300,17 @@ final class ChannelSnapshotProbe
             // replace a whole directory to fix one corrupt manifest — while it DOES
             // overwrite the entry file and every other local edit on its way past.
             $advice = match ($deployed['status']) {
-                'absent' => $resync,
+                'absent' => "check that channel.server_path names the directory the seat starts its channel server from; then {$resync}",
                 // ⚠ Widened from the permission remedy alone (card#9121): the guarded reader
                 // this status now comes from also withholds on a path whose bytes cannot be
                 // attributed to the deployment, so a remedy naming permissions as the only
                 // cause would be a wrong-but-specific instruction on the shapes it does not
                 // cover. Both remedies are stated; neither is asserted as the cause.
-                'unreadable' => "re-run bridge:check as the agent's user or grant it read access to the file — and if that package.json is not a plain regular file, replace it with one",
-                default => 'repair the manifest — its `version` field is what the staleness compare reads',
+                'unreadable' => 'give the user that runs bridge:check read access to that package.json, or, where it is a symlink or no regular file, have its owner put a plain file there',
+                default => 'repair the manifest (it must be a JSON object), and keep the version its neighbour files have: a newer number would hide that they are older',
             };
 
-            return [Finding::unvalidated("channel server snapshot at {$echo}: package.json ".ChannelSnapshotManifest::manifestReason($deployed['status'])." — cannot tell whether the deployed copy is stale; {$advice}")];
+            return [Finding::unvalidated("channel server snapshot at {$echo}: package.json ".ChannelSnapshotManifest::manifestReason($deployed['status']).'; cannot tell whether the deployed copy is stale')->withRemedy($advice)];
         }
 
         // The BUNDLED manifest is this checkout's own file and deliberately does NOT
@@ -315,12 +328,15 @@ final class ChannelSnapshotProbe
             // a tracked file). DL-236 (h) fixed it; the sibling has since gone with
             // its leg (DL-237), so this is the only survivor of that pair — the
             // reason it spells its action is unchanged.
-            return [Finding::unvalidated("this checkout's {$bundledDir}/package.json ".ChannelSnapshotManifest::manifestReason($bundled['status'])." — the deployed snapshot at {$echo} (version ".UntrustedText::forOperator($deployed['version']).') cannot be version-compared; that file is tracked in this checkout, so restore or repair it, and check that this process can read it')];
+            return [Finding::unvalidated("this checkout's {$bundledDir}/package.json ".ChannelSnapshotManifest::manifestReason($bundled['status']).", so the deployed snapshot at {$echo} (version ".UntrustedText::forOperator($deployed['version']).') cannot be version-compared')
+                ->withRemedy('restore or repair it (it is tracked in this checkout), and check that this process can read it')];
         }
 
         $comparison = ChannelSnapshotManifest::compareVersions($deployed['version'], $bundled['version']);
         if ($comparison < 0) {
-            return [Finding::warn("channel server snapshot at {$echo} is STALE (deployed ".UntrustedText::forOperator($deployed['version'])." < bundled {$bundled['version']}) — the next session starts on the older copy; {$resync}. To stop it recurring, deploy as a SYMLINK to {$bundledDir} rather than a copy: it resolves into the checkout, so there is nothing left to drift (a copy is still the answer when the deployment is on another host or another OS user's filesystem — see docs/multi-host.md)")];
+            return [Finding::warn("channel server snapshot at {$echo} is STALE (deployed ".UntrustedText::forOperator($deployed['version'])." < bundled {$bundled['version']}), so the next session starts on the older copy")
+                ->withRemedy($resync)
+                ->withDetail("to stop it recurring, move the seat onto the self-updating client once (CLAUDE_DEPLOYMENT.md § Multi-agent channel-server distribution), or deploy as a SYMLINK to {$bundledDir} rather than a copy: it resolves into the checkout, so there is nothing left to drift. A symlink needs a seat whose OS user can read this checkout, and `npm ci` run in its examples/channel-servers.")];
         }
 
         // `>=`, and no second line for the NEWER case. Until DL-237 one existed, and
@@ -333,13 +349,13 @@ final class ChannelSnapshotProbe
     }
 
     /**
-     * The one re-sync instruction both sites that need it hand out, spelled once — the
-     * STALE `warn` and the absent-deployed-manifest `unvalidated`. ("Both WARN sites"
-     * until DL-251; only one of the two is a `warn` now.)
+     * The one re-sync instruction, for the STALE `warn` and for a deployed manifest that is
+     * absent. It names the deployed directory in words: that path is foreign text,
+     * and a command an operator pastes must not hold it.
      */
-    private static function resyncCommand(string $deployedDir, string $bundledDir): string
+    private static function resyncRemedy(string $bundledDir): string
     {
-        return 're-copy the WHOLE directory (cp -R '.$bundledDir.'/. '.UntrustedText::forOperator($deployedDir).'/) then run npm ci in it';
+        return "if that directory is a copy, re-copy the WHOLE directory as the OS user who owns it (`cp -R {$bundledDir}/. <that directory>/`; that user must be able to read this checkout), run `npm ci` in it, and restart the seat's session; if it is part of another bridge checkout, update that checkout instead";
     }
 
     /**
@@ -376,11 +392,14 @@ final class ChannelSnapshotProbe
         $entry = $deployedDir.'/'.self::ENTRY_FILE;
         $echo = UntrustedText::forOperator($deployedDir);
         if (! is_file($entry)) {
-            return [Finding::fail('channel server entry '.UntrustedText::forOperator($entry).' does not exist — channel.server_path does not point at a channel-server deployment; the MCP server will not launch at next session start')];
+            return [Finding::fail('channel server entry '.UntrustedText::forOperator($entry).' does not exist: channel.server_path does not point at a channel-server deployment, and a session that starts one from there will not get it')
+                ->withRemedy('set channel.server_path to the directory the seat\'s .mcp.json starts the channel server from; if it is this one, deploy the whole channel-server directory there again (examples/channel-servers/README.md § Install)')];
         }
 
         if (! is_dir($deployedDir.'/'.self::NODE_MODULES)) {
-            return [Finding::fail("channel server dependencies are not installed at {$echo} (no node_modules) — the entry's bare imports (the MCP SDK, hono) die on ERR_MODULE_NOT_FOUND at next session start; run npm ci in {$echo}")];
+            return [Finding::fail("channel server dependencies are not installed at {$echo} (no node_modules), so the entry dies on ERR_MODULE_NOT_FOUND at next session start")
+                ->withRemedy('run `npm ci` in that directory as the OS user who owns it, then restart the seat\'s session')
+                ->withDetail('the entry imports the MCP SDK and hono by bare name')];
         }
 
         return [Finding::ok("channel server deployment at {$echo} has its entry file and node_modules — a presence check, not a load test: nothing here executes node, and whether the installed dependency TREE is complete is npm ci's business")];
@@ -418,7 +437,9 @@ final class ChannelSnapshotProbe
         // What a bootstrapped seat's `.mcp.json` launches; without it no release under the root is
         // started, however intact (review r3). A direct child, so the caller's gate covers the stat.
         if (! is_file($root.'/'.self::CLIENT_ENTRY)) {
-            return [Finding::fail("channel server path {$echo} is a CLIENT ROOT with no ".self::CLIENT_ENTRY.' — the file a bootstrapped seat\'s .mcp.json launches — so nothing under it starts at next session start; re-bootstrap it (`provision-board-tools.py --role b --bootstrap-client` on the seat)')];
+            return [Finding::fail("channel server path {$echo} is a CLIENT ROOT with no ".self::CLIENT_ENTRY.', so nothing under it starts at next session start')
+                ->withRemedy(self::REBOOTSTRAP)
+                ->withDetail(self::CLIENT_ENTRY.' is the file a bootstrapped seat\'s .mcp.json launches')];
         }
         $pointer = ChannelSnapshotManifest::readClientPointer($root.'/'.self::CLIENT_POINTER);
         if ($pointer['status'] !== 'ok') {
@@ -426,7 +447,11 @@ final class ChannelSnapshotProbe
                 ? 'does not name a bare X.Y.Z bridge_release'
                 : ChannelSnapshotManifest::manifestReason($pointer['status']);
 
-            return [Finding::unvalidated("channel server path {$echo} is a CLIENT ROOT, but its ".self::CLIENT_POINTER." {$why} — its entry.mjs then starts the newest intact release under versions/, which this check does not establish, so whether it will start is not known here; re-bootstrap it (`provision-board-tools.py --role b --bootstrap-client` on the seat)")];
+            return [Finding::unvalidated("channel server path {$echo} is a CLIENT ROOT, but its ".self::CLIENT_POINTER." {$why}, so which release will start, if any, is not known here")
+                ->withRemedy($pointer['status'] === 'unreadable'
+                    ? 'give the user that runs bridge:check read access to that '.self::CLIENT_POINTER.'; if its own OS user cannot read it either, or it is no regular file, '.self::REBOOTSTRAP
+                    : self::REBOOTSTRAP)
+                ->withDetail('without a readable pointer, entry.mjs starts the newest intact release under versions/, which this check does not establish')];
         }
 
         $release = $pointer['release'];
@@ -437,16 +462,19 @@ final class ChannelSnapshotProbe
         }
         if (! is_file($client.'/'.self::ENTRY_FILE)) {
             $head = "channel server path {$echo} is a CLIENT ROOT whose ".self::CLIENT_POINTER." names release {$release}, but {$clientEcho} has no ".self::ENTRY_FILE;
-            $fix = 're-bootstrap it (`provision-board-tools.py --role b --bootstrap-client` on the seat)';
             $other = self::anotherReleaseWithAnEntry($root, $release);
             if ($other === null) {
-                return [Finding::fail("{$head}, and no other release under versions/ has one — its entry.mjs has no release it can start, so the channel will not start at next session start; {$fix}")];
+                return [Finding::fail("{$head}, and no other release under versions/ has one, so the channel will not start at next session start")->withRemedy(self::REBOOTSTRAP)];
             }
 
-            return [Finding::warn("{$head} — its entry.mjs passes that release over and starts another intact one if there is one ({$other}; whether it is intact is not checked here); {$fix}")];
+            return [Finding::warn("{$head}, so the seat does not start the release it should")
+                ->withRemedy(self::REBOOTSTRAP)
+                ->withDetail("its entry.mjs passes that release over and starts another intact one if there is one ({$other}; whether it is intact is not checked here)")];
         }
         if (! is_dir($client.'/'.self::NODE_MODULES)) {
-            return [Finding::fail("channel server path {$echo} is a CLIENT ROOT whose release {$release} has no node_modules at {$clientEcho} — the server's bare imports die on ERR_MODULE_NOT_FOUND at next session start, and entry.mjs does not try another release after a failed import; re-bootstrap it (`provision-board-tools.py --role b --bootstrap-client` on the seat)")];
+            return [Finding::fail("channel server path {$echo} is a CLIENT ROOT whose release {$release} has no node_modules at {$clientEcho}, so the server dies on ERR_MODULE_NOT_FOUND at next session start")
+                ->withRemedy(self::REBOOTSTRAP)
+                ->withDetail('entry.mjs does not try another release after a failed import')];
         }
 
         return [Finding::ok("channel server path {$echo} is a CLIENT ROOT: ".self::CLIENT_POINTER." names release {$release}, whose server entry and node_modules are present — a presence check, not a load test. It is not version-compared with this checkout: it updates itself from this bridge at each launch, and board_tools.client_fleet reports what it runs")];

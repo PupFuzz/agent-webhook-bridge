@@ -45,6 +45,9 @@ class AgentCoordinationIdentityCheckTest extends TestCase
         $this->assertStringContainsString('agent me: identity.github_user_id = 269788076', $findings[0]->message);
         $this->assertStringContainsString('no shared-identities.json entry declares that account shared', $findings[0]->message);
         $this->assertStringContainsString('THIS SEAT IS DEAF', $findings[0]->message);
+        $this->assertStringContainsString('Only this agent: change nothing', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('Several agents: delete identity.github_user_id from me.yml', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('a question, not a verdict', (string) $findings[0]->detail);
     }
 
     /**
@@ -65,6 +68,7 @@ class AgentCoordinationIdentityCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('The shared declaration WINS', $findings[0]->message);
+        $this->assertSame('delete identity.github_user_id from me.yml', $findings[0]->remedy);
         $this->assertStringNotContainsString('THIS SEAT IS DEAF', $findings[0]->message);
     }
 

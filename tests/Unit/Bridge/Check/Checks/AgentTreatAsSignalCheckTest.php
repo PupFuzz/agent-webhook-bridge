@@ -35,7 +35,9 @@ class AgentTreatAsSignalCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringStartsWith('agent alpha: ', $findings[0]->message);
-        $this->assertStringContainsString('treat_as_signal references name(s) with no matching agent config: ghost', $findings[0]->message);
+        $this->assertStringContainsString('treat_as_signal references name(s) with no matching agent config: ghost', $findings[0]->summary);
+        $this->assertStringContainsString('in echo_suppression.treat_as_signal of alpha.yml', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('an empty treat_as_signal lets the events of every other actor through', (string) $findings[0]->detail);
     }
 
     public function test_it_is_silent_when_every_name_resolves(): void
@@ -50,10 +52,8 @@ class AgentTreatAsSignalCheckTest extends TestCase
     }
 
     /**
-     * The `catch` is per-agent, and that is the whole reason it is inside the loop. A
-     * check that let the first throw escape would abort `bridge:check` and the operator
-     * would never learn the second agent is broken too — one bad YAML would mask every
-     * agent after it.
+     * One finding per agent: a walk that stopped at the first would leave the operator to
+     * learn of the second broken agent only after fixing the first.
      */
     public function test_one_unresolvable_agent_does_not_hide_the_next(): void
     {
@@ -79,7 +79,7 @@ class AgentTreatAsSignalCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertStringContainsString('no matching agent config: ghost —', $findings[0]->message);
+        $this->assertStringContainsString('no matching agent config: ghost, so', $findings[0]->summary);
     }
 
     /** The guard — see the collisions check's equivalent for why null must not throw. */

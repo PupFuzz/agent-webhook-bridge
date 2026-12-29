@@ -101,6 +101,7 @@ class SharedIdentitiesCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('is not a valid JSON object', $findings[0]->message);
+        $this->assertStringContainsString('remove the file if no two agents share a GitHub account', (string) $findings[0]->remedy);
         // The count must not appear: nothing was counted.
         $this->assertStringNotContainsString('shared account(s)', $findings[0]->message);
     }
@@ -125,6 +126,8 @@ class SharedIdentitiesCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertStringContainsString('could NOT be read', $findings[0]->message);
+        $this->assertStringContainsString('run `sudo -u <pool user> php artisan bridge:check`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('not an absent file', (string) $findings[0]->detail);
         $this->assertStringNotContainsString('shared account(s)', $findings[0]->message);
     }
 
