@@ -33,9 +33,11 @@ class AgentDefaultAgentCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertSame(
-            "BRIDGE_DEFAULT_AGENT 'ghost-agent' has no matching config /etc/bridge/ghost-agent.yml",
-            $findings[0]->message,
+            "BRIDGE_DEFAULT_AGENT 'ghost-agent' has no matching config /etc/bridge/ghost-agent.yml, so a bridge:inbox without --agent surfaces nothing",
+            $findings[0]->summary,
         );
+        $this->assertStringContainsString("set BRIDGE_DEFAULT_AGENT in this install's .env", (string) $findings[0]->remedy);
+        $this->assertStringContainsString('php artisan config:cache', (string) $findings[0]->remedy);
     }
 
     public function test_it_is_silent_when_the_default_agent_was_scanned(): void
@@ -91,9 +93,11 @@ class AgentDefaultAgentCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
         $this->assertSame(
-            "config dir /etc/bridge could not be listed (this account needs read + execute on it), so NO agent config was loaded and BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked",
-            $findings[0]->message,
+            "config dir /etc/bridge could not be listed, so NO agent config was loaded and BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked",
+            $findings[0]->summary,
         );
+        $this->assertStringContainsString('run `sudo -u <pool user> php artisan bridge:check`', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('read + execute', (string) $findings[0]->detail);
         $this->assertSame([], $this->findingsFor(null, [], '/etc/bridge', false));
         $this->assertSame([], $this->findingsFor('', [], '/etc/bridge', false));
     }

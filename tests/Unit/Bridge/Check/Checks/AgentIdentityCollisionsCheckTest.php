@@ -59,7 +59,8 @@ class AgentIdentityCollisionsCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('kanban_user_id 7 is shared by multiple agents', $findings[0]->message);
-        $this->assertStringContainsString('alpha, beta', $findings[0]->message);
+        $this->assertStringContainsString('alpha, beta', $findings[0]->summary);
+        $this->assertStringContainsString('correct a copied identity.coord_seat', (string) $findings[0]->remedy);
     }
 
     /**
@@ -87,6 +88,7 @@ class AgentIdentityCollisionsCheckTest extends TestCase
         $messages = implode("\n", array_map(fn (Finding $f): string => $f->message, $findings));
         $this->assertStringContainsString('kanban_user_id 7', $messages);
         $this->assertStringContainsString('github_user_id 42', $messages);
+        $this->assertStringContainsString('declare it once in shared-identities.json and remove identity.github_user_id from each of them', $messages);
     }
 
     /**

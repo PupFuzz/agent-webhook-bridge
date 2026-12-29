@@ -53,8 +53,8 @@ final class AgentIdentityCollisionsCheck implements Check
             return;
         }
 
-        foreach ($ctx->registry->collisions() as $warning) {
-            yield Finding::warn($warning);
+        foreach ($ctx->registry->collisions() as $collision) {
+            yield Finding::warn($collision['fault'])->withRemedy($collision['guidance']);
         }
 
         yield Silence::because('the registry build found no two agents sharing a kanban user id, github user id or github login');

@@ -98,14 +98,16 @@ final class ChannelTransportCheck implements PerAgentCheck
      * connector SNAPSHOT that seat is running, and this install cannot know which:
      * `_deploy_snapshot` reconciles only on a role-b run and short-circuits at
      * equal-or-newer (DL-237). A connector older than 0.9.13 writes a body naming only
-     * "another session". So the tail POINTS at the doc that owns the cause list — which is
+     * "another session". So the remedy POINTS at the doc that owns the cause list — which is
      * the authority for those older bodies too — rather than restating a list that may not
      * match the body printed right beside it.
      *
      * Valid with an empty `$detail`: it is a sentence about the marker's existence, not
      * about its contents.
      */
-    private const MARKER_TAIL = ' — a Claude Code session came up DEAF: its connector could not bind the channel. Causes and remedies: docs/board-tools-enablement.md § Activating on a running seat. rm the marker once resolved.';
+    private const MARKER_TAIL = ' — a Claude Code session came up DEAF: its connector could not bind the channel';
+
+    private const MARKER_REMEDY = 'read the reason the marker gives; for an address in use, do what the matching row of the cause table in docs/board-tools-enablement.md § Activating on a running seat says; then have the operator restart the session. A connector that binds removes the marker itself';
 
     /**
      * How recent a board-tools call must be to read as a session that is live NOW. A
@@ -150,10 +152,13 @@ final class ChannelTransportCheck implements PerAgentCheck
         $earlier = [];
         if (! is_dir($dir)) {
             $earlier[] = PathVisibility::unverifiedUnlessVisible($dir, "agent {$name}: channel.socket parent dir {$dir}")
-                ?? Finding::warn("agent {$name}: channel.socket parent dir {$dir} does not exist — live-wake will silently no-op. On systemd Linux this is /run/user/<uid>; a uid change (host restore) breaks it. Repoint channel.socket, or write it uid-agnostically as \${XDG_RUNTIME_DIR}/…");
+                ?? Finding::warn("agent {$name}: channel.socket parent dir {$dir} does not exist — live-wake will silently no-op")
+                    ->withRemedy("if {$dir} is the /run/user/<uid> of the account the session runs as, start the session: systemd makes that directory when the account logs in and removes it after its last logout. If the account's uid changed (a host restore) or the path is wrong, correct channel.socket in {$name}.yml")
+                    ->withDetail('channel.socket may be written uid-agnostically as ${XDG_RUNTIME_DIR}/…, which expands to the runtime directory of the user that READS the config: use it only where the receiver and the session run as the same OS user');
         } elseif (! is_writable($dir)) {
             $uid = function_exists('posix_getuid') ? (string) posix_getuid() : '?';
-            $earlier[] = Finding::warn("agent {$name}: channel.socket parent dir {$dir} is not writable by this user (uid {$uid}) — live-wake will fail. Likely a uid mismatch after a host restore.");
+            $earlier[] = Finding::warn("agent {$name}: channel.socket parent dir {$dir} is not writable by this user (uid {$uid}) — live-wake will fail if the receiver runs as this user")
+                ->withRemedy("if this is not the receiver's user, run `sudo -u <pool user> php artisan bridge:check` to measure that one. If it is: where {$dir} names a uid the account no longer has (a host restore), correct channel.socket in {$name}.yml; where the session runs as another OS user, give the agent the loopback HTTP transport with a token instead (docs/multi-agent.md)");
         }
 
         array_push($earlier, ...$this->markerLeg($name, $socket.'.FAILED'));
@@ -171,7 +176,9 @@ final class ChannelTransportCheck implements PerAgentCheck
             if ($this->probe->probe('unix://'.$socket)['connected']) {
                 yield Finding::ok("agent {$name}: channel socket live — a process accepted a connection on {$socket}. That is not evidence a session is attached: verify a wake in the session per CLAUDE_DEPLOYMENT.md § Live-event path, step 2.");
             } else {
-                yield Finding::warn("agent {$name}: channel socket {$socket} exists but nothing is listening (stale socket / no live session) — live-wake no-ops until a session starts. If a session IS running, its connector may have come up deaf (look for a .FAILED marker).");
+                yield Finding::warn("agent {$name}: channel socket {$socket} exists but nothing is listening (stale socket / no live session) — live-wake no-ops until a session starts")
+                    ->withRemedy('if no session is running, start one with the seat\'s launcher, which removes a socket nobody listens on; a `claude` started without it cannot bind over the leftover file. If a session IS running, run `sudo -u <pool user> php artisan bridge:check` first; if the line stays, close that session and start it with the launcher')
+                    ->withDetail('a user who may not open the socket gets this same line for a live one, so only a run as the receiver\'s PHP-FPM pool user settles it');
             }
         } elseif ($earlier === [] && ! file_exists($socket)) {
             // Only when nothing above already explained the missing socket: a missing or
@@ -219,7 +226,9 @@ final class ChannelTransportCheck implements PerAgentCheck
             return;
         }
 
-        yield Finding::warn("agent {$name}: channel socket {$socket} does not exist, but this agent's seat made a board-tools call ".HumanAge::floored($age).' ago — a session appears to be live and its connector is not bound at the configured path, so live-wake no-ops. The session\'s channel name may not match this agent config: channel.socket must equal the path the seat\'s connector binds, which is BRIDGE_CHANNEL_SOCKET when set, else $XDG_RUNTIME_DIR/agent-webhook-bridge-channel-<BRIDGE_CHANNEL_NAME>.sock with BRIDGE_CHANNEL_NAME defaulting to agent-webhook-bridge (examples/channel-servers/README.md § Configuration reference). That call may also be an operator\'s hand-run board-tools call that declared no caller, or a session that has since ended.');
+        yield Finding::warn("agent {$name}: channel socket {$socket} does not exist, but this agent's seat made a board-tools call ".HumanAge::floored($age).' ago — a session appears to be live and its connector is not bound at the configured path, so live-wake no-ops')
+            ->withRemedy("set channel.socket in {$name}.yml to the path the seat's connector binds, or start the session under the channel name this path has: the connector binds BRIDGE_CHANNEL_SOCKET when set, else \$XDG_RUNTIME_DIR/agent-webhook-bridge-channel-<BRIDGE_CHANNEL_NAME>.sock, with BRIDGE_CHANNEL_NAME defaulting to agent-webhook-bridge")
+            ->withDetail('the session\'s channel name may not match this agent config (examples/channel-servers/README.md § Configuration reference). That call may also be an operator\'s hand-run board-tools call that declared no caller, or a session that has since ended: then nothing is wrong.');
     }
 
     /**
@@ -232,14 +241,17 @@ final class ChannelTransportCheck implements PerAgentCheck
         $port = is_array($parts) && isset($parts['port']) ? (int) $parts['port'] : null;
 
         if ($port === null) {
-            yield Finding::unvalidated("agent {$name}: channel.url {$url} has no explicit port — cannot liveness-probe the HTTP channel.");
+            yield Finding::unvalidated("agent {$name}: channel.url {$url} has no explicit port — cannot liveness-probe the HTTP channel")
+                ->withRemedy("write the port into channel.url in {$name}.yml: the seat's BRIDGE_CHANNEL_PORT, or the bridge-side port of its reverse tunnel");
 
             return;
         }
 
         $xdg = getenv('XDG_RUNTIME_DIR');
         if (! is_string($xdg) || $xdg === '') {
-            yield Finding::unvalidated("agent {$name}: channel bind-FAILURE marker leg NOT RUN for the HTTP channel — XDG_RUNTIME_DIR is unset in this process, so there is no per-user runtime dir that could hold a marker attributable to the connector. This leg says NOTHING about whether the connector bound port {$port}; the liveness line below is unaffected. Remedy: set XDG_RUNTIME_DIR for the context the connector runs in (a systemd user session provides /run/user/<uid>; a cron or bare-systemd context does not) and point the connector at it.");
+            yield Finding::unvalidated("agent {$name}: channel bind-FAILURE marker leg NOT RUN for the HTTP channel — XDG_RUNTIME_DIR is unset in this process, so whether the connector bound port {$port} was not checked")
+                ->withRemedy("on the host the session runs on, as its OS user, look for a file agent-webhook-bridge-channel-<channel>.http-{$port}.FAILED in \$XDG_RUNTIME_DIR, or in \$TMPDIR or /tmp where the session has no XDG_RUNTIME_DIR; the seat's launcher also prints it at the next start")
+                ->withDetail('without XDG_RUNTIME_DIR there is no per-user runtime dir that could hold a marker attributable to the connector, and one in a world-writable directory proves nothing to this process. The liveness line below is unaffected.');
         } else {
             yield from $this->markerLeg($name, $xdg.'/agent-webhook-bridge-channel-'.$name.'.http-'.$port.'.FAILED');
         }
@@ -248,7 +260,8 @@ final class ChannelTransportCheck implements PerAgentCheck
         if ($result['connected']) {
             yield Finding::ok("agent {$name}: channel HTTP endpoint live — something is listening on {$host}:{$port} (the connector, or the reverse-tunnel local end).");
         } else {
-            yield Finding::warn("agent {$name}: channel HTTP endpoint {$host}:{$port} not answering".($result['error'] !== '' ? " ({$result['error']})" : '').' — no live session, or the reverse tunnel is down. live-wake no-ops until it is up.');
+            yield Finding::warn("agent {$name}: channel HTTP endpoint {$host}:{$port} not answering".($result['error'] !== '' ? " ({$result['error']})" : '').' — no live session, or the reverse tunnel is down, so live-wake no-ops')
+                ->withRemedy('start the seat\'s session; if the seat is on another host and its session is running, bring its reverse tunnel up (docs/multi-host.md); if both are up, compare the port with the seat\'s BRIDGE_CHANNEL_PORT');
         }
     }
 
@@ -323,7 +336,9 @@ final class ChannelTransportCheck implements PerAgentCheck
             // The refusal sentence is the READER's, not a second phrasing minted here: it
             // names the path, what was refused, and that nothing this process meant to read
             // was read.
-            yield Finding::warn($e->getMessage().self::MARKER_TAIL);
+            yield Finding::warn($e->getMessage().self::MARKER_TAIL)
+                ->withRemedy(self::MARKER_REMEDY)
+                ->withDetail('a connector writes a plain file here: if something else is at that path, no connector wrote it, and its OS user removes it');
 
             return;
         }
@@ -337,6 +352,6 @@ final class ChannelTransportCheck implements PerAgentCheck
         $detail = trim($detail);
         $echo = $detail !== '' ? ' ('.UntrustedText::forOperator($detail).')' : '';
 
-        yield Finding::warn("agent {$name}: channel bind-FAILURE marker at {$marker}".$echo.self::MARKER_TAIL);
+        yield Finding::warn("agent {$name}: channel bind-FAILURE marker at {$marker}".$echo.self::MARKER_TAIL)->withRemedy(self::MARKER_REMEDY);
     }
 }
