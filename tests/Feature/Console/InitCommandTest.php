@@ -183,6 +183,21 @@ class InitCommandTest extends TestCase
         $this->assertSame($yaml, $this->tree()['prod-agent.yml']);
     }
 
+    public function test_the_command_the_check_names_for_a_missing_github_secret_ends_that_finding(): void
+    {
+        $this->install->agent('prod-agent', "subscriptions:\n  - { provider: github, scopes: [acme/app] }\n");
+        Artisan::call('bridge:check');
+        $before = Artisan::output();
+        $this->assertStringContainsString('github:acme/app has no secret at', $before);
+        $this->assertSame(1, preg_match('/^  fix: run `php artisan (bridge:init [^`]+)`/m', $before, $command), $before);
+
+        Artisan::call($command[1]);
+        Artisan::output();
+        Artisan::call('bridge:check');
+
+        $this->assertStringNotContainsString('has no secret at', Artisan::output());
+    }
+
     public function test_an_agent_yaml_that_does_not_load_is_refused(): void
     {
         $this->install->agent('prod-agent', "subscriptions: nonsense\n");
