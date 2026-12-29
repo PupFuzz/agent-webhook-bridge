@@ -1,0 +1,16 @@
+# The DL-traceability gate's selftest, which this directory VENDORS, pinned.
+# `.github/workflows/shared-files.yml` checks every `sha256` line below on every pull request and
+# fails when one does not match.
+#
+# SOURCE. `templates/traceability/dl-traceability.selftest.sh` of the `coord` plugin
+# (agent-board-framework), at the `version` below, copied byte for byte. The workflow it tests,
+# `.github/workflows/dl-traceability.yml`, is not pinned: it carries this repo's own edits.
+#
+# TO MOVE THE PIN: copy the selftest from the new plugin version, refresh the workflow from the same
+# version (`CLAUDE_TESTING.md` § CI lists the edits to keep), run
+# `bash .github/dl-traceability/dl-traceability.selftest.sh .github/workflows/dl-traceability.yml`
+# from the repo root, and replace the `version` and `sha256` lines with `sha256sum` output for the
+# new bytes. Never edit the vendored file in place.
+
+version 0.90.0
+sha256  50c7b833fb6cd7c3c580ad3a6f9b96acf4694ae38e79e4fb486ed89ead167fdb  dl-traceability.selftest.sh
