@@ -1980,4 +1980,3 @@ if __name__ == "__main__":
         sys.stderr.write("pr-body-lint: the program CRASHED (traceback above), so no verdict was "
                          "reached — exit 2, a fault, not a finding about the body.\n")
         sys.exit(2)
-
