@@ -86,6 +86,6 @@ final class AgentWebhookSecretCheck implements PerAgentCheck
 
         // A new secret file alone leaves the repo's webhook signing with another value.
         return Finding::warn($fault)
-            ->withRemedy("run `php artisan bridge:init --agent={$agent}` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook");
+            ->withRemedy("run `php artisan bridge:init --agent={$agent}` to create it, then have a person enter its content as the secret of the repo's webhook that delivers to this install; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook");
     }
 }

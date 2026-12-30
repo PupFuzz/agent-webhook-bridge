@@ -221,6 +221,7 @@ class SignCommandTest extends TestCase
         $this->assertSame(1, $code);
         $this->assertStringContainsString($this->secretPath(), $output);
         $this->assertStringContainsString('401 unknown_scope', $output);
+        $this->assertStringContainsString('if it should have one: `bridge:provision` for a kanban board, `bridge:init` for a GitHub repository', $output);
     }
 
     public function test_a_group_readable_secret_refuses_instead_of_signing_with_it(): void

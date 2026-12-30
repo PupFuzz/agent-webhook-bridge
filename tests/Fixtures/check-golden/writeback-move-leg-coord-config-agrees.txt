@@ -22,7 +22,7 @@ WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so n
 OK: agent config ok: prod-agent
 WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
 WARN: agent prod-agent: github:owner/repo has no secret at <INSTALL>/github/webhook-secret-scope-owner%2Frepo
-  fix: run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo's webhook; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
+  fix: run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo's webhook that delivers to this install; or, if that webhook's present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook
 WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes
 OK: agent roster: the coord roster at <INSTALL>/coordination.config.json is readable by this run's OS user (uid <UID>). ⚠ The receiver reads it as its PHP-FPM pool user, which this run does not measure: run sudo -u <pool user> php artisan bridge:check to measure that user (a pool user that cannot read it refuses every take as install_fault.coord_config_unreadable and answers 5xx to kanban deliveries).
 WARN: agent prod-agent: subscribes to kanban events but is no seat of the coord roster, so kanban events are not attributed to it, and its own kanban writes are not suppressed as its echoes

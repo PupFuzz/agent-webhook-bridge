@@ -73,7 +73,7 @@ class AgentWebhookSecretCheckTest extends TestCase
             $findings[0]->summary,
         );
         $this->assertSame(
-            'run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo\'s webhook; or, if that webhook\'s present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook',
+            'run `php artisan bridge:init --agent=prod-agent` to create it, then have a person enter its content as the secret of the repo\'s webhook that delivers to this install; or, if that webhook\'s present secret is known, put that in the file (mode 600). See docs/writeback.md § 4. The repo webhook',
             $findings[0]->remedy,
         );
     }
