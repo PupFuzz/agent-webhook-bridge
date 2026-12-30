@@ -444,6 +444,10 @@ class UnvalidatedCallSiteTest extends TestCase
         // the account a listed token authenticates as was not measured.
         'app/Bridge/Check/Checks/GitHubTokenSourcesCheck.php' => 2,
         'app/Bridge/Check/Checks/ReceiverPostMaxSizeCheck.php' => 3,
+        // One site for every global check, limb (a): the check asked for the state directory and the
+        // install configures none, so what it reads there was skipped. The missing setting itself is
+        // a `fail` of `install.config_dir`.
+        'app/Bridge/Check/CheckRunner.php' => 1,
     ];
 
     public function test_the_unvalidated_construction_sites_are_exactly_these(): void

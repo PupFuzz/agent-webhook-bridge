@@ -231,6 +231,9 @@ final class IdleNudgePostureCheck implements Check
      */
     private function lastPass(?IdleNudgeSources $sources, bool $noPassExpected): iterable
     {
+        // Outside the `try`: with no state directory configured there is no record to be refused,
+        // and the fix of the arm below would send the operator to another user.
+        $path = IdleNudgePassRecord::path();
         try {
             $record = IdleNudgePassRecord::read();
         } catch (Throwable $e) {
@@ -245,7 +248,7 @@ final class IdleNudgePostureCheck implements Check
             if ($noPassExpected) {
                 return;
             }
-            yield Finding::unvalidated('idle_nudge: no readable last-pass record at '.IdleNudgePassRecord::path().', so what the last pass concluded is unknown')
+            yield Finding::unvalidated('idle_nudge: no readable last-pass record at '.$path.', so what the last pass concluded is unknown')
                 ->withRemedy('re-run bridge:check after the next pass; if there is still no record, make that directory writable by '.self::NUDGE_USER)
                 ->withDetail('a pass made while the nudge was off writes none. One that could not write it logs `idle nudge: the last-pass record could not be written`');
 

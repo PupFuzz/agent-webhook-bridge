@@ -2,6 +2,7 @@
 
 namespace App\Bridge\Check;
 
+use App\Bridge\Exceptions\StateDirNotConfiguredException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use InvalidArgumentException;
@@ -72,11 +73,12 @@ use InvalidArgumentException;
  * registration list was caught only if its absence changed golden output, so a check
  * silent on the fixture set could be unregistered silently.
  *
- * IT DELIBERATELY DOES NOT CATCH. A check that throws aborts `bridge:check`, exactly
- * as an unwrapped inline leg does today; the fail-soft legs (the retention marker
- * read, the per-agent lazy-config reads, the board probes) carry their own try/catch
- * and keep it when they migrate. Adding isolation here would convert those aborts
- * into warns — an operator-visible change, and not this program's to make silently.
+ * IT DELIBERATELY DOES NOT CATCH, but for the one type {@see untilStateDirIsNeeded()} names.
+ * A check that throws anything else aborts `bridge:check`, exactly as an unwrapped inline leg
+ * does today; the fail-soft legs (the retention marker read, the per-agent lazy-config reads,
+ * the board probes) carry their own try/catch and keep it when they migrate. Adding isolation
+ * here would convert those aborts into warns — an operator-visible change, and not this
+ * program's to make silently.
  */
 final class CheckRunner
 {
@@ -170,12 +172,32 @@ final class CheckRunner
     {
         $results = [];
         foreach ($this->checks[$slot->value] ?? [] as $check) {
-            [$findings, $declaredSilence] = $this->materialize($check->run($ctx));
+            [$findings, $declaredSilence] = $this->materialize($this->untilStateDirIsNeeded($check, $ctx));
             $this->recordRan($check, $findings, $declaredSilence);
             $results[] = $this->results[] = new CheckResult($check->id(), $findings);
         }
 
         return new CheckReport($results);
+    }
+
+    /**
+     * One check's findings, ended by an `unvalidated` one where the check asks for the state
+     * directory on an install that configures none. What it found before that point is kept.
+     *
+     * HERE AND NOT IN EACH CHECK THAT READS A STATE FILE, so a check added later needs no arm of
+     * its own. A check that resolves the path inside its own broad `catch` never gets here.
+     * Not in {@see runForAgent()}: with no config directory there is no agent to run one for.
+     *
+     * @return iterable<Finding|Silence>
+     */
+    private function untilStateDirIsNeeded(Check $check, CheckContext $ctx): iterable
+    {
+        try {
+            yield from $check->run($ctx);
+        } catch (StateDirNotConfiguredException) {
+            yield Finding::unvalidated("{$check->id()}: UNMEASURED — the rest of this check reads the state directory of the bridge, and none is configured")
+                ->withDetail('the "bridge.config_dir (BRIDGE_CONFIG_DIR) is not set" FAIL line has the fix');
+        }
     }
 
     /**

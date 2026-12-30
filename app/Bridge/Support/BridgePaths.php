@@ -3,6 +3,7 @@
 namespace App\Bridge\Support;
 
 use App\Bridge\Exceptions\ConfigException;
+use App\Bridge\Exceptions\StateDirNotConfiguredException;
 use Closure;
 use Illuminate\Support\Facades\Log;
 
@@ -26,7 +27,7 @@ final class BridgePaths
 
         $dir = config('bridge.config_dir');
         if (! is_string($dir) || $dir === '') {
-            throw new ConfigException('bridge.config_dir is not configured (set BRIDGE_CONFIG_DIR)');
+            throw new StateDirNotConfiguredException('bridge.config_dir is not configured (set BRIDGE_CONFIG_DIR)');
         }
 
         return rtrim($dir, '/').'/state';
