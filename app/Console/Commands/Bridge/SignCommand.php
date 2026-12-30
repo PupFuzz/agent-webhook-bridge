@@ -160,7 +160,7 @@ class SignCommand extends BridgeCommand
             WebhookSecretFailure::ConfigSecretDirMissing => 'bridge.secret_dir is not set (BRIDGE_SECRET_DIR, or BRIDGE_DIR) — the receiver answers 500 config_secret_dir_missing in this state',
             WebhookSecretFailure::ConfigSecretDirNotAbsolute => 'bridge.secret_dir is not an absolute path — the receiver answers 500 config_secret_dir_not_absolute in this state',
             WebhookSecretFailure::SecretPermsInsecure => SecretFile::permsMessage($path).'. The receiver answers 500 secret_perms_insecure until that is fixed',
-            WebhookSecretFailure::UnknownScope => "no secret for {$provider}:{$scope} at {$path} — the receiver answers 401 unknown_scope for this scope (a scope containing / is %2F-encoded in the filename; `bridge:provision` writes the file for API-provisioned providers)",
+            WebhookSecretFailure::UnknownScope => "no secret for {$provider}:{$scope} at {$path} — the receiver answers 401 unknown_scope for this scope (a scope containing / is %2F-encoded in the filename; if it should have one: `bridge:provision` for a kanban board, `bridge:init` for a GitHub repository)",
             WebhookSecretFailure::SecretUnreadable => "the secret for {$provider}:{$scope} at {$path} exists but THIS process cannot read it — ownership and mode are relative to the asking user, so run this as the install's OS user (the receiver, reading it as its own user, may be fine)",
             WebhookSecretFailure::EmptySecretFile => "the secret file at {$path} is blank — the receiver answers 500 empty_secret_file",
         };
