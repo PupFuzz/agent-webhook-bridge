@@ -83,7 +83,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Fixed
 
-- **card#16109** — **`bridge:check` no longer stops with a stack trace when `BRIDGE_DIR`, `BRIDGE_CONFIG_DIR` and `BRIDGE_STATE_DIR` are all missing from `.env`.** It now shows the missing setting as a `FAIL` line with its fix, and runs the other checks, so on a new install you see everything that is wrong in one run.
+- **card#16109** (#1291) — **`bridge:check` no longer stops with a stack trace when `BRIDGE_DIR`, `BRIDGE_CONFIG_DIR` and `BRIDGE_STATE_DIR` are all missing from `.env`.** It now shows the missing setting as a `FAIL` line with its fix, and runs the other checks, so on a new install you see everything that is wrong in one run.
   - A check that reads the bridge's state files is shown as `UNVALIDATED` from the point where it needs them. What it found before that point stays in the report.
   - The exit status is still 1. An install that has one of these settings gets the same report as before.
   - Other commands that need the directory, such as `bridge:inbox`, still stop with the same message. The exception they name is now `StateDirNotConfiguredException`, no longer `ConfigException`; the receiver's log shows the new name too.
