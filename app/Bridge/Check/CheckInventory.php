@@ -16,8 +16,8 @@ namespace App\Bridge\Check;
  * voice inside the thing the json renderer also reads.
  *
  * IT ACCOUNTS FOR EVERY REGISTERED CHECK ON EVERY RUN THAT COMPLETES, and the qualifier is
- * load-bearing rather than pedantic: {@see CheckRunner} deliberately does not catch, so a
- * check that throws aborts `bridge:check` before any of this is rendered and the operator
+ * load-bearing rather than pedantic: {@see CheckRunner} catches only a missing state directory, so a
+ * check that throws anything else aborts `bridge:check` before any of this is rendered and the operator
  * gets no accounting at all — not a partial one.
  *
  * WHAT IT DOES NOT ESTABLISH, stated because an unstated bound reads as a guarantee:

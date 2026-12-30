@@ -34,8 +34,8 @@ use InvalidArgumentException;
  *
  * A SLOT THAT IS NEVER RUN IS THE SAME HOLE ONE LEVEL DOWN — CLOSED IN STAGE 8, and not
  * in the shape the stage row predicted. {@see inventory()} accounts for every registered
- * check on every run THAT COMPLETES (this class does not catch — see below — so a throwing
- * check aborts before anything renders the account), and the accounting is DERIVED FROM
+ * check on every run THAT COMPLETES (this class catches only a missing state directory —
+ * {@see untilStateDirIsNeeded()} — so a check that throws anything else aborts before the account renders), and the accounting is DERIVED FROM
  * THE REGISTRATION LIST rather than reported by the caller: a check whose slot is never
  * invoked records {@see CheckDisposition::NotRun} because nothing recorded anything else
  * for it, so a forgotten call site cannot produce a missing row. {@see noteNotRun()}

@@ -7,7 +7,7 @@ namespace App\Bridge\Check;
  *
  * The registry's stage-8 invariant is that every registered check is ACCOUNTED FOR on
  * every run THAT COMPLETES — not that every check emits a finding. (The qualifier is the
- * one {@see CheckRunner} imposes by deliberately not catching: a check that throws aborts
+ * one {@see CheckRunner} imposes by catching only a missing state directory: a check that throws anything else aborts
  * `bridge:check`, and the operator gets no account at all rather than a partial one.)
  * Measurement at the start of the stage showed the emission form is false on every
  * install shape the corpus covers: on the baseline install 13 of 37 checks are never
