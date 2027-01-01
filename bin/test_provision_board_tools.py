@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the two pure functions in provision-board-tools.py (FR #5010).
-
-Each must-fix has at least one case that goes RED if the guard is reverted:
-  - M1  full-line pubkey validation (multi-line / CRLF paste rejected)
-  - M3  HTTP->SSH re-provision deletes the sibling transport keys
-  - merge collision guard + refuse-on-unparseable + create-if-absent
-"""
+"""Unit tests for provision-board-tools.py: each of its modes, and the decisions under them."""
 
 import contextlib
 import functools
@@ -94,6 +88,7 @@ class _KeyFixtures:
         if cls.dir is not None:
             return
         cls.dir = tempfile.mkdtemp(prefix="pbt-keys-")
+        unittest.addModuleCleanup(shutil.rmtree, cls.dir)
         cls.plain = os.path.join(cls.dir, "plain")
         cls.encrypted = os.path.join(cls.dir, "encrypted")
         cls.other = os.path.join(cls.dir, "other")
@@ -743,14 +738,15 @@ class SelfCert(unittest.TestCase):
     def test_a_bridge_that_predates_served_tools_falls_back_to_board_my_cards(self):
         for old in (
             {"ok": False, "error": "unknown client-update `op` \"served_tools\" — this bridge serves client_manifest"},
-            # Every real pre-door bridge: no `reason` (it was added later, by DL-449).
+            # What a bridge without the served_tools door answers: no `reason`.
             {"ok": False, "error": "request must carry a non-empty `tool`"},
-            # The same refusal with DL-449's reason: accepted, though it cannot arrive from a
-            # served_tools ask — every bridge carrying that reason routes an `op` body to the door.
+            # With a `reason`: accepted, though it cannot arrive from a served_tools ask — every
+            # bridge that sends that reason routes an `op` body to the door.
             {"ok": False, "error": "request must carry a non-empty `tool`", "reason": "bad_request"},
         ):
-            sent = self._run_seq([(json.dumps(old), 1), (json.dumps({"ok": True, "result": {}}), 0)])
-            self.assertEqual(sent[1]["tool"], "board_my_cards")
+            with self.subTest(answer=old):
+                sent = self._run_seq([(json.dumps(old), 1), (json.dumps({"ok": True, "result": {}}), 0)])
+                self.assertEqual(sent[1]["tool"], "board_my_cards")
 
     def test_a_closed_door_is_never_read_as_an_old_bridge(self):
         with self.assertRaises(SystemExit):
@@ -1863,7 +1859,7 @@ class RoleASelfAccountArm(unittest.TestCase):
 
     def test_a_from_value_that_could_close_the_option_is_refused(self):
         for bad in ['127.0.0.1",no-pty', "127.0.0.1 ::1", ""]:
-            with self.assertRaises(SystemExit):
+            with self.subTest(from_hosts=bad), self.assertRaises(SystemExit):
                 self._run(extra_argv=["--from", bad])
         self.assertFalse(os.path.exists(self.authz))
 
@@ -2289,10 +2285,10 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertFalse(os.path.exists(self.authz), "a mismatched run must write nothing")
 
     def test_expect_fingerprint_works_against_a_key_read_from_stdin(self):
-        # F11: `ssh-keygen -lf` needs a file and --pubkey-stdin has none, so the stdin
-        # arm temp-files the key. The temp file must not survive the run.
+        # `ssh-keygen -lf` needs a file and --pubkey-stdin has none, so the stdin arm
+        # temp-files the key. The temp file must not survive the run.
         fp = pbt.fingerprint_of_pubkey_file(self.pub_path)
-        before = set(os.listdir(tempfile.gettempdir()))
+        tool_tmp = tempfile.mkdtemp(dir=self.tmp.name)
         args = pbt.build_parser().parse_args([
             "--role", "a", "--agent", "impl", "--artisan", "/opt/bridge/artisan",
             "--ssh-account", "bridge", "--pubkey-stdin", "--expect-fingerprint", fp,
@@ -2301,15 +2297,14 @@ class RoleASelfAccountArm(unittest.TestCase):
         buf = io.StringIO()
         with mock.patch("pwd.getpwnam", return_value=pw), \
              mock.patch.object(sys, "stdin", io.StringIO(self.pubkey + "\n")), \
+             mock.patch.object(tempfile, "tempdir", tool_tmp), \
              mock.patch.object(os, "chown", side_effect=lambda *a, **k: self.chowns.append((a, k))), \
              contextlib.redirect_stdout(buf):
             rc = pbt.run_role_a(args)
 
         self.assertEqual(rc, 0)
         self.assertIn(f"Pinned fingerprint: {fp}", buf.getvalue())
-        leaked = [n for n in set(os.listdir(tempfile.gettempdir())) - before
-                  if n.startswith("provision-board-tools-")]
-        self.assertEqual(leaked, [], "the stdin temp key file must be unlinked")
+        self.assertEqual(os.listdir(tool_tmp), [], "the stdin temp key file must be unlinked")
 
     def test_the_closing_line_sends_the_seat_to_certify_only(self):
         # §1.5 — the old line sent the operator to `bridge:check --probe-tools-ssh` FROM
@@ -2377,15 +2372,14 @@ class CertifyOnly(unittest.TestCase):
         os.chmod(self.key_path, 0o600)
         shutil.copyfile(_KeyFixtures.plain + ".pub", self.key_path + ".pub")
 
-    def _write_mcp(self, env=None, channel="kanbanboard-agent", entry_present=True):
+    def _write_mcp(self, env=None, channel="kanbanboard-agent"):
         env = {
             "BRIDGE_TOOLS_SSH_TARGET": "bridge@hostA.example",
             "BRIDGE_TOOLS_SSH_KEY": self.key_path,
             "BRIDGE_TOOLS_SSH_PORT": "2222",
         } if env is None else env
-        entry = {"command": "node", "env": env} if entry_present else {}
         with open(self.mcp_path, "w", encoding="utf-8") as fh:
-            json.dump({"mcpServers": {channel: entry}}, fh)
+            json.dump({"mcpServers": {channel: {"command": "node", "env": env}}}, fh)
 
     def _run(self, extra_argv=()):
         argv = [
@@ -2393,7 +2387,6 @@ class CertifyOnly(unittest.TestCase):
             "--project-dir", self.project, "--channel-name", "kanbanboard-agent",
             *extra_argv,
         ]
-        args = pbt.build_parser().parse_args(argv)
         calls = {"self_cert": [], "known_hosts": [], "keygen": [], "deploy": [], "bootstrap": []}
         buf = io.StringIO()
         with mock.patch.object(pbt, "_bootstrap_after_certify",
