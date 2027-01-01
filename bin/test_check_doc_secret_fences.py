@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Unit tests for the doc-fence BACKSTOP bin/check-doc-secret-fences.py (card#8351).
+"""Unit tests for the doc-fence BACKSTOP bin/check-doc-secret-fences.py.
 
 THE TWO DIRECTIONS THIS SUITE OWES, AND WHY BOTH.
 
   RED   — `bin/testdata/v0.79.0-live-members.md.fixture` carries all five members of
-          this class VERBATIM out of the v0.79.0 tag, where every one was still
-          live: DL-322's `openssl -hmac` argv leak and DL-321's four. The tool must
-          find 5/5, on the right lines, under the right rule. A check that has never
-          been seen to fail is a decoration, and a fixture asserted only at
+          this class VERBATIM out of the v0.79.0 tag. The tool must find 5/5, on the
+          right lines, under the right rule. A fixture asserted only at
           `len(findings) > 0` certifies whatever replaces it — so each member is
           pinned to its LINE and its RULE, not to a total.
 
@@ -91,14 +89,9 @@ def _fence(body: str, info: str = 'bash') -> str:
 def _rules(body: str) -> list[str]:
     """The rule ids a `bash` fence containing `body` reds under, sorted.
 
-    THE ONLY COPY, AND THAT IS ASSERTED RATHER THAN ASKED FOR (card#8526). Nine
-    classes below each carried a byte-identical `_rules` METHOD beside this one. A
-    change to what this returns that lands in nine of the ten and misses the tenth
-    leaves that class asserting against a rule set the tool no longer runs — the
-    control goes green while measuring nothing, which is a test of a guard silently
-    ceasing to test. The copies were measured identical before they were collapsed,
-    and `TheSuiteKeepsOneSPELLINGOfEachHelper` below reds if an eleventh appears; a
-    sentence here asking for one copy is what nine copies grew beside."""
+    The only copy: a method repeating it could keep passing against a rule set nothing
+    runs any more. `TheSuiteKeepsOneSPELLINGOfEachHelper` reds on one.
+    """
     return sorted(f.rule for f in _scan(_fence(body)))
 
 
@@ -241,10 +234,10 @@ class TheFixtureIsTheRealArtifact(unittest.TestCase):
 def _tracked_markdown() -> list[str]:
     """Every `*.md` this repository TRACKS, as absolute paths.
 
-    "This checkout's docs" is the tracked set, not whatever sits under the work tree:
-    CI checks another repository out INSIDE it (agent-board-toolkit, at
-    `.agent-board-toolkit/`, card#12338), and that repository's docs are its own to
-    lint. Asking git which files are this repository's needs no exclusion list.
+    "This checkout's docs" is the tracked set, not whatever sits under the work tree: CI
+    checks another repository out INSIDE it, at `.agent-board-toolkit/`, and that
+    repository's docs are its own to lint. Asking git which files are this repository's
+    needs no exclusion list.
     """
     out = subprocess.run(['git', '-C', _REPO, 'ls-files', '-z', '--', '*.md'],
                          capture_output=True, text=True, timeout=30, check=True)
@@ -268,8 +261,8 @@ class ThisCheckoutIsGreen(unittest.TestCase):
             self.assertIn(must, files)
 
     def test_the_fixture_is_out_of_the_default_walk(self) -> None:
-        """Not by an exclusion list — by not being a `.md` file. An exclusion list
-        is the enumeration this whole card is about."""
+        """Not by an exclusion list, which would be one more enumeration to keep, but by
+        not being a `.md` file."""
         walked = lint.markdown_files([_REPO])
         self.assertNotIn(_FIXTURE, walked)
         self.assertEqual(5, len(lint.scan_paths([_FIXTURE])),
@@ -286,7 +279,7 @@ class ProseIsNeverRead(unittest.TestCase):
     """
 
     def test_the_deployment_preamble_that_quotes_the_argv_leak_is_clean(self) -> None:
-        # Verbatim from CLAUDE_DEPLOYMENT.md's smoke-test preamble (DL-322).
+        # Verbatim from CLAUDE_DEPLOYMENT.md's smoke-test preamble.
         prose = ('⛔ **`bridge:sign` produces the signature, and NOTHING here reads '
                  'the secret into a shell variable** (DL-322). ... a `openssl dgst '
                  '-hmac "$SECRET"` — which this block used to say — hands that value '
@@ -387,8 +380,8 @@ class TheOtherSurfacesTheRuleNames(unittest.TestCase):
             _rules('install -m 600 /dev/stdin "$D/kanban/writeback-token" <<<\'<the-token>\'\n'))
 
     def test_a_stderr_redirect_does_not_capture_stdout(self) -> None:
-        """`2>` moves stderr. Reading it as "redirected, therefore captured" made
-        `echo "$SECRET" 2>/dev/null` look safe — found by review, not by a report."""
+        """`2>` moves stderr. Read as "redirected, therefore captured", `echo "$SECRET"
+        2>/dev/null` would look safe."""
         self.assertEqual(['stdout'], _rules('echo "$SECRET" 2>/dev/null\n'))
 
     def test_a_redirect_to_stderr_is_still_a_readable_surface(self) -> None:
@@ -404,18 +397,13 @@ class TheOtherSurfacesTheRuleNames(unittest.TestCase):
 
 
 class ANameTakingPrinterResolvesTheValueFromABareNAME(unittest.TestCase):
-    """`printenv NAME` / `declare -p NAME` print a VALUE the source text never
-    spells.
-
-    Both sat in `PRINTING_COMMANDS`, but the `stdout` arm asked only whether an
-    argument carried a `$`-expansion — and these two take a bare NAME, so the arm
-    could not fire for them at all while `_is_secret_value_name` already answered
-    True for the very argument being passed. A rule that cannot fire is the shape
-    this whole card is about.
+    """`printenv NAME` / `declare -p NAME` print a VALUE the source text never spells.
+    They take a bare NAME, so a `stdout` arm that asks only for a `$`-expansion cannot
+    fire for them.
 
     The NAME is not the VALUE, which is why this feeds the `stdout` arm and NOT the
-    `argv` one: `printenv` does fork, but what reaches `/proc/<pid>/cmdline` is the
-    name it was asked for.
+    `argv` one: `printenv` does fork, but what reaches `/proc/<pid>/cmdline` is the name
+    it was asked for.
     """
 
     def test_printenv_and_declare_on_a_secret_name_are_stdout_leaks(self) -> None:
@@ -470,8 +458,8 @@ class ANameTakingPrinterResolvesTheValueFromABareNAME(unittest.TestCase):
 
     def test_every_name_taking_printer_is_reachable_from_the_stdout_arm(self) -> None:
         """The leg lives inside `cmd.name in PRINTING_COMMANDS`, so a member of
-        `NAME_TAKING_PRINTERS` that is not also a printing command would be a rule
-        that cannot fire — the shape this card exists to remove."""
+        `NAME_TAKING_PRINTERS` that is not also a printing command would be a rule that
+        cannot fire."""
         self.assertTrue(lint.NAME_TAKING_PRINTERS <= lint.PRINTING_COMMANDS)
 
     def test_the_message_says_it_prints_the_VALUE_not_the_name(self) -> None:
@@ -486,22 +474,17 @@ class ANameTakingPrinterResolvesTheValueFromABareNAME(unittest.TestCase):
 class ASecretFileReachesStdoutHoweverItIsSPELLED(unittest.TestCase):
     """ONE predicate decides "does this command put a secret FILE on stdout".
 
-    It had two divergent copies — `_analyse_pipeline` read `cmd.args +
-    cmd.input_paths()` and `_sub_is_secret_bearing` read `cmd.args` alone — so the
-    verdict on the SAME act depended on which caller asked. Measured on the pre-fix
-    tool: `$(cat "$TOKEN_FILE")` marked its enclosing command and `$(cat <
-    "$TOKEN_FILE")` did not, so `cat < "$TOKEN_FILE"` reddened on its own line and
-    went GREEN the moment it was captured — a redirection character deciding a
-    security verdict, which is the shape of this whole card.
+    The pipeline reader and the substitution reader must share it: with an answer each,
+    `cat < "$TOKEN_FILE"` could red on its own line and go GREEN the moment it is
+    captured, a redirection character deciding a security verdict.
 
-    bash's `$(<file)` is the third spelling of the same act and was never handled at
-    all: the parsed command has an empty NAME and the path only in `input_paths()`.
+    bash's `$(<file)` is the third spelling of the same act: the parsed command has an
+    empty NAME and the path only in `input_paths()`.
     """
 
     def test_all_three_spellings_of_a_captured_secret_read_are_an_argv_leak(self) -> None:
-        """The twin of `TheFiveKnownMembers`' DL-321 bearer member, once per
-        spelling. The first is the form that already reddened — it is the control:
-        the redirect is the only variable between it and the two that did not."""
+        """The twin of `TheFiveKnownMembers`' bearer member, once per spelling. The
+        redirect is the only variable between the first and the other two."""
         for body in (
             'curl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" http://x/\n',
             'curl -H "Authorization: Bearer $(cat < "$TOKEN_FILE")" http://x/\n',
@@ -556,11 +539,10 @@ class ASecretFileReachesStdoutHoweverItIsSPELLED(unittest.TestCase):
 class RedirectionCannotBeFakedFromInsideAQuote(unittest.TestCase):
     """A `>` inside a quoted argument must not read as a redirection.
 
-    Found by review, and the direction matters: an invented redirect makes a
-    PRINTED secret look CAPTURED, so the finding disappears. A lint whose findings
-    can be silenced by an unrelated character in a JSON payload is worse than one
-    that over-reports, because nothing announces the loss. Redirections are
-    therefore read off quote-aware TOKENS, never off the raw line.
+    An invented redirect makes a PRINTED secret look CAPTURED, so the finding disappears.
+    A lint whose findings can be silenced by an unrelated character in a JSON payload is
+    worse than one that over-reports, because nothing announces the loss. Redirections
+    are therefore read off quote-aware TOKENS, never off the raw line.
     """
 
     def test_a_gt_inside_a_single_quoted_payload_is_not_a_redirect(self) -> None:
@@ -577,29 +559,19 @@ class RedirectionCannotBeFakedFromInsideAQuote(unittest.TestCase):
             _rules('curl -H "Authorization: Bearer $TOKEN" -d \'{"x":">"}\' http://x/\n'))
 
     def test_a_stderr_dup_is_not_split_in_half(self) -> None:
-        """`2>&1` was cut at the `&` by the segment splitter, dropping the redirect
-        with it. Both of these are green ONLY if the `> f` survived the split."""
+        """A segment splitter that cuts `2>&1` at the `&` drops the redirect with it.
+        Both of these are green ONLY if the `> f` survives the split."""
         self.assertEqual([], _rules('printf \'%s\' "$SECRET" > f 2>&1\n'))
         self.assertEqual([], _rules('printf \'%s\' "$SECRET" >> f 2>&1\n'))
 
 
 class AnApostropheInsideDoubleQUOTESIsNotAQuote(unittest.TestCase):
-    """ONE quote-state walk, because eight copies of it did not agree.
+    """ONE quote-state walk, because copies of it can disagree.
 
-    Six of the eight guarded the single-quote toggle with `not in_double`. The two
-    that decide a VERDICT — `_secret_expansions`, which every value-bearing rule is
-    built on, and `_mask_substitutions` — tracked `in_single` alone and toggled on
-    any `\'`, including one inside `"…"` where bash holds it literal. An apostrophe
-    therefore opened a single-quoted region the shell does not have, and everything
-    after it in that token (or, for the masker, in that LOGICAL LINE) went silently
-    green.
-
-    Measured on the pre-fix tool, on the very shape DL-321 removed from
-    `docs/multi-host.md`: `echo "Save this token securely: $BRIDGE_CHANNEL_TOKEN"`
-    reddened and `echo "Don\'t lose it — save this token: $BRIDGE_CHANNEL_TOKEN"`
-    did not. The same silent green covered the argv, log, probe and pipeline-tail
-    rules, and through the masker it reached ACROSS commands: an apostrophe in an
-    earlier command on the line turned off substitution masking for the rest of it.
+    Inside `"…"` bash holds an apostrophe literal. A walk that toggles on it there opens
+    a single-quoted region the shell does not have, and everything after it in that token
+    goes silently green. Through the substitution masker, which reads the whole LOGICAL
+    LINE, the damage reaches the later commands on the line too.
     """
 
     def test_the_apostrophe_is_the_only_variable_between_a_red_and_a_red(self) -> None:
@@ -618,8 +590,8 @@ class AnApostropheInsideDoubleQUOTESIsNotAQuote(unittest.TestCase):
             'echo "Don\'t lose it — save this token: $BRIDGE_CHANNEL_TOKEN"\n'))
 
     def test_every_value_bearing_rule_survives_an_apostrophe(self) -> None:
-        """Each of these was measured GREEN before the walk was hoisted, and each
-        is the SAME rule the suite already pins on an apostrophe-free payload."""
+        """Each is the SAME rule the suite pins elsewhere on an apostrophe-free payload.
+        """
         for rule, body in (
             ('argv', 'curl -H "it\'s: $BRIDGE_CHANNEL_TOKEN" http://x/\n'),
             ('log', 'printf \'%s\' "it\'s: $SECRET" >> /var/log/x.log\n'),
@@ -630,10 +602,9 @@ class AnApostropheInsideDoubleQUOTESIsNotAQuote(unittest.TestCase):
                 self.assertEqual([rule], _rules(body))
 
     def test_an_apostrophe_in_an_EARLIER_command_does_not_disarm_the_line(self) -> None:
-        """The masker\'s copy ran over the whole logical line, so the damage was not
-        confined to the token that spelled the apostrophe: with masking off, a
-        `$( … )` is never masked, `_sub_is_secret_bearing` is never asked, and a
-        captured secret READ stops being a secret anywhere on that line."""
+        """The masker runs over the whole logical line. With masking off, a `$( … )` is
+        never masked, `_sub_is_secret_bearing` is never asked, and a captured secret READ
+        stops being a secret anywhere on that line."""
         leak = 'curl -H "Bearer $(cat "$TOKEN_FILE")" http://x/\n'
         self.assertEqual(['argv'], _rules('echo "its hi" ; ' + leak))
         self.assertEqual(['argv'], _rules('echo "it\'s hi" ; ' + leak))
@@ -646,13 +617,9 @@ class AnApostropheInsideDoubleQUOTESIsNotAQuote(unittest.TestCase):
         self.assertEqual([], _rules("echo \'nothing $SECRET here\'\n"))
 
     def test_the_quote_state_toggle_exists_in_exactly_one_place(self) -> None:
-        """The consolidation, asserted rather than described. There are no
-        hand-rolled copies left; a fresh one would be free to disagree with the one
-        walk exactly as the two that decided a VERDICT disagreed with the six that
-        did not, and nothing but this would notice. Counting CONSUMERS is the thing
-        this deliberately does not do — that number moved from eight to nine the
-        moment a here-string reader joined, and three prose surfaces went stale with
-        it while this test stayed true."""
+        """A hand-rolled copy of the walk would be free to disagree with it about a
+        VERDICT, and nothing but this would notice. The consumers of the walk are
+        deliberately not counted: a new one is no defect."""
         with open(_TOOL, encoding='utf-8') as fh:
             source = fh.read()
         toggles = [ln.strip() for ln in source.split('\n')
@@ -662,9 +629,9 @@ class AnApostropheInsideDoubleQUOTESIsNotAQuote(unittest.TestCase):
 
 
 class TheNegativeHalfOfTheVocabulary(unittest.TestCase):
-    """The predicates that decide what is NOT a secret. Each of these reddened at
-    some point during construction; a lint that reds on ordinary text is one that
-    gets switched off, which is the only failure mode worse than a silent one."""
+    """The predicates that decide what is NOT a secret. A lint that reds on ordinary text
+    is one that gets switched off, which is the only failure mode worse than a silent
+    one."""
 
     def test_a_word_that_merely_mentions_a_secret_is_not_a_path(self) -> None:
         self.assertEqual([], _rules('grep -rn token docs/\n'))
@@ -689,41 +656,25 @@ class TheNegativeHalfOfTheVocabulary(unittest.TestCase):
 class TheArmSetAMemberWidensIsDERIVEDNotCounted(unittest.TestCase):
     """WHAT A `SECRET_PATH_MARKERS` MEMBER WIDENS, READ OUT OF THE PROGRAM.
 
-    ⛔ THE DEFECT THIS EXISTS FOR IS NOT A WRONG NUMBER, IT IS A RESTATED ONE. Two
-    consecutive rulings published a hand-written arm list on eight surfaces between
-    them — the `.env` one said ONE arm, its correction said THREE — and both were
-    short. A member also reaches the `log` rule: `_secret_files_on_stdout` sets
-    `pipeline_carries_secret`, which is that rule's own gate, so
-    `cat <store> > /var/log/deploy.log` is green before the member and reds after
-    it. Nothing that SAID "three" could red when it stopped being true.
-    `app/Bridge/Writeback/MappedBoardGuard.php` carries the identical scar in this
-    repo: an arm list in a docstring that went stale twice.
+    A list of the arms written by hand goes stale with nothing to red: the `log` rule is
+    easy to miss, because a member reaches it only through `pipeline_carries_secret`,
+    which a secret file put on stdout sets. So the set is derived HERE and stated
+    nowhere, and the surfaces that need it point at this class by name. Three legs make
+    the derivation worth reading:
 
-    So the set is derived HERE and stated nowhere, and every surface that used to
-    list the arms now points at this class by name. Three legs make the derivation
-    worth reading, and each is a check rather than a sentence:
+      · THE DENOMINATOR IS THE TOOL'S OWN `RULE_IDS`, so a rule added to the program reds
+        here until someone writes its fixture.
+      · EACH FIXTURE IS WATCHED FIRING ITS OWN RULE. A fixture that reds under nothing
+        would shrink the derived set into agreement with whatever was expected.
+      · THE RULES A MEMBER CANNOT REACH ARE DISPOSED ON A BODY THAT CARRIES NO TRIGGER OF
+        THEIR OWN. A fixture that reds under its rule anyway puts that rule in `removed`
+        AND in `installed`, so the delta is zero however far the tool widens. Hence
+        `WITHOUT_ITS_OWN_TRIGGER`; which fixtures need a twin is re-read from the tool
+        every run.
 
-      · THE DENOMINATOR IS THE TOOL'S OWN `RULE_IDS`. A rule added to the program
-        reds `test_the_fixture_table_covers_every_RULE_ID_the_tool_declares` until
-        someone writes its fixture, so the derived set cannot silently under-count
-        the way a hand list does.
-      · EACH FIXTURE IS WATCHED FIRING ITS OWN RULE. A dud fixture — one that reds
-        under nothing — would shrink the derived set into agreement with whatever
-        was expected, which is exactly the failure mode of a table of green cases.
-      · THE RULES A MEMBER CANNOT REACH ARE DISPOSED ON A BODY THAT CARRIES NO
-        TRIGGER OF THEIR OWN. ⛔ The first draft of this leg measured the delta on
-        the arm fixture, and for these two rules that fixture reds under them
-        anyway — `API_TOKEN` is a secret NAME, the waiver comment is a waiver — so
-        the rule sat in `removed` AND in `installed` and could never enter the
-        derived set however far the tool widened. It agreed with the disposal by
-        CONSTRUCTION: a probe rule widened to read a store path in a `${VAR:-…}`
-        default left this suite green. The delta is now measured on
-        `WITHOUT_ITS_OWN_TRIGGER`, and which fixtures need one is re-read from the
-        tool every run rather than listed.
-
-    ⚠ THE PROPERTY IS ABOUT MEMBERSHIP, NOT ABOUT ONE MEMBER, so the derivation runs
-    over every shipped member AND over a member that does not exist — the latter
-    being the claim the docs actually make about the NEXT ruling.
+    ⚠ THE PROPERTY IS ABOUT MEMBERSHIP, NOT ABOUT ONE MEMBER, so the derivation runs over
+    every shipped member AND over one that does not exist, which is the claim the docs
+    make about the next member.
     """
 
     #: A spelling nothing in this repo carries, standing in for the member the next
@@ -852,15 +803,12 @@ class TheArmSetAMemberWidensIsDERIVEDNotCounted(unittest.TestCase):
                 self.assertEqual(expected, self._derive(member))
 
     def test_a_fixture_that_reds_WITHOUT_the_member_declares_a_TRIGGER_FREE_twin(self) -> None:
-        """⛔ THE LEG THE FIRST DRAFT OF THIS CLASS DID NOT HAVE, AND THE REASON THE
-        DISPOSALS BELOW CAN NOW FAIL. A fixture that reds under its own rule with the
-        member REMOVED is measuring that trigger, not membership: the rule is in both
-        halves of the delta, the subtraction is zero whatever the tool does, and the
-        set compare then agrees with the disposal by construction. Which fixtures
-        those are is re-read from the tool here rather than listed, so a rule that
-        grows a trigger of its own reds until it gets a twin — and a twin nothing
-        needs reds too, because it would measure the same body twice.
-        """
+        """What lets the disposals below fail. A fixture that reds under its own rule
+        with the member REMOVED is measuring that trigger, not membership: the
+        subtraction is zero whatever the tool does. Which fixtures those are is re-read
+        from the tool here rather than listed, so a rule that grows a trigger of its own
+        reds until it gets a twin, and a twin nothing needs reds too, because it would
+        measure the same body twice."""
         for rule, template in self.ARM_FIXTURES.items():
             with self.subTest(rule=rule):
                 body = template.format(p=f'{self.NOVEL_MEMBER}kanban.yml')
@@ -877,14 +825,12 @@ class TheArmSetAMemberWidensIsDERIVEDNotCounted(unittest.TestCase):
                                      f'thing twice')
 
     def test_the_rules_a_member_cannot_reach_are_disposed_BY_MEASUREMENT(self) -> None:
-        """An unexamined rule and an unreachable one look the same in a set
-        difference, and so do an unreachable one and one whose fixture reds under it
-        regardless. So each is measured twice. UNDER ITS OWN TRIGGER it must fire with
-        the member installed AND removed — that is what says the rule is exercised
-        rather than merely absent. ON THE TWIN, with that trigger gone, membership
-        must summon nothing — and that is the leg a widening reds: a probe rule taught
-        to read a store path in a `${VAR:-…}` default fails here, and failed nothing
-        while the delta was measured on the triggered body."""
+        """An unexamined rule and an unreachable one look the same in a set difference,
+        and so do an unreachable one and one whose fixture reds under it regardless. So
+        each is measured twice. UNDER ITS OWN TRIGGER it must fire with the member
+        installed AND removed, which says the rule is exercised and not merely absent. ON
+        THE TWIN, with that trigger gone, membership must summon nothing: a probe rule
+        taught to read a store path in a `${VAR:-…}` default fails here."""
         for rule in self.CANNOT_REACH:
             with self.subTest(rule=rule):
                 body = self.ARM_FIXTURES[rule].format(p=f'{self.NOVEL_MEMBER}kanban.yml')
@@ -920,25 +866,14 @@ class TheArmSetAMemberWidensIsDERIVEDNotCounted(unittest.TestCase):
 
 
 class ADotEnvFileIsASecretStore(unittest.TestCase):
-    """`.env` is in SECRET_PATH_MARKERS on an operator ruling (card#8351).
-
-    This repo's `CLAUDE.md` §3 puts the DB password in the Laravel `.env`, so a
-    runbook line that prints one resolves a secret onto stdout exactly as a `cat` of
-    the channel-token file does — and until this marker existed that line read as an
-    ordinary path. Widening a marker widens what CI rejects, which is why the round
-    that found the gap asked rather than took it; the cost was measured before the
-    ask and is nil on the known population (0 findings over the 29 markdown files
-    here, before and after).
+    """`.env` is in SECRET_PATH_MARKERS because this repo's `CLAUDE.md` §3 puts the DB
+    password in the Laravel `.env`: a runbook line that prints one resolves a secret onto
+    stdout exactly as a `cat` of the channel-token file does.
 
     The near-spelling `.env.example` is disclosed as BOUND(env-template) and pinned
-    there, not here.
-
-    ⛔ THE ARM SET THIS MEMBER WIDENED IS NOT LISTED HERE. It is derived, over every
-    member including this one, by `TheArmSetAMemberWidensIsDERIVEDNotCounted` — this
-    docstring said "THREE arms" and the tool's `log` rule made that false the day the
-    marker landed. What the cases below pin is this member's own SPELLINGS — the
-    reader, the captured read, the command-line literal — against the same
-    delete-the-marker mutation.
+    there, not here. Which arms a member widens is derived by
+    `TheArmSetAMemberWidensIsDERIVEDNotCounted`. The cases below pin this member's own
+    SPELLINGS: the reader, the captured read, the command-line literal.
     """
 
     def test_a_reader_on_a_dotenv_file_puts_a_secret_store_on_stdout(self) -> None:
@@ -947,16 +882,15 @@ class ADotEnvFileIsASecretStore(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_a_captured_dotenv_read_is_an_argv_leak(self) -> None:
-        """The same act through the substitution leg the whole card is about."""
+        """The same act through the substitution leg."""
         self.assertEqual(['argv'], _rules(
             'curl -H "Authorization: Bearer $(cat .env)" http://x/\n'))
 
     def test_a_literal_written_INTO_a_dotenv_file_is_a_history_leak(self) -> None:
-        """The third arm, and the shell-history leak this card was filed for: a
-        secret as a command-line LITERAL, written into the store, lands verbatim in
-        the operator's history. The prescribed `printf '%s' "$VAR" > .env` — an
-        EXPANSION, not a literal — stays green, so the arm is the literal and not the
-        redirect."""
+        """A secret as a command-line LITERAL, written into the store, lands verbatim in
+        the operator's history. The prescribed `printf '%s' "$VAR" > .env`, an EXPANSION
+        and not a literal, stays green, so the arm is the literal and not the redirect.
+        """
         self.assertEqual(['history'], _rules('echo "DB_PASSWORD=placeholder" >> .env\n'))
         self.assertEqual([], _rules('printf \'%s\' "$DB_PASSWORD" > .env\n'))
 
@@ -987,33 +921,20 @@ class ADotEnvFileIsASecretStore(unittest.TestCase):
 
 
 class ThePerAgentConfigStoreIsASecretStore(unittest.TestCase):
-    """`agent-webhook-bridge/` is in SECRET_PATH_MARKERS on an operator ruling
-    (card#8351, comment 2302).
+    """`agent-webhook-bridge/` is in SECRET_PATH_MARKERS because the per-agent config
+    store is `<agent>.yml` under `~/.config/agent-webhook-bridge/`, and
+    `CLAUDE_CONVENTIONS.md` § *Never commit secrets* puts the kanban API token and the
+    webhook secret paths in it.
 
-    The per-agent config store is `<agent>.yml` under
-    `~/.config/agent-webhook-bridge/`, and `CLAUDE_CONVENTIONS.md` § *Never commit
-    secrets* puts the kanban API token and the webhook secret paths in it — so a
-    runbook line that `cat`s one resolves a secret onto stdout exactly as a `cat` of
-    the channel-token file does, and until this marker existed that line read as an
-    ordinary path.
-
-    ⚠ THE RULING IS THE PATH SEGMENT AND NOT A BARE `.yml`, AND THE NEGATIVE HALF OF
-    THIS CLASS IS WHY. Both candidates measured the same zero on every population
-    reachable today (0 findings over the 29 markdown files here; the whole-history
-    blob corpus unmoved), so the census could not separate them; the cost that
-    separates them is the one that has not been written yet. Under a bare `.yml`
-    every workflow file, a `docker-compose.yml` and the SHIPPED
-    `examples/sample-config/agent.yml.example` are one runbook line away from a red,
+    ⚠ THE MARKER IS THE DIRECTORY AND NOT A BARE `.yml`. Under a bare `.yml` every
+    workflow file, a `docker-compose.yml` and the SHIPPED
+    `examples/sample-config/agent.yml.example` would be one runbook line away from a red,
     and none of them is a store. Those three are pinned green below.
 
-    The near-spelling this marker DOES pay for — the project's own source checkout —
-    is disclosed as BOUND(source-checkout) and pinned there, not here.
-
-    ⛔ THE ARM SET THIS MEMBER WIDENED IS NOT LISTED HERE, for the same reason it is
-    not listed on the `.env` class: a hand-written list of arms was wrong on both,
-    twice. It is derived over every member by
-    `TheArmSetAMemberWidensIsDERIVEDNotCounted`. What the cases below pin is this
-    member's own SPELLINGS, against the same delete-the-marker mutation.
+    The near-spelling this marker DOES pay for, the project's own source checkout, is
+    disclosed as BOUND(source-checkout) and pinned there, not here. Which arms a member
+    widens is derived by `TheArmSetAMemberWidensIsDERIVEDNotCounted`. The cases below pin
+    this member's own SPELLINGS.
     """
 
     STORE = '~/.config/agent-webhook-bridge/kanban.yml'
@@ -1026,15 +947,15 @@ class ThePerAgentConfigStoreIsASecretStore(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_a_captured_store_read_is_an_argv_leak(self) -> None:
-        """The same act through the substitution leg the whole card is about."""
+        """The same act through the substitution leg."""
         self.assertEqual(['argv'], _rules(
             f'curl -H "Authorization: Bearer $(cat {self.STORE})" http://x/\n'))
 
     def test_a_literal_written_INTO_the_store_is_a_history_leak(self) -> None:
-        """The third arm: a secret as a command-line LITERAL, written into the store,
-        lands verbatim in the operator's shell history. The prescribed
-        `printf '%s' "$VAR" > <store>` — an EXPANSION, not a literal — stays green,
-        so the arm is the literal and not the redirect."""
+        """A secret as a command-line LITERAL, written into the store, lands verbatim in
+        the operator's shell history. The prescribed `printf '%s' "$VAR" > <store>`, an
+        EXPANSION and not a literal, stays green, so the arm is the literal and not the
+        redirect."""
         self.assertEqual(['history'], _rules(
             f'echo "api_token: placeholder" >> {self.STORE}\n'))
         self.assertEqual([], _rules(
@@ -1054,13 +975,10 @@ class ThePerAgentConfigStoreIsASecretStore(unittest.TestCase):
         self.assertEqual([], _rules(f'$EDITOR {self.STORE}\n'))
 
     def test_a_bare_yml_marker_was_NOT_what_was_ruled(self) -> None:
-        """The negative half, and the reason the ruling names a PATH SEGMENT.
-
-        All three are READS, the only position where a secret-store marker is
-        consulted at all, so a green here has to come from the SPELLING and cannot
-        come from the command. All three red under a marker widened to `.yml`, and
-        the third is a file this repository ships.
-        """
+        """The negative half. All three are READS, the only position where a secret-store
+        marker is consulted at all, so a green here has to come from the SPELLING and
+        cannot come from the command. All three red under a marker widened to `.yml`, and
+        the third is a file this repository ships."""
         self.assertEqual([], _rules('cat .github/workflows/ci.yml\n'))
         self.assertEqual([], _rules('cat docker-compose.yml\n'))
         self.assertEqual([], _rules('cat examples/sample-config/agent.yml.example\n'))
@@ -1083,14 +1001,12 @@ class ThePerAgentConfigStoreIsASecretStore(unittest.TestCase):
         self.assertEqual([], _rules('cat ~/.config/agent-webhook-bridge-old/x.yml\n'))
 
     def test_the_match_is_UNANCHORED_on_the_LEFT(self) -> None:
-        """The other direction, pinned as the pair that separates them: a directory
-        whose name ENDS in the segment matches, because nothing anchors the left.
+        """The other direction, pinned as the pair that separates them: a directory whose
+        name ENDS in the segment matches, because nothing anchors the left.
 
-        This is not a defect report — every such directory IS a checkout, so the
-        finding sits inside BOUND(source-checkout), which now says the match is
-        unanchored rather than leaving it to be inferred from "path segment". It is
-        here because the CLAIM was wrong, and because narrowing the predicate would
-        change what CI accepts and is its own ruling.
+        This is not a defect report: every such directory IS a checkout, so the finding
+        sits inside BOUND(source-checkout). Narrowing the predicate would change what CI
+        accepts.
         """
         self.assertEqual(['stdout'], _rules('cat ~/dev-agent-webhook-bridge/README.md\n'))
         self.assertEqual([], _rules('cat ~/agent-webhook-bridge-dev/README.md\n'))
@@ -1117,10 +1033,9 @@ class TheWaiver(unittest.TestCase):
         self.assertIn('waiver-no-reason', rules)
 
     def test_a_blank_line_drops_the_pending_waiver(self) -> None:
-        """The docstring says the waiver goes on the line BEFORE the command. It
-        survived any number of blank lines, so a waiver at the top of a fence
-        covered the first command however far below it — an off-switch whose scope
-        the reader cannot see from the line it is written on."""
+        """The waiver goes on the line BEFORE the command. One that survived blank lines
+        would be an off-switch whose scope the reader cannot see from the line it is
+        written on."""
         body = _fence('# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
                       '\n'
                       'echo "$SECRET"\n')
@@ -1143,19 +1058,16 @@ class TheWaiver(unittest.TestCase):
 
 
 class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
-    """The pipeline-TAIL predicate — its members, and (mostly) its DEFAULT.
+    """The pipeline-TAIL predicate: its members, and (mostly) its DEFAULT.
 
-    Measured on the pre-fix tool: `base64 "$TOKEN_FILE"` reddened while
-    `cat "$TOKEN_FILE" | base64` did not, and nor did `| sed`, `| awk`, `| cut`,
-    `| grep`, `| jq`, `| xxd`, `| fold`. The list enumerated the LEAKING tails, so
-    every command nobody had thought to list read as safe and ONE pipe stage was
-    the whole evasion. `STDIN_SINKS` inverted it: a tail leaks unless it is a known
-    sink. So the cases that matter most here are the ones that name no member at
-    all — an unlisted tail must red, because the gap in an enumeration is what the
-    next author will spell.
+    A tail leaks unless it is a known sink (`STDIN_SINKS`). A list of the LEAKING tails
+    would read every command nobody had thought of as safe, and ONE pipe stage would be
+    the whole evasion. So the cases that matter most here are the ones that name no
+    member at all: an unlisted tail must red, because the gap in an enumeration is what
+    the next author will spell.
     """
 
-    #: Every one of these was GREEN before the inversion.
+    #: Each is green for a tool that lists the LEAKING tails.
     SILENCED_BY_ONE_PIPE = [
         'cat "$TOKEN_FILE" | base64\n',
         'cat "$BRIDGE_DIR/kanban/writeback-token" | grep .\n',
@@ -1181,29 +1093,25 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         self.assertEqual(['stdout'], _rules('cat "$TOKEN_FILE" | base64\n'))
 
     def test_a_tail_nobody_enumerated_reds_because_the_default_is_deny(self) -> None:
-        """The PROPERTY, not the members. This name is on no list in the program —
-        under the old positive enumeration that is exactly what made it safe."""
+        """The PROPERTY, not the members: this name is on no list in the program."""
         self.assertNotIn('zzunlisted-filter', lint.STDIN_SINKS)
         self.assertNotIn('zzunlisted-filter', lint.SHELL_BUILTINS)
         self.assertEqual(['stdout'], _rules('echo "$SECRET" | zzunlisted-filter\n'))
 
     def test_reading_a_secret_FILE_into_a_pipe_marks_the_pipeline(self) -> None:
-        """`cat "$TOKEN_FILE"` carries no secret VALUE in its argv — what it is
-        handed is a PATH — so nothing marked the pipeline and the tail rule read a
-        secret-bearing pipeline as clean."""
+        """`cat "$TOKEN_FILE"` carries no secret VALUE in its argv: what it is handed is
+        a PATH. The reader itself has to mark the pipeline."""
         self.assertEqual(['stdout'], _rules('cat "$TOKEN_FILE" | tr -d "\\n"\n'))
 
     def test_a_trailing_pipe_at_end_of_line_does_not_end_the_pipeline(self) -> None:
-        """A pipeline continues on the next line. The splitter ended it there,
-        handing the tail a pipeline of its own in which `idx > 0` is false — so the
-        one-line form reddened and the wrapped form did not.
+        """A pipeline continues on the next line. Ended there, the tail gets a pipeline
+        of its own in which `idx > 0` is false, and the wrapped form is green where the
+        one-line form reds.
 
-        The SEPARATOR is the second half of the same defect. The continuation test
-        was applied to the CURRENT physical line rather than to the accumulated
-        buffer, so a blank line or a comment line after the trailing `|` matched
-        nothing, flushed the buffer, and handed the tail its own pipeline again —
-        every body below was measured GREEN, and every one of them is real bash
-        that leaks.
+        The SEPARATOR is the second half. The continuation test must read the accumulated
+        buffer and not the current physical line: a blank line or a comment line after
+        the trailing `|` matches nothing and would flush the buffer. Every body below is
+        real bash that leaks.
         """
         for body in (
             'printf \'%s\' "$SECRET" |\nbase64\n',
@@ -1221,13 +1129,11 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_the_continuation_test_reads_the_BUFFER_so_it_covers_and_and(self) -> None:
-        """`_CONTINUES_RE` matches `&&` as well as `|` and `\\`, so the same
-        buffer-vs-line defect spans an `&&` too. `&&` ends the pipeline either way,
-        so no FINDING moves on it — what moves is the extent of the logical line,
-        and the waiver is where that is observable: a waiver claims one logical
-        line, and the flush made the continuation a second one the waiver never
-        covered.
-        """
+        """`_CONTINUES_RE` matches `&&` as well as `|` and `\\`. `&&` ends the pipeline
+        either way, so no FINDING depends on it. What does is the extent of the logical
+        line, and the waiver is where that is observable: a waiver claims one logical
+        line, and a flush would make the continuation a second one that it does not
+        cover."""
         self.assertRegex('cmd &&', lint._CONTINUES_RE)
         body = _fence('# doc-fence-lint: allow the pre-DL-321 form, shown to explain it\n'
                       'umask 077 &&\n'
@@ -1236,21 +1142,17 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         self.assertEqual([], _scan(body))
 
     def test_an_and_continuation_still_reds_at_the_line_that_leaked(self) -> None:
-        """The other direction of the same widening: joining more lines into one
-        logical line must not lose the finding, nor misreport WHERE it is — the
-        per-character source map is what makes a joined buffer still name line 4.
-        """
+        """The other direction: joining more lines into one logical line must not lose
+        the finding, nor misreport WHERE it is. The per-character source map is what
+        makes a joined buffer still name line 4."""
         findings = _scan(_fence('umask 077 &&\n\necho "$SECRET"\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertEqual(4, findings[0].line)
 
     def test_xargs_is_not_a_command_PREFIX_because_it_builds_an_ARGV(self) -> None:
-        """`xargs` was in `COMMAND_PREFIXES` beside `sudo`/`timeout`, so it was
-        STRIPPED — the tail's name became the wrapped command and the value it
-        carries left the picture. But `xargs` is the DL-322 shape itself: it turns
-        stdin INTO an argv, which is the one surface `/proc/<pid>/cmdline` makes
-        world-readable. All three bodies below were measured GREEN.
-        """
+        """`xargs` turns stdin INTO an argv, the one surface `/proc/<pid>/cmdline` makes
+        world-readable. Stripped as a prefix beside `sudo`/`timeout`, the tail's name
+        becomes the wrapped command and the value it carries leaves the picture."""
         self.assertNotIn('xargs', lint.COMMAND_PREFIXES)
         for body in (
             'printf \'%s\' "$SECRET" | xargs curl -H\n',
@@ -1262,16 +1164,9 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_a_real_command_prefix_is_still_stripped(self) -> None:
-        """The control for the line above: removing `xargs` must not have removed
-        the behaviour the set exists for. `sudo sha256sum` still forks sha256sum,
-        and the tail is the digest, not the wrapper.
-
-        ⚠ A prefix that takes an OPERAND is a separate, pre-existing bound, pinned
-        as BOUND(prefix-operand) by
-        `TheDisclosedBoundsAreCHECKEDNotJustStated.test_a_command_PREFIX_that_takes_an_operand_leaves_it_behind`
-        rather than restated here — it was disclosed and unexercised until the
-        fifth review round, which is the gap that class now guards against as a
-        SET rather than as a sentence."""
+        """The control for the line above: `sudo sha256sum` still forks sha256sum, and
+        the tail is the digest, not the wrapper. A prefix that takes an OPERAND is
+        BOUND(prefix-operand), pinned in `TheDisclosedBoundsAreCHECKEDNotJustStated`."""
         for body in (
             'printf \'%s\' "$SECRET" | sudo sha256sum\n',
             'printf \'%s\' "$SECRET" | command sha256sum\n',
@@ -1281,27 +1176,25 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
                 self.assertEqual([], _rules(body))
 
     def test_the_finding_names_xargs_and_not_a_brace_placeholder(self) -> None:
-        """`-I{}` is not a command group. The splitter treated every `{` and `}` as
-        a separator, so `xargs -I{} curl …` reported against a command called
-        `-I` — a remediation naming text the doc does not contain."""
+        """`-I{}` is not a command group. With every `{` and `}` read as a separator,
+        `xargs -I{} curl …` would report against a command called `-I`, a remediation
+        naming text the doc does not contain."""
         findings = _scan(_fence('printf \'%s\' "$SECRET" | '
                                 'xargs -I{} curl -H "Authorization: Bearer {}" http://x/\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('`xargs`', findings[0].message)
 
     def test_an_unquoted_brace_expansion_no_longer_orphans_the_dollar(self) -> None:
-        """A second, unlooked-for silent green the same narrowing closed. Splitting
-        on every `{` cut `echo ${SECRET}` into `echo $` + `SECRET`, so the segment
-        the argv/stdout rules read carried no expansion at all and the line was
-        GREEN — while its quoted twin `echo "${SECRET}"` reddened, the two spellings
-        disagreeing for no reason a reader could see."""
+        """Splitting on every `{` would cut `echo ${SECRET}` into `echo $` + `SECRET`,
+        and the segment the argv/stdout rules read would carry no expansion at all, while
+        its quoted twin reds."""
         self.assertEqual(['stdout'], _rules('echo ${SECRET}\n'))
         self.assertEqual(['stdout'], _rules('echo "${SECRET}"\n'))
 
     def test_the_prescribed_alternative_expansion_survives_the_narrowing(self) -> None:
         """The control in the other direction: `${VAR:+set}` is the form the rule
-        PRESCRIBES for testing whether a secret is set, and reading its braces
-        differently must not have made it a finding."""
+        PRESCRIBES for testing whether a secret is set, and its braces must not make it a
+        finding."""
         self.assertEqual([], _rules('if [ -n "${SECRET:+x}" ]; then echo ok; fi\n'))
         self.assertEqual([], _rules('cp "$D"/f{,.bak}\n'))
 
@@ -1314,12 +1207,9 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         self.assertIn('`echo`', findings[0].message)
 
     def test_a_tail_that_COMPARES_against_a_secret_file_is_not_exempt(self) -> None:
-        """`and not secret_files` disabled the tail rule for ANY tail whose argv
-        looked like a secret path — so the "Compare both values" class DL-321 fixed
-        came straight back through a pipe. Every body below prints secret-derived
-        bytes and every one was measured GREEN. The clause exists only to dedupe a
-        tail that is ALSO a reader (`tee`), and it is now scoped to that.
-        """
+        """A tail whose argv looks like a secret path is still a tail: every body below
+        prints secret-derived bytes. The one exemption dedupes a tail that is ALSO a
+        reader."""
         for body in (
             'printf \'%s\' "$SECRET" | diff - /etc/bridge/webhook-secret-scope\n',
             'printf \'%s\' "$SECRET" | cmp - "$TOKEN_FILE"\n',
@@ -1330,13 +1220,10 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_a_reader_tail_holding_a_secret_file_still_reports_once(self) -> None:
-        """ONE finding, and the one that is TRUE. `tee` is in READING_COMMANDS and
-        is also a passthrough tail, so both legs fire on one command — but its file
-        argument is a WRITE target, and the reader diagnosis therefore named the
-        wrong direction outright: it said `tee` PUTS the contents of the file it is
-        WRITING on stdout, and told the operator to open that file themselves. This
-        assertion pinned that sentence; a wrong test is fixed, not preserved. The
-        line stays red, on the message that describes what actually leaks."""
+        """ONE finding, and the one that is TRUE. `tee` is in READING_COMMANDS and is
+        also a passthrough tail, so both legs fire on one command, but its file argument
+        is a WRITE target: the reader diagnosis would name the wrong direction, and tell
+        the operator to open the file `tee` is writing."""
         findings = _scan(_fence('printf \'%s\' "$SECRET" | '
                                 'tee /etc/bridge/webhook-secret-scope\n'))
         self.assertEqual(1, len(findings), [f.render() for f in findings])
@@ -1354,11 +1241,9 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         self.assertIn('puts the contents of', findings[0].message)
 
     def test_a_sink_whose_stdout_IS_its_stdin_is_not_a_sink(self) -> None:
-        """The membership test is "this command's stdout is not a function of its
-        stdin", and these three failed it while being listed. `dd` with no `of=`
-        copies stdin to stdout; `gpg -d` writes the plaintext there; `ssh host cat`
-        brings it back over the wire. All three were measured GREEN.
-        """
+        """The membership test is "this command's stdout is not a function of its stdin".
+        `dd` with no `of=` copies stdin to stdout; `gpg -d` writes the plaintext there;
+        `ssh host cat` brings it back over the wire."""
         for name in ('dd', 'gpg', 'gpg2', 'ssh', 'sqlite3', 'psql', 'sponge',
                      'socat', 'age', 'systemd-ask-password'):
             with self.subTest(name=name):
@@ -1372,12 +1257,11 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_every_sink_is_admitted_by_the_rule_or_by_this_repo_s_own_docs(self) -> None:
-        """The claim DL-324 makes about this list, asserted rather than restated:
-        every member is either an instrument `docs/config-schema.md` § Handling a
+        """Every member is either an instrument `docs/config-schema.md` § Handling a
         secret VALUE prescribes (a digest; a value fed on stdin) or a spelling this
-        repo's own runbooks use. A member admitted by neither is an invention, and
-        an invented sink is a SILENT green — the one direction a backstop may not
-        be wrong in."""
+        repo's own runbooks use. A member admitted by neither is an invention, and an
+        invented sink is a SILENT green, the one direction a backstop may not be wrong
+        in."""
         digests = {'sha1sum', 'sha224sum', 'sha256sum', 'sha384sum', 'sha512sum',
                    'shasum', 'md5sum', 'b2sum', 'cksum', 'sum'}
         prescribed = {'curl'}
@@ -1411,9 +1295,9 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         self.assertIn('SINK', findings[0].message)
 
     def test_a_secret_FILE_redirected_into_a_log_is_now_caught_too(self) -> None:
-        """A consequence of the same leg, pinned because it changed: `cat` into a
-        log file is captured (so no `stdout` finding) and named no secret VALUE in
-        its argv (so no `log` finding either) — it was green in both directions."""
+        """`cat` into a log file is captured, so there is no `stdout` finding, and it
+        names no secret VALUE in its argv. Only the pipeline mark set by the reader leg
+        makes the `log` rule fire."""
         self.assertEqual(
             ['log'], _rules('cat "$TOKEN_FILE" >> /var/log/provision.log\n'))
 
@@ -1426,18 +1310,12 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
 
 
 class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
-    """`<<<` was deleted before any value rule could look at it.
-
-    `_read_command` cuts the here-string out of the text before tokenizing — right
-    for the `argv` rule, because a here-string is stdin and never a token in
-    /proc/<pid>/cmdline — and the piece it cut out was then handed to the `history`
-    rule ALONE. So every spelling below was measured GREEN while resolving a secret
-    VALUE onto stdout or into a log, and the module docstring meanwhile claimed the
-    reader "understands … here-strings" (card#8351).
+    """`_read_command` cuts a here-string out of the text before tokenizing. That is
+    right for the `argv` rule, because a here-string is stdin and never a token in
+    /proc/<pid>/cmdline, but the value rules still have to look at the piece it cut out.
 
     It is asked through `token_carries_secret`, the same predicate an ARGUMENT goes
-    through — not a second parser, which would be a second place for the answer to
-    drift.
+    through: a second parser would be a second place for the answer to drift.
     """
 
     def test_a_here_string_onto_stdout_is_a_stdout_leak(self) -> None:
@@ -1453,9 +1331,8 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
         self.assertEqual(['log'], _rules('cat <<<"$SECRET" >> /var/log/x.log\n'))
 
     def test_a_captured_secret_READ_in_a_here_string_counts_too(self) -> None:
-        """The value need not be spelled `$SECRET`: a substitution that puts a
-        secret FILE on its stdout is the same act, and the pipeline mark already
-        knew it — the here-string was simply never asked."""
+        """The value need not be spelled `$SECRET`: a substitution that puts a secret
+        FILE on its stdout is the same act."""
         self.assertEqual(['stdout'], _rules('cat <<<"$(cat "$TOKEN_FILE")"\n'))
 
     def test_a_here_string_marks_the_pipeline_for_the_tail_rule(self) -> None:
@@ -1464,10 +1341,8 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
         self.assertIn('`base64`', findings[0].message)
 
     def test_a_here_string_into_a_known_SINK_stays_green(self) -> None:
-        """Deny-by-default is about the command's identity, and it is the same
-        list here as for a pipeline tail. `sha256sum <<<"$(cat "$TOKEN_FILE")"` was
-        green before this leg existed and is green after it — measured, not
-        assumed, because a leg that reddens a form the rule PRESCRIBES is how a
+        """Deny-by-default is about the command's identity, and it is the same list here
+        as for a pipeline tail. A leg that reddens a form the rule PRESCRIBES is how a
         lint gets switched off."""
         self.assertEqual([], _rules('sha256sum <<<"$SECRET"\n'))
         self.assertEqual([], _rules('sha256sum <<<"$(cat "$TOKEN_FILE")"\n'))
@@ -1485,12 +1360,9 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
         self.assertIn('argv', _rules('cat "$BRIDGE_WEBHOOK_SECRET"\n'))
 
     def test_a_quoted_LITERAL_that_merely_SPELLS_one_is_not_a_here_string(self) -> None:
-        """`<<<` was located by a regex over the raw text, which cannot tell a
-        here-string from a quoted string that spells one — the class
-        `_REDIRECT_TOKEN_RE` avoids by reading redirects off TOKENS. Harmless while
-        the operand fed only the `history` rule, and a FINDING the moment it fed
-        the value rules: both of these reddened on the intermediate build, against
-        text the shell never expands."""
+        """A regex over the raw text cannot tell a here-string from a quoted string that
+        spells one. The operand feeds the value rules, so the difference is a FINDING
+        against text the shell never expands."""
         self.assertEqual([], _rules(
             'echo \'a <<<"$SECRET" b\' >> /var/log/x.log\n'))
         self.assertEqual([], _rules('grep \'<<<"$SECRET"\' f\n'))
@@ -1498,19 +1370,18 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
         self.assertEqual(['log'], _rules('cat <<<"$SECRET" >> /var/log/x.log\n'))
 
     def test_the_operand_runs_to_an_unquoted_space_and_the_LAST_one_wins(self) -> None:
-        """Two bounds of the operand read. `<<<"one two $SECRET"` is ONE operand,
-        not the first word of one — cut at the first space, the rest would have
-        been read as ARGUMENTS and reported under `argv`, a surface a here-string
-        never reaches. And where a command carries more than one, the shell feeds
-        it the LAST, so that is the one read."""
+        """Two bounds of the operand read. `<<<"one two $SECRET"` is ONE operand, not the
+        first word of one: cut at the first space, the rest would be read as ARGUMENTS
+        and reported under `argv`, a surface a here-string never reaches. And where a
+        command carries more than one, the shell feeds it the LAST, so that is the one
+        read."""
         self.assertEqual(['stdout'], _rules('cat <<<"one two $SECRET"\n'))
         self.assertEqual(['stdout'], _rules('cat <<<"$A" <<<"$SECRET"\n'))
         self.assertEqual([], _rules('cat <<<"$SECRET" <<<"$A"\n'))
 
     def test_the_history_leg_still_owns_the_LITERAL_spelling(self) -> None:
-        """The one leg that already read here-strings, unchanged: a LITERAL payload
-        is a shell-history leak, not a stdout one, and it must not now report as
-        both."""
+        """A LITERAL payload is a shell-history leak, not a stdout one, and must not
+        report as both."""
         self.assertEqual(
             ['history'],
             _rules('install -m 600 /dev/stdin "$D/kanban/writeback-token" '
@@ -1967,13 +1838,9 @@ class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
         self.assertIn('$(dirname "$TOKEN_FILE")', findings[0].message)
 
     def test_the_history_message_names_the_literal_by_POSITION_and_LENGTH(self) -> None:
-        """Measured on the fixture, whose two `history` members are the two the
-        census reports across the whole tag history. The message quoted the payload
-        verbatim until this change, inside backticks in the finding text, so a CI log
-        that outlives a force-pushed-away branch carried the value the rule exists to
-        keep off a readable surface. The VERDICT is unchanged: same lines, same rule;
-        only the wording moves.
-        """
+        """Measured on the fixture's two `history` members. A message that quoted the
+        payload would put the value the rule exists to keep off a readable surface into a
+        CI log that outlives a force-pushed-away branch."""
         findings = [f for f in lint.scan_text(_FIXTURE, _fixture_text())
                     if f.rule == 'history']
         self.assertEqual(2, len(findings))
@@ -1987,7 +1854,8 @@ class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
 
     def test_no_finding_this_suite_can_produce_carries_a_placeholder(self) -> None:
         """Over a population rather than over two messages: the fixture, the silenced
-        pipes, every payload in `PINS` and one fence with a substitution per rule."""
+        pipes, every payload in `PINS`, and a fence with a substitution inside an
+        `argv` and a reader finding."""
         corpus = [_fixture_text()]
         corpus += [_fence(b) for b in
                    AddingAPipeStageMustNotSilenceALeak.SILENCED_BY_ONE_PIPE]
@@ -2046,18 +1914,16 @@ class TheCommandLineContract(unittest.TestCase):
 class _Alpha(ast.NodeTransformer):
     """Rewrites a function's own PARAMETER names to positional placeholders.
 
-    Without this, `def _r(self, b): return sorted(b)` and `def _r(self, body):
-    return sorted(body)` are two shapes rather than one, and a copy that drifted
-    only in what it called its argument would be invisible to the guard below. Only
-    the parameters are renamed: everything a body reaches from outside — the module
-    helpers, the tool, the fixtures — keeps its name, because two helpers calling
-    DIFFERENT things are not copies of each other.
+    Without this, `def _r(self, b): return sorted(b)` and `def _r(self, body): return
+    sorted(body)` are two shapes rather than one, and a copy that drifted only in what it
+    called its argument would be invisible to the guard below. Only the parameters are
+    renamed: everything a body reaches from outside (the module helpers, the tool, the
+    fixtures) keeps its name, because two helpers calling DIFFERENT things are not copies
+    of each other.
 
     ⚠ A LEADING `self`/`cls` IS RENAMED APART FROM THE REST, NOT NUMBERED WITH IT.
-    Numbering it made a METHOD copy and the MODULE-LEVEL function it duplicates
-    differ by one position on every argument, which is precisely the pair this
-    guard exists to catch — measured, before it was fixed: re-minting one of the
-    nine `_rules` methods left the duplicate leg GREEN.
+    Numbered, a METHOD copy and the MODULE-LEVEL function it duplicates would differ by
+    one position on every argument, and that is the pair this guard exists to catch.
     """
 
     def __init__(self, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -2080,22 +1946,17 @@ class _Alpha(ast.NodeTransformer):
 
 
 class TheSuiteKeepsOneSPELLINGOfEachHelper(unittest.TestCase):
-    """THE CONSOLIDATION, ASSERTED RATHER THAN DESCRIBED (card#8526).
+    """One definition of each helper, asserted rather than described.
 
-    Nine classes here each carried their own byte-identical `_rules`, and every one
-    of them was a place a rule change could fail to land. What makes that shape
-    dangerous rather than untidy is the DIRECTION it fails in: the copy left behind
-    keeps passing, because it is still asserting a true thing about a rule set
-    nothing runs any more. Nothing reds. `AnApostropheInsideDoubleQUOTESIsNotAQuote`
-    holds the same guard for the TOOL's quote walk, for the same reason and after
-    the same defect.
+    A second copy is dangerous and not merely untidy, because of the DIRECTION it fails
+    in: the copy a change missed keeps passing, still asserting a true thing about a rule
+    set nothing runs any more. `AnApostropheInsideDoubleQUOTESIsNotAQuote` holds the same
+    guard for the TOOL's quote walk.
 
-    ⚠ SCOPE, STATED TO EQUAL THE PREDICATE. This reads the HELPERS of this module —
-    every module-level function and every method whose name does not start with
-    `test_` and is not a dunder — and requires no two of them to share a body. It
-    says nothing about the `test_` methods, two of which deliberately assert the
-    same thing from two different bounds' points of view, and nothing about any
-    other file.
+    ⚠ SCOPE. This reads the HELPERS of this module (every module-level function and every
+    method whose name does not start with `test_` and is not a dunder) and requires no
+    two of them to share a body. It says nothing about the `test_` methods, and nothing
+    about any other file.
     """
 
     @staticmethod
@@ -2136,21 +1997,19 @@ class TheSuiteKeepsOneSPELLINGOfEachHelper(unittest.TestCase):
                          'passing against a rule set nothing runs')
 
     def test_the_helper_this_was_filed_for_is_in_the_denominator(self) -> None:
-        """The leg that tests the guard's own premise: a green above means nothing
-        if the walk enumerated no helpers, and `_rules` is the one the class item
-        was filed about, so it is named here rather than counted."""
+        """The guard's own premise: a green above means nothing if the walk enumerated no
+        helpers. `_rules` is the helper most worth copying, so it is named here rather
+        than counted."""
         names = [n for names in self.helpers.values() for n in names]
         self.assertEqual(['<module>._rules'], [n for n in names if n.endswith('._rules')])
 
     def test_the_predicate_can_actually_SEE_a_duplicate(self) -> None:
-        """The control. Without it a walk that silently enumerated nothing would
-        report the same clean as a suite that really holds one spelling of each.
+        """The control. Without it a walk that silently enumerated nothing would report
+        the same clean as a suite that really holds one spelling of each.
 
-        The sample is the shape card#8526 was filed on and not a convenient one: a
-        module-level helper, a METHOD duplicating it, and a second method that
-        renamed the argument and grew a docstring. All three must come back as one
-        group — the method/function pair is the leg that was measured GREEN before
-        `_Alpha` stopped numbering the receiver with the rest.
+        The sample is a module-level helper, a METHOD duplicating it, and a second method
+        that renamed the argument and grew a docstring. All three must come back as one
+        group; the method/function pair is the leg `_Alpha`'s receiver rule exists for.
         """
         twins = self._helper_bodies(
             'def _r(body):\n'
