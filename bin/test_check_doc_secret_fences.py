@@ -189,10 +189,7 @@ class TheControls(unittest.TestCase):
         finally:
             (lint.SECRET_WORDS, lint.SECRET_PATH_MARKERS,
              lint.GENERIC_PATH_MARKERS) = saved
-
-    def test_the_vocabulary_is_restored_and_the_fixture_reds_again(self) -> None:
-        """Pins the control's own teardown: a mutation left in place would make
-        every later case in this module vacuous."""
+        # A vocabulary left empty would make every later case in this module vacuous.
         self.assertEqual(5, len(lint.scan_text(_FIXTURE, self.text)))
 
 
@@ -2003,13 +2000,16 @@ class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
                       messages)
 
     def test_no_finding_this_suite_can_produce_carries_a_placeholder(self) -> None:
-        """Over a population rather than over two messages: every payload this
-        module reds on, plus the fixture, plus this checkout's own docs."""
+        """Over a population rather than over two messages: the fixture, the silenced
+        pipes, every payload in `PINS` and one fence with a substitution per rule."""
         corpus = [_fixture_text()]
         corpus += [f'```bash\n{b}```\n' for b in
                    AddingAPipeStageMustNotSilenceALeak.SILENCED_BY_ONE_PIPE]
         corpus.append('```bash\ncurl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" '
                       'http://x/\ncat "$(dirname "$TOKEN_FILE")/token"\n```\n')
+        corpus += [payload.text
+                   for payloads in TheDisclosedBoundsAreCHECKEDNotJustStated.PINS.values()
+                   for payload in payloads]
         rendered = [f.render() for text in corpus for f in _scan(text)]
         self.assertGreater(len(rendered), 10, 'the corpus reddened on nothing')
         for line in rendered:
@@ -2047,6 +2047,11 @@ class TheCommandLineContract(unittest.TestCase):
     def test_the_rule_owner_named_in_every_message_exists(self) -> None:
         """A remediation string is a doc surface: a pointer to a section that has
         moved sends the reader nowhere and the lint becomes noise."""
+        pointer = 'docs/config-schema.md § Handling a secret VALUE'
+        self.assertIn(pointer, lint.BACKSTOP_NOTE)
+        # The line that sums up a dirty run carries a second copy of the pointer.
+        out = self._run(_FIXTURE).stdout
+        self.assertIn(pointer, out.replace(lint.BACKSTOP_NOTE, ''))
         with open(os.path.join(_REPO, 'docs', 'config-schema.md'), encoding='utf-8') as fh:
             schema = fh.read()
         self.assertIn('### Handling a secret VALUE (not just its file)', schema)
