@@ -78,10 +78,18 @@ class WritebackMappingParserTest extends TestCase
         return [
             'stage ids, as integers' => [['stages' => ['merged' => '52']], ['stages' => ['merged' => 52]]],
             'promote_on_release' => [['stages' => ['merged' => 62, 'merged_to_main' => 63], 'promote_on_release' => true], ['promoteOnRelease' => true]],
+            'both promote stages switch nothing on' => [['stages' => ['merged' => 62, 'merged_to_main' => 63]], ['promoteOnRelease' => false]],
+            'create_dependabot_cards' => [['create_dependabot_cards' => true], ['createDependabotCards' => true]],
+            'draft_overlay' => [['draft_overlay' => true], ['draftOverlay' => true]],
             'swimlane_id' => [['swimlane_id' => 31], ['swimlaneId' => 31]],
             'started, with the stages it may promote from' => [
                 ['stages' => ['started' => 49], 'started_from_stages' => [46, 47]],
                 ['stages' => ['started' => 49], 'startedFromStages' => [46, 47], 'unparkFromStages' => null],
+            ],
+            'started, without them' => [['stages' => ['started' => 49]], ['startedFromStages' => null, 'unparkFromStages' => null]],
+            'source stages, as integers' => [
+                ['started_from_stages' => ['46'], 'unpark_from_stages' => ['51']],
+                ['startedFromStages' => [46], 'unparkFromStages' => [51]],
             ],
             'unpark_from_stages' => [['unpark_from_stages' => [51]], ['startedFromStages' => null, 'unparkFromStages' => [51]]],
             'both source sets, with no stage in common' => [
@@ -196,8 +204,9 @@ class WritebackMappingParserTest extends TestCase
             'each declared board answers from its own map');
         $this->assertNull($narrowed[2]->stageFor('opened'));
         $this->assertTrue($mapping->anyDeclaredBoardMaps('opened'), 'one declared board that maps it is enough');
-        $this->assertSame($mapping->createCoordCards, $narrowed[1]->createCoordCards);
-        $this->assertSame($mapping->issuePopulation, $narrowed[1]->issuePopulation);
+        foreach (['createCoordCards', 'issuePopulation'] as $setting) {
+            $this->assertSame($mapping->{$setting}, $narrowed[1]->{$setting}, "a declared board keeps the mapping's {$setting}");
+        }
     }
 
     /** A board without source sets gets null: the mapped board's sets name stages of that board only. */
