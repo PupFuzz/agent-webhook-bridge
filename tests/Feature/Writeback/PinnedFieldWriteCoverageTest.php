@@ -263,13 +263,12 @@ class PinnedFieldWriteCoverageTest extends TestCase
             'these `->patchCard(` sites in app/ can write a field the DL-178 pin governs and never ask '
             .'PinGuard whether the card is held. Each value is the field set the scanner could read off '
             .'the call — `'.self::UNREADABLE_FIELD_SET.'` means it could not read one, which is treated as '
-            .'possibly-governed on purpose (the producer that shipped this defect was exactly that shape). '
-            .'A site that genuinely writes only ungoverned fields fixes this by spelling its field set as a '
+            .'possibly-governed on purpose. A site that genuinely writes only ungoverned fields fixes this by spelling its field set as a '
             .'literal AT the call; anything else asks PinGuard::refusesFieldWrite() (which alerts, for a '
             .'writeback arm with a repo and an outcome) or PinGuard::isPinnedAgainst() (for a caller that '
             .'reports its own refusal), and then adds a witness to PIN_WITNESSES. ⛔ Do NOT answer this '
-            .'red by adding the site to a list: there is no exemption list here, because the prose roster '
-            .'this class replaced missed a producer that was live and pin-blind.',
+            .'red by adding the site to a list: there is no exemption list here, because the population is '
+            .'derived from the source on every run.',
         );
     }
 
@@ -292,9 +291,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
             'the set of `->patchCard(` producers in app/ is not the set this class has evidence for. A NEW '
             .'producer needs a test that drives it against a PINNED card and asserts what happens — the '
             .'refusal fired LOUDLY if it writes a field the pin governs, or the write still landing if it '
-            .'does not. Both are the acceptance criterion the card#8557 ruling shipped with, and both are '
-            .'owed over EVERY producer this derivation returns rather than over a hand-listed two: the '
-            .'roster that preceded this class named two and the code had three. A MISSING producer is a '
+            .'does not. Both are owed over EVERY producer this derivation returns. A MISSING producer is a '
             .'stale citation — delete the entry.',
         );
 
@@ -321,7 +318,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
         $this->assertSame(
             ['name'],
             PinGuard::PINNED_FIELDS,
-            'PinGuard::PINNED_FIELDS has moved. That is the card#8557 ruling itself — a pinned card is '
+            'PinGuard::PINNED_FIELDS has moved. That is the DL-342 ruling itself — a pinned card is '
             .'immune to a STAGE move and to a NAME write, and other field writes stay in policy — so '
             .'changing it changes what the system REFUSES and is an operator decision, not a refactor. '
             .'Widening it silently would also strand every producer of the new field on the unguarded side '
@@ -403,6 +400,88 @@ class PinnedFieldWriteCoverageTest extends TestCase
             .'absence of a `patchCard#…` key is that assertion); a docblock and a line comment name both the '
             .'write and the guard and are neither; a `PinGuard::REASON` read is not a consult; and a field '
             .'set that is not a literal is UNREADABLE rather than empty.',
+        );
+    }
+
+    /**
+     * The control for {@see fieldSetAt}: a field set is read only when EVERY part of it is an array
+     * literal with quoted keys. A part the scanner skipped would leave the set looking complete,
+     * and an unguarded write of a governed field would pass the rule.
+     */
+    public function test_a_field_set_with_an_unreadable_part_is_unreadable(): void
+    {
+        $source = <<<'PHP'
+        <?php
+        class Fixture
+        {
+            public function spread(): void
+            {
+                $client->patchCard($id, ['description' => $d, ...$fields]);
+            }
+
+            public function unionWithAVariable(): void
+            {
+                $client->patchCard($id, ['description' => $d] + $extra);
+            }
+
+            public function unionWithALiteral(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ['name' => $n]);
+            }
+
+            public function unionWithATernaryOfLiterals(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [] : ['name' => $n]));
+            }
+
+            public function unionWithATernaryHoldingAVariable(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [] : $extra));
+            }
+
+            public function unionWithASpreadInABranch(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [...$extra] : []));
+            }
+
+            public function literalAsACondition(): void
+            {
+                $client->patchCard($id, ['description' => $d] ? $fields : []);
+            }
+
+            public function assembledKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, 'na'.'me' => $n]);
+            }
+
+            public function onlyTheTopLevelIsTheFieldSet(): void
+            {
+                $client->patchCard($this->id($a, $b), [
+                    'payload' => ['name' => $n, ...$refs],
+                    'description' => "{$a},{$b}]",
+                ]);
+            }
+        }
+        PHP;
+
+        $this->assertSame(
+            [
+                'Fixture.php::spread#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithAVariable#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithALiteral#1' => 'description, name',
+                'Fixture.php::unionWithATernaryOfLiterals#1' => 'description, name',
+                'Fixture.php::unionWithATernaryHoldingAVariable#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithASpreadInABranch#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::literalAsACondition#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::assembledKey#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::onlyTheTopLevelIsTheFieldSet#1' => 'description, payload',
+            ],
+            array_map(
+                static fn (array $site): string => $site['fields'],
+                SourceScan::sites($source, 'Fixture.php', self::writeSiteAt(...)),
+            ),
+            'the scanner reads a field set as complete although a part of it is unreadable, or no longer '
+            .'reads one that is made of array literals only.',
         );
     }
 
@@ -536,8 +615,8 @@ class PinnedFieldWriteCoverageTest extends TestCase
 
     /**
      * The field set the call at $open writes, as a sorted comma-joined key list — or
-     * {@see UNREADABLE_FIELD_SET} when the second argument is not an array literal the scanner
-     * can read keys off.
+     * {@see UNREADABLE_FIELD_SET} when any part of the second argument could hold a key the
+     * scanner cannot read.
      *
      * ⚠ UNREADABLE IS NOT EMPTY, and conflating them is how this leg would fail OPEN: an
      * unreadable field set may contain any field, so it is treated as possibly-governed.
@@ -547,63 +626,117 @@ class PinnedFieldWriteCoverageTest extends TestCase
      */
     private static function fieldSetAt(array $tokens, int $open): string
     {
-        $comma = self::topLevelComma($tokens, $open);
-        if ($comma === null || ($tokens[$comma + 1][1] ?? null) !== '[') {
+        $comma = self::endOfExpression($tokens, $open + 1, ',');
+        $set = self::unionAt($tokens, $comma + 1);
+
+        // Anything but the end of the argument (a `?`, a `??`, an index) makes the arrays read so
+        // far only a part of the expression.
+        if ($set === null || $set['keys'] === [] || ! in_array($tokens[$set['end']][0] ?? null, [',', ')'], true)) {
             return self::UNREADABLE_FIELD_SET;
         }
-
-        $keys = [];
-        $unreadable = false;
-        for ($i = $comma + 2, $depth = 1; $i < count($tokens) && $depth > 0; $i++) {
-            $depth += match ($tokens[$i][1]) {
-                '[', '(' => 1,
-                ']', ')' => -1,
-                default => 0,
-            };
-            if ($depth !== 1 || ($tokens[$i + 1][1] ?? null) !== '=>') {
-                continue;
-            }
-            // A key that is not a plain quoted string (an interpolation, a constant, a
-            // spread) is a field name this scanner cannot resolve — the site's whole field
-            // set is then unreadable, never silently short by one key.
-            if ($tokens[$i][0] !== T_CONSTANT_ENCAPSED_STRING) {
-                $unreadable = true;
-
-                continue;
-            }
-            $keys[] = trim($tokens[$i][1], '\'"');
-        }
-
-        if ($unreadable || $keys === []) {
-            return self::UNREADABLE_FIELD_SET;
-        }
+        $keys = array_unique($set['keys']);
         sort($keys);
 
         return implode(', ', $keys);
     }
 
     /**
-     * The index of the call's first TOP-LEVEL comma, or null when it has none.
+     * The keys of the array expression at $at, and the index after it: array literals joined by
+     * `+`, where an operand after the first may be `(<condition> ? <union> : <union>)` and then
+     * contributes the keys of both branches. Null when any operand is something else.
      *
      * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
      */
-    private static function topLevelComma(array $tokens, int $open): ?int
+    private static function unionAt(array $tokens, int $at): ?array
     {
-        for ($i = $open, $depth = 0; $i < count($tokens); $i++) {
-            $depth += match ($tokens[$i][1]) {
-                '(', '[' => 1,
-                ')', ']' => -1,
-                default => 0,
-            };
-            if ($depth === 0) {
+        $set = self::literalAt($tokens, $at);
+        while ($set !== null && ($tokens[$set['end']][0] ?? null) === '+') {
+            $next = $set['end'] + 1;
+            $operand = ($tokens[$next][0] ?? null) === '('
+                ? self::ternaryAt($tokens, $next)
+                : self::literalAt($tokens, $next);
+            $set = $operand === null ? null : ['keys' => [...$set['keys'], ...$operand['keys']], 'end' => $operand['end']];
+        }
+
+        return $set;
+    }
+
+    /**
+     * {@see unionAt}'s answer for the parenthesised ternary opening at $open.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
+     */
+    private static function ternaryAt(array $tokens, int $open): ?array
+    {
+        $then = self::unionAt($tokens, self::endOfExpression($tokens, $open + 1, '?') + 1);
+        if ($then === null || ($tokens[$then['end']][0] ?? null) !== ':') {
+            return null;
+        }
+        $else = self::unionAt($tokens, $then['end'] + 1);
+        if ($else === null || ($tokens[$else['end']][0] ?? null) !== ')') {
+            return null;
+        }
+
+        return ['keys' => [...$then['keys'], ...$else['keys']], 'end' => $else['end'] + 1];
+    }
+
+    /**
+     * {@see unionAt}'s answer for one array literal at $open. Every element must be a plain quoted
+     * string, then `=>`: a spread, a constant, an interpolated or an assembled key is a field name
+     * this scanner cannot resolve, and the set must not come back short by it.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
+     */
+    private static function literalAt(array $tokens, int $open): ?array
+    {
+        if (($tokens[$open][0] ?? null) !== '[') {
+            return null;
+        }
+
+        $keys = [];
+        $at = $open + 1;
+        while (($tokens[$at][0] ?? null) !== ']') {
+            if (($tokens[$at][0] ?? null) !== T_CONSTANT_ENCAPSED_STRING || ($tokens[$at + 1][0] ?? null) !== T_DOUBLE_ARROW) {
                 return null;
             }
-            if ($depth === 1 && $tokens[$i][1] === ',') {
-                return $i;
+            $keys[] = trim($tokens[$at][1], '\'"');
+            $at = self::endOfExpression($tokens, $at + 2, ',');
+            if (($tokens[$at][0] ?? null) === ',') {
+                $at++;
             }
         }
 
-        return null;
+        return ['keys' => $keys, 'end' => $at + 1];
+    }
+
+    /**
+     * The index of the first $stop at or after $from that is not inside a nested bracket, or of the
+     * closing bracket that ends the enclosing one when no $stop comes before it.
+     *
+     * Token TYPES are compared, not texts: the text of a piece of an interpolated string can be a
+     * bare `,` or `]`.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     */
+    private static function endOfExpression(array $tokens, int $from, string $stop): int
+    {
+        for ($i = $from, $depth = 0; $i < count($tokens); $i++) {
+            $type = $tokens[$i][0];
+            $closes = in_array($type, [')', ']', '}'], true);
+            if ($depth === 0 && ($closes || $type === $stop)) {
+                return $i;
+            }
+            $depth += match (true) {
+                $closes => -1,
+                in_array($type, ['(', '[', '{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true) => 1,
+                default => 0,
+            };
+        }
+
+        return count($tokens);
     }
 
     /**
