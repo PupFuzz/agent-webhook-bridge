@@ -525,7 +525,7 @@ php artisan bridge:provision [--dry-run] [--list] [--agent=] [--reconcile] [--al
                                                                             #   exits 1 and says what to do when a board has the webhook
                                                                             #   but its secret file is missing or unusable here
                                                                             #   (--reconcile gives the webhook a new secret and
-                                                                            #   writes the file when it is missing or empty);
+                                                                            #   writes the file when it is missing or empty, DL-538);
                                                                             #   offers a missing writeback identity_id (DL-369);
                                                                             #   refuses a receiver URL this app would not route unless
                                                                             #   --allow-unreachable-receiver (DL-377); refuses outright a
