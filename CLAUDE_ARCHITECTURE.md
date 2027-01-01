@@ -210,7 +210,7 @@ At-least-once is **borrowed**, not built — with ONE built exception, the rate-
 ### The check registry (`bridge:check`)
 
 `bridge:check`'s legs are registered checks rather than inline code in the command. `CheckCommand`
-still owns derivation and rendering; what each leg reports is a `Finding` it yields. Which legs have
+owns the derivation and the order of the run; what each leg reports is a `Finding` it yields. Which legs have
 migrated, and what each stage measured, is owned by
 [`docs/CHECK-REGISTRY-PLAN.md`](docs/CHECK-REGISTRY-PLAN.md) — not restated here.
 
@@ -222,6 +222,7 @@ migrated, and what each stage measured, is owned by
 | `app/Bridge/Check/{CheckReport,CheckResult}.php` | What one run produced, in order, with each check's findings ATTRIBUTED to its id — the property that lets a run be inventoried rather than only printed |
 | `app/Bridge/Check/Checks/*` | The individual checks, one class per leg: the install dirs, database reachability and the crosstalk guard, inbox surfacing, the per-agent classifier/secret/channel legs, the writeback cluster, board tools, the event-consumer leg, the github webhook-subscription leg (card#9150 / DL-368 — the one leg that asks GITHUB whether a declared subscription still has a live hook here), and its passive half, the github delivery-history leg (DL-382 — each declared scope judged against its own `webhook_events` record, with no token; the silence-threshold derivation is `app/Bridge/Check/DeliveryHistory/ScopeDeliveryHistory.php`) |
 | `app/Bridge/Check/{NextSteps,NextStep,NextStepState}.php` | DL-352's NEXT STEPS derivation — the one thing here that is not a check. It reads the run's own outputs (the parsed configs, the bearer index, the ssh readback, the client-half results) and returns values, never `Finding`s, which is what keeps it structurally unable to move the verdict. Both renderers read the same `NextStep`, so the command the JSON emits is the command the report printed |
+| `app/Bridge/Check/{CheckTextRenderer,CheckJsonRenderer}.php` | The two renderers of a run. The text one prints each finding as it arrives, decides which severity flips the exit code, counts the `unvalidated` ones, and closes with the inventory and the NEXT STEPS block; a `--format=json` run drives it into a null output and prints the JSON document instead |
 | `app/Bridge/Check/DirectoryPermissions.php` | The shared group/world-accessible verdict (DL-014) for the dirs holding secrets, returning a Finding or null so each caller places the warn in its own output. Gates its own stat (DL-264): `fileperms()` RAISES on an unstattable path rather than returning false, so an ungated call aborted the whole command — an absent dir is now a `warn`, an unseeable one `unvalidated` |
 
 ### Config, identity, secrets

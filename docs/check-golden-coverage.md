@@ -4,55 +4,28 @@
 > Measured against `app/Console/Commands/Bridge/CheckCommand.php` over the
 > 49 branch predicates in `handle()`, in 50 minutes. Decision record: **DL-242**.
 
-> ⚠ **STALE — the counts below are NOT this branch's.** Predicates have been added to
-> `handle()` since the run above: the `CheckSlot::Jobs` emit for the periodic-job registry's
-> posture leg (card#8425 / DL-325), the `CheckSlot::Standup` emit for the standup digest's
-> (card#8683 / DL-345), the `foreach` that renders the NEXT STEPS block (card#8959 /
-> DL-352), the `CheckSlot::BoardToolsLost` emit for the LOST-block leg (card#8973 /
-> DL-360), the `CheckSlot::GithubWebhook` emit for the github webhook-subscription leg
-> (card#9150 / DL-368), the `CheckSlot::IdleNudge` emit for the idle nudge's posture leg
-> (card#9422 / DL-380), and the `CheckSlot::GithubTokenFile` emit for the GitHub token-file leg
-> (card#11201 / DL-453). ⛔ **Re-derive the live count with
-> `php bin/check-golden-predicates.php --json | jq length` rather than reading one here** —
-> it is the DENOMINATOR the currency guard compares, it moves with the source, and a figure
-> written into this banner is a second copy of it that goes stale on the next predicate
-> added (this banner has already carried a stale one). The header's **49** is the only number
-> that is not a restatement: it is what the mutation run actually measured. The measurement
-> was NOT re-run — it is a ~50-minute mutation pass that must execute on a COPY of the repo,
-> and none of the additions touches a predicate the tables below name.
+> ⚠ **STALE — the counts below are NOT this branch's.** The mutation pass has not been run
+> since `handle()` changed. Since that run, slots were added to `handle()`, and the text
+> report left it for `app/Bridge/Check/CheckTextRenderer.php`. The **49** above is what the
+> run measured; `php bin/check-golden-predicates.php --json | jq length` prints the count of
+> today. The pass takes about 50 minutes and rewrites the source, so it runs on a COPY of the
+> repository.
 
-> ⚠ **SUBJECT MOVED — the predicates described below are NOT this branch's.** The
-> predicates present but never measured are
-> `if ! $this->emitReport($runner->run(CheckSlot::Jobs, $ctx))` (card#8425 / DL-325),
-> `if ! $this->emitReport($runner->run(CheckSlot::Standup, $ctx))` (card#8683 / DL-345),
-> `foreach $this->nextStepsOutput($nextSteps)` (card#8959 / DL-352),
-> `if ! $this->emitReport($runner->run(CheckSlot::BoardToolsLost, $ctx))` (card#8973 / DL-360)
-> `if ! $this->emitReport($runner->run(CheckSlot::GithubWebhook, $ctx))` (card#9150 /
-> DL-368), `if ! $this->emitReport($runner->run(CheckSlot::IdleNudge, $ctx))` (card#9422 /
-> DL-380) and `if ! $this->emitReport($runner->run(CheckSlot::GithubTokenFile, $ctx))`
-> (card#11201 / DL-453). ⛔ **This list is a set of NAMES, deliberately carrying no count**: the last
-> revision opened by saying how many there were, and the figure was falsified by the very next
-> predicate added. `php bin/check-golden-predicates.php --json` is what enumerates them.
-> Their verdicts are therefore UNKNOWN here, in either direction — they are
-> not in the disclosed-gap table because they were not measured, which is a different thing
-> from being protected. ⚑ The last one is measured ELSEWHERE and that is not the same claim:
-> `tests/Feature/Console/Check/CheckNextStepsTest.php` watched three mutants of the
-> derivation behind it go red, and 43 golden captures move with it — so it is covered, by a
-> named suite, and still not by THIS artifact's measurement. ⚑ **The DL-360 predicate is
-> covered the same way and carries the same caveat:** `tests/Feature/Console/BridgeCommandsTest.php`
-> drives BOTH of its branches end to end — an install whose recorded block is gone exits 1,
-> the same install with the block present exits 0 — so it is covered, by a named suite, and
-> still not by THIS artifact's measurement. ⚑ **The DL-368 predicate likewise:**
-> `tests/Feature/Console/Check/GitHubWebhookSubscriptionCheckTest.php` drives both of its
-> branches end to end — a confirmed-missing hook exits 1, every could-not-look state exits 0 —
-> and the `github-webhook-missing` golden capture pins the same pair; covered by named suites,
-> and still not by THIS artifact's measurement. ⚑ **The DL-453 predicate likewise:**
-> `tests/Feature/Console/Check/GitHubTokenFileCheckTest.php` drives both of its branches end to
-> end — a proven-unusable token file exits 1, a usable one exits 0 — and the writeback golden
-> captures without a token file pin the `fail` arm; covered by named suites, and still not by
-> THIS artifact's measurement. Re-running the ~50-minute mutation pass for an
-> added predicate was not warranted. Re-run
-> `php bin/check-golden-mutate.php` to retire both banners.
+> ⚠ **SUBJECT MOVED — the predicates described below are NOT this branch's.**
+> - **Spelled differently now:** `$this->emitReport(` is `$this->text->emitReport(`, and
+>   `$this->json` is `$json`.
+> - **No longer in `handle()`:** `if $this->unvalidatedCount > 0`. It is in `CheckTextRenderer`
+>   now, and so is every other branch of the text report. This file says nothing about
+>   that class; `tests/Unit/Console/CheckInventoryLineTest.php`, `CheckOutputChannelTest.php` and
+>   `CheckCommandSeverityContractTest.php` call it directly.
+> - **Never measured:** the emits of `CheckSlot::Jobs`, `Standup`, `IdleNudge`, `BoardToolsLost`,
+>   `GithubWebhook`, `GithubTokenFile` and `ClientFleet`, and `if $scopedAgents === []`. They are
+>   not in the table of gaps because nobody measured them, which is not the same as being
+>   protected. `tests/Feature/Console/BridgeCommandsTest.php` drives both branches of the
+>   `BoardToolsLost` emit, `GitHubWebhookSubscriptionCheckTest.php` those of `GithubWebhook`, and
+>   `GitHubTokenFileCheckTest.php` those of `GithubTokenFile`.
+>
+> `php bin/check-golden-mutate.php` writes this file again and removes both banners.
 
 > ⚑ **WHAT IS GUARDED HERE, AND WHAT IS NOT (card#7992).** Two suite guards keep this file
 > honest about its SUBJECT — the predicate count stated above, and the set of conditions the

@@ -11,7 +11,7 @@ use JsonException;
  * `bridge:check --format=json` — the run as DATA (card#5229, DL-249 stage 9).
  *
  * THE SECOND RENDERER OVER THE SAME REPORT, which is the split stage 8 built the seam
- * for: `CheckCommand`'s text methods own the operator's sentences, this owns the machine
+ * for: {@see CheckTextRenderer} owns the operator's sentences, this owns the machine
  * document, and both read the same {@see CheckInventory} + {@see CheckResult}s.
  * {@see CheckInventory} carries no prose precisely so that neither renderer's voice ends
  * up inside the other.
@@ -189,7 +189,7 @@ final class CheckJsonRenderer
      *
      * `command` AND `doc` ARE READ OFF THE VALUE, NEVER COMPOSED HERE, so the command a
      * machine consumer runs is byte-identical to the one the operator report printed. The
-     * SENTENCE around it is `CheckCommand`'s and is deliberately absent: it is that
+     * SENTENCE around it is `CheckTextRenderer`'s and is deliberately absent: it is that
      * renderer's voice, and a consumer keying on it would re-create the message-text
      * coupling this whole surface exists to break.
      *

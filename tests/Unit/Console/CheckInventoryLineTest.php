@@ -4,9 +4,11 @@ namespace Tests\Unit\Console;
 
 use App\Bridge\Check\CheckDisposition;
 use App\Bridge\Check\CheckInventory;
-use App\Console\Commands\Bridge\CheckCommand;
+use App\Bridge\Check\CheckTextRenderer;
+use Illuminate\Console\OutputStyle;
 use PHPUnit\Framework\TestCase;
-use ReflectionMethod;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 
 /**
  * What `bridge:check`'s inventory prints, and on which channel (DL-242 stage 8).
@@ -46,9 +48,8 @@ use ReflectionMethod;
  * A residual stated narrower than the truth is worse than one left unstated: it reads as a
  * bound that was measured.
  *
- * The method under test is private and pure, reached by reflection: a check-command run can
- * only exhibit the arms some install shape happens to produce — which is the gap, not the
- * instrument.
+ * The method is called directly: a check-command run can only exhibit the arms some install
+ * shape happens to produce — which is the gap, not the instrument.
  */
 class CheckInventoryLineTest extends TestCase
 {
@@ -59,11 +60,7 @@ class CheckInventoryLineTest extends TestCase
      */
     private function emissions(CheckInventory $inventory): array
     {
-        $method = new ReflectionMethod(CheckCommand::class, 'inventoryOutput');
-        /** @var list<array{0: string, 1: string}> $out */
-        $out = $method->invoke(new CheckCommand, $inventory);
-
-        return $out;
+        return (new CheckTextRenderer(new OutputStyle(new ArrayInput([]), new NullOutput)))->inventoryOutput($inventory);
     }
 
     /** The always-present head line, asserted to be on the plain channel as it is read. */

@@ -7,18 +7,16 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckInventory;
 use App\Bridge\Check\CheckJsonRenderer;
 use App\Bridge\Check\Checks\ChannelTransportCheck;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciliation;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ChannelProbeEnvironment;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Bridge\Support\UntrustedText;
-use App\Console\Commands\Bridge\CheckCommand;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Support\Facades\File;
 use ReflectionClass;
-use ReflectionMethod;
-use ReflectionProperty;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Support\MaterializesChecks;
@@ -201,7 +199,7 @@ class UntrustedFindingDetailTest extends TestCase
     }
 
     /**
-     * THE REFUSAL IS EXIT-CODE-NEUTRAL, asserted at the command, because that is where the
+     * THE REFUSAL IS EXIT-CODE-NEUTRAL, asserted at the renderer, because that is where the
      * exit contract lives — `emitFinding()` returns false ONLY on a `fail`, and a false is
      * the only thing that flips `bridge:check`'s verdict.
      *
@@ -216,16 +214,13 @@ class UntrustedFindingDetailTest extends TestCase
         $refusal = $findings[0];
         $this->assertSame(Severity::Unvalidated, $refusal->severity);
 
-        $command = new CheckCommand;
-        $command->setOutput(new OutputStyle(new ArrayInput([]), new BufferedOutput));
-        $emit = new ReflectionMethod(CheckCommand::class, 'emitFinding');
+        $renderer = new CheckTextRenderer(new OutputStyle(new ArrayInput([]), new BufferedOutput));
 
-        $this->assertTrue($emit->invoke($command, $refusal), 'the marker refusal must not flip the exit code');
+        $this->assertTrue($renderer->emitFinding($refusal), 'the marker refusal must not flip the exit code');
 
         // Counted into the closing tally, so the run says out loud that a leg could not
         // answer its own question rather than passing silently.
-        $tally = new ReflectionProperty(CheckCommand::class, 'unvalidatedCount');
-        $this->assertSame(1, $tally->getValue($command));
+        $this->assertSame(1, $renderer->unvalidatedCount());
     }
 
     // ---- plumbing ----
@@ -261,9 +256,7 @@ class UntrustedFindingDetailTest extends TestCase
     private function emit(Finding $finding): string
     {
         $buffer = new BufferedOutput;
-        $command = new CheckCommand;
-        $command->setOutput(new OutputStyle(new ArrayInput([]), $buffer));
-        (new ReflectionMethod(CheckCommand::class, 'emitFinding'))->invoke($command, $finding);
+        (new CheckTextRenderer(new OutputStyle(new ArrayInput([]), $buffer)))->emitFinding($finding);
 
         return $buffer->fetch();
     }

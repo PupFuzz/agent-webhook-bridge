@@ -11,7 +11,7 @@ namespace App\Bridge\Check;
  * never invoked is not an inventory of anything.
  *
  * IT IS DATA, NOT PROSE. The wording of the operator-facing summary belongs to the
- * renderer, and since DL-249 stage 9 there are two of them — `CheckCommand`'s inventory
+ * renderer, and since DL-249 stage 9 there are two of them — `CheckTextRenderer`'s inventory
  * line and {@see CheckJsonRenderer} — so a sentence here would put the text renderer's
  * voice inside the thing the json renderer also reads.
  *

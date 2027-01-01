@@ -4,10 +4,7 @@ namespace App\Console\Commands\Bridge;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
-use App\Bridge\Check\CheckDisposition;
-use App\Bridge\Check\CheckInventory;
 use App\Bridge\Check\CheckJsonRenderer;
-use App\Bridge\Check\CheckReport;
 use App\Bridge\Check\CheckRunner;
 use App\Bridge\Check\Checks\AgentApiTokenCheck;
 use App\Bridge\Check\Checks\AgentClassifierResolvableCheck;
@@ -66,11 +63,10 @@ use App\Bridge\Check\Checks\WritebackOwedWritesTableCheck;
 use App\Bridge\Check\Checks\WritebackSourceCoverageCheck;
 use App\Bridge\Check\Checks\WritebackTokenCheck;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciler;
-use App\Bridge\Check\NextStep;
 use App\Bridge\Check\NextSteps;
-use App\Bridge\Check\NextStepState;
 use App\Bridge\Contracts\DeclaresConsumedEvents;
 use App\Bridge\Contracts\EmitsWritebackReactions;
 use App\Bridge\Retention\RetentionStoreProbe;
@@ -89,6 +85,8 @@ use App\Bridge\Tools\SshProbeEnvironment;
 use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackLeg;
+use Illuminate\Console\OutputStyle;
+use Symfony\Component\Console\Output\NullOutput;
 use Throwable;
 
 /**
@@ -107,19 +105,8 @@ class CheckCommand extends BridgeCommand
 
     private const FORMAT_JSON = 'json';
 
-    /**
-     * How many findings this run reported as `unvalidated` — checks that did NOT
-     * run, so a zero exit says nothing about them (card 5170). Reset per run in
-     * {@see self::handle()}: the container can hand back the same instance to a
-     * second `Artisan::call`, and a leaked count would over-report.
-     */
-    private int $unvalidatedCount = 0;
-
-    /**
-     * Whether this run renders the JSON document instead of the operator report
-     * (DL-249 stage 9). Reset per run for the same reason the tally is.
-     */
-    private bool $json = false;
+    /** Built per run in {@see self::handle()}: the container can hand this instance to a second `Artisan::call`. */
+    private CheckTextRenderer $text;
 
     /**
      * Findings this method's fail-soft envelopes produced, which belong to NO registered
@@ -146,8 +133,10 @@ class CheckCommand extends BridgeCommand
         }
 
         $ok = true;
-        $this->json = $format === self::FORMAT_JSON;
-        $this->unvalidatedCount = 0;
+        $json = $format === self::FORMAT_JSON;
+        // A JSON run walks the same path and renders the same findings, to nowhere: the verdict cannot
+        // depend on the format, and the document is the only thing on stdout.
+        $this->text = new CheckTextRenderer($json ? new OutputStyle($this->input, new NullOutput) : $this->output);
         $this->unattributed = [];
 
         // The registry, and WHAT IS IN IT is {@see self::registry()}'s docblock — one
@@ -167,45 +156,45 @@ class CheckCommand extends BridgeCommand
         // which LOGS: stage 5c preserved that one doubled under the byte-identical output
         // contract and card#5546 later collapsed it to a single read published on the
         // context. A second config() lookup has nothing to duplicate.
-        if (! $this->emitReport($runner->run(CheckSlot::Install, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Install, $ctx))) {
             $ok = false;
         }
 
-        if (! $this->emitReport($runner->run(CheckSlot::Database, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Database, $ctx))) {
             $ok = false;
         }
 
         // The inbox surfacing layout/mode config — migrated to InboxSurfacingConfigCheck
         // (DL-242 stage 6).
-        if (! $this->emitReport($runner->run(CheckSlot::Inbox, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Inbox, $ctx))) {
             $ok = false;
         }
 
-        if (! $this->emitReport($runner->run(CheckSlot::Retention, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Retention, $ctx))) {
             $ok = false;
         }
 
         // The periodic-job registry (DL-325). Silent unless this install adopted the tick or
         // holds instances, so it costs a line only where there is one to give.
-        if (! $this->emitReport($runner->run(CheckSlot::Jobs, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Jobs, $ctx))) {
             $ok = false;
         }
 
         // The standup digest (DL-306). Silent unless this install turned the digest on, so
         // like the registry above it costs a line only where there is one to give — and it
         // is the only surface that reads the gate's fault marker (card#8683 / DL-345).
-        if (! $this->emitReport($runner->run(CheckSlot::Standup, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Standup, $ctx))) {
             $ok = false;
         }
 
         // The idle nudge (DL-380). Silent unless this install turned the nudge on.
-        if (! $this->emitReport($runner->run(CheckSlot::IdleNudge, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::IdleNudge, $ctx))) {
             $ok = false;
         }
 
         // The per-install endpoint URLs and the provider/adapter coverage leg — migrated
         // to InstallEndpointUrlsCheck and InstallProviderAdaptersCheck (DL-242 stage 6).
-        if (! $this->emitReport($runner->run(CheckSlot::Providers, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::Providers, $ctx))) {
             $ok = false;
         }
 
@@ -260,7 +249,7 @@ class CheckCommand extends BridgeCommand
                 // IS THE MIGRATION'S ONE COUPLING: an unresolvable classifier means every
                 // remaining leg for this agent is skipped, exactly as the inline code did,
                 // and CheckSlot::AgentClassifier is the abort slot that says so.
-                if (! $this->emitReport($runner->runForAgent(CheckSlot::AgentClassifier, $cfg, $ctx))) {
+                if (! $this->text->emitReport($runner->runForAgent(CheckSlot::AgentClassifier, $cfg, $ctx))) {
                     $ok = false;
                     // The config PARSED, so this abort knows exactly which github scopes it
                     // is withholding (card#5698) — an agent subscribed to none of them
@@ -356,7 +345,7 @@ class CheckCommand extends BridgeCommand
                 // CiFailureFilterCheck + WakeMembershipCheck (DL-242 stage 5a), run HERE
                 // so their lines stay at this agent's position (plan constraint (b)) and
                 // AFTER the derivation above, which prints nothing.
-                if (! $this->emitReport($runner->runForAgent(CheckSlot::AgentPolicy, $cfg, $ctx))) {
+                if (! $this->text->emitReport($runner->runForAgent(CheckSlot::AgentPolicy, $cfg, $ctx))) {
                     $ok = false;
                 }
 
@@ -379,7 +368,7 @@ class CheckCommand extends BridgeCommand
                 // Nothing unmigrated prints inside this slot any more, which is why one
                 // call site serves it. The migration's stage-by-stage accounting is the
                 // plan doc's, deliberately not restated here.
-                if (! $this->emitReport($runner->runForAgent(CheckSlot::AgentConfig, $cfg, $ctx))) {
+                if (! $this->text->emitReport($runner->runForAgent(CheckSlot::AgentConfig, $cfg, $ctx))) {
                     $ok = false;
                 }
             }
@@ -455,7 +444,7 @@ class CheckCommand extends BridgeCommand
         // the writeback envelope (plan constraint (b)). They run after the loop rather
         // than inside it because the roster they assert against does not exist until
         // every YAML has been read.
-        if (! $this->emitReport($runner->run(CheckSlot::AgentRoster, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::AgentRoster, $ctx))) {
             $ok = false;
         }
 
@@ -469,7 +458,7 @@ class CheckCommand extends BridgeCommand
                 // populates the context; every assertion on the result is a registered
                 // check.
                 $ctx->writeback = WritebackConfig::load($configDir);
-                if (! $this->emitReport($runner->run(CheckSlot::Writeback, $ctx))) {
+                if (! $this->text->emitReport($runner->run(CheckSlot::Writeback, $ctx))) {
                     $ok = false;
                 }
 
@@ -484,7 +473,7 @@ class CheckCommand extends BridgeCommand
                 if ($ctx->writeback !== null && $ctx->writeback->mappings !== []) {
                     try {
                         $ctx->client = WritebackClientFactory::make();
-                        if (! $this->emitReport($runner->run(CheckSlot::WritebackProbe, $ctx))) {
+                        if (! $this->text->emitReport($runner->run(CheckSlot::WritebackProbe, $ctx))) {
                             $ok = false;
                         }
                     } catch (Throwable $e) {
@@ -552,7 +541,7 @@ class CheckCommand extends BridgeCommand
         // OUTSIDE the writeback envelope because the `protocol:invalid` label needs no
         // writeback.json; it reads the envelope's outcome (`writeback`, `writebackUnread`), so
         // it runs after it.
-        if (! $this->emitReport($runner->run(CheckSlot::GithubTokenFile, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::GithubTokenFile, $ctx))) {
             $ok = false;
         }
 
@@ -586,7 +575,7 @@ class CheckCommand extends BridgeCommand
             EventConsumerReconciler::installWideConsumed($ctx->boardToolsEnabled),
         );
         $ctx->eventConsumers = $eventConsumers;
-        if (! $this->emitReport($runner->run(CheckSlot::EventConsumer, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::EventConsumer, $ctx))) {
             $ok = false;
         }
 
@@ -610,7 +599,7 @@ class CheckCommand extends BridgeCommand
         // read above is `COULD NOT LOOK` on every repo this install does not administer. It never
         // fails the run (a silent record is an inference from absence), so this slot's exit-code
         // behaviour is still the hook-list leg's alone.
-        if (! $this->emitReport($runner->run(CheckSlot::GithubWebhook, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::GithubWebhook, $ctx))) {
             $ok = false;
         }
 
@@ -638,7 +627,7 @@ class CheckCommand extends BridgeCommand
         // FIRST, and OUTSIDE the enabled-subset guard below: a suppressed block is
         // enabled=false, so a fleet whose only board_tools agent is suppressed has an
         // EMPTY subset and this is the only place its failure surfaces.
-        if (! $this->emitReport($runner->run(CheckSlot::BoardToolsSuppression, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::BoardToolsSuppression, $ctx))) {
             $ok = false;
         }
 
@@ -648,7 +637,7 @@ class CheckCommand extends BridgeCommand
         // it must speak in. It also populates `$ctx->boardToolsLost`, which the NEXT STEPS
         // derivation below reads to withhold the `no_block` line for a seat just
         // reported LOST.
-        if (! $this->emitReport($runner->run(CheckSlot::BoardToolsLost, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::BoardToolsLost, $ctx))) {
             $ok = false;
         }
 
@@ -660,7 +649,7 @@ class CheckCommand extends BridgeCommand
             // those secrets and re-log every collision — invisible to this migration's
             // output contract, which is exactly why it cannot move.
             $ctx->boardToolsResolver = new BoardToolAgentResolver($configs);
-            if (! $this->emitReport($runner->run(CheckSlot::BoardToolsBearer, $ctx))) {
+            if (! $this->text->emitReport($runner->run(CheckSlot::BoardToolsBearer, $ctx))) {
                 $ok = false;
             }
 
@@ -699,7 +688,7 @@ class CheckCommand extends BridgeCommand
 
             if ($ctx->boardToolsClient !== null) {
                 foreach ($ctx->boardToolsEnabled as $cfg) {
-                    if (! $this->emitReport($runner->runForAgent(CheckSlot::BoardToolsState, $cfg, $ctx))) {
+                    if (! $this->text->emitReport($runner->runForAgent(CheckSlot::BoardToolsState, $cfg, $ctx))) {
                         $ok = false;
                     }
                 }
@@ -717,7 +706,7 @@ class CheckCommand extends BridgeCommand
             // client half gets reported. INSIDE the enabled-subset guard, because an agent
             // with no enabled block has no client half to ask about.
             foreach ($ctx->boardToolsEnabled as $cfg) {
-                if (! $this->emitReport($runner->runForAgent(CheckSlot::BoardToolsClientHalf, $cfg, $ctx))) {
+                if (! $this->text->emitReport($runner->runForAgent(CheckSlot::BoardToolsClientHalf, $cfg, $ctx))) {
                     $ok = false;
                 }
             }
@@ -769,7 +758,7 @@ class CheckCommand extends BridgeCommand
                         }
                     }
                 }
-                if (! $this->emitReport($report)) {
+                if (! $this->text->emitReport($report)) {
                     $ok = false;
                 }
             }
@@ -779,14 +768,14 @@ class CheckCommand extends BridgeCommand
             // in would print each agent's advisory before the next agent's
             // pinned-line result.
             foreach ($sshAgents as $cfg) {
-                if (! $this->emitReport($runner->runForAgent(CheckSlot::BoardToolsSshAdvisory, $cfg, $ctx))) {
+                if (! $this->text->emitReport($runner->runForAgent(CheckSlot::BoardToolsSshAdvisory, $cfg, $ctx))) {
                     $ok = false;
                 }
             }
 
             // card#10567: whether this release's client pack is published (B2), then the fleet's
             // client states over the same enabled subset (B4).
-            if (! $this->emitReport($runner->run(CheckSlot::ClientFleet, $ctx))) {
+            if (! $this->text->emitReport($runner->run(CheckSlot::ClientFleet, $ctx))) {
                 $ok = false;
             }
         } else {
@@ -811,7 +800,7 @@ class CheckCommand extends BridgeCommand
         // enablement), unlike the offline legs above, which never fail. Migrated to
         // BoardToolsHttpProbeCheck; run unconditionally — the check holds the flag and is
         // silent when it was not passed (plan constraint (a)).
-        if (! $this->emitReport($runner->run(CheckSlot::ProbeTools, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::ProbeTools, $ctx))) {
             $ok = false;
         }
 
@@ -820,7 +809,7 @@ class CheckCommand extends BridgeCommand
         // matches a configured ssh agent's lane). A failure is a HARD failure.
         // Migrated to SshLiveProbeCheck; run unconditionally — the check holds the flag
         // and is silent when it was not passed (plan constraint (a)).
-        if (! $this->emitReport($runner->run(CheckSlot::ProbeToolsSsh, $ctx))) {
+        if (! $this->text->emitReport($runner->run(CheckSlot::ProbeToolsSsh, $ctx))) {
             $ok = false;
         }
 
@@ -832,20 +821,19 @@ class CheckCommand extends BridgeCommand
         // second derivation could disagree with the first.
         //
         // NOTHING HERE TOUCHES `$ok`. The block yields values, not findings, so it cannot
-        // reach the one arm ({@see self::emitFinding()}'s `fail`) that moves the exit code
+        // reach the one arm ({@see CheckTextRenderer::emitFinding()}'s `fail`) that moves the exit code
         // — the enablement gaps it points at are already reported, at their own severities,
         // by the legs above.
         $nextSteps = NextSteps::derive($ctx, $runner->results());
 
         // DL-249 STAGE 9: the machine document, and the ONLY thing this run writes to
-        // stdout when it was asked for — every other emitter in this method is gated on
-        // the format, so nothing can land beside it and make the stream unparseable.
+        // stdout when it was asked for.
         //
         // IT READS THE SAME `$ok` THE RETURN BELOW DOES, which is what makes "the exit
         // contract is untouched" true by construction rather than by agreement: the
         // document's verdict and the exit code are one variable, so no renderer can
         // compute one of them differently.
-        if ($this->json) {
+        if ($json) {
             $this->line((new CheckJsonRenderer)->encode(
                 $ok,
                 $runner->results(),
@@ -859,57 +847,7 @@ class CheckCommand extends BridgeCommand
             return $ok ? self::SUCCESS : self::FAILURE;
         }
 
-        // DL-242 STAGE 8: THE EXACT INVENTORY, replacing the card-5170 tally's
-        // "floor, not an inventory" disclaimer. That disclaimer had to disclaim because
-        // the only thing this command could count was findings carrying one severity,
-        // and a tally blind to a check that was never invoked is an inventory of nothing.
-        // It is now derived from the REGISTRATION LIST, so it accounts for all of them.
-        //
-        // ALWAYS PRINTED, unlike the tally it replaces. A coverage statement the operator
-        // gets only sometimes is one they cannot rely on, which is the whole defect: the
-        // value here is that a clean run now says WHAT it covered. (The json document
-        // above carries the same account per check, which is why that branch returns
-        // rather than printing this line into a JSON stream.)
-        $this->emitInventory($runner->inventory());
-
-        // The card-5170 tally SURVIVES, NARROWED AGAIN (DL-251) rather than deleted. Stage
-        // 8 narrowed it once, to "the vocabulary is imprecise, so this is a floor"; stage
-        // 10 swept the 21 could-not-measure sites that made it one, so that sentence is now
-        // false and the disclosure has to move rather than go away.
-        //
-        // WHAT IT DISCLOSES NOW is the residual the sweep cannot reach, and it is a
-        // different claim from the one it replaced: the rule this vocabulary follows is
-        // keyed on what a leg CONCLUDED, so it can only make DISCLOSED blindness precise.
-        // `App\Bridge\Support\Severity`'s docblock owns what that does and does not buy —
-        // read it there rather than trusting a restatement here. Deleting the line
-        // outright would have read as "everything unmeasured is now counted", which is a
-        // stronger claim than this change earns.
-        //
-        // THE TAIL SAYS "NOT COUNTED HERE", NOT "SILENT", AND THE DIFFERENCE IS THE WHOLE
-        // POINT. A leg that failed to notice it measured nothing can also report the
-        // conclusion it would have drawn — a confidently WRONG `warn`, not an absence
-        // (`EventFollowsConsumerCheck`'s advisory on the swallowed-throw path; card#5698).
-        // Telling an operator the residual is silence implies everything they DO see is
-        // precise, which is the same overclaim one narrowing up. It also stops saying
-        // "the disclosed population": `emitInventory()` prints one line above this and
-        // discloses the NOT-RUN checks, which are not in this count — two adjacent lines
-        // cannot both own that phrase.
-        //
-        // `finding(s)`, NOT `check(s)`: {@see self::emitFinding()} counts FINDINGS, and
-        // a per-agent check yields one per agent — `ChannelSnapshotCheck` on a two-agent
-        // install with no `channel.server_path` declared produces two, from one check id.
-        // The old noun put "2 check(s)" directly beneath an inventory line that is keyed by
-        // id and counts that same check ONCE, so the two lines contradicted each other on
-        // exactly the population this one exists to describe.
-        if ($this->unvalidatedCount > 0) {
-            $this->line("{$this->unvalidatedCount} finding(s) reported `unvalidated` — not a failure, and not a pass either: those legs could not answer their own question, so this run says nothing about what they would have found (see the lines above). This counts the legs that REPORTED being unable to measure; a leg that failed to notice it measured nothing is not counted here — it may say nothing, or say what it would have concluded.");
-        }
-
-        // LAST, after the account of what this run covered, because it is the only thing
-        // here addressed to the READER rather than about the run.
-        foreach ($this->nextStepsOutput($nextSteps) as $line) {
-            $this->line($line);
-        }
+        $this->text->emitClosing($runner->inventory(), $nextSteps);
 
         return $ok ? self::SUCCESS : self::FAILURE;
     }
@@ -1044,129 +982,6 @@ class CheckCommand extends BridgeCommand
     }
 
     /**
-     * Render one check's {@see CheckReport} and report whether it was fail-free.
-     *
-     * THE TEXT RENDERER, one of the pair DL-249 stage 9 completed — {@see
-     * CheckJsonRenderer} is the other, and it reads {@see CheckRunner::results()} rather
-     * than going through here. This one walks findings rather than results because the
-     * operator's output has no per-check framing to render: the id is carried for the
-     * inventory and the JSON document, not for the terminal.
-     *
-     * `@phpstan-impure` states a fact the analyser does not derive: this call can change
-     * `$this->unvalidatedCount` (via {@see self::emitFinding()}). The tally's `> 0` guard
-     * in `handle()` is not dead — two golden fixtures render that line.
-     *
-     * ⚠ IT IS NOT WHAT KEEPS THAT GUARD ALIVE, AND HAS NOT BEEN FOR SOME TIME. This
-     * docblock used to say the analysis fails without it, attributed to purity being
-     * inferred from the directly-called method only. MEASURED AT STAGE 9, on an
-     * unmodified `dev` checkout as well as on this one: removing the annotation leaves
-     * phpstan at 0 errors, and it still does with the tally moved a hop deeper — so the
-     * claim was already stale before this stage touched the method, and the stage did not
-     * isolate what covers for it now. Recorded in the plan's § Disproved claims. The
-     * annotation STAYS: it states a true fact about this method, and deleting it on the
-     * strength of an unidentified substitute is how the guard comes back dead on an
-     * unrelated edit.
-     *
-     * @phpstan-impure
-     */
-    private function emitReport(CheckReport $report): bool
-    {
-        $ok = true;
-        foreach ($report->findings() as $finding) {
-            if (! $this->emitFinding($finding)) {
-                $ok = false;
-            }
-        }
-
-        return $ok;
-    }
-
-    /**
-     * Render one probe {@see Finding} through the existing info/warn/error
-     * convention. Returns false (→ flip the caller's $ok) ONLY on a `fail` — the exit
-     * contract is that one arm, so a new severity can never change what `bridge:check`
-     * exits.
-     *
-     * ⭐ THE ONE PREFIX IT TAKES is the severity marker (card#9251, operator decision
-     * 2026-09-15, Option 1: the plain-text console). Until now this method took NO
-     * prefix — stage 1 migrated every SCOPE prefix into a {@see Check}, and a Finding has
-     * no scope field to add one from — and severity was carried by colour alone: DL-393
-     * removed colour from every Artisan command, which left `fail`/`warn`/`ok` lines
-     * differing only in wording. `FAIL: `/`WARN: `/`UNVALIDATED: `/`OK: ` restores that
-     * signal in TEXT, ahead of the check's own (still unprefixed) message — the two
-     * prefixes answer different questions and neither could stand in for the other: a
-     * scope prefix names WHICH check spoke, the marker names WHAT IT CONCLUDED. The
-     * marker is a SEPARATE `match` from the channel one below, deliberately: colour and
-     * the marker are two independent renderings of the same severity, and folding them
-     * into one arm would make a future third rendering (say, an exit-summary word) look
-     * like it has to share the channel mapping's cases instead of adding its own.
-     * THE MARKER NEVER ENTERS THE JSON DOCUMENT — it is applied only inside the
-     * `! $this->json` branch below, and that is what `SeverityMarkerTest` checks: none of
-     * the four tokens appears in a `--format=json` capture, with `"message": "…"` witnesses
-     * beside the absences so an empty capture cannot pass for a clean one.
-     * ⚠ THAT IS NOT A CLAIM THAT THE DOCUMENT'S BYTES ARE PINNED, and nothing pins them.
-     * `CheckJsonContractTest` asserts the exact key sets, the schema and the counts, and
-     * says in its own docblock that it deliberately does NOT assert the `message` strings;
-     * and the document passes the same output choke every other write does, so a `message`
-     * can lose a raw DEL, C1 or `\p{Cf}` byte it carried raw — `docs/check-json-contract.md`
-     * §2 records that as a rewording, which the contract's own table licenses.
-     *
-     * `unvalidated` (card 5170) renders PLAIN: green would read as certified by a
-     * check that never ran, and yellow would nag a documented-correct population
-     * (a multi-host install is TOLD to leave `channel.server_path` unset) with no
-     * action available to silence it.
-     *
-     * BOTH arms are exhaustive `match`es over the enum, the RETURN included
-     * (card 5178). The render arm alone would leave the exit decision as a
-     * fall-through, which is the shape that let an unknown severity print green in
-     * the first place — one level over. A fifth case reds phpstan at both.
-     *
-     * ONLY THE RENDER ARM IS GATED ON THE FORMAT (DL-249 stage 9); the tally and the
-     * RETURN run either way, and that asymmetry is the exit contract's guarantee. A
-     * `--format=json` run walks the identical decision path — the same checks, the same
-     * findings, the same `fail`-only flip — and differs solely in which bytes reach
-     * stdout. Skipping the call in json mode instead would have made the verdict depend
-     * on the renderer, which is the coupling card#5229 warned this stage could introduce.
-     */
-    private function emitFinding(Finding $finding): bool
-    {
-        // Counted HERE — the single chokepoint every probe finding flows through, so any
-        // future probe emitting the severity is tallied without touching its call site.
-        if ($finding->severity === Severity::Unvalidated) {
-            $this->unvalidatedCount++;
-        }
-
-        if (! $this->json) {
-            // ⛔ NOTHING IS ESCAPED HERE, AND THAT IS THE FIX (card#9200, DL-366). An earlier
-            // cut of this change escaped untrusted spans at THIS boundary, on the premise
-            // that `findings[].message` is a write contract the JSON document must carry
-            // byte-identically. `docs/check-json-contract.md` §2 falsifies that premise in
-            // bold — `message` strings are NOT part of the contract — and the premise was
-            // load-bearing: escaping at a SINK forces each producer to declare which span of
-            // its own sentence is foreign, which makes the escape opt-in and an omission
-            // invisible. The escape now happens where the foreign value is produced or
-            // interpolated, so this renderer has nothing left to do about it.
-            $marker = match ($finding->severity) {
-                Severity::Fail => 'FAIL: ',
-                Severity::Warn => 'WARN: ',
-                Severity::Unvalidated => 'UNVALIDATED: ',
-                Severity::Ok => 'OK: ',
-            };
-            match ($finding->severity) {
-                Severity::Fail => $this->error($marker.$finding->message),
-                Severity::Warn => $this->warn($marker.$finding->message),
-                Severity::Unvalidated => $this->line($marker.$finding->message),
-                Severity::Ok => $this->info($marker.$finding->message),
-            };
-        }
-
-        return match ($finding->severity) {
-            Severity::Fail => false,
-            Severity::Warn, Severity::Unvalidated, Severity::Ok => true,
-        };
-    }
-
-    /**
      * Render a finding this method's fail-soft envelopes produced — one belonging to no
      * registered check — and RECORD it for the JSON document (DL-249 stage 9).
      *
@@ -1181,237 +996,6 @@ class CheckCommand extends BridgeCommand
     private function emitUnattributed(Finding $finding): void
     {
         $this->unattributed[] = $finding;
-        $this->emitFinding($finding);
-    }
-
-    /**
-     * The NEXT STEPS block, in emission order, as plain lines (card#8959, DL-352).
-     *
-     * ⛔ AN INSTALL WITH NOTHING OUTSTANDING PRINTS NOTHING AT ALL — not an empty heading,
-     * not a reassurance. A block that appears on every run is one an operator learns to
-     * scroll past, and this one exists to be READ on the run where it has something to say.
-     * Returning a list rather than printing is what lets that decision be a property of a
-     * value a test can hold, which is the seam `emitInventory()` was split at for the same
-     * reason.
-     *
-     * ⛔ PLAIN TEXT, NO GLYPHS, NO LEADING INDENT, NO RUNS OF SPACES, and not as a style
-     * preference: `laravel/pao` binds its own `OutputStyle` when it detects an AI AGENT
-     * running the command (never under `runningUnitTests()`), and its `OutputCleaner`
-     * DELETES a fixed glyph set, COLLAPSES runs of spaces and rewrites `...` to `..`. This
-     * block's whole audience is that reader, so a golden capture taken under the test path
-     * would otherwise assert emphasis and structure the agent never receives. Uppercase and
-     * the `next step N/M` prefix survive both readers.
-     *
-     * THE SENTENCES LIVE HERE AND THE COMMAND/DOC DO NOT, which is the split
-     * {@see self::inventoryOutput()} makes against {@see CheckInventory}: the prose is this
-     * renderer's voice, and the two fields both renderers must agree on are read off
-     * {@see NextStep} so the printed command and the JSON one cannot diverge.
-     *
-     * @param  list<NextStep>  $steps
-     * @return list<string>
-     */
-    private function nextStepsOutput(array $steps): array
-    {
-        if ($steps === []) {
-            return [];
-        }
-
-        $total = count($steps);
-        // THE HEADING NAMES THE BLOCK'S SUBJECT AND NO LONGER NAMES ONE PLANE (card#9150).
-        // It said "board tools … for N of this install's agents", which was the whole block
-        // when DL-352 built it and became FALSE the moment a github-webhook entry could join:
-        // that entry is not board tools and its unit is an (agent, scope) pair, not an agent.
-        //
-        // ⛔ THE CLOSING CLAIM IS NARROWED IN THE SAME EDIT, AND HAD TO BE. It read "This
-        // changes nothing about the run above: no exit code, no check, no verdict" — true of
-        // the BLOCK, and read by an operator as *the run still passed*, which a webhook entry
-        // makes false: the leg it points at fails. The sentence now says which of the two it
-        // is claiming, because the weaker claim printed beside a red run is the shape that
-        // teaches a reader to distrust the line.
-        $out = ["NEXT STEPS — {$total} item(s) on this install are not wired end to end, across board tools (the two-way board window: read, file and correct your own cards from your agent session) and the github subscriptions this install declares. One line each, naming the ONE command to run next. THIS BLOCK adds no check and no verdict of its own and moves no exit code — every fault a line points at is already reported above, at its own severity, and some of those DO fail the run."];
-
-        foreach ($steps as $i => $step) {
-            $n = $i + 1;
-            $out[] = "next step {$n}/{$total} — {$step->agent}: ".$this->nextStepSentence($step);
-        }
-
-        return $out;
-    }
-
-    /**
-     * The one sentence for one step — an exhaustive `match` over {@see NextStepState}, so a
-     * new state is a phpstan error here rather than an agent silently getting a command
-     * with no explanation. What each state MEANS is the enum's docblock to say, not this
-     * method's: the sentences render the definitions, they do not own them.
-     */
-    private function nextStepSentence(NextStep $step): string
-    {
-        $doc = "See {$step->doc}.";
-        $escapedScope = UntrustedText::forOperator((string) $step->scope);
-
-        return match ($step->state) {
-            // ⛔ THE DEFAULT IS STATED BY ROLE, NOT ASKED (DL-460). A pm or solo seat
-            // always gets board tools — it is where `ci_await` comes from. An impl seat needs no
-            // kanban token: every card write through the bridge is made with the writeback token,
-            // and either block shape is valid for it. The bridge cannot read a seat's role from its
-            // YAML, so the line names both roles and lets the operator apply the one that fits.
-            // ⛔ THE OPT-OUT IS STILL NAMED, and it is what keeps this from being a nag: an
-            // agent that needs no block at all owes nothing and would otherwise be told to
-            // provision on every run, with no action available to silence it. That is the
-            // shape `emitFinding()` refuses `warn` for, one level down.
-            NextStepState::NoBlock => "no `board_tools:` block in {$step->agent}.yml, so this agent has no board window at all — no reading, filing or correcting its own cards from inside its session, and no `ci_await`. Whether it needs one is decided by the seat's ROLE, which this run cannot read from the YAML: A PM OR SOLO SEAT ALWAYS GETS BOARD TOOLS — run `{$step->command}`; it prints a paste-ready `board_tools:` skeleton (it never edits YAML); paste that into {$step->agent}.yml and re-run bridge:check. An IMPL seat needs no kanban token — every card write through the bridge is made with the bridge's writeback token — and either block works for it: a scope-less one (`board_tools:` with `enabled: true` and no board scope, serving only the CI tools) or a scoped one. For an agent that needs no `board_tools:` block at all, put `board_tools:` with `enabled: false` under it in {$step->agent}.yml — that records the decision, and this line goes away. {$doc}",
-
-            // ⛔ THE UNMEASURED ARM SAYS SO, AND SENDS THE READER TO `sudo`, NOT TO
-            // PROVISION. This is the line that, before the split, told an install whose only
-            // problem was a non-root run to re-provision — the privileged-window cost
-            // card#7756 named.
-            NextStepState::BridgeSideUnverified => "a `board_tools:` block is present, and THIS BRIDGE's half of the door COULD NOT BE VERIFIED FROM HERE — a leg above says which read this run was refused (the pinned authorized_keys line, because this run was not root; or the bearer token file, which this process could not see or read). That is not a fault and this is not evidence the half is broken. If this agent is on ssh, first make sure that `board_tools.ssh_account` is set in {$step->agent}.yml: without it, a run as root looks at the files of root. Then re-run as the account that can read it: `{$step->command}`. Do NOT re-provision on the strength of this line alone. {$doc}",
-
-            NextStepState::BridgeSideIncomplete => "a `board_tools:` block is present, but THIS BRIDGE's half of the door was MEASURED and is not usable yet — the leg that found it is one of the board_tools lines above, with its own cause and cure. Run `{$step->command}`: for an http agent it mints or names the bearer fault, for an ssh agent it prints the per-agent setup packet. {$doc}",
-
-            // The bound is PRINTED, not merely known, because this is the one state whose
-            // remedy an operator can get wrong in a way that looks like success.
-            NextStepState::SeatSideUnreported => "the bridge half is wired and the CALLING SEAT's half is NOT VERIFIABLE FROM HERE — the bridge may not read the seat's own .mcp.json or keypair (DL-229, an account may only read its own files) — and this install has recorded no successful board-tools call for this agent. Wire the seat, then ask the seat to make ".($step->seatCall !== null ? "ONE {$step->seatCall} call" : 'ONE call (but this agent is served NO tool — its ci_tools line says why)')." and re-run `{$step->command}`. Do NOT clear this line with --probe-tools: that probe stamps the same ledger row from THIS box, so it would report the seat as reporting without the seat ever having called. {$doc}",
-
-            // The three github arms point at their finding by its first words: it owns the cause, the
-            // values and the fix, and a second copy here could disagree with it.
-            NextStepState::GithubWebhookMissing => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo has no webhook delivering to this install's receiver. Someone with `admin:repo_hook` on {$escapedScope} adds one by hand, with the values on the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL; no command on this box can. Then run `{$step->command}` to confirm it took. {$doc}",
-
-            // ⛔ THE ARM THAT REFUSES TO PRESCRIBE, and the refusal is the instruction (card#9717).
-            // The same measured absence as the arm above, on a repo that carries OTHER hooks. Another
-            // install's hook there is no reason against one here, unless both installs map the repo to
-            // one board: a hook would then give it a second card mover, so that is ruled out first.
-            NextStepState::GithubWebhookOtherHooksOnly => "nothing upstream wakes {$step->agent} for the github subscription {$escapedScope}: the repo carries webhooks and NONE of them delivers to this install's receiver. ⛔ DO NOT ADD A HOOK ON THE STRENGTH OF THIS LINE: another bridge install may already move this repo's cards on the same board. Do what the `fix:` line of the \"github webhook: {$escapedScope}\" FAIL says, in its order. Then run `{$step->command}` to confirm. {$doc}",
-
-            // ⛔ THE ONE ARM WHOSE FAULT IS AN INFERENCE, and it says so: a quiet repo produces it too.
-            // The scope is escaped at this interpolation, as the leg that published it escapes its own.
-            NextStepState::GithubDeliverySilent => "this install has RECORDED NO RECENT DELIVERY for the github subscription {$escapedScope} of {$step->agent}. That is an inference from SILENCE, not a measured fault: a genuinely quiet repo reads the same. If the repo is active, follow the `fix:` line of the \"github delivery history: {$escapedScope}\" WARN, then run `{$step->command}`. {$doc}",
-        };
-    }
-
-    /**
-     * Render the run's exact per-check account (DL-242 stage 8) — a DISPATCH LOOP over
-     * {@see self::inventoryOutput()} and nothing else.
-     *
-     * IT DECIDES NOTHING, WHICH IS THE POINT AND WAS THE DEFECT. This method first shipped
-     * calling two pure renderers and deciding HERE whether the internal-defect disclosure
-     * was one of them — with those renderers tested exhaustively and directly. Replacing
-     * that call with `null` therefore deleted the `bridge:check internal:` disclosure from
-     * every operator's output and left the full suite green (observed, 1798/1798): testing
-     * a pure method proves its COMPOSITION and says nothing about whether anything still
-     * CALLS it. The decision now lives inside the seam, where a test can see it.
-     *
-     * WHAT IS STILL NOT WITNESSED END TO END, stated rather than rounded up: the `line`
-     * channel's dispatch is exercised by every golden fixture; the `warn` channel's by none
-     * of them, so its DISPATCH is proven only at the seam. The reason is no longer
-     * "nothing can reach it", and that changed with card#5596: the not-run half still
-     * cannot fire on a real install (every conditional slot in `handle()` records a
-     * reason, by design, so `unexplainedNotRun()` is empty on every real run), but the
-     * undeclared-silence half CAN — whether a silent path executes is a fact about the
-     * operator's install. No fixture reaches it because every path the corpus exercises
-     * is declared, which is asserted rather than assumed.
-     */
-    private function emitInventory(CheckInventory $inventory): void
-    {
-        foreach ($this->inventoryOutput($inventory) as [$channel, $message]) {
-            match ($channel) {
-                'line' => $this->line($message),
-                'warn' => $this->warn($message),
-            };
-        }
-    }
-
-    /**
-     * Everything the inventory prints, in emission order, as `[channel, message]` pairs.
-     *
-     * ONE METHOD RATHER THAN A RENDERER PER LINE, so that *whether* the internal-defect
-     * disclosure is emitted — and on which channel — is a property of a returned VALUE
-     * rather than control flow at a call site no test could see (the survivor
-     * {@see self::emitInventory()} describes). The golden corpus renders neither zero-arm
-     * and never the disclosure, so every arm here still needs a test that hands this method
-     * an inventory no install produces; what changed is that the arms now include the emit
-     * decision.
-     *
-     * THE WORDING LIVES HERE, NOT ON {@see CheckInventory}, because that split makes the
-     * inventory what BOTH renderers read — a sentence on the value object would put this
-     * renderer's voice inside the json one. DL-249 stage 9 is where that stopped being a
-     * forecast: {@see CheckJsonRenderer} reads the same inventory and emits every
-     * disposition per check, so this method's counts and its sentences are one of two
-     * views over one value rather than the only view.
-     *
-     * WHAT THE LINE CLAIMS IS BOUNDED ON PURPOSE, because a coverage claim stated stronger
-     * than its evidence is this program's own recurring defect. It accounts for the
-     * REGISTERED set, so it cannot see a leg nobody wrote as a check; a not-run REASON is
-     * the reporting envelope's claim about itself; and `ran` is keyed by check id, so a
-     * per-agent check that ran for two of three agents (the third aborted at the classifier
-     * gate) counts once, as `ran`, with nothing here scoping it to the agents it reached.
-     * All three bounds are the plan's, recorded on {@see CheckInventory}; the sentences
-     * composed here are written to not exceed them.
-     *
-     * @return list<array{0: 'line'|'warn', 1: string}>
-     */
-    private function inventoryOutput(CheckInventory $inventory): array
-    {
-        $reported = $inventory->count(CheckDisposition::Reported);
-        $silent = $inventory->count(CheckDisposition::Silent);
-        $notRequested = $inventory->count(CheckDisposition::NotRequested);
-
-        $parts = ["checks: {$inventory->registered()} registered"];
-        $parts[] = "{$inventory->ran()} ran ({$reported} reported above, {$silent} with nothing to report)";
-        if ($notRequested > 0) {
-            $parts[] = $notRequested === 1
-                ? '1 opt-in probe not requested'
-                : "{$notRequested} opt-in probes not requested";
-        }
-        $notRun = $inventory->count(CheckDisposition::NotRun);
-        if ($notRun > 0) {
-            // `did not run`, NOT `not applicable here`. Several of the reasons the
-            // envelopes record are COULD-NOT-LOOK rather than does-not-apply — a
-            // malformed agent YAML and an unloadable writeback.json both leave the plane
-            // fully applicable and merely unmeasured — so the label that covers the union
-            // is the weaker one. Nothing is lost: the parenthetical already carries the
-            // cause.
-            $reasons = $inventory->notRunReasons();
-            $parts[] = $reasons === []
-                ? "{$notRun} did not run"
-                : "{$notRun} did not run (".implode('; ', $reasons).')';
-        }
-
-        // The counts SUM to the registered total by construction, which is deliberate:
-        // the arithmetic is the line's own control, so a reader can see nothing fell out
-        // of it without trusting this method.
-        $out = [['line', implode(' · ', $parts)
-            .". All {$inventory->registered()} are accounted for — nothing was skipped uncounted."]];
-
-        // THE INTERNAL-DEFECT DISCLOSURE: a check the run accounted for but could not
-        // explain. NOT a silent hole — the check is still counted on the line above — but
-        // the operator is owed the reason, and an envelope that gained a skip path without
-        // saying why is a real defect. Disclosed at runtime rather than only in CI because
-        // the shape a test never reaches is exactly the one that would otherwise stay
-        // quiet; the exit code is deliberately NOT flipped (that is an accept/reject
-        // change, and out of this stage's scope). WARN and not `line`: it is the one thing
-        // the inventory says that the operator is asked to act on.
-        $unexplained = $inventory->unexplainedNotRun();
-        if ($unexplained !== []) {
-            $out[] = ['warn', 'bridge:check internal: '.count($unexplained).' registered check(s) did not run and this command did not record why ('
-                .implode(', ', $unexplained).'). The run above is still complete, but that is a bug in bridge:check — please report it.'];
-        }
-
-        // THE SECOND INTERNAL-DEFECT DISCLOSURE (card#5596): a check that ran, said
-        // nothing, and never declared it meant to. Same channel and same posture as the
-        // one above — counted on the line, exit code untouched, `warn` because it is
-        // something to act on — but NOT the same reachability, and the difference is why
-        // it is worth printing at runtime rather than only asserting in CI. Every
-        // conditional slot records a not-run reason by design, so the disclosure above
-        // cannot fire on any real install; this one can, because whether a given silent
-        // path executes is a fact about the OPERATOR'S install, and a path no fixture
-        // reaches is exactly the one that would otherwise stay quiet.
-        $undeclaredSilent = $inventory->undeclaredSilent();
-        if ($undeclaredSilent !== []) {
-            $out[] = ['warn', 'bridge:check internal: '.count($undeclaredSilent).' registered check(s) ran, reported nothing, and did not declare that silence ('
-                .implode(', ', $undeclaredSilent).'). Their result is counted above but unjudged — that is a bug in bridge:check, please report it.'];
-        }
-
-        return $out;
+        $this->text->emitFinding($finding);
     }
 }
