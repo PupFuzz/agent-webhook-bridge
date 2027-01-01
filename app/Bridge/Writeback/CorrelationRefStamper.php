@@ -11,14 +11,12 @@ use Illuminate\Support\Facades\Log;
  * Stamps the correlation refs a pull-request event offers (`dl_number`, `pr_number`, `pr_url`) onto
  * the card it moved, so the release promotion and kanban's by-ref lookup can find the card later.
  *
- * ADD-IF-MISSING: a value the card already holds is never overwritten, since that would point the card
- * away from the pull request it tracks. An offered ref the card answers DIFFERENTLY is dropped and
- * reported; one that says the same is silent.
+ * ADD-IF-MISSING: a value the card holds is never overwritten, since that would point the card away from
+ * the pull request it tracks. An offered ref the card answers DIFFERENTLY is dropped and reported.
  *
  * ⛔ A PULL REQUEST'S TWO REFS ARE STAMPED AS A PAIR OR NOT AT ALL (DL-429). A `pr_number` without a
  * `pr_url` names no repo: every consumer skips such a card, and {@see CardTokenCorroboration} refuses
- * this pull request's own next event. And kanban takes the repo from the one and the number from the
- * other, so a url beside a number that is not its own indexes the card under the wrong pull request.
+ * this pull request's own next event. A url beside another number makes kanban index the wrong one.
  *
  * @phpstan-type DroppedRefs array<string, array{card: mixed, offered: mixed}>
  */
