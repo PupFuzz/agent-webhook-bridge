@@ -8,6 +8,7 @@ use App\Bridge\Support\AgentRegistry;
 use App\Bridge\Support\ExternalReferenceNormalizer;
 use App\Bridge\Support\SharedIdentitiesFile;
 use App\Bridge\Tools\BoardToolAgentResolver;
+use App\Bridge\Writeback\GitHubRepoReads;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackLeg;
@@ -60,13 +61,17 @@ final class CheckContext
      * not, "no agent enables this" and "the agent that does was never read" are the same
      * value.
      *
-     * THE ONE CONSTRUCTOR-PROMOTED FIELD, and only because PHP cannot default a plain
-     * property to an object. Non-nullable is the point: an empty ledger MEANS complete, so a
+     * CONSTRUCTOR-PROMOTED, as `$githubRepoReads` is, only because PHP cannot default a
+     * plain property to an object. Non-nullable is the point: an empty ledger MEANS complete, so a
      * hand-built context is complete by default and no consumer has to decide what a null
      * would have meant — the ambiguity this whole type exists to remove.
+     *
+     * `$githubRepoReads` — GitHub's answer about each repo, shared by the checks of one run so
+     * that each repo is asked for once per token.
      */
     public function __construct(
         public AgentScopeCoverage $agentScopeCoverage = new AgentScopeCoverage,
+        public readonly GitHubRepoReads $githubRepoReads = new GitHubRepoReads,
     ) {}
 
     /**
@@ -585,8 +590,8 @@ final class CheckContext
      * re-create a hook that is already there.
      *
      * ⚑ EACH ENTRY CARRIES ITS OWN `state` SINCE card#9717, because the measured absence has two
-     * causes with opposite remedies — a repo with no hooks at all, and a repo whose hooks are
-     * all somebody else's — and the leg that COUNTED them decides which. The block renders the
+     * causes and the second needs a question answered first — a repo with no hooks at all, and a
+     * repo whose hooks are all somebody else's — and the leg that COUNTED them decides which. The block renders the
      * published state rather than re-deriving it from a number a second time.
      *
      * @var list<array{scope: string, agents: list<string>, state: NextStepState}>

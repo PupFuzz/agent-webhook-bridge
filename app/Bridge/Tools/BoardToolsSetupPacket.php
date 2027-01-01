@@ -213,7 +213,7 @@ final class BoardToolsSetupPacket
 
     /**
      * STEP 3, inside the framework's `USER ACTION REQUIRED` banner (labels and order
-     * fixed; see `CLAUDE_AGENTBOARD.md § User-action gating`). The banner is the handoff
+     * fixed by the coord plugin's `docs/USER-GATING.md` § 2a). The banner is the handoff
      * surface — the packet's reader is an agent, and this is the shape its human already
      * scans for.
      *
@@ -287,7 +287,7 @@ final class BoardToolsSetupPacket
                 .' --project-dir '.self::PROJECT_DIR.' --channel-name '.self::CHANNEL_KEY,
             '  then start its session: claude --dangerously-load-development-channels server:'.self::CHANNEL_KEY,
             // NOT A BANNER, DELIBERATELY. The packet's one `USER ACTION REQUIRED` banner is
-            // STEP 3 (one per output, fixed labels — CLAUDE_AGENTBOARD.md). This line is
+            // STEP 3 (one per output, fixed labels — `docs/USER-GATING.md` § 2). This line is
             // addressed to the PM reading the packet: it tells them the restart is an ask
             // they RAISE with the operator when the seat turns out to have a session
             // already up, not something they or the seat can do on the seat's behalf.

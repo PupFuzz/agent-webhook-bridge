@@ -2,9 +2,11 @@
 
 namespace App\Console\Commands\Bridge;
 
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\InsecureSecretPermsException;
 use App\Bridge\Exceptions\UnreadableSecretException;
+use App\Bridge\Exceptions\WebhookSecretRepairException;
 use App\Bridge\Provision\KanbanProvisionClient;
 use App\Bridge\Provision\ProvisionResult;
 use App\Bridge\Provision\WebhookProvisioner;
@@ -33,8 +35,11 @@ use Throwable;
  * GitHub, whose webhooks are configured in repo settings) are skipped with a
  * non-zero exit. `--reconcile` fixes inactive / filter-drifted subscriptions
  * (delete + recreate reusing the secret); without it, drift is reported with a
- * non-zero exit. URL-drift orphan cleanup is manual (no local registry — the
- * live API is the source of truth).
+ * non-zero exit. A live subscription whose secret file is missing or blank here is
+ * reported the same way, and `--reconcile` gives the same webhook a new secret and
+ * writes it. One whose secret file this run cannot see, read or trust is reported with a
+ * non-zero exit in every mode but `--list`, and never changed. URL-drift orphan cleanup
+ * is manual (no local registry — the live API is the source of truth).
  *
  * A receiver base `bridge:check` rejects as a URL is REFUSED for the whole run, in every mode
  * but `--list`, before anything is sent upstream or written locally — see
@@ -47,7 +52,7 @@ class ProvisionCommand extends BridgeCommand
 {
     private const ALLOW_UNREACHABLE_RECEIVER = 'allow-unreachable-receiver';
 
-    protected $signature = 'bridge:provision {--agent= : limit to one agent} {--dry-run : preview, change nothing} {--list : show live subscriptions and exit} {--reconcile : fix inactive/filter-drifted subscriptions (delete + recreate, reusing the secret)} {--'.self::ALLOW_UNREACHABLE_RECEIVER.' : register a receiver URL even though it reaches no receiver route in this app (e.g. an install behind a proxy that rewrites the request path)}';
+    protected $signature = 'bridge:provision {--agent= : limit to one agent} {--dry-run : preview, change nothing} {--list : show live subscriptions and exit} {--reconcile : fix inactive/filter-drifted subscriptions (delete + recreate, reusing the secret), and give a webhook whose secret file is missing or empty a new secret} {--'.self::ALLOW_UNREACHABLE_RECEIVER.' : register a receiver URL even though it reaches no receiver route in this app (e.g. an install behind a proxy that rewrites the request path)}';
 
     protected $description = 'Register webhook subscriptions on kanban-board for each agent config';
 
@@ -88,7 +93,7 @@ class ProvisionCommand extends BridgeCommand
             foreach ($agent->subscriptions as $sub) {
                 $label = "[{$agent->agentName}] {$sub->provider}:{$sub->scopeId}";
 
-                if ($sub->provider !== 'kanban') {
+                if (! WebhookProvisioner::provisions($sub->provider)) {
                     $this->warn("{$label} SKIP — provider '{$sub->provider}' is not API-provisionable");
                     $rc = self::FAILURE;
 
@@ -167,9 +172,13 @@ class ProvisionCommand extends BridgeCommand
                         $sub->eventFilter ?: null, (bool) $this->option('dry-run'), (bool) $this->option('reconcile'),
                     );
                     $this->reportResult($label, $result, $shown);
-                    if (in_array($result->status, ['drift', 'cannot_reconcile'], true)) {
+                    if (in_array($result->status, ['drift', 'secret_missing', 'secret_unusable'], true)) {
                         $rc = self::FAILURE;   // operator must act (re-run with --reconcile, or fix the secret)
                     }
+                } catch (WebhookSecretRepairException $e) {
+                    $this->error("{$label} SECRET STILL MISSING — {$e->getMessage()}: ".UntrustedText::forOperator($this->apiErrorText($e->cause, $receiverUrl, $shown))
+                        .' — The webhook is still on the board, but this install has no secret for it, so this bridge refuses every event the board sends. Correct that error and run the same command again: it sets another new secret');
+                    $rc = self::FAILURE;
                 } catch (Throwable $e) {
                     // ⛔ FOREIGN BYTES ON AN OPERATOR'S TERMINAL, escaped at the write for
                     // the reason `ReconcileCommand`'s read arm spells out: this arm relays a
@@ -451,7 +460,14 @@ class ProvisionCommand extends BridgeCommand
             'would_create' => $this->line("{$label} DRY-RUN — would create → {$url}"),
             'reconciled' => $this->info("{$label} RECONCILED ({$result->detail}) — webhook id={$result->webhookId} → {$url}"),
             'would_reconcile' => $this->line("{$label} DRY-RUN — would reconcile ({$result->detail}) → {$url}"),
-            'cannot_reconcile' => $this->error("{$label} CANNOT RECONCILE — {$result->detail}; delete the live webhook and re-run to create fresh"),
+            'secret_missing' => $this->error(OutputFormatter::escape(
+                "{$label} SECRET MISSING — webhook id={$result->webhookId} exists on the board, but {$result->detail}, so this bridge refuses every event the board sends. Nothing was changed. "
+                .'If you still have the file (a backup, or the host this install came from), put it back there with mode 600 and re-run. '
+                .'Otherwise re-run with --reconcile as '.EnvRemedy::RECEIVER_USER.': it gives the webhook a new secret and writes the file, and a copy of the old file then no longer works'
+            )),
+            'secret_renewed' => $this->info("{$label} REPAIRED (secret was missing) — webhook id={$result->webhookId} has a new secret, and its file is written → {$url}"),
+            'would_renew_secret' => $this->line("{$label} DRY-RUN — would give webhook id={$result->webhookId} a new secret and write its file (secret is missing) → {$url}"),
+            'secret_unusable' => $this->error(OutputFormatter::escape("{$label} SECRET NOT USABLE — webhook id={$result->webhookId} exists on the board, but {$result->detail}. Nothing was changed")),
             default => $this->warn("{$label} DRIFT ({$result->detail}) — webhook id={$result->webhookId}; re-run with --reconcile to fix"),
         };
     }

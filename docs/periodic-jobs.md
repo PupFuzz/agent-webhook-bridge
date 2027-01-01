@@ -394,7 +394,12 @@ done `bridge:check`'s `idle_nudge.posture` leg `warn`s, naming what is missing;
    id in Mezzanine (same section). Per Mezzanine install: place the `fleet_read` token in a
    `0600` file and point `BRIDGE_IDLE_NUDGE_TOKEN_PATH` at it — [`config-schema.md`](config-schema.md)
    § *Handling a secret VALUE* owns how.
-3. Insert ONE instance (`bridge:jobs add … --handler=idle_nudge`); `bridge:check` fails on two.
+3. Insert ONE instance; `bridge:check` prints the whole command while there is none, and fails on two:
+
+   ```bash
+   php artisan bridge:jobs add idle-nudge --handler=idle_nudge --interval=600 --owner='operator' \
+     --docs-ref='docs/periodic-jobs.md' --justification='only a clock can notice an idle seat'
+   ```
 
 **A seat-record agent (DL-424, contract on rt#562).** It gets one `seat_idle_nudge` when its record
 is a schema-v1 offer with work on it (`lanes` non-empty, a `prompt`) and the bridge's clock has
@@ -427,7 +432,9 @@ unseen inbox line staged after the seat's current `idle_since` and last PUSHED l
 wake grace plus the seat's own fold lag. The push time is `agent_dispatches.push_attempted_at`,
 stamped by the receiver on the database's clock, because a redelivered or replayed line keeps its
 original `ts` while being pushed again now; a line whose dispatch never completed was never pushed and
-keeps its `ts`. ⚠ **This needs `php artisan migrate`**, and the stamp is written only while the nudge is
+keeps its `ts`. A line the bridge wrote itself (the `ci_*` events) has no dispatch: its `authored_push`
+key says whether it was pushed, and its `ts` is that push's time. One staged without a push is not
+pending work. Any other line whose push time cannot be read makes the agent unmeasured. ⚠ **This needs `php artisan migrate`**, and the stamp is written only while the nudge is
 enabled: a completed delivery with no stamp (from before either) makes that agent unmeasured until
 the seat's idle period ends. The nudge is `channel_push` only (kind
 `seat_idle_nudge`, [`consumer-guide.md`](consumer-guide.md) § *Bridge-authored intents*) and is sent

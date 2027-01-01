@@ -84,7 +84,7 @@ final class BoardToolAgentResolver
             if ($bt === null || ! $bt->enabled || $bt->transport !== 'http' || $bt->tokenPath === null) {
                 continue;
             }
-            $token = $this->readToken($cfg->agentName, $bt->tokenPath);
+            $token = $this->readToken($cfg->agentName, $bt, $bt->tokenPath);
             if ($token === null) {
                 continue;   // problem already accumulated
             }
@@ -127,8 +127,14 @@ final class BoardToolAgentResolver
             $cure = $allFromChannel
                 ? 'Each reuses its channel token as the bearer — give each agent a DISTINCT channel token (channel.auth.token_path).'
                 : 'Mint a DISTINCT token per agent (board_tools.auth.token_path).';
-            $message = 'board_tools: the same auth token is shared by multiple agents ('.implode(', ', $sharers).') — board tools are DISABLED for all of them (an ambiguous bearer cannot authenticate). '.$cure;
-            $this->problems[] = Finding::fail($message);
+            $shared = 'board_tools: the same auth token is shared by multiple agents ('.implode(', ', $sharers).') — board tools are DISABLED for all of them';
+            $message = $shared.' (an ambiguous bearer cannot authenticate). '.$cure;
+            $this->problems[] = Finding::fail($shared)
+                ->withRemedy(($allFromChannel
+                    ? 'give each agent a DISTINCT channel token file (channel.auth.token_path): a person writes the new value, never an agent'
+                    : 'give each agent a DISTINCT token file: in the YAML of all of them but one, set board_tools.auth.token_path to a file of its own that does not exist yet, and run `php artisan bridge:provision-tools`, which writes a new token where the file is missing, as the user the receiver runs as')
+                    .'. Then point each seat\'s channel server at its own file, restart its session, and re-run bridge:check')
+                ->withDetail('an ambiguous bearer cannot authenticate');
             Log::warning($message);
         }
     }
@@ -219,21 +225,34 @@ final class BoardToolAgentResolver
         return $finding;
     }
 
-    private function readToken(string $agentName, string $path): ?string
+    /**
+     * What puts a token in a file that is missing or empty. `bridge:provision-tools` mints only a
+     * DEDICATED bearer, and never over a file that is there; a reused channel token is not its to write.
+     */
+    public static function missingBearerRemedy(string $agentName, BoardToolsConfig $config): string
+    {
+        return $config->bearerFromChannel
+            ? "a person puts the agent's channel token in the file channel.auth.token_path names (mode 600), the same value its channel server uses; never let an agent copy or print it"
+            : "remove the file if it is empty, run `php artisan bridge:provision-tools --agent={$agentName}` as the user the receiver runs as, and point the seat's channel server at that file (BRIDGE_TOOLS_TOKEN_FILE)";
+    }
+
+    private function readToken(string $agentName, BoardToolsConfig $config, string $path): ?string
     {
         try {
             $token = SecretFile::read($path);
-        } catch (InsecureSecretPermsException $e) {
-            $this->problems[] = $this->recordProblem($agentName, Finding::fail("board_tools: agent {$agentName}: ".$e->getMessage().' — board tools disabled for this agent until fixed'));
+        } catch (InsecureSecretPermsException) {
+            $this->problems[] = $this->recordProblem($agentName, Finding::fail("board_tools: agent {$agentName}: ".SecretFile::permsFault($path).' — board tools disabled for this agent until fixed')
+                ->withRemedy(SecretFile::permsRemedy($path).', then re-run bridge:check'));
 
             return null;
-        } catch (UnreadableSecretException $e) {
+        } catch (UnreadableSecretException) {
             // The SAME ruling as the not-visible arm below, one gate earlier: a mode that
             // stopped THIS process is no evidence about the receiver's read, and this
             // class is built in both places — by `bridge:check` as the operator, and by
             // the controller as the web user. `unvalidated`, not `fail`, or the operator
             // is told an agent's tools are broken on a runtime this run never observed.
-            $this->problems[] = $this->recordProblem($agentName, Finding::unvalidated("board_tools: agent {$agentName}: ".$e->getMessage()));
+            $this->problems[] = $this->recordProblem($agentName, Finding::unvalidated("board_tools: agent {$agentName}: ".SecretFile::unreadableFault($path).', so whether the receiver can is unknown')
+                ->withRemedy('re-run bridge:check as the user the receiver runs as; change the owner of the file only if that run cannot read it either'));
 
             return null;
         }
@@ -242,7 +261,8 @@ final class BoardToolAgentResolver
             // unseeable one is unvalidated (card#5698).
             $shown = PastedSecretShape::displayPathSetting($path);
             $this->problems[] = $this->recordProblem($agentName, PathVisibility::unverifiedUnlessVisible($path, "board_tools: agent {$agentName}: bearer token at {$shown}")
-                ?? Finding::fail("board_tools: agent {$agentName}: no token at {$shown} — board tools disabled for this agent until a token (chmod 600) is placed"));
+                ?? Finding::fail("board_tools: agent {$agentName}: no token at {$shown} — board tools disabled for this agent until there is one")
+                    ->withRemedy(self::missingBearerRemedy($agentName, $config)));
 
             return null;
         }

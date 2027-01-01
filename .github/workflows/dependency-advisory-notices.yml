@@ -63,6 +63,7 @@ jobs:
       && github.event.workflow_run.conclusion != 'cancelled'
       && vars.DEPENDENCY_AUDIT_NOTICES != 'off'
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     # `actions: read` downloads the audit run's artifacts and reads the audit's run list;
     # `issues: write` lists, creates, comments on, edits and closes issues, and creates the label.
     # Nothing is checked out, so there is no `contents` scope.

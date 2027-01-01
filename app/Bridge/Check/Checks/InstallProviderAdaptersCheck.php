@@ -6,6 +6,7 @@ use App\Bridge\Adapters\WebhookAdapterFactory;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\Finding;
 
@@ -53,7 +54,8 @@ final class InstallProviderAdaptersCheck implements Check
 
         foreach (array_keys($providers) as $provider) {
             if (is_string($provider) && ! WebhookAdapterFactory::supports($provider)) {
-                yield Finding::fail("bridge.providers.{$provider} is configured but has no adapter (WebhookAdapterFactory::SUPPORTED = ".implode(', ', WebhookAdapterFactory::SUPPORTED).')');
+                yield Finding::fail("bridge.providers.{$provider} is configured but has no adapter (WebhookAdapterFactory::SUPPORTED = ".implode(', ', WebhookAdapterFactory::SUPPORTED).'), so the receiver refuses every webhook for it')
+                    ->withRemedy("remove `{$provider}` from `providers` in config/bridge.php, ".EnvRemedy::RELOAD.'; or add its adapter (docs/provider-adapters.md)');
             }
         }
 

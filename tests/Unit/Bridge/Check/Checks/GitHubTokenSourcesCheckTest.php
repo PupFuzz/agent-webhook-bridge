@@ -17,7 +17,8 @@ use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
- * `github.token_sources`: per token source, the file, the repos routed to it and the login
+ * `github.token_sources`: per token source, the file, the token's recorded name (the record's own
+ * cases are `TokenNameRecordTest`'s), the repos routed to it and the login
  * `GET /user` answers. Every login comes from `Http::fake`, keyed on the bearer, so a line that
  * printed another source's login would red.
  */
@@ -73,16 +74,54 @@ class GitHubTokenSourcesCheckTest extends TestCase
         ]);
 
         $this->assertSame([
-            "github token source: source single token file; file {$single}; repos owner-a/one; authenticates as single-bot",
-            "github token source: source store key owner_b; file {$keyFile}; repos owner-b/two, owner-b/three; authenticates as owner-b-bot",
-            "github token source: source write_token_path; file {$override}; repos owner-c/four; authenticates as override-bot",
+            "github token source: source single token file; file {$single}; name UNNAMED; repos owner-a/one; authenticates as single-bot",
+            "github token source: source store key owner_b; file {$keyFile}; name UNNAMED; repos owner-b/two, owner-b/three; authenticates as owner-b-bot",
+            "github token source: source write_token_path; file {$override}; name UNNAMED; repos owner-c/four; authenticates as override-bot",
         ], array_map(fn (Finding $f): string => $f->message, $findings));
         foreach ($findings as $finding) {
             $this->assertSame(Severity::Ok, $finding->severity);
             $this->assertStringNotContainsString('ghp_', $finding->message);
-            $this->assertStringNotContainsString('UNNAMED', $finding->message);
         }
         Http::assertSentCount(3);
+    }
+
+    public function test_each_source_prints_the_name_recorded_beside_its_own_file(): void
+    {
+        $this->record($this->singleFile('ghp_single'), 'acme-pm-gh-bridge', 'ghp_single');
+        $keyFile = $this->store->tokenFile('owner-b-token', 'ghp_owner_b');
+        $this->store->write(['github.com/owner-b' => 'owner_b'], ['owner_b_file' => $keyFile]);
+        $this->record($keyFile, 'acme-pm-gh-owner-b', 'ghp_owner_b');
+        $this->fakeLogins(['ghp_single' => 'single-bot', 'ghp_owner_b' => 'owner-b-bot']);
+
+        $findings = $this->runOn(['owner-a/one' => $this->mapping(), 'owner-b/two' => $this->mapping()]);
+
+        $this->assertCount(2, $findings);
+        $this->assertStringContainsString('; name acme-pm-gh-bridge; repos owner-a/one;', $findings[0]->message);
+        $this->assertStringContainsString('; name acme-pm-gh-owner-b; repos owner-b/two;', $findings[1]->message);
+    }
+
+    public function test_a_record_that_cannot_be_accepted_changes_neither_the_severity_nor_the_rest_of_the_line(): void
+    {
+        $single = $this->singleFile('ghp_single');
+        $this->fakeLogins(['ghp_single' => 'single-bot']);
+        File::put($single.'.name', "\x1b[31mnot a record");
+        chmod($single.'.name', 0o600);
+
+        $finding = $this->onlyFinding($this->runOn(['owner-a/one' => $this->mapping()]));
+
+        $this->assertSame(Severity::Ok, $finding->severity);
+        $this->assertSame("github token source: source single token file; file {$single}; name UNNAMED (record malformed); repos owner-a/one; authenticates as single-bot", $finding->message);
+    }
+
+    public function test_the_name_is_printed_when_get_user_is_refused(): void
+    {
+        $this->record($this->singleFile('ghp_revoked'), 'acme-pm-gh-bridge', 'ghp_revoked');
+        Http::fake(['https://api.github.com/user' => Http::response(['message' => 'Bad credentials'], 401)]);
+
+        $finding = $this->onlyFinding($this->runOn(['owner-a/one' => $this->mapping()]));
+
+        $this->assertSame(Severity::Unvalidated, $finding->severity);
+        $this->assertStringContainsString('; name acme-pm-gh-bridge; repos owner-a/one;', $finding->message);
     }
 
     public function test_repos_sharing_one_write_token_path_file_share_one_line(): void
@@ -97,7 +136,7 @@ class GitHubTokenSourcesCheckTest extends TestCase
             'owner-a/two' => $this->mapping($override),
         ]));
 
-        $this->assertSame("github token source: source write_token_path; file {$override}; repos owner-a/one, owner-a/two; authenticates as shared-bot", $finding->message);
+        $this->assertSame("github token source: source write_token_path; file {$override}; name UNNAMED; repos owner-a/one, owner-a/two; authenticates as shared-bot", $finding->message);
         Http::assertSentCount(1);
     }
 
@@ -115,7 +154,7 @@ class GitHubTokenSourcesCheckTest extends TestCase
             'owner-b/special' => $this->mapping(),
         ]));
 
-        $this->assertSame("github token source: source store key owner_b; file {$keyFile}; repos owner-b/two, owner-b/special; authenticates as owner-b-bot", $finding->message);
+        $this->assertSame("github token source: source store key owner_b; file {$keyFile}; name UNNAMED; repos owner-b/two, owner-b/special; authenticates as owner-b-bot", $finding->message);
         Http::assertSentCount(1);
     }
 
@@ -127,7 +166,7 @@ class GitHubTokenSourcesCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runOn([]));
 
         $this->assertSame(Severity::Ok, $finding->severity);
-        $this->assertSame("github token source: source single token file; file {$single}; repos none of the repos this install maps; authenticates as single-bot", $finding->message);
+        $this->assertSame("github token source: source single token file; file {$single}; name UNNAMED; repos none of the repos this install maps; authenticates as single-bot", $finding->message);
     }
 
     public function test_a_refused_get_user_is_unvalidated_and_still_names_the_file_and_repos(): void
@@ -138,7 +177,7 @@ class GitHubTokenSourcesCheckTest extends TestCase
         $finding = $this->onlyFinding($this->runOn(['owner-a/one' => $this->mapping()]));
 
         $this->assertSame(Severity::Unvalidated, $finding->severity);
-        $this->assertSame("github token source: source single token file; file {$single}; repos owner-a/one; authenticates as NOT measured: GitHub answered HTTP 401 to GET /user", $finding->message);
+        $this->assertSame("github token source: source single token file; file {$single}; name UNNAMED; repos owner-a/one; authenticates as NOT measured: GitHub answered HTTP 401 to GET /user", $finding->message);
     }
 
     public function test_an_answer_without_a_login_is_unvalidated_never_a_pass(): void
@@ -223,6 +262,12 @@ class GitHubTokenSourcesCheckTest extends TestCase
         chmod($path, 0o600);
 
         return $path;
+    }
+
+    private function record(string $tokenFile, string $name, string $token): void
+    {
+        File::put($tokenFile.'.name', json_encode(['version' => 1, 'name' => $name, 'fp' => 'sha256:'.substr(hash('sha256', $token), 0, 8)])."\n");
+        chmod($tokenFile.'.name', 0o600);
     }
 
     /** @param  list<Finding>  $findings */

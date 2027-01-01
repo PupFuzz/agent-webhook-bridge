@@ -7,6 +7,7 @@ use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckDisposition;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\ReceiverUrl;
@@ -85,9 +86,9 @@ final class InstallEndpointUrlsCheck implements Check
         $receiverIsWellFormed = false;
 
         foreach ([
-            'receiver_base_url' => ['url' => $receiverBaseUrl, 'secure' => false],
+            'receiver_base_url' => ['url' => $receiverBaseUrl, 'secure' => false, 'env' => 'BRIDGE_RECEIVER_BASE_URL'],
             // secret-bearing (token + provision-time HMAC secret) — https floor (#3574)
-            'providers.kanban.api_base_url' => ['url' => (string) config('bridge.providers.kanban.api_base_url'), 'secure' => true],
+            'providers.kanban.api_base_url' => ['url' => (string) config('bridge.providers.kanban.api_base_url'), 'secure' => true, 'env' => 'BRIDGE_KANBAN_API_BASE_URL'],
         ] as $field => $spec) {
             if ($spec['url'] === '') {
                 continue;
@@ -104,7 +105,8 @@ final class InstallEndpointUrlsCheck implements Check
                     $receiverIsWellFormed = true;
                 }
             } catch (Throwable $e) {
-                yield Finding::fail(RedactedErrorText::of($e));
+                yield Finding::fail(RedactedErrorText::of($e))
+                    ->withRemedy("correct {$spec['env']} in .env, ".EnvRemedy::RELOAD);
             }
         }
 
@@ -208,17 +210,14 @@ final class InstallEndpointUrlsCheck implements Check
         // refusal this check renders does (card#8433) — a receiver base may legitimately
         // carry credentials in its userinfo, and this is a NEW operator-facing rendering of
         // that same config value. `EndpointUrlRedactionTest` plants a canary on this arm.
-        yield Finding::fail(
-            "bridge.receiver_base_url '".SecretScrubber::url($receiverBaseUrl)."' composes a receiver URL that reaches NO route in THIS application for provider(s) {$named}: "
-            .'the receiver URL this install composes from it — <BRIDGE_RECEIVER_BASE_URL>/<provider>?b=<scope> — matches no receiver route here, '
-            .'so a delivery to it is refused before the receiver ever reads the scope, and NO webhook composed from this value for those provider(s) — which is how .env.example and docs/writeback.md tell you to compose one — can deliver here. '
-            .'This key is the receiver\'s PUBLIC BASE and ALREADY ENDS IN the receiver path (see .env.example, and docs/writeback.md section The repo webhook) — '
-            .'a bare host, or one with that path doubled, is what this looks like. Fix BRIDGE_RECEIVER_BASE_URL in this install\'s .env and re-run bridge:check. '
-            .'⚠ This leg asked this app\'s own router about the PATH and QUERY the value composes, with a canonical authority substituted for its userinfo, host and port, '
-            .'so that a host this app\'s URI parser refuses cannot by itself decide the verdict. It establishes NOTHING about that value\'s scheme, host, port or userinfo, '
-            .'and nothing about whether any provider\'s network can reach this install — a base that passes it is not evidence that a delivery arrives. '
-            .'⚠ If this install is served behind something that REWRITES the request path, the delivery path is not this app\'s route table, this line is what a WORKING '
-            .'install looks like from here, and that hop cannot be measured on this box.'
-        );
+        yield Finding::fail("bridge.receiver_base_url '".SecretScrubber::url($receiverBaseUrl)."' composes a receiver URL that reaches NO route in THIS application for provider(s) {$named}, so no webhook composed from it can deliver here")
+            ->withRemedy('unless this install is behind something that rewrites the request path (see the detail), set BRIDGE_RECEIVER_BASE_URL in .env to the PUBLIC BASE of the receiver, which ALREADY ENDS IN the receiver path (.env.example, and docs/writeback.md § The repo webhook), '.EnvRemedy::RELOAD.'; then correct each webhook made from the old value by hand in GitHub. For kanban, run `php artisan bridge:provision`'.EnvRemedy::AS_RECEIVER_USER.': it adds a webhook and leaves the old one on the board. `php artisan bridge:provision --list` shows the id of the old one; delete it with DELETE <BRIDGE_KANBAN_API_BASE_URL>/webhooks/<id>.json and a token that may manage the webhooks of that board')
+            ->withDetail('the receiver URL this install composes from it, <BRIDGE_RECEIVER_BASE_URL>/<provider>?b=<scope>, matches no receiver route here, so a delivery to it is refused before the receiver ever reads the scope. '
+                .'A bare host, or a base with the receiver path doubled, looks like this. '
+                .'⚠ This leg asked this app\'s own router about the PATH and QUERY the value composes, with a canonical authority substituted for its userinfo, host and port, '
+                .'so that a host this app\'s URI parser refuses cannot by itself decide the verdict. It establishes NOTHING about that value\'s scheme, host, port or userinfo, '
+                .'and nothing about whether any provider\'s network can reach this install — a base that passes it is not evidence that a delivery arrives. '
+                .'⚠ If this install is served behind something that REWRITES the request path, the delivery path is not this app\'s route table, this line is what a WORKING '
+                .'install looks like from here, and that hop cannot be measured on this box');
     }
 }

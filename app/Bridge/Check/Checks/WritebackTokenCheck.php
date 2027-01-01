@@ -8,6 +8,7 @@ use App\Bridge\Check\Silence;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\TokenPath;
 
 /**
@@ -21,7 +22,7 @@ use App\Bridge\Support\TokenPath;
  * ITS THREE GUARDS MOVED IN WITH IT (plan constraint (a)): no secret dir (nowhere to
  * form a path), no writeback config, and no mappings (nothing to move) each mean the
  * token is not yet a requirement, and each is the check's verdict to own rather than an
- * `if` at the call site. {@see SecretFile::isInsecure} is used rather than the throwing
+ * `if` at the call site. {@see SecretFile::state} is used rather than the throwing
  * `assertSecure` because this is a report, not a gate — the fail-closed 0600 enforcement
  * happens at point-of-use.
  */
@@ -44,13 +45,21 @@ final class WritebackTokenCheck implements Check
         }
 
         $tokenPath = TokenPath::forWriteback($ctx->secretDir, 'kanban');
-        if (! is_file($tokenPath)) {
-            yield PathVisibility::unverifiedUnlessVisible($tokenPath, "writeback: kanban writeback token at {$tokenPath}")
-                ?? Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail until you place a least-privilege token (chmod 600)");
-        } elseif (SecretFile::isInsecure($tokenPath)) {
-            yield Finding::warn('writeback: '.SecretFile::permsMessage($tokenPath).' — the move will fail until fixed');
+        $finding = match (SecretFile::state($tokenPath)) {
+            SecretFileState::Missing => Finding::warn("writeback: no kanban writeback token at {$tokenPath} — the move will fail")
+                ->withRemedy("place a least-privilege token at {$tokenPath} (chmod 600, owned by the user the receiver runs as)"),
+            SecretFileState::NotVisible => PathVisibility::notVisibleFinding("writeback: kanban writeback token at {$tokenPath}"),
+            SecretFileState::Insecure => Finding::warn('writeback: '.SecretFile::permsFault($tokenPath).' — the move will fail until fixed')
+                ->withRemedy(SecretFile::permsRemedy($tokenPath)),
+            // The receiver may run as another user, who can read the file.
+            SecretFileState::Unreadable => Finding::unvalidated('writeback: '.SecretFile::unreadableFault($tokenPath).' — a receiver that cannot read it moves no card')
+                ->withRemedy(SecretFile::unreadableRemedy('the user the receiver runs as')),
+            SecretFileState::Usable => null,
+        };
+        if ($finding !== null) {
+            yield $finding;
         }
 
-        yield Silence::because('the kanban writeback token is present and securely permissioned — this leg speaks only on a problem, and there is none');
+        yield Silence::because('the kanban writeback token is present, readable and securely permissioned — this leg speaks only on a problem, and there is none');
     }
 }

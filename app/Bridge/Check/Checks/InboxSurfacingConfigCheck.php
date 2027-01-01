@@ -5,6 +5,7 @@ namespace App\Bridge\Check\Checks;
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\RedactedErrorText;
@@ -15,8 +16,8 @@ use Throwable;
  * staged intents are written and who can read them — migrated out of
  * `CheckCommand::handle()` (DL-242 stage 6).
  *
- * THE VERDICT TEXT IS `BridgePaths`', NOT THIS CLASS'S. `validateInboxConfig()` composes
- * each refusal (an invalid layout; a cross-user `BRIDGE_INBOX_GROUP` under a shared
+ * WHICH SETTING IS REFUSED, AND WHY, IS `BridgePaths`' TEXT (the detail). `validateInboxConfig()`
+ * composes each refusal (an invalid layout; a cross-user `BRIDGE_INBOX_GROUP` under a shared
  * layout, where a group-readable state dir would expose every agent's `inbox.jsonl`), and
  * restating any of it here would be a second copy to keep in step with the authority that
  * decides.
@@ -38,8 +39,8 @@ use Throwable;
  * substring plus the exit flip. ⚠ A GREP FOR `validateInboxConfig` OR `BRIDGE_INBOX_GROUP`
  * READS CLEAN AND IS WRONG HERE: those tests reach the refusals through a CONFIG KEY that
  * names neither symbol — which is why a whole-suite coverage claim is only writable from a
- * mutation (CLAUDE_TESTING.md). What `InboxSurfacingConfigCheckTest` adds is the prefix
- * this check composes onto the thrown message, and the ok line's layout interpolation.
+ * mutation (CLAUDE_TESTING.md). What `InboxSurfacingConfigCheckTest` adds is the first
+ * line and the fix this check puts before that text, and the ok line's layout interpolation.
  *
  * @see CheckSlot::Inbox
  */
@@ -59,7 +60,9 @@ final class InboxSurfacingConfigCheck implements Check
             BridgePaths::validateInboxConfig();
             $message = 'inbox surfacing config: ok (layout='.BridgePaths::inboxLayout().')';
         } catch (Throwable $e) {
-            yield Finding::fail('inbox surfacing config: '.RedactedErrorText::of($e));
+            yield Finding::fail('inbox surfacing config: a BRIDGE_INBOX_* setting is refused, so no event is written to an inbox')
+                ->withRemedy('correct the setting the detail names in .env (docs/config-schema.md § 1), '.EnvRemedy::RELOAD.'; after a change of BRIDGE_INBOX_LAYOUT, give each reader that opens an inbox file itself the new file name')
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }

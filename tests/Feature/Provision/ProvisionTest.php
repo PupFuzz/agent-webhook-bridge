@@ -15,12 +15,14 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\AssertsNoLiveControlByte;
+use Tests\Support\MakesFilesUnreadable;
 use Tests\TestCase;
 use Throwable;
 
 class ProvisionTest extends TestCase
 {
     use AssertsNoLiveControlByte;
+    use MakesFilesUnreadable;
 
     private string $dir;
 
@@ -44,6 +46,71 @@ class ProvisionTest extends TestCase
     {
         File::deleteDirectory($this->dir);
         parent::tearDown();
+    }
+
+    private function putSecret(string $content): void
+    {
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        File::put($path, $content);
+        chmod($path, 0o600);
+    }
+
+    private function assertOnlyReadUpstream(): void
+    {
+        Http::assertSent(fn (Request $r) => $r->method() === 'GET');
+        Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET');
+    }
+
+    /**
+     * Board 5 as kanban holds it, with one live webhook. A PATCH changes that webhook for the
+     * next request, and is answered as kanban answers it: with the new secret in plain text.
+     *
+     * @param  array<string, mixed>  $webhook
+     * @param  ?string  $patchFault  'refused', 'timeout before', 'timeout after' (kanban took the
+     *                               secret), or 'read-only here' (this install's directory becomes
+     *                               unwritable once kanban took it)
+     */
+    private function fakeBoard(array $webhook, ?string $patchFault = null): object
+    {
+        $board = new class($webhook, $patchFault)
+        {
+            /** @var list<string> */
+            public array $writes = [];
+
+            /** @var list<string> */
+            public array $sentSecrets = [];
+
+            public ?string $secretFileAtPatch = null;
+
+            /** @param  array<string, mixed>  $webhook */
+            public function __construct(public array $webhook, public ?string $patchFault) {}
+        };
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+
+        Http::fake(function (Request $r) use ($board, $path) {
+            if ($r->method() === 'GET') {
+                return Http::response(['data' => [$board->webhook]]);
+            }
+            $board->writes[] = $r->method().' '.parse_url($r->url(), PHP_URL_PATH);
+            $this->assertSame('PATCH', $r->method(), 'kanban drops the events it holds for a webhook that is deleted');
+            $board->sentSecrets[] = $r['secret'];
+            $board->secretFileAtPatch = is_file($path) ? File::get($path) : null;
+            if ($board->patchFault === 'refused') {
+                return Http::response(['message' => 'boom', 'input' => $r->data()], 500);
+            }
+            if ($board->patchFault !== 'timeout before') {
+                $board->webhook = $r->data() + $board->webhook;
+            }
+            if ($board->patchFault === 'read-only here') {
+                chmod(dirname($path), 0o500);
+            }
+
+            return str_starts_with((string) $board->patchFault, 'timeout')
+                ? Http::failedConnection('cURL error 28: Operation timed out')
+                : Http::response(['data' => $board->webhook]);
+        });
+
+        return $board;
     }
 
     private string $receiverUrl = 'https://bridge.example.com/webhooks/kanban?b=5';
@@ -86,12 +153,288 @@ class ProvisionTest extends TestCase
 
     public function test_existing_subscription_is_left_alone(): void
     {
+        $this->putSecret('existing-secret-value');
         Http::fake(['*' => Http::response(['data' => [['id' => 3, 'url' => $this->receiverUrl, 'active' => true]]])]);
 
-        $this->artisan('bridge:provision')->assertExitCode(0);
+        $this->artisan('bridge:provision')->expectsOutputToContain('EXISTS')->assertExitCode(0);
 
-        Http::assertNotSent(fn (Request $r) => $r->method() === 'POST');
-        $this->assertFileDoesNotExist(SecretPath::for($this->dir, 'kanban', '5'));
+        $this->assertOnlyReadUpstream();
+        $this->assertSame('existing-secret-value', File::get(SecretPath::for($this->dir, 'kanban', '5')));
+    }
+
+    /**
+     * Every state of a live webhook that the missing file can sit behind. kanban switches a
+     * webhook off after repeated refusals, so `inactive` is where this fault ends up by itself.
+     *
+     * @return array<string, array{array<string, mixed>, ?string}>
+     */
+    public static function webhooksWithoutASecret(): array
+    {
+        $webhooks = [
+            'active' => ['active' => true],
+            'inactive' => ['active' => false],
+            'filter drifted' => ['active' => true, 'event_filter' => ['task.*']],
+        ];
+        $files = ['absent' => null, 'blank' => "\n"];
+
+        $runs = [];
+        foreach ($webhooks as $state => $webhook) {
+            foreach ($files as $file => $content) {
+                $runs["{$state} webhook, {$file} file"] = [$webhook, $content];
+            }
+        }
+
+        return $runs;
+    }
+
+    /**
+     * @param  array<string, mixed>  $webhook
+     */
+    #[DataProvider('webhooksWithoutASecret')]
+    public function test_a_live_webhook_without_its_secret_is_a_fault_that_names_its_repair(array $webhook, ?string $content): void
+    {
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        if ($content !== null) {
+            $this->putSecret($content);
+        }
+        Http::fake(['*' => Http::response(['data' => [['id' => 3, 'url' => $this->receiverUrl] + $webhook]])]);
+
+        foreach ([[], ['--dry-run' => true]] as $options) {
+            $this->assertSame(1, Artisan::call('bridge:provision', $options));
+
+            $out = Artisan::output();
+            $this->assertStringContainsString('SECRET MISSING — webhook id=3 ', $out);
+            $this->assertStringContainsString($path, $out);
+            $this->assertStringContainsString('put it back there with mode 600', $out);
+            $this->assertStringContainsString('re-run with --reconcile', $out);
+            $this->assertStringNotContainsString('EXISTS', $out);
+            $this->assertOnlyReadUpstream();
+            $this->assertSame($content, is_file($path) ? File::get($path) : null);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $webhook
+     */
+    #[DataProvider('webhooksWithoutASecret')]
+    public function test_reconcile_gives_a_webhook_without_its_secret_a_new_one(array $webhook, ?string $content): void
+    {
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        if ($content !== null) {
+            $this->putSecret($content);
+        }
+        $board = $this->fakeBoard(['id' => 3, 'url' => $this->receiverUrl] + $webhook);
+
+        $this->assertSame(0, Artisan::call('bridge:provision', ['--reconcile' => true, '--dry-run' => true]));
+        $this->assertStringContainsString('DRY-RUN — would give webhook id=3 a new secret', Artisan::output());
+        $this->assertOnlyReadUpstream();
+        $this->assertSame($content, is_file($path) ? File::get($path) : null);
+
+        $this->assertSame(0, Artisan::call('bridge:provision', ['--reconcile' => true]));
+        $out = Artisan::output();
+
+        $this->assertStringContainsString('REPAIRED (secret was missing) — webhook id=3', $out);
+        $this->assertSame(['PATCH /api/v3/webhooks/3.json'], $board->writes);
+        $this->assertSame($content, $board->secretFileAtPatch, 'a new secret file beside a webhook that did not take it would pass for a subscription in order');
+        [$secret] = $board->sentSecrets;
+        $this->assertSame(64, strlen($secret));
+        $this->assertEquals(['id' => 3, 'url' => $this->receiverUrl, 'secret' => $secret, 'active' => true, 'event_filter' => null], $board->webhook);
+        $this->assertSame($secret, File::get($path));
+        $this->assertSame(0o600, fileperms($path) & 0o777);
+        $this->assertStringNotContainsString($secret, $out);
+
+        $this->assertSame(0, Artisan::call('bridge:provision'));
+        $this->assertStringContainsString('EXISTS — webhook id=3', Artisan::output());
+    }
+
+    public function test_a_renewed_webhook_gets_the_configured_filter(): void
+    {
+        File::put($this->dir.'/prod-agent.yml', "subscriptions:\n  - provider: kanban\n    scopes: [5]\n    event_filter: [task.created, comment.created]\n");
+        $board = $this->fakeBoard(['id' => 3, 'url' => $this->receiverUrl, 'active' => true]);
+
+        $this->assertSame(0, Artisan::call('bridge:provision', ['--reconcile' => true]));
+
+        $this->assertSame(['task.created', 'comment.created'], $board->webhook['event_filter']);
+    }
+
+    /**
+     * @return array<string, array{string, string, string, ?string}>
+     */
+    public static function failedRenewals(): array
+    {
+        $unconfirmed = 'the board did not confirm the new secret';
+        $faults = [
+            'refused' => [$unconfirmed, 'HTTP request returned status code 500'],
+            'timeout before' => [$unconfirmed, 'timed out'],
+            'timeout after' => [$unconfirmed, 'timed out'],
+            'read-only here' => ['the board has a new secret, but it could not be written here', 'failed to create a temp file'],
+        ];
+
+        $runs = [];
+        foreach ($faults as $fault => [$state, $cause]) {
+            $runs["{$fault}, absent file"] = [$fault, $state, $cause, null];
+            $runs["{$fault}, blank file"] = [$fault, $state, $cause, "\n"];
+        }
+
+        return $runs;
+    }
+
+    #[DataProvider('failedRenewals')]
+    public function test_a_renewal_that_fails_says_what_is_left_and_the_same_command_repairs_it(string $fault, string $state, string $cause, ?string $content): void
+    {
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        if ($content !== null) {
+            $this->putSecret($content);
+        }
+        $board = $this->fakeBoard(['id' => 3, 'url' => $this->receiverUrl, 'active' => true], $fault);
+
+        try {
+            $exit = Artisan::call('bridge:provision', ['--reconcile' => true]);
+        } finally {
+            chmod(dirname($path), 0o700);
+        }
+
+        $out = Artisan::output();
+        $this->assertSame(1, $exit, $out);
+        $this->assertStringContainsString("SECRET STILL MISSING — {$state}: ", $out);
+        $this->assertStringContainsString($cause, $out);
+        $this->assertStringContainsString('run the same command again', $out);
+        $this->assertDoesNotMatchRegularExpression('/REPAIRED|EXISTS|API error/', $out);
+        $this->assertStringNotContainsString($board->sentSecrets[0], $out);
+        $this->assertSame($content, is_file($path) ? File::get($path) : null);
+
+        $board->patchFault = null;
+        $this->assertSame(1, Artisan::call('bridge:provision'));
+        $this->assertStringContainsString('SECRET MISSING', Artisan::output());
+        $this->assertSame(0, Artisan::call('bridge:provision', ['--reconcile' => true]));
+        $this->assertSame($board->webhook['secret'], File::get($path));
+    }
+
+    public function test_the_secret_is_written_where_the_secret_directory_is_named_through_a_link(): void
+    {
+        $link = $this->dir.'-link';
+        symlink($this->dir, $link);
+        config(['bridge.secret_dir' => $link]);
+        $board = $this->fakeBoard(['id' => 3, 'url' => $this->receiverUrl, 'active' => true]);
+
+        try {
+            $exit = Artisan::call('bridge:provision', ['--reconcile' => true]);
+        } finally {
+            unlink($link);
+        }
+
+        $this->assertSame(0, $exit, Artisan::output());
+        $this->assertSame($board->webhook['secret'], File::get(SecretPath::for($this->dir, 'kanban', '5')));
+    }
+
+    public function test_a_user_who_cannot_write_the_new_secret_is_refused_before_kanban_is_asked(): void
+    {
+        $dir = $this->dir.'/kanban';
+        $this->fakeBoard(['id' => 3, 'url' => $this->receiverUrl, 'active' => true]);
+        chmod($dir, 0o500);
+        $this->assertFalse(is_writable($dir), 'this user writes through mode 0500 — run the suite as a non-root user');
+
+        try {
+            $exit = Artisan::call('bridge:provision', ['--reconcile' => true]);
+        } finally {
+            chmod($dir, 0o700);
+        }
+
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString("this user cannot write in {$dir}", Artisan::output());
+        $this->assertOnlyReadUpstream();
+    }
+
+    public function test_reconcile_renews_only_the_board_whose_secret_is_missing(): void
+    {
+        $labels = $this->multiAgentFixture('https://bridge.example.com/webhooks', ['5' => true, '6' => true, '7' => true]);
+        File::delete(SecretPath::for($this->dir, 'kanban', '5'));
+        $this->makeUnreadable(SecretPath::for($this->dir, 'kanban', '7'));
+
+        $this->assertSame(1, Artisan::call('bridge:provision', ['--reconcile' => true]));
+
+        $out = Artisan::output();
+        $this->assertStringContainsString("{$labels['5']} REPAIRED", $out);
+        $this->assertStringContainsString("{$labels['6']} EXISTS", $out);
+        $this->assertStringContainsString("{$labels['7']} SECRET NOT USABLE", $out);
+        $this->assertCount(1, Http::recorded(fn (Request $r) => $r->method() !== 'GET'));
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH');
+    }
+
+    /**
+     * @return array<string, array{string, string, array<string, bool>}>
+     */
+    public static function unusableSecretRuns(): array
+    {
+        $files = [
+            'insecure' => 'group/world-readable (mode 0644)',
+            'unreadable' => 'could not be read by this process',
+            'hidden' => 'cannot see whether there is a secret file',
+            'dangling link' => 'is a link, and this user can see no file where it leads',
+        ];
+
+        $runs = [];
+        foreach ($files as $state => $named) {
+            foreach (self::provisioningModes() as $mode => [$options]) {
+                $runs["{$state}, {$mode}"] = [$state, $named, $options];
+            }
+        }
+
+        return $runs;
+    }
+
+    /**
+     * A file that may hold the good secret is reported, and no option changes its webhook.
+     *
+     * @param  array<string, bool>  $options
+     */
+    #[DataProvider('unusableSecretRuns')]
+    public function test_a_secret_file_this_run_cannot_use_is_reported_and_never_changed(string $state, string $named, array $options): void
+    {
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        $token = $this->dir.'/prod-token';
+        File::move($this->dir.'/kanban/token', $token);
+        File::append($this->dir.'/prod-agent.yml', "api:\n  kanban:\n    token_path: {$token}\n");
+        if ($state === 'dangling link') {
+            symlink($this->dir.'/elsewhere', $path);
+        } else {
+            $this->putSecret('existing-secret-value');
+        }
+        match ($state) {
+            'insecure' => chmod($path, 0o644),
+            'unreadable' => $this->makeUnreadable($path),
+            'hidden' => chmod($this->dir.'/kanban', 0),
+            default => null,
+        };
+        Http::fake(['*' => Http::response(['data' => [['id' => 3, 'url' => $this->receiverUrl, 'active' => true]]])]);
+
+        try {
+            $exit = Artisan::call('bridge:provision', $options);
+        } finally {
+            chmod($this->dir.'/kanban', 0o700);
+        }
+
+        $out = Artisan::output();
+        $this->assertSame(1, $exit, $out);
+        $this->assertStringContainsString('SECRET NOT USABLE — webhook id=3 ', $out);
+        $this->assertStringContainsString($named, $out);
+        $this->assertStringNotContainsString('EXISTS', $out);
+        $this->assertOnlyReadUpstream();
+        $this->assertSame($state === 'dangling link', is_link($path));
+        $this->assertSame($state !== 'dangling link', is_file($path));
+    }
+
+    public function test_one_board_without_its_secret_does_not_hide_or_stop_the_others(): void
+    {
+        $labels = $this->multiAgentFixture('https://bridge.example.com/webhooks', ['5' => true, '6' => true, '7' => null]);
+        File::delete(SecretPath::for($this->dir, 'kanban', '5'));
+
+        $this->assertSame(1, Artisan::call('bridge:provision'));
+
+        $out = Artisan::output();
+        $this->assertStringContainsString("{$labels['5']} SECRET MISSING", $out);
+        $this->assertStringContainsString("{$labels['6']} EXISTS", $out);
+        $this->assertStringContainsString("{$labels['7']} CREATED", $out);
     }
 
     public function test_dry_run_creates_nothing(): void
@@ -145,10 +488,11 @@ class ProvisionTest extends TestCase
 
     public function test_inactive_subscription_drift_is_reported_without_reconcile(): void
     {
+        $this->putSecret('existing-secret-value');
         Http::fake(['*' => Http::response(['data' => [['id' => 3, 'url' => $this->receiverUrl, 'active' => false]]])]);
 
         // No --reconcile → drift reported, non-zero exit, nothing changed.
-        $this->artisan('bridge:provision')->assertExitCode(1);
+        $this->artisan('bridge:provision')->expectsOutputToContain('DRIFT (inactive)')->assertExitCode(1);
         Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' || $r->method() === 'POST');
     }
 
@@ -219,17 +563,6 @@ class ProvisionTest extends TestCase
         Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' || $r->method() === 'POST');
     }
 
-    public function test_reconcile_refuses_when_secret_missing(): void
-    {
-        // Inactive drift but no on-disk secret → cannot reconcile without rotating the key.
-        Http::fake(['*' => Http::response(['data' => [['id' => 3, 'url' => $this->receiverUrl, 'active' => false]]])]);
-
-        $this->artisan('bridge:provision', ['--reconcile' => true])
-            ->expectsOutputToContain('secret missing at')
-            ->assertExitCode(1);
-        Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
-    }
-
     /**
      * card#5789: the reconcile read was hand-rolled (`is_file() ? trim(file_get_contents())`),
      * so a present-but-unreadable secret escaped as an ErrorException and ProvisionCommand
@@ -237,8 +570,8 @@ class ProvisionTest extends TestCase
      * upstream, which sends the operator to the wrong system entirely.
      *
      * Both halves are asserted: that the honest cause appears, AND that the two wrong ones do
-     * not. "API error" is the pre-fix rendering; "secret missing" is the wrong cause the
-     * cannot_reconcile template used to assert for every reason it was handed.
+     * not. "API error" blames the upstream; "SECRET MISSING" would assert an
+     * absence this run did not observe.
      *
      * ON THE CAPTURED OUTPUT rather than the `expectsOutputToContain` chain, deliberately.
      * Those expectations are Mockery `doWrite` matchers, and Mockery dispatches each call to
@@ -267,10 +600,10 @@ class ProvisionTest extends TestCase
         $output = Artisan::output();
 
         $this->assertSame(1, $exit);
-        $this->assertStringContainsString('CANNOT RECONCILE', $output);
+        $this->assertStringContainsString('SECRET NOT USABLE', $output);
         $this->assertStringContainsString('could not be read by this process', $output);
         $this->assertStringNotContainsString('API error', $output);
-        $this->assertStringNotContainsString('secret missing at', $output);
+        $this->assertStringNotContainsString('SECRET MISSING', $output);
         Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE' || $r->method() === 'POST');
     }
 

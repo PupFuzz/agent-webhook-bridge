@@ -51,7 +51,9 @@ final class WritebackAlertChannelCheck implements Check
         $socket = $ac->socket;
         $url = $ac->url;
         if (($socket !== null) === ($url !== null)) {
-            yield Finding::warn('writeback.json alert_channel: specify exactly one of socket or url — the alert push will fail (caught) until fixed; the writeback move is unaffected');
+            yield Finding::warn('writeback.json alert_channel: '.($socket === null ? 'neither socket nor url is set' : 'both socket and url are set').', so the alert push will fail (caught)')
+                ->withRemedy('specify exactly one of socket or url in alert_channel, then re-run bridge:check')
+                ->withDetail('the writeback move is unaffected');
 
             return;
         }

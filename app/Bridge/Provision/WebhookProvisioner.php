@@ -3,9 +3,12 @@
 namespace App\Bridge\Provision;
 
 use App\Bridge\Exceptions\UnreadableSecretException;
+use App\Bridge\Exceptions\WebhookSecretRepairException;
 use App\Bridge\Support\BridgePaths;
+use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\ReceiverUrl;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Support\TokenFile;
 use Throwable;
@@ -25,6 +28,12 @@ use Throwable;
 final class WebhookProvisioner
 {
     public function __construct(private string $secretDir) {}
+
+    /** Whether `bridge:provision` provisions this provider; it skips every other one before it reads a token. */
+    public static function provisions(string $provider): bool
+    {
+        return $provider === 'kanban';
+    }
 
     /**
      * @param  ?list<string>  $eventFilter
@@ -73,11 +82,19 @@ final class WebhookProvisioner
     }
 
     /**
-     * A live webhook already points at our URL. If it's active with a matching
-     * filter, it's a no-op. Otherwise it has DRIFTED (inactive, or the
-     * event_filter no longer matches config) — reported as `drift` unless
-     * --reconcile, which fixes it by delete + recreate REUSING the on-disk
-     * secret (no rotation window: the receiver keeps verifying the same key).
+     * A live webhook already points at our URL. It is only in order when the secret file it was
+     * registered with is usable here, so that is asked first: without it the receiver refuses
+     * every delivery, whatever the webhook's own state. kanban also switches a webhook off after
+     * repeated refusals, so a missing file is often found behind an inactive webhook.
+     *
+     * With a usable secret, an active webhook with a matching filter is a no-op. Otherwise it has
+     * DRIFTED (inactive, or the event_filter no longer matches config) — reported as `drift`
+     * unless --reconcile, which fixes it by delete + recreate REUSING the on-disk secret (no
+     * rotation window: the receiver keeps verifying the same key).
+     *
+     * With no secret at all (absent or blank) there is nothing to reuse, and kanban never shows
+     * one again, so --reconcile gives the same webhook a new secret, switched on and with the
+     * configured filter.
      *
      * @param  ?list<string>  $eventFilter
      * @param  array<string, mixed>  $match
@@ -93,6 +110,25 @@ final class WebhookProvisioner
         array $match,
     ): ProvisionResult {
         $id = (string) ($match['id'] ?? '?');
+        $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
+
+        $secret = $this->usableSecret($secretPath, $id);
+        if ($secret instanceof ProvisionResult) {
+            if (! $reconcile || $secret->status !== 'secret_missing') {
+                return $secret;
+            }
+            $unwritable = $this->unwritableSecret($secretPath, $id);
+            if ($unwritable !== null) {
+                return $unwritable;
+            }
+            if ($dryRun) {
+                return ProvisionResult::wouldRenewSecret($id);
+            }
+            $this->renewSecret($client, $match['id'] ?? $id, $secretPath, $eventFilter);
+
+            return ProvisionResult::secretRenewed($id);
+        }
+
         $active = (bool) ($match['active'] ?? true);
         $filterOk = $this->filtersMatch($match['event_filter'] ?? null, $eventFilter);
 
@@ -109,36 +145,82 @@ final class WebhookProvisioner
             return ProvisionResult::wouldReconcile($kind);
         }
 
-        // Reuse the existing secret so there's no rotation window. If it's
-        // gone, refuse rather than silently rotate to a fresh key.
-        $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
-        // Don't reuse + re-push a group/world-readable secret upstream (DL-010):
-        // the receiver fail-closes on it anyway, so reconciling with it would
-        // recreate a subscription the receiver then 500s. Refuse; operator
-        // chmods + re-runs.
-        if (SecretFile::isInsecure($secretPath)) {
-            return ProvisionResult::cannotReconcile($kind, SecretFile::permsMessage($secretPath));
-        }
-        // The perms gate above is the one SecretFile::read() would apply, and it maps the
-        // insecure case to a structured refusal rather than the exception that primitive
-        // throws — so the read goes to TokenFile directly (the ChannelToken shape). Reusing
-        // it rather than re-deriving trim/blank/unreadable is the point: this hand-rolled
-        // copy is what left an unreadable secret escaping as an ErrorException, which
-        // ProvisionCommand renders as "API error" — blaming the upstream for a local
-        // permissions fault (card#5789).
-        try {
-            $secret = TokenFile::readTrimmed($secretPath);
-        } catch (UnreadableSecretException $e) {
-            return ProvisionResult::cannotReconcile($kind, $e->getMessage());
-        }
-        if ($secret === null) {
-            return ProvisionResult::cannotReconcile($kind, "secret missing at {$secretPath}");
-        }
-
         $client->deleteWebhook($match['id'] ?? $id);
         $created = $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter);
 
         return ProvisionResult::reconciled($kind, (string) ($created['id'] ?? '?'));
+    }
+
+    /**
+     * Give the live webhook a new secret, then write that secret here. The webhook stays, so
+     * kanban still sends the events it holds for it, signed with the new secret.
+     *
+     * The file is written last. A run that stops before that leaves it absent or blank, which the
+     * next run reports and can repair; written first, it could stay beside a webhook that never
+     * took the secret, which every later run takes for a subscription in order.
+     *
+     * @param  ?list<string>  $eventFilter
+     *
+     * @throws WebhookSecretRepairException when either step fails
+     */
+    private function renewSecret(KanbanProvisionClient $client, int|string $webhookId, string $secretPath, ?array $eventFilter): void
+    {
+        BridgePaths::ensureDir(dirname($secretPath));
+        $secret = self::newSecret();
+
+        try {
+            $client->renewWebhookSecret($webhookId, $secret, $eventFilter);
+        } catch (Throwable $e) {
+            throw WebhookSecretRepairException::notConfirmed($e);
+        }
+
+        try {
+            $this->writeSecret($secretPath, $secret);
+        } catch (Throwable $e) {
+            throw WebhookSecretRepairException::notWritten($e);
+        }
+    }
+
+    /**
+     * Asked before kanban is given a new secret: a user who cannot write the file is refused with
+     * nothing changed.
+     */
+    private function unwritableSecret(string $path, string $webhookId): ?ProvisionResult
+    {
+        $dir = dirname($path);
+        if (! is_dir($dir) || is_writable($dir)) {
+            return null;
+        }
+
+        return ProvisionResult::secretUnusable($webhookId, 'this user cannot write in '.PastedSecretShape::displayPathSetting($dir).', so it cannot make a new secret file — run this command as the user the receiver runs as');
+    }
+
+    /**
+     * The secret the live webhook $webhookId is verified with, or the result that says why this
+     * run has none. `secret_missing` is given only when the file is known to be absent or blank;
+     * a file that may hold a good secret this user cannot see or read is `secret_unusable`.
+     */
+    private function usableSecret(string $path, string $webhookId): string|ProvisionResult
+    {
+        $shown = PastedSecretShape::displayPathSetting($path);
+
+        $problem = match (SecretFile::state($path)) {
+            SecretFileState::Missing => is_link($path)
+                ? ProvisionResult::secretUnusable($webhookId, "the secret file at {$shown} is a link, and this user can see no file where it leads — repair the link, or run this command as the user that owns the file")
+                : ProvisionResult::secretMissing($webhookId, "there is no secret file at {$shown}"),
+            SecretFileState::NotVisible => ProvisionResult::secretUnusable($webhookId, "this user cannot see whether there is a secret file at {$shown}, because a directory above it is closed to this user — run this command as the user that owns it"),
+            SecretFileState::Insecure => ProvisionResult::secretUnusable($webhookId, SecretFile::permsMessage($path)),
+            SecretFileState::Unreadable, SecretFileState::Usable => null,
+        };
+        if ($problem !== null) {
+            return $problem;
+        }
+
+        try {
+            return TokenFile::readTrimmed($path) ?? ProvisionResult::secretMissing($webhookId, "the secret file at {$shown} is empty");
+        } catch (UnreadableSecretException $e) {
+            return ProvisionResult::secretUnusable($webhookId, $e->getMessage());
+        }
     }
 
     /**
@@ -156,7 +238,7 @@ final class WebhookProvisioner
         ?array $eventFilter,
     ): array {
         $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
-        $secret = bin2hex(random_bytes(32));
+        $secret = self::newSecret();
         $this->writeSecret($secretPath, $secret);
 
         try {
@@ -184,10 +266,17 @@ final class WebhookProvisioner
         return $liveSet === $expectedSet;
     }
 
+    private static function newSecret(): string
+    {
+        return bin2hex(random_bytes(32));
+    }
+
+    /** The file is mode 0600 from its first byte on. */
     private function writeSecret(string $path, string $secret): void
     {
-        BridgePaths::ensureDir(dirname($path));
-        BridgePaths::writeFile($path, $secret, LOCK_EX);
-        chmod($path, 0600);
+        $dir = dirname($path);
+        BridgePaths::ensureDir($dir);
+        // The atomic write refuses a directory that is named through a link.
+        BridgePaths::writeFileAtomic(realpath($dir).'/'.basename($path), $secret);
     }
 }

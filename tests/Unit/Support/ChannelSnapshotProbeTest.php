@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Support;
 
+use App\Bridge\ClientUpdate\ClientFleet;
 use App\Bridge\Support\ChannelSnapshotProbe;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
@@ -64,6 +65,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $finding = $this->findingWith($findings, 'cannot tell whether the deployed copy is stale');
         $this->assertSame(Severity::Unvalidated, $finding->severity);
         $this->assertStringContainsString('package.json is not present', $finding->message);
+        $this->assertStringStartsWith('check that channel.server_path names the directory the seat starts its channel server from', (string) $finding->remedy);
     }
 
     public function test_an_unreadable_bundled_manifest_names_its_own_remedy(): void
@@ -87,6 +89,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $this->assertSame(Severity::Unvalidated, $warn->severity);
         $this->assertStringContainsString('is not present', $warn->message);
         $this->assertStringContainsString('restore or repair it', $warn->message);
+        $this->assertStringContainsString('it is tracked in this checkout', (string) $warn->remedy);
         $this->assertStringContainsString('check that this process can read it', $warn->message);
     }
 
@@ -356,8 +359,11 @@ class ChannelSnapshotProbeTest extends TestCase
             $this->assertStringContainsString('agent prod-agent: channel socket live', $rendered);
             $this->assertStringNotContainsString("\x1b", $rendered);
             $this->assertStringNotContainsString("\u{202E}", $rendered);
-            // The forged line cannot stand alone any more: the newline is gone.
-            $this->assertStringNotContainsString("\n", $rendered);
+            // The forged line cannot stand alone any more: the newline is gone. The layout's own
+            // breaks are between the parts, so each part is asserted.
+            foreach ([$finding->summary, (string) $finding->remedy, (string) $finding->detail] as $part) {
+                $this->assertStringNotContainsString("\n", $part);
+            }
         }
     }
 
@@ -510,6 +516,44 @@ class ChannelSnapshotProbeTest extends TestCase
         }
     }
 
+    public function test_each_deployment_state_carries_the_fix_that_repairs_it(): void
+    {
+        $reference = $this->reference('1.2.3');
+        $wrapper = $this->tree('wrapper-dir', ['launch.js' => "//\n"]);
+
+        foreach ([
+            [$wrapper.'/launch.js', 'names a file, not', 'to the deployed DIRECTORY'],
+            [$this->danglingLink(), 'does not resolve', 'If the seat runs on another host, remove channel.server_path'],
+            [$wrapper, 'does not point at a channel-server deployment', 'deploy the whole channel-server directory there again'],
+            [$this->deployment('1.0.0'), 'is STALE', 're-copy the WHOLE directory as the OS user who owns it'],
+        ] as [$path, $fault, $fix]) {
+            $finding = $this->findingWith(ChannelSnapshotProbe::probe($path, $reference), $fault);
+            $this->assertStringContainsString($fix, (string) $finding->remedy);
+        }
+    }
+
+    /** The deployed path is another account's to choose, so no command to paste may hold it. */
+    public function test_no_fix_holds_the_deployed_path(): void
+    {
+        $evil = $this->deployment('1.0.0', name: 'dep$(id)');
+        $bare = $this->deployment('1.2.3', omit: ['package.json'], name: 'bare$(id)');
+        (new Filesystem)->deleteDirectory($bare.'/node_modules');
+
+        $reference = $this->reference('1.2.3');
+
+        $fixes = '';
+        foreach ([$evil, $bare] as $deployed) {
+            foreach (ChannelSnapshotProbe::probe($deployed, $reference) as $finding) {
+                $fixes .= $finding->remedy."\n";
+            }
+        }
+
+        $this->assertStringContainsString('<that directory>/`; that user must be able to read this checkout)', $fixes);
+        $this->assertStringContainsString('if it is part of another bridge checkout, update that checkout instead', $fixes);
+        $this->assertStringContainsString('run `npm ci` in that directory as the OS user who owns it', $fixes);
+        $this->assertStringNotContainsString('$(id)', $fixes);
+    }
+
     // ---- A CLIENT ROOT (card#10568 C2 / DL-445): the self-updating client a seat is bootstrapped onto.
 
     public function test_a_client_root_is_checked_at_the_release_its_pointer_names_and_never_version_compared(): void
@@ -537,6 +581,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $findings = ChannelSnapshotProbe::probe($root, $this->reference('1.0.0'));
 
         $this->assertSame(Severity::Fail, $this->findingWith($findings, 'is a CLIENT ROOT with no entry.mjs')->severity);
+        $this->assertStringContainsString('run `'.ClientFleet::bootstrapCommand('<agent>').'`', (string) $this->findingWith($findings, 'is a CLIENT ROOT with no entry.mjs')->remedy);
         $this->assertSame([], $this->severities($findings, Severity::Ok));
     }
 
@@ -581,6 +626,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $warn = $this->findingWith($findings, 'passes that release over');
         $this->assertSame(Severity::Warn, $warn->severity);
         $this->assertStringContainsString('release 1.0.0 has one', $warn->message);
+        $this->assertStringContainsString('run `'.ClientFleet::bootstrapCommand('<agent>').'`', (string) $this->findingWith($findings, 'passes that release over')->remedy);
     }
 
     /**
@@ -596,6 +642,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $findings = ChannelSnapshotProbe::probe($root, $this->reference('1.0.0'));
 
         $this->assertSame(Severity::Fail, $this->findingWith($findings, 'no other release under versions/ has one')->severity);
+        $this->assertStringContainsString('run `'.ClientFleet::bootstrapCommand('<agent>').'`', (string) $this->findingWith($findings, 'no other release under versions/ has one')->remedy);
     }
 
     /**
@@ -659,6 +706,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $finding = $this->findingWith($findings, 'is a CLIENT ROOT, but its current.json '.$why);
         $this->assertSame(Severity::Unvalidated, $finding->severity);
         $this->assertStringContainsString('newest intact release', $finding->message);
+        $this->assertStringStartsWith('re-bootstrap the client', (string) $finding->remedy);
     }
 
     public function test_a_symlinked_pointer_is_not_read(): void
@@ -671,6 +719,7 @@ class ChannelSnapshotProbeTest extends TestCase
         $findings = ChannelSnapshotProbe::probe($root, $this->reference('1.0.0'));
 
         $this->assertSame(Severity::Unvalidated, $this->findingWith($findings, 'current.json exists but was NOT read by this process')->severity);
+        $this->assertStringStartsWith('give the user that runs bridge:check read access', (string) $this->findingWith($findings, 'was NOT read by this process')->remedy);
     }
 
     public function test_an_untraversable_client_release_is_not_visible_rather_than_absent(): void

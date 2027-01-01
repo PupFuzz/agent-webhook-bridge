@@ -50,10 +50,11 @@ python3 bin/decision-log.py next                    # allocate the next DL-NNN b
 | [`CLAUDE_DECISIONS.md`](CLAUDE_DECISIONS.md) | Append-only `DL-NNN` decision log with rationale + alternatives considered + consequences | Before changing a load-bearing pattern, or when proposing a deviation |
 | [`CLAUDE_CONVENTIONS.md`](CLAUDE_CONVENTIONS.md) | Naming, file layout, comment policy, PHP/Laravel idioms, and the branch/PR-title conventions — including the one card promotion DEPENDS on (card#8294) | Before naming a new class / file, and before naming a branch or titling a PR |
 | [`CLAUDE_TESTING.md`](CLAUDE_TESTING.md) | PHPUnit setup (SQLite in-memory, `RefreshDatabase`, `Http::fake`), fixture conventions, what to test where, and the tool runs outside the suite (parity checks, generators) | Before adding or modifying tests |
-| [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) | Install + update + cutover runbook, **configuring and VERIFYING the live-event path (a `200` is not a wake) and reading a dropped event off its ledger row**, runtime ops (status contract, done-vs-errored, log/state locations, `bridge:*` commands, replay), diagnose, rollback, second-agent | Installing, operating, or diagnosing an install — and whenever deliveries succeed but no agent wakes |
+| [`CLAUDE_DEPLOYMENT.md`](CLAUDE_DEPLOYMENT.md) | Host layout, `.env` and pre-flight, update + cutover runbook, **configuring and VERIFYING the live-event path (a `200` is not a wake) and reading a dropped event off its ledger row**, runtime ops (status contract, done-vs-errored, log/state locations, `bridge:*` commands, replay), diagnose, rollback, second-agent | Updating, operating, or diagnosing an install — and whenever deliveries succeed but no agent wakes |
 | [`CLAUDE_GOTCHAS.md`](CLAUDE_GOTCHAS.md) | Surprising behaviors + "looked like X but actually Y" notes (raw-body HMAC capture, MariaDB timestamp formats, dedupCreate races, scope_id traversal, etc.) | When hitting an unexpected error, or before touching the receiver / dispatch path |
 | [`VERSIONING.md`](VERSIONING.md) | Version bump rules, release tagging, `docs/CHANGELOG.md` update flow | Before tagging a release |
 | [`docs/recent-changes.md`](docs/recent-changes.md) | The last 10 releases' highlights (a declared release artifact; the full history is `docs/CHANGELOG.md`) | Cutting a release, or looking up a recent release's shape |
+| [`docs/install.md`](docs/install.md) | The fresh install on one page, in order, from the clone to a wake that was seen, with `bridge:init` for the agent files (DL-537) | Installing the bridge on a new host |
 | [`docs/config-schema.md`](docs/config-schema.md) | Current-state config reference: every per-agent YAML key + `BRIDGE_*` env, type, default, and what `bridge:check` reports for a bad value (`fail` / `warn` / `unvalidated`) | Writing/validating a config; onboarding a new operator |
 | [`docs/customization.md`](docs/customization.md) | Writing custom classifiers + handlers (PHP) | Adding agent-specific behavior |
 | [`docs/provider-adapters.md`](docs/provider-adapters.md) | Adding a third upstream provider (HMAC header, envelope shape, `WebhookAdapter`) | Integrating GitLab / Jira / etc. |
@@ -75,7 +76,3 @@ python3 bin/decision-log.py next                    # allocate the next DL-NNN b
 ## Critical paths
 
 The security- and schema-critical files: [`CLAUDE_ARCHITECTURE.md`](CLAUDE_ARCHITECTURE.md) § Critical paths — read it before editing the receiver, an adapter, a migration, the dispatch core or the per-agent config loader.
-
-## Agent Board Framework — solo orientation
-<!-- `CLAUDE_AGENTBOARD.md` is LOCAL-ONLY and untracked (`.gitignore`): the coord plugin's `coord:init-solo` places it in each agent machine's checkout and its orientation sync keeps it current. A fresh clone has no such file, so this import resolves to nothing there. -->
-@CLAUDE_AGENTBOARD.md

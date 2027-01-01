@@ -51,6 +51,10 @@ class JobHandlerRegistryArmingTest extends TestCase
         $this->assertInstanceOf(JobRefusal::class, $refusal);
         $this->assertSame(JobRefusal::DISARMED_MUTATOR, $refusal->reason);
         $this->assertStringContainsString('BRIDGE_JOBS_DISARMED_MUTATORS', $refusal->message);
+        // A disabled instance keeps its refusal, so the text offers the removal.
+        $this->assertStringContainsString("To re-arm it, take 'custom_mutator' out of BRIDGE_JOBS_DISARMED_MUTATORS in .env", $refusal->message);
+        $this->assertStringContainsString('`php artisan bridge:jobs remove <name>`', $refusal->message);
+        $this->assertStringNotContainsString('`php artisan bridge:jobs disable`', $refusal->message);
         // A kill switch for one handler leaves every other one armed.
         $this->assertInstanceOf(OwedWriteRetryJob::class, $registry->runnable(OwedWriteRetryJob::NAME));
         $this->assertSame('BRIDGE_JOBS_DISARMED_MUTATORS', JobHandlerRegistry::disarmedBy('custom_mutator'));

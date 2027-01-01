@@ -26,3 +26,9 @@ dffa0c3ac1fb9fd1c4c6b2dbdc9a3f9e46d862a3:examples/channel-servers/tests/bridge-b
 # so this entry has no commit: it suppresses this rule at this path and line in every commit. A
 # template refresh that moves the line makes the scan red again, naming the new line.
 .github/dependency-audit/dependency-audit-sources.selftest.sh:generic-api-key:35
+
+# card#15973 (PR #1278): the made-up `api_token` value (letters and digits in counting order) of the
+# "a credential on a broken YAML line is not printed" test, committed in 9bb88c8a and replaced in the
+# next commit by a low-entropy value the scanner does not flag. The commit stays in the PR's history
+# (no force-push), so its finding is suppressed here by its exact fingerprint.
+9bb88c8a9bf8d4ad699b025d6fec4e99bd53f4a5:tests/Feature/Console/InitCommandTest.php:generic-api-key:195

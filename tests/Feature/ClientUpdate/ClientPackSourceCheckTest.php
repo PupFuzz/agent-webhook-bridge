@@ -82,7 +82,7 @@ class ClientPackSourceCheckTest extends TestCase
         [$severity, $message] = $findings[0];
         $this->assertSame(Severity::Warn->value, $severity);
         $this->assertStringContainsString('publishes no client pack, so no seat can install or update its channel server from it', $message);
-        $this->assertStringContainsString('`php artisan bridge:client-pack:install`', $message);
+        $this->assertStringContainsString('  fix: run `php artisan bridge:client-pack:install` as the receiver\'s user, then re-run bridge:check', $message);
         $this->assertStringContainsString('the release carries no client pack', $message);
         $this->assertStringNotContainsString('0.93.0', $message, 'the golden fixtures would move on every VERSION bump');
         $this->assertStringContainsString('re-run', $message);
@@ -121,7 +121,7 @@ class ClientPackSourceCheckTest extends TestCase
         [$severity, $message] = $findings[0];
         $this->assertSame(Severity::Warn->value, $severity);
         $this->assertStringContainsString("publishes release {$published}'s client pack, but this checkout is release {$version}, so seats stay on release {$published}'s client", $message);
-        $this->assertStringContainsString('`php artisan bridge:client-pack:install`', $message);
+        $this->assertStringContainsString('  fix: run `php artisan bridge:client-pack:install` as the receiver\'s user, then re-run bridge:check', $message);
         $this->assertStringContainsString('the release carries no client pack', $message);
     }
 
@@ -151,7 +151,8 @@ class ClientPackSourceCheckTest extends TestCase
         $this->assertSame(Severity::Warn->value, $severity);
         $this->assertStringContainsString('the published client pack record cannot be read', $message);
         $this->assertStringContainsString('answers every seat 503', $message);
-        $this->assertStringContainsString((new ClientPackStore)->recordRecovery(), $message);
+        // Another user than the receiver's cannot read a healthy record, so the re-run comes before the recovery.
+        $this->assertStringContainsString('  fix: re-run bridge:check as the user the receiver runs as, the only one that can read the record; if that run cannot read it either, '.(new ClientPackStore)->recordRecovery(), $message);
     }
 
     /**
@@ -173,7 +174,7 @@ class ClientPackSourceCheckTest extends TestCase
         $this->assertSame(Severity::Fail->value, $severity);
         $this->assertStringContainsString("publishes release 0.95.0's client pack (client 0.9.39), but this checkout is release 0.98.1 with client {$own->currentClientVersion}", $message);
         $this->assertStringContainsString('ci_await', $message, 'the 0.9.39 client lacks ci_await, which this checkout\'s client declares');
-        $this->assertStringContainsString('`php artisan bridge:client-pack:install`', $message);
+        $this->assertStringContainsString('  fix: run `php artisan bridge:client-pack:install` as the receiver\'s user, then re-run bridge:check', $message);
     }
 
     /**
@@ -195,7 +196,7 @@ class ClientPackSourceCheckTest extends TestCase
         $this->assertSame(Severity::Warn->value, $severity);
         $this->assertStringContainsString('release 0.98.1 published no client pack', $message);
         $this->assertStringContainsString('at 2026-10-09T00:00:00Z', $message);
-        $this->assertStringContainsString('The maintainer must re-run', $message);
+        $this->assertStringContainsString('  fix: The maintainer must re-run', $message);
         $this->assertStringContainsString('Auto-tag + GitHub Release on merge to main', $message);
         $this->assertStringContainsString('The update may proceed', $message);
         $this->assertStringContainsString('ci_await', $message, 'the seats\' gap is still named');
@@ -280,5 +281,6 @@ class ClientPackSourceCheckTest extends TestCase
         $this->assertSame(Severity::Unvalidated->value, $severity);
         $this->assertStringContainsString('VERSION', $message);
         $this->assertStringContainsString('not bare X.Y.Z', $message);
+        $this->assertStringContainsString('  fix: put the VERSION file of the release that is checked out back', $message);
     }
 }

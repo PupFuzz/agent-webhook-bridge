@@ -78,6 +78,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'App\Bridge\Exceptions\ToolRefusalException' => 'composed by a board tool from its own refusal vocabulary',
         'App\Bridge\Exceptions\UnreadableFileException' => 'a local file read fault: the subject and path plus a fixed sentence — `permissionsFault()`\'s, or one of `UntrustedPathContents`\'s own refusals (file type, size, inode); both reads are `@`-suppressed, so no PHP warning text reaches it',
         'App\Bridge\Exceptions\UnreadableSecretException' => 'a local secret-file read fault: an UnreadableFileException\'s text over the path this install configured, re-typed by TokenFile',
+        'App\Bridge\Exceptions\WebhookSecretRepairException' => 'one of two fixed sentences; what failed is its `cause`, which its message never repeats',
         'App\Bridge\Scheduling\JobSpecException' => 'composed by JobSpec from options the operator typed',
         'App\Bridge\Validation\EndpointValidationException' => 'composed by this app\'s own endpoint validators from a configured URL or socket path',
         'Error' => 'a PHP engine error (ArgumentCountError from `new $class`) about a classifier class this install configured',
@@ -103,13 +104,12 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Handlers/KanbanMoveCardHandler.php::dlNumberOf#1' => 'mixed $value is a card payload dl_number; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCardProjection.php::capDescription#1' => 'mixed $raw is a board row\'s description; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCallRefusal.php::errorEntries#1' => 'mixed $value is a value decoded from a board 422 body\'s `errors`; the array literal holds it only behind is_string()',
-        'Bridge/Check/Checks/BoardToolsHttpProbeCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Check/Checks/ChannelTransportCheck.php::markerLeg#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         // card#11200 / DL-452: a ConfigException naming the BRIDGE_CI_AWAIT_TTL value read (the check and the
         // tool), an agent-config ConfigException (the tool), and a CiRunsReadException whose message the
         // service composed from a status or an already-redacted error (the evaluate arm; its #2 is the
         // same caught exception handed on whole as `unreadable`, card#11600).
-        'Bridge/Check/Checks/CiAwaitsCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/Check/Checks/CiAwaitsCheck.php::configValues#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Check/Checks/WritebackAlertChannelCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiAwaitService.php::evaluate#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
@@ -121,7 +121,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Handlers/ChannelPushHandler.php::validateSocketPath#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Provision/WebhookProvisioner.php::ensureMatchedSubscription#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/Provision/WebhookProvisioner.php::usableSecret#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::compareOtherTokens#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::prepare#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::prepare#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
@@ -144,8 +144,6 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Tools/BoardSearchTool.php::homeLanes#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardTakeCardTool.php::inProgressColumn#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardTakeCardTool.php::refuseIfFinished#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Tools/BoardToolAgentResolver.php::readToken#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Tools/BoardToolAgentResolver.php::readToken#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Tools/BoardToolDispatcher.php::dispatch#3' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
@@ -167,6 +165,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         // card#9528: the per-subscription api_base_url validation, which used to throw out of
         // `handle()` and kill `--list` with a stack trace. It catches `ConfigException` only.
         'Console/Commands/Bridge/ProvisionCommand.php::handle#3' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Console/Commands/Bridge/ProvisionCommand.php::handle#4' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ProvisionCommand.php::receiverBaseRefusal#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ProvisionToolsCommand.php::handle#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ReconcileCommand.php::reconcile#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

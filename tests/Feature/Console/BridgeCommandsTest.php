@@ -475,7 +475,7 @@ class BridgeCommandsTest extends TestCase
         $this->bindSshEnv('command="php artisan bridge:tools-call --agent=me",restrict ssh-ed25519 AAAA me');
 
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('the kanban writeback client is unavailable')
+            ->expectsOutputToContain('fix: correct what the detail names: BRIDGE_KANBAN_API_BASE_URL in .env, or the token file, which a person, never an agent, places with mode 600, owned by the user the receiver runs as; after a change to .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check')
             ->expectsOutputToContain('board_tools ssh:')
             ->assertExitCode(0);   // a GOOD pinned line: the ssh legs ran and found nothing wrong
         Http::assertNothingSent();
@@ -698,7 +698,7 @@ class BridgeCommandsTest extends TestCase
         $this->artisan('bridge:check')
             ->expectsOutputToContain('writeback.json: 2 repo mapping(s)')
             ->expectsOutputToContain('mapping for owner/bad write_token_path must be an absolute path or start with ~/ (not ~user/), naming a token file')
-            ->expectsOutputToContain("Set the repo's write_token_path in writeback.json")
+            ->expectsOutputToContain("fix: set the repo's write_token_path in writeback.json")
             ->assertExitCode(1);
     }
 
@@ -715,7 +715,7 @@ class BridgeCommandsTest extends TestCase
         ]));
         Http::fake();
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('alert_channel: specify exactly one')
+            ->expectsOutputToContain('fix: specify exactly one of socket or url')
             ->assertExitCode(0);   // warn, not fail
     }
 
@@ -775,6 +775,26 @@ class BridgeCommandsTest extends TestCase
             // its own dedicated tests.
             'bridge.writeback.correlation' => 'scan',
         ]);
+    }
+
+    public function test_one_check_run_never_sends_github_the_same_request_twice(): void
+    {
+        $this->placeUsableGithubTokenFile();
+        $this->writeWritebackWithToken();
+        Http::fake(['*/tasks/search.json*' => Http::response(['data' => []])] + $this->fakePreload());
+
+        $this->assertSame(0, Artisan::call('bridge:check'));
+
+        $requests = Http::recorded(fn (Request $request): bool => str_starts_with($request->url(), 'https://api.github.com/'))
+            ->map(fn (array $sent): string => $sent[0]->method().' '.$sent[0]->url())->countBy()->all();
+        $this->assertSame([
+            'GET https://api.github.com/repos/owner/repo' => 1,
+            'GET https://api.github.com/rate_limit' => 1,
+            'GET https://api.github.com/repos/owner/repo/issues/comments?per_page=1' => 1,
+            'GET https://api.github.com/repos/owner/repo/pulls?state=all&per_page=30' => 1,
+            'POST https://api.github.com/repos/owner/repo/issues/7/comments' => 1,
+            'GET https://api.github.com/user' => 1,
+        ], $requests);
     }
 
     public function test_check_warns_when_the_resolved_reconcile_token_is_invalid(): void
@@ -863,8 +883,8 @@ class BridgeCommandsTest extends TestCase
         Artisan::call('bridge:check');
         $out = Artisan::output();
 
-        $this->assertMatchesRegularExpression('/^WARN: github token file: BRIDGE_COORD_CREDENTIALS_PATH is unset, so the bridge looked for the coord credential store beside BRIDGE_COORD_CONFIG_PATH, at '.preg_quote($guessed, '/').', and there is no file there\./m', $out);
-        $this->assertStringContainsString('Set BRIDGE_COORD_CREDENTIALS_PATH in .env', $out);
+        $this->assertMatchesRegularExpression('/^WARN: github token file: BRIDGE_COORD_CREDENTIALS_PATH is unset and there is no coord credential store at '.preg_quote($guessed, '/').', so every repo/m', $out);
+        $this->assertStringContainsString('  fix: set BRIDGE_COORD_CREDENTIALS_PATH in .env', $out);
         $this->assertStringNotContainsString('ghp_usable', $out);
         Artisan::call('bridge:check', ['--format' => 'json']);
         $json = Artisan::output();
@@ -1347,11 +1367,11 @@ class BridgeCommandsTest extends TestCase
 
         $out = $this->legCheckOutput();
 
-        $this->assertMatchesRegularExpression('/^WARN: writeback: the PR → card-move leg of the mapping for owner\/repo is ORPHANED — the mapping '.preg_quote($keys, '/').'/mu', $out);
-        $this->assertStringContainsString('Until an agent running App\Bridge\Classifiers\GitHubPrCardMoveClassifier (or another classifier implementing App\Bridge\Contracts\DrivesPrCardMoves) subscribes to github:owner/repo, merged PRs on this repo will not move their cards as they happen', $out);
-        // The keys have readers no subscription is involved in, so the only remedy is to subscribe.
+        $this->assertMatchesRegularExpression('/^WARN: writeback: the PR → card-move leg of the mapping for owner\/repo is ORPHANED — no classifier subscribed to github:owner\/repo drives it, so merged PRs on this repo will not move their cards as they happen$/mu', $out);
+        // The keys have readers no subscription is involved in, so the only remedy is to subscribe: the match is the whole line.
+        $this->assertStringContainsString("\n  fix: subscribe an agent running App\\Bridge\\Classifiers\\GitHubPrCardMoveClassifier (or another classifier implementing App\\Bridge\\Contracts\\DrivesPrCardMoves) to github:owner/repo, then re-run bridge:check\n", $out);
+        $this->assertStringContainsString('  detail: the mapping '.$keys, $out);
         $this->assertStringContainsString('Keep `stages` / `boards`: they also feed the board tools\' start and finished columns and `bridge:reconcile`', $out);
-        $this->assertStringNotContainsString('remove those keys', $out);
         $this->assertStringNotContainsString('mapping for owner/repo is ORPHANED — no agent runs', $out);
     }
 
@@ -1395,8 +1415,9 @@ class BridgeCommandsTest extends TestCase
 
         $out = $this->legCheckOutput();
 
-        $this->assertMatchesRegularExpression('/^WARN: writeback: the coord-card leg of the mapping for owner\/repo is ORPHANED — the mapping sets create_coord_cards,/mu', $out);
-        $this->assertStringContainsString('Until an agent running App\Bridge\Classifiers\CoordinationClassifier (or another classifier implementing App\Bridge\Contracts\DrivesCoordCards) subscribes to github:owner/repo, no coordination issue on this repo is carded or moved in real time', $out);
+        $this->assertMatchesRegularExpression('/^WARN: writeback: the coord-card leg of the mapping for owner\/repo is ORPHANED — no classifier subscribed to github:owner\/repo drives it, so no coordination issue on this repo is carded or moved in real time$/mu', $out);
+        $this->assertStringContainsString('  fix: subscribe an agent running App\Bridge\Classifiers\CoordinationClassifier (or another classifier implementing App\Bridge\Contracts\DrivesCoordCards) to github:owner/repo', $out);
+        $this->assertStringContainsString('  detail: the mapping sets create_coord_cards,', $out);
         $this->assertStringNotContainsString('PR → card-move leg', $out);
     }
 
@@ -1425,7 +1446,9 @@ class BridgeCommandsTest extends TestCase
         $out = $this->legCheckOutput();
 
         $this->assertMatchesRegularExpression('/^UNVALIDATED: writeback: could NOT determine whether the PR → card-move leg of the mapping for owner\/repo is ORPHANED/mu', $out);
-        $this->assertStringContainsString('subscribed to github:owner/repo (Tests\Fixtures\WritebackEmittingClassifier) implement only the bare', $out);
+        $this->assertStringContainsString('subscribed to github:owner/repo (Tests\Fixtures\WritebackEmittingClassifier) do not say which writeback leg they drive', $out);
+        $this->assertStringContainsString('  fix: in each of these classifiers, implement the marker of each leg it drives (App\Bridge\Contracts\DrivesPrCardMoves for this one)', $out);
+        $this->assertStringContainsString('These classifiers implement only the bare', $out);
         $this->assertStringNotContainsString('WARN: writeback: the PR → card-move leg', $out);
     }
 
@@ -2497,7 +2520,7 @@ class BridgeCommandsTest extends TestCase
         // With no kanban host the roster's ids cannot be keyed, which the roster leg FAILS on
         // (DL-450) — the probe's own skip is what this test is about, and it is unchanged.
         $this->artisan('bridge:check')
-            ->expectsOutputToContain('skipped board-visibility probe')
+            ->expectsOutputToContain("skipped board-visibility probe, so whether the writeback token sees the mapped boards is NOT known\n  fix: correct what the detail names (a person, never an agent, places a token); after a change to .env, run `php artisan config:cache` again if the config is cached, and re-run bridge:check as the user the receiver runs as")
             ->expectsOutputToContain('names no kanban host')
             ->assertExitCode(1);
 
@@ -2845,6 +2868,61 @@ class BridgeCommandsTest extends TestCase
         $this->artisan('bridge:check')
             ->expectsOutputToContain('treat_as_signal')
             ->assertExitCode(1);
+    }
+
+    /** One unparseable YAML is one FAIL, also when another agent and the default agent name it. */
+    public function test_check_reports_a_config_that_did_not_parse_once_and_still_fails(): void
+    {
+        File::put($this->dir.'/pm.yml', "subscriptions:\n  - provider: kanban\n    scopes: [6]\n"
+            ."echo_suppression:\n  treat_as_signal: [broken]\n");
+        File::put($this->dir.'/broken.yml', "subscriptions: [\n");
+        config(['bridge.default_agent' => 'broken']);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertSame(1, substr_count($out, 'FAIL: '), $out);
+        $this->assertStringContainsString('FAIL: agent config broken: ', $out);
+        $this->assertStringContainsString('  fix: correct broken.yml in the config dir', $out);
+        $this->assertStringNotContainsString('no matching', $out);
+    }
+
+    public function test_check_does_not_call_the_default_agent_missing_when_the_config_dir_is_unusable(): void
+    {
+        config(['bridge.config_dir' => $this->dir.'/absent', 'bridge.default_agent' => 'prod-agent']);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString('FAIL: config dir is not usable', $out);
+        $this->assertStringNotContainsString('BRIDGE_DEFAULT_AGENT', $out);
+    }
+
+    public function test_check_reports_a_config_dir_that_cannot_be_listed_and_not_a_missing_default_agent(): void
+    {
+        $this->skipAsRoot();
+        $configDir = $this->dir.'/unlistable-config';
+        File::ensureDirectoryExists($configDir);
+        File::put($configDir.'/prod-agent.yml', "subscriptions: []\n");
+        config(['bridge.config_dir' => $configDir, 'bridge.default_agent' => 'prod-agent']);
+        $this->unreadableDir = $configDir;
+        chmod($configDir, 0o400);
+        clearstatcache(true, $configDir);
+
+        $code = Artisan::call('bridge:check');
+        $out = Artisan::output();
+
+        $this->assertSame(0, $code);
+        $this->assertSame(1, substr_count($out, "config dir {$configDir} could not be listed"), $out);
+        $this->assertStringContainsString("BRIDGE_DEFAULT_AGENT 'prod-agent' was not checked", $out);
+        $this->assertStringNotContainsString('has no matching config', $out);
+
+        chmod($configDir, 0o700);
+        clearstatcache(true, $configDir);
+        Artisan::call('bridge:check');
+        $this->assertStringNotContainsString('could not be listed', Artisan::output());
     }
 
     public function test_check_warns_on_unknown_default_agent(): void
@@ -3381,7 +3459,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
 
         $this->assertStringContainsString("WARN: agent impl: its coord roster seat 'impl' carries no kanban user id for this kanban instance ('kanban.example.com')", $out);
-        $this->assertStringContainsString('kanban events are not attributed to this agent', $out);
+        $this->assertStringContainsString('kanban events are not attributed to it', $out);
         $this->assertSame(0, $code);
     }
 
@@ -3805,7 +3883,8 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('dependencies are not installed', $out);
-        $this->assertStringContainsString('run npm ci in '.$deployed, $out);
+        $this->assertStringContainsString('not installed at '.$deployed, $out);
+        $this->assertStringContainsString('fix: run `npm ci` in that directory', $out);
         // Distinct from the other FAILs, and it must NOT certify the deployment.
         $this->assertStringNotContainsString('does not exist', $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
@@ -3849,6 +3928,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('names a file, not the channel-server directory', $out);
+        $this->assertStringContainsString("fix: set channel.server_path in the agent's YAML to the deployed DIRECTORY", $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
         $this->assertStringNotContainsString('does not resolve', $out);
     }
@@ -3905,7 +3985,8 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(0, $code);
         $this->assertStringContainsString('package.json is not present', $out);
-        $this->assertStringContainsString('cannot tell whether the deployed copy is stale; re-copy the WHOLE directory (cp -R ', $out);
+        $this->assertStringContainsString('cannot tell whether the deployed copy is stale', $out);
+        $this->assertStringContainsString('re-copy the WHOLE directory as the OS user who owns it (`cp -R ', $out);
     }
 
     public function test_check_omits_destructive_advice_when_package_json_is_unreadable(): void
@@ -4081,6 +4162,7 @@ class BridgeCommandsTest extends TestCase
         $out = Artisan::output();
         $this->assertSame(1, $code);
         $this->assertStringContainsString('does not point at a channel-server deployment', $out);
+        $this->assertStringContainsString("fix: set channel.server_path to the directory the seat's .mcp.json starts the channel server from", $out);
         $this->assertStringNotContainsString('repoint the symlink', $out);
         $this->assertStringNotContainsString('has its entry file and node_modules', $out);
     }
@@ -4143,8 +4225,9 @@ class BridgeCommandsTest extends TestCase
         $this->assertSame(0, $code);
         $this->assertStringNotContainsString('is MISSING', $out);
         $this->assertStringContainsString('was NOT launch-tested', $out);
-        $disclosure = collect(explode("\n", $out))->first(fn (string $line) => str_contains($line, 'was NOT launch-tested'));
-        $this->assertIsString($disclosure);
+        // The finding's own lines: its first line and the indented fix and detail under it.
+        $this->assertSame(1, preg_match('/^UNVALIDATED: .*was NOT launch-tested.*(?:\n  .*)*/m', $out, $block));
+        $disclosure = $block[0];
         $this->assertRemedyIsADeclaredSeatTool($disclosure);
         $this->assertStringContainsString('docs/seat-tools.md', $disclosure);
         $this->assertStringContainsString('ON THAT SEAT', $out);
@@ -4372,7 +4455,7 @@ class BridgeCommandsTest extends TestCase
 
         $this->assertSame(1, $exit);
         $this->assertStringContainsString('board_tools: agent impl: block LOST', $out);
-        $this->assertStringContainsString('recreate impl.yml holding only that block', $out);
+        $this->assertStringContainsString('recreate impl.yml holding only `board_tools: {retired:', $out);
     }
 
     /**

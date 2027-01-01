@@ -1640,7 +1640,8 @@ to make that structure declare itself.** The enforceable invariant that follows 
 > **Every registered check is accounted for on every run that COMPLETES — it either ran (findings
 > recorded, possibly none) or was deliberately skipped with a recorded reason.**
 
-The qualifier is load-bearing, not hedging: `CheckRunner` deliberately does not catch (that is
+The qualifier is load-bearing, not hedging: `CheckRunner` deliberately does not catch, except
+the one type its `untilStateDirIsNeeded()` names (that is
 stage 3a's preserved behavior), so a check that throws aborts `bridge:check` before the inventory
 renders and the operator gets **no** accounting rather than a partial one. Dropping it would state
 the property at a strength the code does not implement.
@@ -2798,7 +2799,10 @@ the work distinguishes those.
   against them were policy-semantics decisions, not structural failures, and all three are
   already closed (card#5153 released, card#5156 released, card#5198 declined) — the subsystem
   currently carries no open work. Extracting the 5 `*Family()` methods to family classes would
-  help a 6th, but closes no card; **deferred deliberately**.
+  help a 6th, but closes no card; **deferred deliberately**. *(Done since for
+  `CoordinationClassifier`: card#15971 moved the coord-card families, `coord-message` and
+  `impl-ci-wake` to classes of their own beside it. The sizes above are as measured when this was
+  written.)*
 - **The correlation-token grammars.** `CardTokenGrammar` / `DlTokenGrammar` are well-built — the
   operator-facing accept-set is *derived by running the pattern* (`describe()`), which is the
   right answer. One real gap remains and is **separate from this program**:

@@ -68,7 +68,8 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString('card 1 (DL 42) on SHARED board 8 has dl_number but source=null', $findings[0]['message']);
-        $this->assertStringContainsString('will NEVER self-move', $findings[0]['message']);
+        $this->assertStringContainsString('will NEVER self-move', $findings[0]['summary']);
+        $this->assertStringContainsString('the repo-qualified by-ref lookup EXCLUDES a card', (string) $findings[0]['detail']);
         $this->assertStringNotContainsString('all have a mapped source', $this->joined($findings));
     }
 
@@ -93,9 +94,9 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $findings = $this->findings($this->sharedBoardMappings());
 
         $this->assertCount(1, $findings);
-        $this->assertStringEndsWith(
-            'will NEVER self-move. Stamp a repo-qualified pr_url (kbcard patch --pr-url …/<owner>/<repo>/pull/0).',
-            $findings[0]['message'],
+        $this->assertSame(
+            'stamp a repo-qualified pr_url (kbcard patch --task 1 --pr-url https://github.com/<owner>/<repo>/pull/0)',
+            $findings[0]['remedy'],
         );
     }
 
@@ -121,9 +122,9 @@ class WritebackSourceCoverageCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringEndsWith(
-            'will NEVER self-move. It holds pr_number 85, so stamp the pr_url naming that pull request with it (kbcard patch --task 1 --pr 85 --pr-url https://github.com/<owner>/<repo>/pull/85).',
-            $findings[0]['message'],
+        $this->assertSame(
+            'stamp the pr_url naming the pull request whose pr_number it holds, 85 (kbcard patch --task 1 --pr 85 --pr-url https://github.com/<owner>/<repo>/pull/85)',
+            $findings[0]['remedy'],
         );
         $this->assertStringNotContainsString('/pull/0', $findings[0]['message']);
     }
@@ -150,9 +151,9 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $findings = $this->findings($this->sharedBoardMappings());
 
         $this->assertCount(1, $findings);
-        $this->assertStringEndsWith(
-            'will NEVER self-move. Its pr_number is not a pull-request number, so correct both refs (kbcard patch --task 1 --pr <number> --pr-url https://github.com/<owner>/<repo>/pull/<number>).',
-            $findings[0]['message'],
+        $this->assertSame(
+            'correct both refs, because its pr_number is not a pull-request number (kbcard patch --task 1 --pr <number> --pr-url https://github.com/<owner>/<repo>/pull/<number>)',
+            $findings[0]['remedy'],
         );
         $this->assertStringNotContainsString('/pull/0', $findings[0]['message']);
     }
@@ -289,7 +290,9 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]['severity']);
         $this->assertStringContainsString('dl source-coverage on board 8 is UNVERIFIED', $findings[0]['message']);
-        $this->assertStringContainsString('returned 0 cards', $findings[0]['message']);
+        $this->assertStringContainsString('returned 0 cards', $findings[0]['summary']);
+        $this->assertStringStartsWith('if you expect cards on that board, verify `board_id`', (string) $findings[0]['remedy']);
+        $this->assertStringContainsString('kanban answers identically', (string) $findings[0]['detail']);
         $this->assertStringNotContainsString('board 8 all have a mapped source', $this->joined($findings));
 
         // control: same run, same loop, a board whose read DID return a card.
@@ -342,7 +345,7 @@ class WritebackSourceCoverageCheckTest extends TestCase
 
     /**
      * @param  array<string, WritebackMapping>|null  $mappings
-     * @return list<array{severity: Severity, message: string}>
+     * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>
      */
     private function findings(?array $mappings = null): array
     {
@@ -353,12 +356,12 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $ctx->client = new KanbanClient('https://kanban.test', 'wb-token');
 
         return array_map(
-            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message],
+            fn (Finding $f) => ['severity' => $f->severity, 'message' => $f->message, 'summary' => $f->summary, 'remedy' => $f->remedy, 'detail' => $f->detail],
             $this->findingsOf((new WritebackSourceCoverageCheck), $ctx),
         );
     }
 
-    /** @param  list<array{severity: Severity, message: string}>  $findings */
+    /** @param  list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>  $findings */
     private function joined(array $findings): string
     {
         return implode("\n", array_column($findings, 'message'));

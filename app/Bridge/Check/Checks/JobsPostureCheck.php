@@ -4,11 +4,15 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
+use App\Bridge\Check\LedgerRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\Scheduling\JobCapability;
 use App\Bridge\Scheduling\JobHandlerRegistry;
+use App\Bridge\Scheduling\JobRefusal;
 use App\Bridge\Scheduling\JobScheduler;
 use App\Bridge\Scheduling\JobsConfig;
+use App\Bridge\Scheduling\TickAdoptionNotice;
 use App\Bridge\Scheduling\TickAssertRecord;
 use App\Bridge\Scheduling\TickPosture;
 use App\Bridge\Scheduling\TickRecord;
@@ -66,8 +70,8 @@ use Throwable;
  * ⛔ A REFUSED INSTANCE IS `fail`, and that asymmetry is deliberate. A refusal means the row
  * names a handler this build does not have, or names a state-mutating handler this install
  * has disarmed (DL-441) — a job that CANNOT run, and will not start running by itself. That
- * is a broken install, not a transient one: a disarmed handler's instance wants disabling
- * (`bridge:jobs disable`) too.
+ * is a broken install, not a transient one: a disarmed handler wants re-arming, or its
+ * instance wants removing.
  */
 final class JobsPostureCheck implements Check
 {
@@ -95,8 +99,9 @@ final class JobsPostureCheck implements Check
         try {
             $jobs = ScheduledJob::query()->orderBy('name')->get();
         } catch (Throwable $e) {
-            yield Finding::unvalidated('jobs: could not read the periodic-job registry ('.RedactedErrorText::of($e)
-                .') — an install that has not run `php artisan migrate` since upgrading is the usual cause. Nothing here is evidence either way.');
+            yield Finding::unvalidated('jobs: could not read the periodic-job registry, so no job and no tick was judged')
+                ->withRemedy(LedgerRemedy::migrate('scheduled_jobs'))
+                ->withDetail(RedactedErrorText::of($e));
 
             return;
         }
@@ -107,7 +112,8 @@ final class JobsPostureCheck implements Check
                 // will ever run. A reader of `bridge:jobs` would see a periodic population;
                 // the install has none.
                 yield Finding::warn('jobs: the registry is DISABLED (BRIDGE_JOBS_ENABLED=false) but holds '.$jobs->count()
-                    .' instance(s) — they are listed by `bridge:jobs` and NONE of them runs, on either ingress.');
+                    .' instance(s): `bridge:jobs` lists them and NONE of them runs, on either ingress')
+                    ->withRemedy('to run them, remove BRIDGE_JOBS_ENABLED from .env, '.EnvRemedy::RELOAD.'; if none should run, `php artisan bridge:jobs remove <name>`'.EnvRemedy::AS_RECEIVER_USER.' for each');
 
                 return;
             }
@@ -128,8 +134,9 @@ final class JobsPostureCheck implements Check
         // pass are others with their own remedies, and suppressing them here would cost the
         // operator a round trip per fault — fix the cadence, re-run, discover the refusal.
         if (! $cfg->isUsable()) {
-            yield Finding::fail('jobs: the registry is enabled but MISCONFIGURED — '.(string) $cfg->problem
-                .'. NO pass runs on either ingress until it is fixed (the value is refused, never clamped).');
+            yield Finding::fail('jobs: the registry is enabled but MISCONFIGURED, so NO pass runs on either ingress until it is fixed')
+                ->withRemedy('correct the setting the detail names in .env, '.EnvRemedy::RELOAD)
+                ->withDetail((string) $cfg->problem.'. The value is refused, never clamped');
         }
 
         yield from $this->tickFindings($jobs);
@@ -150,15 +157,16 @@ final class JobsPostureCheck implements Check
     {
         $retired = config('bridge.jobs.armed_mutators');
         if (is_string($retired) && trim($retired) !== '') {
-            yield Finding::warn('jobs: BRIDGE_JOBS_ARMED_MUTATORS is set ('.trim($retired).') and has NO effect — every state-mutating job handler is armed by default since DL-441. '
-                .'Remove it; to switch a handler OFF, name it in BRIDGE_JOBS_DISARMED_MUTATORS instead.');
+            yield Finding::warn('jobs: BRIDGE_JOBS_ARMED_MUTATORS is set ('.trim($retired).') and has NO effect: every state-mutating job handler is armed by default')
+                ->withRemedy('remove it from .env, '.EnvRemedy::RELOAD.'; to switch a handler OFF, name it in BRIDGE_JOBS_DISARMED_MUTATORS instead');
         }
 
         $inert = app(JobHandlerRegistry::class)->disarmEntriesThatNameNoMutator();
         if ($inert !== []) {
             yield Finding::warn('jobs: BRIDGE_JOBS_DISARMED_MUTATORS names '.implode(', ', $inert)
-                .' — not a state-mutating job handler in this build, so that entry switches nothing off. Mutators this build has: '
-                .$this->mutatorNames().'. Stop a read-and-alert job with `php artisan bridge:jobs disable <instance>` instead.');
+                .', not a state-mutating job handler in this build, so that entry switches nothing off')
+                ->withRemedy('correct or remove that entry in .env, '.EnvRemedy::RELOAD.'; to stop a read-and-alert job, run `php artisan bridge:jobs disable <instance>`'.EnvRemedy::AS_RECEIVER_USER)
+                ->withDetail('mutators this build has: '.$this->mutatorNames());
         }
     }
 
@@ -181,7 +189,8 @@ final class JobsPostureCheck implements Check
         // who armed the alarm wrongly finds out they did not arm it.
         $problem = TickRecord::declarationProblem();
         if ($problem !== null) {
-            yield Finding::warn('jobs: '.$problem);
+            yield Finding::warn('jobs: '.rtrim($problem, '.'))
+                ->withRemedy('set it in .env to the seconds between two runs of the bridge:tick crontab line ('.TickAdoptionNotice::horizonS().' for the line `php artisan bridge:jobs install-tick` offers), or remove it on an install with no such line; then '.EnvRemedy::RELOAD);
         }
 
         $posture = TickRecord::posture();
@@ -206,13 +215,11 @@ final class JobsPostureCheck implements Check
             $exposed = $jobs->filter(static fn (ScheduledJob $j): bool => (bool) $j->enabled);
 
             if ($exposed->isNotEmpty()) {
-                yield Finding::warn('jobs: this install holds '.$exposed->count().' ENABLED periodic instance(s) — '
-                    .$exposed->pluck('name')->implode(', ')
-                    .' — and has adopted NO tick, so their only ingress is the inbound webhook\'s after-response gate. '
-                    .'On an install receiving no deliveries that gate never evaluates and they never run, while '
-                    .'`bridge:jobs` keeps enumerating them as healthy. Adopt the tick with '
-                    .'`php artisan bridge:jobs install-tick` (it prints the line, asks, and installs on yes), or accept '
-                    .'the event gate deliberately if this install is known to be busy. This does NOT move the exit code.');
+                yield Finding::warn('jobs: this install holds '.$exposed->count().' ENABLED periodic instance(s) and has adopted NO tick, so without deliveries none of them ever runs, while `bridge:jobs` lists them as healthy')
+                    ->withRemedy($problem === null
+                        ? 'run `php artisan bridge:jobs install-tick` as the account that owns the checkout, never root (it prints the crontab line, asks, and installs on yes); then set BRIDGE_JOBS_TICK_EXPECTED_EVERY='.TickAdoptionNotice::horizonS().' in .env, '.EnvRemedy::RELOAD
+                        : 'correct BRIDGE_JOBS_TICK_EXPECTED_EVERY first, as its own WARN line says; if the crontab has no bridge:tick line, `php artisan bridge:jobs install-tick` adds it')
+                    ->withDetail('the instances: '.$exposed->pluck('name')->implode(', ').'. Their only ingress is the inbound webhook\'s after-response gate, which is enough on an install known to be busy. This does NOT move the exit code');
             }
 
             return;
@@ -221,7 +228,9 @@ final class JobsPostureCheck implements Check
         if ($posture->state === TickState::Fresh) {
             yield Finding::ok('jobs: '.$posture->summary());
         } else {
-            yield Finding::warn('jobs: '.$posture->summary().' Assert this from a session-start hook with `php artisan bridge:jobs --assert-tick`.');
+            yield Finding::warn('jobs: '.$posture->headline())
+                ->withRemedy('look in the crontab of the account that owns the checkout for the bridge:tick line (`php artisan bridge:jobs install-tick` adds it if it is missing), and in storage/logs/tick.log for its error')
+                ->withDetail($posture->explanation().' `php artisan bridge:jobs --assert-tick` in a session-start hook reports this at the start of a session');
         }
 
         yield from $this->tickReaderFindings($posture);
@@ -253,11 +262,9 @@ final class JobsPostureCheck implements Check
 
         if ($assertedAgeS === null) {
             yield Finding::warn('jobs: this install DECLARES a tick every '.$posture->expectedEveryS
-                .'s and NOTHING HAS EVER ASSERTED IT — the bridge holds no record of `php artisan bridge:jobs --assert-tick`'
-                .' being run here, so the freshness verdict above is computed for nobody and a dead crontab line would be'
-                .' reported to no one. Run it from a session-start hook (or any periodic runbook step) so the declaration'
-                .' is a checked claim rather than a belief. A cleared or unreadable cache store also reads this way —'
-                .' this never reads as watched when it is not.');
+                .'s and NOTHING HAS EVER ASSERTED IT, so a dead crontab line would be reported to no one')
+                ->withRemedy('run `php artisan bridge:jobs --assert-tick` from a session-start hook, or from any periodic runbook step, as the account whose crontab runs bridge:tick')
+                ->withDetail('the bridge holds no record of that command being run here. A cleared or unreadable cache store also reads this way');
 
             return;
         }
@@ -274,19 +281,34 @@ final class JobsPostureCheck implements Check
     {
         foreach ($jobs as $job) {
             if ($job->last_status === ScheduledJob::STATUS_REFUSED) {
-                yield Finding::fail("jobs: instance '".(string) $job->name."' was REFUSED and nothing ran — "
-                    .(string) $job->last_error);
+                yield $this->refused($job);
 
                 continue;
             }
 
             if ($job->last_status === ScheduledJob::STATUS_FAILED
                 && (int) $job->consecutive_failures >= self::FAILURE_STREAK) {
-                yield Finding::warn("jobs: instance '".(string) $job->name."' has failed "
-                    .(int) $job->consecutive_failures.' times in a row (owner: '.(string) $job->owner.'; docs: '
-                    .(string) $job->docs_ref.') — last error: '.(string) $job->last_error);
+                yield Finding::warn("jobs: instance '".(string) $job->name."' has failed ".(int) $job->consecutive_failures.' times in a row, so its work is not done')
+                    ->withRemedy('correct what the last error names; '.(string) $job->docs_ref.' describes the job')
+                    ->withDetail('last error: '.(string) $job->last_error.'. Owner: '.(string) $job->owner);
             }
         }
+    }
+
+    /**
+     * The refusal stays on the row until the job runs again, so disabling the instance would
+     * leave this line: only a run or a removal ends it.
+     */
+    private function refused(ScheduledJob $job): Finding
+    {
+        $name = (string) $job->name;
+        $nextRun = 'its next run'.($job->enabled ? '' : ", which first needs `php artisan bridge:jobs enable {$name}`".EnvRemedy::AS_RECEIVER_USER.', because it is disabled');
+
+        return Finding::fail("jobs: instance '{$name}' was REFUSED and nothing ran")
+            ->withRemedy($job->last_summary === JobRefusal::DISARMED_MUTATOR
+                ? 'to run it, '.JobRefusal::rearm((string) $job->handler).', '.EnvRemedy::RELOAD." after {$nextRun}; to keep the handler off, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER
+                : "if that handler is gone for good, run `php artisan bridge:jobs remove {$name}`".EnvRemedy::AS_RECEIVER_USER."; otherwise install the build that has it, and this line ends with {$nextRun}")
+            ->withDetail(JobRefusal::faultOf((string) $job->last_error));
     }
 
     /**
@@ -305,12 +327,14 @@ final class JobsPostureCheck implements Check
             // card#8683); the sentence below is this leg's own.
             $lastError = FaultMarker::lastFault(JobScheduler::ERROR_KEY);
             if ($lastError !== null) {
-                yield Finding::warn('jobs: the LAST SCHEDULER PASS FAILED as a whole and no instance has run since ('
-                    .$lastError.'). The marker clears itself on the next clean pass.');
+                yield Finding::warn('jobs: the LAST SCHEDULER PASS FAILED as a whole and no instance has run since')
+                    ->withRemedy('correct what the detail names; then wait for the next pass, or run `php artisan bridge:jobs run` as '.EnvRemedy::RECEIVER_USER)
+                    ->withDetail($lastError.'. The marker clears itself on the next clean pass');
             }
         } catch (Throwable $e) {
-            yield Finding::unvalidated('jobs: could not read the last-pass-failure marker ('.RedactedErrorText::of($e)
-                .') — the cache backend the scheduler depends on may be unreachable.');
+            yield Finding::unvalidated('jobs: could not read the last-pass-failure marker, so whether the last scheduler pass failed is unknown')
+                ->withRemedy(EnvRemedy::CACHE_STORE)
+                ->withDetail(RedactedErrorText::of($e));
         }
     }
 }

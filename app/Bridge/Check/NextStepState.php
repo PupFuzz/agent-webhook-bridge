@@ -82,7 +82,8 @@ enum NextStepState: string
      * SOURCE; what this list is for is saying that the state is not one claim.
      *
      * ⛔ NOT A FAULT, AND THE REMEDY IS THE OPPOSITE OF ONE: re-run `bridge:check` as the
-     * account that can read (`sudo`), and do not re-provision on this line alone. The leg
+     * account that can read (`sudo`; for an ssh agent with `board_tools.ssh_account` set first, or
+     * root's own files are read), and do not re-provision on this line alone. The leg
      * above names what it could not consult — a file, an `AuthorizedKeysFile` entry, or the
      * account itself.
      *
@@ -158,25 +159,21 @@ enum NextStepState: string
      * DECLARES has no webhook delivering to this install's receiver, AND the repo carries other
      * webhooks (card#9717). Keyed to a SCOPE like {@see self::GithubWebhookMissing}, and
      * {@see NextStep::$scope} carries it. Command: `bridge:check`, once someone has established
-     * which of the two situations below this is and acted on it.
+     * that no other install moves the repo's cards on the same board, and acted on it.
      *
      * ⛔ IT IS A SECOND STATE AND NOT A REWORDING, BECAUSE THE NEXT ACTION GENUINELY DIFFERS —
      * which is this enum's cut (see the class docblock: states are cut by WHOSE NEXT ACTION IT
-     * IS). A repo carrying hooks that are not ours is EITHER an install whose own hook was
-     * deleted while other integrations kept theirs, OR a repo already served by ANOTHER
-     * install's bridge that this install still declares. The first is fixed by adding a hook;
-     * the second by removing THIS install's declaration — and doing the first on the second
-     * points a SECOND card-mover at one board, where two movers race on every PR event. So the
-     * next action is *find out which install owns this repo*, not *add a hook*, and a state that
-     * rendered both as {@see self::GithubWebhookMissing} would be issuing one of two opposite
-     * instructions on a coin toss. That is card#7756's cost one surface over, and the same
+     * IS). The other hooks may be other installs' receivers. That is no reason against a hook
+     * here — several installs can receive one coordination repo — unless this install and another
+     * one both map the repo to one board in writeback.json: both would then move its cards on every
+     * PR event. So the next action is *rule that out, then add the hook*, and a state that
+     * rendered it as {@see self::GithubWebhookMissing} would skip the first half. That is card#7756's cost one surface over, and the same
      * reason {@see self::BridgeSideUnverified} split from {@see self::BridgeSideIncomplete}
      * rather than hedging in prose.
      *
      * ⛔ THE SEVERITY DOES NOT MOVE WITH THE STATE. The `checks[]` finding behind this is a
      * `fail`, exactly as {@see self::GithubWebhookMissing}'s is: this install is deaf on that
-     * scope either way, and where the cause is a stale declaration the stale declaration is
-     * itself the fault. What changes is the cause named and the remedy offered, never the
+     * scope either way. What changes is the cause named and the remedy offered, never the
      * verdict.
      *
      * ⛔ WHAT THE OTHER HOOKS ARE IS NOT KNOWN HERE AND NEVER WILL BE. The leg counts the repo's

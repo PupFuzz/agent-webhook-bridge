@@ -2915,7 +2915,9 @@ agent session ──MCP tools/call──▶ channel server ──ssh stdin/stdou
   become known; each is refused without `--agent`, and a `--pubkey-from` file that is not
   exactly one well-formed public-key line is refused before any pin command is printed.
   The static `bin/provision-board-tools.py` program owns both legs from a single
-  source that cannot drift: `--role a` (root, Linux, on the bridge box) pins the
+  source that cannot drift (it imports `bin/board_tools_seat_programs.py`, which writes the
+  seat's launcher shim and the `bridge-board-call` link, from the same directory: run it from a
+  bridge checkout, never as a copied single file): `--role a` (root, Linux, on the bridge box) pins the
   forced-command `authorized_keys` line — the **sole** security boundary — and makes
   **no** `sshd_config` change (card 5091 retired the account-level `Match User`
   hardening; see `docs/multi-host.md § 3`); `--role b` (the calling seat, cross-platform
@@ -3196,7 +3198,9 @@ agent session ──MCP tools/call──▶ channel server ──ssh stdin/stdou
     recovery). **With nothing published**, the arms below are exactly as they were, against the
     bundled snapshot:
   - reported and **older** than the bundled snapshot ⇒ **`warn`**, naming both versions and
-    the remedy: re-copy this checkout's `examples/channel-servers` over the seat's deployed
+    the remedy. For a seat that runs from a client root: publish this release's client pack
+    (`php artisan bridge:client-pack:install`), never a copy over it. For a seat that runs a copied
+    snapshot: re-copy this checkout's `examples/channel-servers` over the seat's deployed
     directory, `npm ci`, and **restart that session** — the version is read when the channel
     server starts, so a re-deploy alone does not change what the line reports.
   - reported and **at or ahead of** the bundled snapshot ⇒ `ok`, both versions printed. A
@@ -3311,7 +3315,8 @@ Audit trail: one structured log line per call (agent, tool, outcome). A queryabl
 > (owner: `NextStepState`'s docblock) — not restated here. How they map onto the steps
 > below: `no_block` → steps 3–4; `bridge_side_incomplete` → the `bridge:provision-tools`
 > line the entry prints, then re-run; `bridge_side_unverified` → **re-run as the account
-> that can read** (`sudo`), and do **not** re-provision on that line alone — nothing was
+> that can read** (`sudo`; for an ssh agent, set `board_tools.ssh_account` first, or that run
+> looks at the files of root), and do **not** re-provision on that line alone — nothing was
 > measured; `seat_side_unreported` → steps 5 and 7, on the seat. ⛔ **The last one cannot
 > be cleared with `--probe-tools`** — step 6 explains why: that probe stamps the very
 > ledger row the state is read from, *from this box*, so it would silence the line without
@@ -3557,7 +3562,7 @@ sentence rather than being parsed out of it.
 **⛔ Step 2 is not a formality, and the line confirms the ROW rather than your config.** The
 tombstone write is best-effort — it is deliberately allowed to fail rather than break a check
 run — so a run can print
-`retired in config but the tombstone could NOT be recorded (see the log)` instead. That is a
+`retired in config but the tombstone could NOT be recorded` instead. That is a
 WARNING line, not a green one — the row WAS read and the tombstone is not there — so delete the
 YAML on the strength of it and the only statement of your decision goes with it, and the seat
 comes back as a LOST failure with nothing left to retire it with. ⚠ It does not flip the exit

@@ -849,8 +849,8 @@ class CheckGoldenTest extends TestCase
 
             // ---- standup posture (card#8683 / DL-345) ----
             'standup-enabled' => ['standup: on (push to prod-agent, every 86400s (on the first delivery after))'],
-            'standup-last-pass-failed' => ['standup: the LAST PASS FAILED and no digest has been pushed since (App\\Bridge\\Exceptions\\HandlerException: channel_push: connection refused at 2026-01-01T00:00:00+00:00)'],
-            'standup-misconfigured' => ["standup: enabled but MISCONFIGURED — standup.agent '../pm' is not an agent name"],
+            'standup-last-pass-failed' => ['standup: the LAST PASS FAILED and no digest has been pushed since', 'App\\Bridge\\Exceptions\\HandlerException: channel_push: connection refused at 2026-01-01T00:00:00+00:00'],
+            'standup-misconfigured' => ['standup: enabled but MISCONFIGURED, so NOTHING is pushed', "standup.agent '../pm' is not an agent name"],
 
             // ---- per-agent legs ----
             'agent-yaml-malformed' => ['is not valid YAML'],
@@ -862,7 +862,7 @@ class CheckGoldenTest extends TestCase
                 'github API token not readable at',
             ],
             'agent-channel-socket-parent-missing' => ['channel.socket parent dir'],
-            'agent-channel-http-no-port' => ['has no explicit port — cannot liveness-probe the HTTP channel.'],
+            'agent-channel-http-no-port' => ['has no explicit port — cannot liveness-probe the HTTP channel'],
             'agent-ci-failure-patterns-and-wake-membership' => [
                 'classifier.config.ci_failure_workflow_patterns',
                 'classifier.config.wake_membership',
@@ -1356,8 +1356,8 @@ class CheckGoldenTest extends TestCase
         $absent = $this->goldenFor('minimal');
         $present = $this->goldenFor('minimal-fpm-present');
 
-        $this->assertStringContainsString('could NOT determine whether the receiver ends the request early', $absent);
-        $this->assertStringNotContainsString('could NOT determine whether the receiver ends the request early', $present);
+        $this->assertStringContainsString('could NOT determine whether the receiver ends a request before retention runs', $absent);
+        $this->assertStringNotContainsString('could NOT determine whether the receiver ends a request before retention runs', $present);
 
         // The retired claim must not come back anywhere in the pair: this is the assertion
         // that would have caught the old wording surviving a partial regen.

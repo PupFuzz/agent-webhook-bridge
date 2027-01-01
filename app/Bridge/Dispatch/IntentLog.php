@@ -35,6 +35,13 @@ use App\Models\WebhookEvent;
  */
 class IntentLog
 {
+    /**
+     * The key only {@see stageAuthored()} writes, so its presence is what says the bridge wrote
+     * the line itself. Never inferred from the `id`: an authored id can have the shape
+     * {@see deliveryIdOf()} reads.
+     */
+    private const AUTHORED_PUSH = 'authored_push';
+
     public function stage(AgentConfig $agent, WebhookEvent $event, Intent $intent, int $index): void
     {
         $id = $event->delivery_id.':'.$agent->agentName.':'.$index;
@@ -54,15 +61,44 @@ class IntentLog
      * {@see stage()} derives from the event: a line `id` that is stable for this one emission —
      * `bridge:inbox` collapses duplicates on it — and its `ts`. Same files, same failure
      * contract: an IO failure propagates.
+     *
+     * `$pushed` is whether the caller pushes the intent live right after this returns and its
+     * transaction commits. No dispatch row records that push, so the line carries the answer
+     * itself and its `ts` is its push time ({@see authoredPush()}).
      */
-    public function stageAuthored(string $agentName, string $id, float $ts, Intent $intent): void
+    public function stageAuthored(string $agentName, string $id, float $ts, Intent $intent, bool $pushed): void
     {
-        $this->append($agentName, $id, $ts, $intent);
+        $this->append($agentName, $id, $ts, $intent, [self::AUTHORED_PUSH => $pushed]);
     }
 
-    private function append(string $agentName, string $id, float $ts, Intent $intent): void
+    /**
+     * Whether a line {@see stageAuthored()} wrote was pushed live; null for any other line, whose
+     * push only the dispatch ledger knows ({@see deliveryIdOf()}).
+     *
+     * @param  array<mixed>  $line
+     */
+    public static function authoredPush(array $line): ?bool
     {
-        $line = array_merge(['id' => $id, 'ts' => $ts, 'agent' => $agentName], $intent->toArray());
+        $pushed = $line[self::AUTHORED_PUSH] ?? null;
+
+        return is_bool($pushed) ? $pushed : null;
+    }
+
+    /** The delivery id in the line id {@see stage()} gave one of `$agentName`'s lines; null when the id is not one of those. */
+    public static function deliveryIdOf(string $lineId, string $agentName): ?string
+    {
+        $parts = explode(':', $lineId);
+        $index = array_pop($parts);
+        $owner = array_pop($parts);
+        $delivery = implode(':', $parts);
+
+        return $owner === $agentName && $delivery !== '' && ctype_digit($index) ? $delivery : null;
+    }
+
+    /** @param  array<string, bool>  $marks */
+    private function append(string $agentName, string $id, float $ts, Intent $intent, array $marks = []): void
+    {
+        $line = array_merge(['id' => $id, 'ts' => $ts, 'agent' => $agentName], $marks, $intent->toArray());
 
         foreach ($this->targetPaths($agentName) as $path) {
             // No read-before-write dedup: the per-intent file scan was O(file)

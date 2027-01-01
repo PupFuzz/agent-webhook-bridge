@@ -4,6 +4,7 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\Check;
 use App\Bridge\Check\CheckContext;
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\Standup\StandupConfig;
 use App\Bridge\Standup\StandupGate;
@@ -77,11 +78,12 @@ final class StandupPostureCheck implements Check
         }
 
         if ($cfg->recipientUnset) {
-            yield Finding::warn('standup: ON (the default since DL-441) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed; the gate logs this once a day and backs off. '
-                .'Name the seat to receive the digest in BRIDGE_STANDUP_AGENT, or decline the digest with BRIDGE_STANDUP_ENABLED=false; then re-run `php artisan config:cache`.');
+            yield Finding::warn('standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed')
+                ->withRemedy('set BRIDGE_STANDUP_AGENT in .env to the agent that gets the digest (its `<agent>.yml` name), or BRIDGE_STANDUP_ENABLED=false to decline it; '.EnvRemedy::RELOAD);
         } elseif (! $cfg->isUsable()) {
-            yield Finding::warn('standup: enabled but MISCONFIGURED — '.(string) $cfg->problem
-                .'. NOTHING is pushed, and the gate backs off a full DAY once it has seen this, so the only other trace is one log line per day. Fix it (or decline the digest with BRIDGE_STANDUP_ENABLED=false) and re-run `php artisan config:cache`.');
+            yield Finding::warn('standup: enabled but MISCONFIGURED, so NOTHING is pushed')
+                ->withRemedy('correct each setting the detail names in .env (standup.agent is BRIDGE_STANDUP_AGENT, standup.interval is BRIDGE_STANDUP_INTERVAL), or decline the digest with BRIDGE_STANDUP_ENABLED=false; then '.EnvRemedy::RELOAD)
+                ->withDetail((string) $cfg->problem.'. The gate backs off a full DAY once it has seen this, so the first digest can come a day after the correction, and the only other trace is one log line per day');
         } else {
             yield Finding::ok('standup: on ('.$cfg->summary().')');
         }
@@ -97,12 +99,14 @@ final class StandupPostureCheck implements Check
         try {
             $lastError = FaultMarker::lastFault(StandupGate::ERROR_KEY);
             if ($lastError !== null) {
-                yield Finding::warn('standup: the LAST PASS FAILED and no digest has been pushed since ('
-                    .$lastError.'). The push is retried at most once per standup.interval, so a seat whose channel server stays down just stops receiving digests. Check that seat is up; `php artisan bridge:standup --dry-run` builds the digest and pushes nothing. The marker clears itself on the next clean pass.');
+                yield Finding::warn('standup: the LAST PASS FAILED and no digest has been pushed since')
+                    ->withRemedy('correct what the detail names; for a failed push, start the session of the seat that receives the digest, because its channel server runs inside that session')
+                    ->withDetail($lastError.'. The push is retried at most once per standup.interval, and the marker clears itself on the next clean pass. `php artisan bridge:standup --dry-run` builds the digest and pushes nothing');
             }
         } catch (Throwable $e) {
-            yield Finding::unvalidated('standup: could not read the last-failure marker ('.RedactedErrorText::of($e)
-                .') — the cache backend the standup gate depends on may be unreachable, so this run says nothing about whether the last pass succeeded.');
+            yield Finding::unvalidated('standup: could not read the last-failure marker, so whether the last pass succeeded is unknown')
+                ->withRemedy(EnvRemedy::CACHE_STORE)
+                ->withDetail(RedactedErrorText::of($e));
         }
     }
 }

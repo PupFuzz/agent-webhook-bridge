@@ -24,6 +24,10 @@ use App\Bridge\Support\Finding;
  * line has already named. No fixture pairs a malformed YAML with a default agent naming
  * it, so the golden suite is silent on that swap; `AgentDefaultAgentCheckTest` is what
  * pins it. (Named, never `{@see}`-linked: pint would turn the FQCN into a real `use`.)
+ *
+ * A CONFIG DIR THAT WAS NOT SCANNED leaves `agentNames` empty whatever the directory holds, so
+ * no name can be called missing. A dir this account could not list is `unvalidated`; one that is
+ * unset or no directory is silent here, because `install.config_dir` FAILS on it.
  */
 final class AgentDefaultAgentCheck implements Check
 {
@@ -37,12 +41,35 @@ final class AgentDefaultAgentCheck implements Check
      */
     public function run(CheckContext $ctx): iterable
     {
-        $defaultAgent = config('bridge.default_agent');
+        if ($ctx->configDirScanned === null) {
+            yield Silence::because('the config dir is unset or is not a directory, which install.config_dir reports');
 
-        if (is_string($defaultAgent) && $defaultAgent !== '' && ! in_array($defaultAgent, $ctx->agentNames, true)) {
-            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml");
+            return;
         }
 
-        yield Silence::because('no BRIDGE_DEFAULT_AGENT is set, or the one set names a config this scan found — the healthy case, and the overwhelmingly common one');
+        $defaultAgent = config('bridge.default_agent');
+
+        if (! is_string($defaultAgent) || $defaultAgent === '') {
+            yield Silence::because('no BRIDGE_DEFAULT_AGENT is set');
+
+            return;
+        }
+
+        if (! $ctx->configDirScanned) {
+            yield Finding::unvalidated("config dir {$ctx->configDir} could not be listed, so NO agent config was loaded and BRIDGE_DEFAULT_AGENT '{$defaultAgent}' was not checked")
+                ->withRemedy('run `sudo -u <pool user> php artisan bridge:check`, as the PHP-FPM pool user the receiver runs as; if that user cannot list the directory either, give it read + execute on it')
+                ->withDetail('this account needs read + execute on the directory to list it');
+
+            return;
+        }
+
+        if (! in_array($defaultAgent, $ctx->agentNames, true)) {
+            yield Finding::warn("BRIDGE_DEFAULT_AGENT '{$defaultAgent}' has no matching config {$ctx->configDir}/{$defaultAgent}.yml, so a bridge:inbox without --agent surfaces nothing")
+                ->withRemedy("set BRIDGE_DEFAULT_AGENT in this install's .env to the name of a config in that directory, then run `php artisan config:cache` if this install caches its config; or, if the file was moved away, put it back");
+
+            return;
+        }
+
+        yield Silence::because('BRIDGE_DEFAULT_AGENT names a config this scan found');
     }
 }

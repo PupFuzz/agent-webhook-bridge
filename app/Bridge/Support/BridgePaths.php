@@ -3,6 +3,7 @@
 namespace App\Bridge\Support;
 
 use App\Bridge\Exceptions\ConfigException;
+use App\Bridge\Exceptions\StateDirNotConfiguredException;
 use Closure;
 use Illuminate\Support\Facades\Log;
 
@@ -26,7 +27,7 @@ final class BridgePaths
 
         $dir = config('bridge.config_dir');
         if (! is_string($dir) || $dir === '') {
-            throw new ConfigException('bridge.config_dir is not configured (set BRIDGE_CONFIG_DIR)');
+            throw new StateDirNotConfiguredException('bridge.config_dir is not configured (set BRIDGE_CONFIG_DIR)');
         }
 
         return rtrim($dir, '/').'/state';
@@ -597,17 +598,7 @@ final class BridgePaths
      */
     public static function writeFileAtomic(string $path, string $contents): void
     {
-        $dir = dirname($path);
-        $tmp = @tempnam($dir, basename($path).'.tmp-');
-        if ($tmp === false || dirname($tmp) !== $dir) {
-            // tempnam() silently falls back to the system temp dir when $dir is unusable,
-            // and a rename from there would not be atomic.
-            if (is_string($tmp)) {
-                @unlink($tmp);
-            }
-
-            throw new \RuntimeException("bridge: failed to create a temp file beside {$path}");
-        }
+        $tmp = self::stageBeside($path);
 
         try {
             self::writeFile($tmp, $contents);
@@ -621,6 +612,58 @@ final class BridgePaths
 
             throw $e;
         }
+    }
+
+    /**
+     * Create $path, mode `0600`, holding $contents(). False when anything is already at $path, a
+     * dangling link included: this never replaces a file.
+     *
+     * The mode is set before the first byte is written, and the name appears only on a complete
+     * file, because `link()` publishes the finished temp file and refuses a name that is taken.
+     * $contents runs only once that temp file exists, so a secret it generates has nowhere looser
+     * to be.
+     *
+     * @param  Closure(): string  $contents
+     */
+    public static function createFileOwnerOnly(string $path, Closure $contents): bool
+    {
+        $dir = dirname($path);
+        self::ensureDir($dir);
+        // tempnam() answers with links resolved, and stageBeside() compares directories by name.
+        $tmp = self::stageBeside(realpath($dir).'/'.basename($path));
+
+        try {
+            self::writeFile($tmp, $contents());
+            if (@link($tmp, $path)) {
+                return true;
+            }
+            $reason = error_get_last()['message'] ?? 'link failed';
+            if (@lstat($path) !== false) {
+                return false;
+            }
+
+            throw new \RuntimeException("bridge: failed to create {$path} ({$reason})");
+        } finally {
+            @unlink($tmp);
+        }
+    }
+
+    /** An empty `0600` temp file in $path's own directory, for a caller that moves it to $path. */
+    private static function stageBeside(string $path): string
+    {
+        $dir = dirname($path);
+        $tmp = @tempnam($dir, basename($path).'.tmp-');
+        if ($tmp === false || dirname($tmp) !== $dir) {
+            // tempnam() silently falls back to the system temp dir when $dir is unusable,
+            // and a rename from there would not be atomic.
+            if (is_string($tmp)) {
+                @unlink($tmp);
+            }
+
+            throw new \RuntimeException("bridge: failed to create a temp file beside {$path}");
+        }
+
+        return $tmp;
     }
 
     /**

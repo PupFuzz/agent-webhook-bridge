@@ -26,7 +26,7 @@ namespace App\Bridge\Dispatch;
  * the subject's assignee, the last commenter) must leave it null and let the event
  * be delivered. CoordinationClassifier fed it the author-or-actor UNION until
  * DL-253, which silently dropped a counterparty's bodyless action on a thread the
- * serving agent had opened; see that class's attribute() docblock.
+ * serving agent had opened; see `CoordAttribution`.
  *
  * NOT null across the shipped set, as this said until DL-252: CoordinationClassifier
  * populates it on every coord-message event whose ACTOR it recovers (and

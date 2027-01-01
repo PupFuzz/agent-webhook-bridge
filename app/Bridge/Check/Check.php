@@ -43,7 +43,8 @@ interface Check
      * grows; the committed `minimal` golden file states the current run's inventory.) What is enforced instead is that a run which
      * COMPLETES ACCOUNTS for every registered check — see {@see CheckDisposition} — so
      * silence is now counted rather than absent. (A check that throws still aborts the
-     * command before anything renders the account; {@see CheckRunner} does not catch.)
+     * command before anything renders the account; {@see CheckRunner} catches only
+     * a missing state directory.)
      *
      * A SILENCE MUST BE DECLARED (card#5596). Yielding nothing is still legal, but a
      * DELIBERATE silence says so by yielding a {@see Silence} on the path that produced it

@@ -84,25 +84,34 @@ class AgentScopeCoverageTest extends TestCase
         $coverage->recordUnread('beta', ['other/repo']);
         $coverage->recordUnread('gamma', null);
 
-        $this->assertSame(['alpha', 'gamma'], $coverage->unreadCovering('owner/repo'));
+        $this->assertSame(['alpha', 'gamma'], array_column($coverage->unreadCovering('owner/repo'), 'agent'));
         $this->assertSame(
-            'agents alpha, gamma were not read to completion this run (see the error(s) above)',
+            'the classifier of agent alpha did not resolve (see the "agent alpha:" FAIL line); the config of agent gamma did not load (see the "agent config gamma:" FAIL line)',
             $coverage->gapClause('owner/repo'),
         );
         // `gamma`'s null reaches every scope, so it joins `beta` here too — which is the
         // point of asserting a second scope rather than trusting the first.
-        $this->assertSame(['beta', 'gamma'], $coverage->unreadCovering('other/repo'));
+        $this->assertSame(['beta', 'gamma'], array_column($coverage->unreadCovering('other/repo'), 'agent'));
     }
 
-    public function test_the_gap_clause_is_singular_for_one_agent(): void
+    public function test_the_gap_clause_points_at_the_config_finding_of_an_agent_that_did_not_load(): void
     {
-        // Not a formatting nicety — it is the shape every one of the golden captures
-        // renders, so a regression here rewrites two committed fixtures.
         $coverage = new AgentScopeCoverage;
         $coverage->recordUnread('prod-agent', null);
 
         $this->assertSame(
-            'agent prod-agent was not read to completion this run (see the error(s) above)',
+            'the config of agent prod-agent did not load (see the "agent config prod-agent:" FAIL line)',
+            $coverage->gapClause('owner/repo'),
+        );
+    }
+
+    public function test_the_gap_clause_points_at_the_classifier_finding_of_an_agent_that_did_load(): void
+    {
+        $coverage = new AgentScopeCoverage;
+        $coverage->recordUnread('prod-agent', ['owner/repo']);
+
+        $this->assertSame(
+            'the classifier of agent prod-agent did not resolve (see the "agent prod-agent:" FAIL line)',
             $coverage->gapClause('owner/repo'),
         );
     }
@@ -131,7 +140,7 @@ class AgentScopeCoverageTest extends TestCase
         $coverage = new AgentScopeCoverage;
         $coverage->recordUnread('alpha', ['Owner/Repo']);
 
-        $this->assertSame(['alpha'], $coverage->unreadCovering('owner/repo'));
+        $this->assertSame(['alpha'], array_column($coverage->unreadCovering('owner/repo'), 'agent'));
         $this->assertTrue($coverage->mayCover('OWNER/REPO'));
         $this->assertFalse($coverage->mayCover('owner/other'));
         // The RECORDED spelling is untouched — it is rendered verbatim in the JSON ledger.

@@ -11,14 +11,15 @@ use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Writeback\GitHubReadClient;
 use App\Bridge\Writeback\GitHubTokenResolver;
+use App\Bridge\Writeback\TokenNameRecord;
 use App\Bridge\Writeback\TokenResolution;
 use Illuminate\Http\Client\RequestException;
 use Throwable;
 
 /**
- * Which GitHub token files does this install read, which repos are routed to each, and which
- * account does each token authenticate as? The inventory an operator rotating a leaked token
- * needs: the file to replace and the repos that lose GitHub until it is replaced.
+ * Which GitHub token files does this install read, what is each token's recorded name, which repos
+ * are routed to it, and which account does it authenticate as? The inventory an operator rotating a
+ * leaked token needs: the file to replace and the repos that lose GitHub until it is replaced.
  *
  * The repos are those of the runtime legs ({@see GitHubTokenFileCheck::CONSUMERS}), each resolved
  * as the receiver resolves it ({@see GitHubTokenResolver::resolveFor()}, never `GH_TOKEN`, which
@@ -29,10 +30,12 @@ use Throwable;
  * because it is still a token this install holds.
  *
  * Every line is the field list {@see fields()} builds, so a field is added in one place. The token
- * is never printed; the login is GitHub's text and goes through `UntrustedText`. A `GET /user` that
- * did not answer with a login is `unvalidated` and names what GitHub answered: the file and the
- * repos are still printed, because they are what a rotation needs. This leg judges nothing else:
- * whether the token can serve its legs is `github.token_file`'s and `github.repo_access`'s.
+ * is never printed; the login is GitHub's text and goes through `UntrustedText`. The name is
+ * {@see TokenNameRecord}'s answer and never moves the severity: a token without a record is normal.
+ * A `GET /user` that did not answer with a login is `unvalidated` and names what GitHub answered:
+ * the file, the name and the repos are still printed, because they are what a rotation needs. This
+ * leg judges nothing else: whether the token can serve its legs is `github.token_file`'s and
+ * `github.repo_access`'s.
  */
 final class GitHubTokenSourcesCheck implements Check
 {
@@ -124,6 +127,7 @@ final class GitHubTokenSourcesCheck implements Check
         return [
             ['source', $resolution->sourceLabel()],
             ['file', PastedSecretShape::displayPathSetting((string) $resolution->path)],
+            ['name', TokenNameRecord::describe((string) $resolution->path, (string) $resolution->token)],
             ['repos', $repos === [] ? 'none of the repos this install maps' : implode(', ', $repos)],
             ['authenticates as', $login],
         ];

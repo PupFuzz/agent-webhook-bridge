@@ -40,14 +40,14 @@ use Tests\TestCase;
  *    what makes this exhaustive NOW rather than by construction. Comments are stripped
  *    because the guard's own docblock carries a usage example — counting prose would red
  *    this pin on a doc reword and green it on a deleted call, i.e. exactly backwards.
- *  - **Two sites are deliberately ABSENT and must stay absent** — see the constant below.
+ *  - **One site is deliberately ABSENT and must stay absent** — see the constant below.
  */
 class PathVisibilityAdoptionTest extends TestCase
 {
     /**
      * Every `app/` file that adopts the guard, with its call count.
      *
-     * DELIBERATELY NOT HERE, and both are reasoned decisions rather than oversights:
+     * DELIBERATELY NOT HERE, a reasoned decision rather than an oversight:
      *  - `InstallConfigDirCheck` — its `fail` is earned in BOTH worlds, because
      *    `CheckCommand` gates the whole agent loop on the same `is_dir()`, so the run is
      *    certainly degraded either way. It carries the two causes in its MESSAGE instead.
@@ -55,8 +55,6 @@ class PathVisibilityAdoptionTest extends TestCase
      *    does reach the guard indirectly, through the `DirectoryPermissions` entry below —
      *    but it cannot reach the arm behind it (that same `is_dir()` gate runs first), so
      *    the adoption is the primitive's, not this check's, and it stays off this list.
-     *  - `AgentApiTokenCheck` — its message already says "not readable", which is true
-     *    under EACCES and ENOENT alike. A claim its evidence supports is not this defect.
      *
      * @var array<string, int>
      */
@@ -74,6 +72,8 @@ class PathVisibilityAdoptionTest extends TestCase
         // per-(provider, scope) webhook secret — "run bridge:provision" is likewise the
         // wrong action for a secret that exists but cannot be seen.
         'app/Bridge/Check/Checks/AgentWebhookSecretCheck.php' => 1,
+        // the per-provider API token bridge:provision authenticates with.
+        'app/Bridge/Check/Checks/AgentApiTokenCheck.php' => 1,
         // the kanban writeback token.
         'app/Bridge/Check/Checks/WritebackTokenCheck.php' => 1,
         // the board-tools bearer. The only adopter whose pre-fix severity was `fail`, so
@@ -83,7 +83,7 @@ class PathVisibilityAdoptionTest extends TestCase
         // PRIMITIVE rather than a check: a failed `fileperms()` meant "measured and clean"
         // here, so the guard sits at the return value both dir checks read.
         'app/Bridge/Check/DirectoryPermissions.php' => 1,
-        // the channel auth token (card#5698 sub-shape 2) — the only adopter through the
+        // the channel auth token (card#5698 sub-shape 2) — through the
         // MESSAGE door: `ChannelToken::read` already classified why it failed, so this leg
         // has the answer and must not re-measure to render it.
         'app/Bridge/Check/Checks/ChannelTokenPathCheck.php' => 1,

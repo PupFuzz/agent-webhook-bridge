@@ -41,6 +41,8 @@ class CiFailureFilterCheckTest extends TestCase
             'agent prod-agent: classifier.config.ci_failure_workflow_patterns = [laravel tests, security]',
             $findings[0]->message,
         );
+        $this->assertSame('compare the patterns with the names of your workflows and correct any that match none; remove the key to wake on every failed workflow', $findings[0]->remedy);
+        $this->assertStringContainsString('a typo or a renamed workflow silences every failure wake', (string) $findings[0]->detail);
     }
 
     /**

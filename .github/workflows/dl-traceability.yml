@@ -70,6 +70,7 @@ jobs:
     # The step needs `bash` (`[[ =~ ]]`, `local -a`, `<<<`, `$'\n'`) and coreutils `mktemp` and
     # `base64 -d` (BSD spells it `-D`); a BSD `grep` is untested. `shell: bash` is pinned on the step.
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     # The minimum for the changed-files read at limb 2. There is NO checkout: the file list comes
     # from the API, so untrusted PR-head content never lands on the runner.
     permissions:

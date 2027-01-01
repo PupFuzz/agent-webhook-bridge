@@ -48,6 +48,7 @@ concurrency:
 jobs:
   promote:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     # The environment's deployment branches are `main` only, so this job starts only on `main`,
     # and its KANBAN_WRITEBACK_TOKEN shadows a repository secret of that name. That keeps the
     # token from pull-request workflows only once no repository secret of that name remains:
@@ -97,7 +98,7 @@ jobs:
         # is not a refused release. ⇒ Do not tighten this from a figure written here — read the
         # worst case in `bin/release-tag-check`'s own header first.
         timeout-minutes: 10
-        uses: PupFuzz/agent-board-toolkit/release-tag-check@0901decb08e5af7a2e975b929647855ed084838d  # v0.57.2
+        uses: PupFuzz/agent-board-toolkit/release-tag-check@b4be85924a600a89440f1792c995c893275b1f5e  # v0.61.0
         with:
           before-sha: ${{ github.event.before }}
           after-sha: ${{ github.sha }}
@@ -125,7 +126,7 @@ jobs:
           fi
 
       - name: Promote tracking cards
-        uses: PupFuzz/agent-board-toolkit/promote@0901decb08e5af7a2e975b929647855ed084838d  # v0.57.2
+        uses: PupFuzz/agent-board-toolkit/promote@b4be85924a600a89440f1792c995c893275b1f5e  # v0.61.0
         with:
           writeback-token: ${{ secrets.KANBAN_WRITEBACK_TOKEN }}
           expected-host: ${{ vars.KANBAN_EXPECTED_HOST }}

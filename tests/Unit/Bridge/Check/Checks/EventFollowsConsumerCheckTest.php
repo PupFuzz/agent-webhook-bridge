@@ -5,11 +5,14 @@ namespace Tests\Unit\Bridge\Check\Checks;
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\EventFollowsConsumerCheck;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciler;
+use App\Bridge\Classifiers\CoordinationClassifier;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionMethod;
 use RuntimeException;
 use Tests\Support\EventConsumerFixture;
 use Tests\Support\MaterializesChecks;
@@ -104,14 +107,47 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertSame(
-            "event-consumer: github:owner/repo has received 'issues' (2x, last ".self::PINNED.' UTC)'
-                .' but no enabled classifier consumes it — the event is silently dropped on arrival'
-                .' (agent(s) subscribed: wb). A last-seen predating your subscription fix is remediated'
-                ." history, not live drift. Add a consuming family, or drop 'issues' from the"
-                .' subscription via coord:setup-bridge.',
-            $findings[0]->message,
-        );
+        $this->assertSame('event-consumer: github:owner/repo has received \'issues\' (2x, last 2026-01-01 00:00:00 UTC) but no enabled classifier consumes it — the event is silently dropped on arrival (agent(s) subscribed: wb)', $findings[0]->summary);
+        $this->assertSame('if an agent should act on \'issues\', either add a family that consumes it to classifier.config.families of an agent that runs CoordinationClassifier or KanbanTriageClassifier (a list replaces the default: if the key is empty or not set, also list coord-message, or kanban-triage for KanbanTriageClassifier), or subscribe another agent whose classifier consumes it (do not swap the classifier of an agent that moves cards: the moves stop); if none should, untick that event on the repo webhook that delivers here (someone with admin:repo_hook on owner/repo)', $findings[0]->remedy);
+        $this->assertSame('a last-seen from before your last change to the webhook or the families is history, not live drift', $findings[0]->detail);
+    }
+
+    /** A `families` list replaces the default of the classifier it is set on, and not every shipped one has the same. */
+    public function test_the_fix_names_the_default_family_of_every_shipped_classifier_that_has_families(): void
+    {
+        $this->arrived('issues.opened');
+        $remedy = (string) $this->findings($this->context([$this->consumer('wb', consumed: ['pull_request'])]))[0]->remedy;
+
+        $seen = [];
+        foreach (glob(app_path('Bridge/Classifiers/*.php')) ?: [] as $file) {
+            $class = 'App\\Bridge\\Classifiers\\'.basename($file, '.php');
+            if (! is_a($class, CoordinationClassifier::class, true)) {
+                continue;
+            }
+            $seen[] = class_basename($class);
+            $this->assertStringContainsString(class_basename($class), $remedy);
+            foreach ((new ReflectionMethod($class, 'defaultFamilies'))->invoke(new $class) as $family) {
+                $this->assertStringContainsString($family, $remedy);
+            }
+        }
+        $this->assertContains('KanbanTriageClassifier', $seen);
+    }
+
+    #[DataProvider('ciEvents')]
+    public function test_the_fix_for_an_unconsumed_ci_event_names_ci_await(string $eventType): void
+    {
+        $this->arrived($eventType.'.completed');
+
+        $findings = $this->findings($this->context([$this->consumer('wb', consumed: ['pull_request'])]));
+
+        $this->assertCount(1, $findings);
+        $this->assertStringEndsWith(', but keep it if a seat here will use ci_await', (string) $findings[0]->remedy);
+    }
+
+    /** @return array<string, array{string}> */
+    public static function ciEvents(): array
+    {
+        return ['workflow_run' => ['workflow_run'], 'workflow_job' => ['workflow_job']];
     }
 
     public function test_an_unread_agent_turns_the_dropped_event_warn_into_a_disclosure(): void
@@ -134,14 +170,9 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
-        $this->assertSame(
-            "event-consumer: github:owner/repo has received 'issues' with no consumer among the"
-                .' agents this run read, but agent broken-agent was not read to completion this run'
-                .' (see the error(s) above) — an agent it never finished reading could consume them,'
-                .' so whether these arrivals are being silently dropped could not be determined.'
-                .' Fix the error(s) above and re-run.',
-            $findings[0]->message,
-        );
+        $this->assertSame('event-consumer: github:owner/repo has received \'issues\' with no consumer among the agents this run read, but the classifier of agent broken-agent did not resolve (see the "agent broken-agent:" FAIL line)', $findings[0]->summary);
+        $this->assertNull($findings[0]->remedy);
+        $this->assertSame('an unread agent could consume them, so whether these arrivals are being silently dropped could not be determined', $findings[0]->detail);
     }
 
     public function test_a_fully_consumed_scope_needs_no_disclosure_even_with_an_unread_agent(): void
@@ -330,14 +361,11 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertSame(
-            'event-consumer: scope github:owner/repo has an enabled classifier'
-                .' App\Bridge\Classifiers\Custom (agent wb) that does not declare its consumed events'
-                .' (App\Bridge\Contracts\DeclaresConsumedEvents) — the following unconsumed-event'
-                .' WARNING(s) MAY be a false positive if that classifier actually consumes them',
-            $findings[0]->message,
-        );
+        $this->assertSame('event-consumer: scope github:owner/repo has an enabled classifier App\\Bridge\\Classifiers\\Custom (agent wb) that does not declare its consumed events (App\\Bridge\\Contracts\\DeclaresConsumedEvents), so an unconsumed-event WARN for this scope may be a false positive', $findings[0]->summary);
+        $this->assertSame('if that classifier is your own and acts on GitHub events, implement the interface on it (docs/customization.md, section Declaring which GitHub events your classifier consumes), then re-run bridge:check', $findings[0]->remedy);
+        $this->assertSame('it is one if that classifier actually consumes the event. The shipped InboxOnlyClassifier and EventDrivenClassifier act on no GitHub event, so with them the WARN is right', $findings[0]->detail);
         $this->assertStringContainsString('no enabled classifier consumes it', $findings[1]->message);
+        $this->assertStringStartsWith('first find out whether a classifier that declares nothing consumes it; if none does, if an agent should act on', (string) $findings[1]->remedy);
     }
 
     public function test_a_classifier_whose_declaration_threw_is_disclosed_truthfully_and_the_verdict_is_withheld(): void
@@ -359,23 +387,13 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(2, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertSame(
-            'event-consumer: scope github:owner/repo has an enabled classifier'
-                .' App\Bridge\Classifiers\Custom (agent wb) that implements'
-                .' App\Bridge\Contracts\DeclaresConsumedEvents but threw when asked which events it'
-                .' consumes — its declarations are missing from this run, so nothing below can say'
-                .' whether an arriving event is unconsumed. consumedEventTypes() must be a pure'
-                .' $cfg → event-types map (no I/O, no lazy loading); fix it and re-run.',
-            $findings[0]->message,
-        );
+        $this->assertSame('event-consumer: scope github:owner/repo has an enabled classifier App\\Bridge\\Classifiers\\Custom (agent wb) that threw when asked which events it consumes, so this run cannot say whether an arriving event is unconsumed', $findings[0]->summary);
+        $this->assertSame('make its consumedEventTypes() a pure $cfg → event-types map (no I/O, no lazy loading), then re-run bridge:check', $findings[0]->remedy);
+        $this->assertSame('it implements App\Bridge\Contracts\DeclaresConsumedEvents', $findings[0]->detail);
         $this->assertSame(Severity::Unvalidated, $findings[1]->severity);
-        $this->assertSame(
-            "event-consumer: github:owner/repo has received 'issues' with no consumer among the"
-                .' declarations this run could read, but the classifier(s) named above could consume'
-                .' them, so whether these arrivals are being silently dropped could not be'
-                .' determined. Fix the classifier error(s) and re-run.',
-            $findings[1]->message,
-        );
+        $this->assertSame('event-consumer: github:owner/repo has received \'issues\' and no declaration this run could read consumes it, but a classifier that did not answer could (see the "event-consumer: scope github:owner/repo" WARN line)', $findings[1]->summary);
+        $this->assertNull($findings[1]->remedy);
+        $this->assertSame('whether these arrivals are being silently dropped could not be determined', $findings[1]->detail);
         // The two claims that were WRONG before, pinned as absences: pinning only the new
         // sentences would stay green if the fix ADDED them alongside the old ones.
         $this->assertStringNotContainsString('does not declare its consumed events', $findings[0]->message);
@@ -453,12 +471,8 @@ class EventFollowsConsumerCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
-        $this->assertStringEndsWith(
-            'the type itself is consumed). A classifier on this scope did not answer what it'
-                .' consumes, so this inventory could not be stood behind (it may list actions'
-                .' that ARE consumed).',
-            $findings[0]->message,
-        );
+        $this->assertStringEndsWith('the type itself is consumed).', $findings[0]->summary);
+        $this->assertSame('this inventory could not be stood behind, it may list actions that ARE consumed: App\\Bridge\\Classifiers\\Custom (agent wb) did not answer what it consumes', $findings[0]->detail);
     }
 
     public function test_an_unread_agent_also_takes_the_inventory_out_of_green(): void
@@ -478,7 +492,7 @@ class EventFollowsConsumerCheckTest extends TestCase
         $findings = $this->findings($ctx);
 
         $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
-        $this->assertStringContainsString('An agent this run never finished reading may declare some of these', $findings[0]->message);
+        $this->assertSame('this inventory could not be stood behind, it may list actions that ARE consumed: the classifier of agent broken-agent did not resolve (see the "agent broken-agent:" FAIL line)', $findings[0]->detail);
     }
 
     public function test_an_undeclared_classifier_alone_leaves_the_inventory_green(): void

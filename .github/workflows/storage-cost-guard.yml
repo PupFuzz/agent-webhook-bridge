@@ -40,8 +40,9 @@
 #
 # WHAT IT READS. Every `.yml` / `.yaml` directly in `.github/workflows/` (the files GitHub runs as
 # workflows), and every LOCAL composite action those workflows reach through a `uses: ./<dir>`
-# step, followed through composites that name other local composites. A workflow file that does
-# not parse FAILS the check, because it cannot be read and "could not tell" is not a pass.
+# or `uses: $/<dir>` step, followed through composites that name other local composites. A workflow
+# file that does not parse FAILS the check, because it cannot be read and "could not tell" is not a
+# pass.
 # ⚠ WHAT IT CANNOT READ, BY NAME: a REMOTE action or reusable workflow (`uses: owner/repo@ref`),
 # whose steps live in another repository; an upload made any other way (a third-party upload
 # action, `gh`, or the REST API from a `run:` script); and a cache key whose expression reads
@@ -98,6 +99,7 @@ jobs:
     # edited-reads: base — the checkout below is the PR's MERGE commit, which a retarget moves
     # (a job that runs on `edited` must read something `edited` changes).
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -509,9 +511,15 @@ jobs:
 
 
           def local_action_dir(uses):
-              """The checkout-relative directory a LOCAL `uses:` names (`./<dir>`, `.\\<dir>`), or
-              None for anything else."""
-              if isinstance(uses, str) and uses.startswith(("./", ".\\")):
+              """The checkout-relative directory a LOCAL `uses:` names, or None for anything else.
+
+              The runner's three local forms: `./<dir>`; `.\\<dir>`, whose `\\` a Windows runner
+              reads as `/`; and `$/<dir>`, this repository's own tree, leading `/`s dropped."""
+              if not isinstance(uses, str):
+                  return None
+              if uses.startswith("$/"):
+                  uses = "./" + uses[2:]
+              if uses.startswith(("./", ".\\")):
                   return posixpath.normpath(uses.replace("\\", "/"))
               return None
 

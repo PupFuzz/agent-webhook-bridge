@@ -174,7 +174,7 @@ class ProvisionToolsPacketTest extends TestCase
     public function test_step_three_is_rendered_inside_the_user_action_required_banner(): void
     {
         // The packet's reader is an agent and its human already scans for this shape
-        // (CLAUDE_AGENTBOARD.md § User-action gating). The labels and their order are
+        // (the coord plugin's docs/USER-GATING.md § 2a). The labels and their order are
         // fixed, so they are asserted rather than described.
         $this->writeSshAgent(sshAccount: 'bridge-user');
 

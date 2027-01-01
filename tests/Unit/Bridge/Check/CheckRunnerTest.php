@@ -10,6 +10,7 @@ use App\Bridge\Check\CheckRunner;
 use App\Bridge\Check\CheckSlot;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
+use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
@@ -203,6 +204,29 @@ class CheckRunnerTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('boom');
+
+        (new CheckRunner)->register(CheckSlot::ProbeToolsSsh, $check)->run(CheckSlot::ProbeToolsSsh, new CheckContext);
+    }
+
+    public function test_only_the_missing_state_directory_is_caught_and_not_another_config_fault(): void
+    {
+        config(['bridge.config_dir' => null, 'bridge.state_dir' => null]);
+        $check = new class implements Check
+        {
+            public function id(): string
+            {
+                return 'misconfigured';
+            }
+
+            public function run(CheckContext $ctx): iterable
+            {
+                yield Finding::ok('before');
+                throw new ConfigException('another fault');
+            }
+        };
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('another fault');
 
         (new CheckRunner)->register(CheckSlot::ProbeToolsSsh, $check)->run(CheckSlot::ProbeToolsSsh, new CheckContext);
     }

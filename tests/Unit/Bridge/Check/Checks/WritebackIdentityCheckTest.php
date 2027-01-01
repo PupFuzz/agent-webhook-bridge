@@ -68,7 +68,10 @@ class WritebackIdentityCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertStringContainsString('no identity_id', $findings[0]->message);
+        $this->assertStringContainsString('no identity_id', $findings[0]->summary);
+        $this->assertStringContainsString('php artisan bridge:provision', (string) $findings[0]->remedy);
+        // The reader without a terminal gets a fix that works there.
+        $this->assertStringContainsString('docs/writeback.md § 2', (string) $findings[0]->remedy);
         // The two arms are exclusive: an install with nothing set gets the actionable warn,
         // never a report of a user it does not have.
         $this->assertStringNotContainsString('ECHO-SUPPRESSION key', $findings[0]->message);

@@ -46,8 +46,9 @@ class AgentClassifierResolvableCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertSame(
             'agent prod-agent: classifier class App\Bridge\Classifiers\NoSuchClassifier not found',
-            $findings[0]->message,
+            $findings[0]->summary,
         );
+        $this->assertSame('correct `classifier.class` in prod-agent.yml, or the class it names, as this error says, then re-run bridge:check; see docs/customization.md', $findings[0]->remedy);
     }
 
     /**
@@ -69,8 +70,9 @@ class AgentClassifierResolvableCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertSame(
             'agent prod-agent: constructor failed against the booted application',
-            $findings[0]->message,
+            $findings[0]->summary,
         );
+        $this->assertStringStartsWith('correct `classifier.class` in prod-agent.yml', (string) $findings[0]->remedy);
     }
 
     /**

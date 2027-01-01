@@ -26,11 +26,10 @@ namespace App\Bridge\Support;
  * its own question because of a fact about the install the operator cannot know
  * (limb 2 — a capability THIS PROCESS lacks). It is not a verdict about the artifact.
  *
- * WHERE THIS GUARD IS THE WRONG ANSWER, and both live cases are in-tree — adopt it
- * only when the run's CONSEQUENCE actually differs between the two worlds. (Both are
- * NAMED, never `{@see}`-linked: pint rewrites a docblock FQCN into a real `use`, and an
- * import from `Check\Checks` here would invert the layer — this primitive sits BELOW its
- * consumers.)
+ * WHERE THIS GUARD IS THE WRONG ANSWER — adopt it only when the run's CONSEQUENCE
+ * actually differs between the two worlds. (The case is NAMED, never `{@see}`-linked: pint
+ * rewrites a docblock FQCN into a real `use`, and an import from `Check\Checks` here would
+ * invert the layer — this primitive sits BELOW its consumers.)
  *  - `InstallConfigDirCheck`'s `is_dir()` LEG stays `fail`, because
  *    `CheckCommand` gates its whole agent loop on the same `is_dir()`. Whichever world
  *    it is in, THIS RUN certainly produced a degraded result — a fact about the run,
@@ -39,9 +38,6 @@ namespace App\Bridge\Support;
  *    DOES adopt this guard, via `DirectoryPermissions` — card#5774. The exemption is
  *    per-leg, which is the granularity the `Severity` rule itself uses; do not read it as
  *    "this check is exempt".)
- *  - `AgentApiTokenCheck` needs no guard: its message already says "not readable",
- *    which is TRUE under EACCES and ENOENT alike. A claim its evidence supports is not
- *    a member of this class, however much it looks like one.
  *
  * The converse is unavoidable and accepted: under an untraversable ancestor a
  * genuinely absent path also reports unverified rather than its real verdict. The
@@ -64,7 +60,7 @@ final class PathVisibility
      *                           the file (a secret, a token) names the file. Both shapes
      *                           are live and both read correctly, because the message
      *                           below supplies the cause and the remedy itself — it says
-     *                           a directory ABOVE denies traversal and asks for traversal,
+     *                           a directory ABOVE is closed and asks for another user,
      *                           never for a chmod of whatever is named here.
      */
     public static function unverifiedUnlessVisible(string $path, string $display): ?Finding
@@ -78,8 +74,8 @@ final class PathVisibility
 
     /**
      * The same finding for a caller that has ALREADY established non-visibility and holds
-     * the answer — a failed READ that classified its own cause, rather than a leg about to
-     * stat (`ChannelToken`, NAMED: this primitive must not import a consumer).
+     * the answer — {@see SecretFile::state()}, or a failed READ that classified its own
+     * cause ({@see ChannelToken}) — rather than a leg about to stat.
      *
      * It exists so that caller reuses the message instead of paraphrasing it, which is the
      * duplication this class was hoisted to end. Re-statting through
@@ -89,7 +85,9 @@ final class PathVisibility
      */
     public static function notVisibleFinding(string $display): Finding
     {
-        return Finding::unvalidated("{$display} is not visible to this user — a directory above it denies this process traversal (the bridge commonly runs as a different OS user than the agent, and an agent's own directories are often 0700), so this leg could NOT be validated and \"absent\" is NOT a conclusion this run is entitled to draw; re-run bridge:check as the owning user, or grant it traversal");
+        return Finding::unvalidated("{$display} is not visible to this user, because a directory above it is closed to this process, so this leg could NOT be validated and \"absent\" is NOT a conclusion")
+            ->withRemedy('re-run bridge:check as the user that owns it')
+            ->withDetail("the bridge commonly runs as a different OS user than the agent, and an agent's own directories are often 0700. Do not open a directory that holds secrets to answer this");
     }
 
     /**

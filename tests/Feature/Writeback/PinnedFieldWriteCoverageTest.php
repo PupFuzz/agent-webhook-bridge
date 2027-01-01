@@ -38,7 +38,7 @@ use Tests\TestCase;
  * field write is expressed in ({@see KanbanClient::archiveCard} deliberately is not — it sends
  * a top-level `_action` CONTROL key), so a producer absent from this census is absent from the
  * bridge — a PREMISE, and one this class no longer merely asserts: the raw verb is derived too
- * ({@see test_the_only_raw_patch_calls_in_app_are_the_two_client_primitives}), so a field write
+ * ({@see test_the_only_raw_patch_calls_in_app_are_the_listed_client_primitives}), so a field write
  * spelled straight onto `->patch(` reds instead of arriving as a silence. Sites are keyed
  * `<path under app/>::<enclosing function>#<ordinal>` — never by line
  * number, whose only remediation ("re-derive the offsets") is the same action that absorbs a
@@ -91,7 +91,7 @@ use Tests\TestCase;
  *    that motivated the leg. MEASURED at PR #651's R2, not reasoned: a live, governed,
  *    unguarded `name` write spelled `$this->http()->send('PATCH', …)` in `KanbanClient` passes
  *    this class, phpstan and pint. So a green run says *no new ARROW `patch` call has appeared
- *    outside the two client primitives* — never *a card field write cannot be spelled any other
+ *    outside the listed client primitives* — never *a card field write cannot be spelled any other
  *    way*. Widening the predicate to the other spellings was declined here in favour of stating
  *    the bound: a widening owes a fixture arm per spelling, and one without moves the gap rather
  *    than closing it.
@@ -107,7 +107,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
     private const RAW_WRITE_VERB = 'patch';
 
     /**
-     * The only two bodies in `app/` that may reach the raw verb IN ITS ARROW-CALL SPELLING —
+     * The only bodies in `app/` that may reach the raw verb IN ITS ARROW-CALL SPELLING —
      * the premise the population rests on, at the reach its predicate actually has (the STATED
      * BOUNDS entry on the premise leg owns which spellings sit outside it).
      *
@@ -117,9 +117,13 @@ class PinnedFieldWriteCoverageTest extends TestCase
      * the pin governs the primitive they just wrote. Adding a line here to silence that red is
      * the misuse, and the assertion message says so.
      *
+     * `renewWebhookSecret` writes a webhook (`/webhooks/{id}.json`), never a card, so the pin does
+     * not govern it.
+     *
      * @var list<string>
      */
     private const RAW_PATCH_SITES = [
+        'Bridge/Provision/KanbanProvisionClient.php::renewWebhookSecret#1',
         'Bridge/Writeback/KanbanClient.php::archiveCard#1',
         'Bridge/Writeback/KanbanClient.php::patchCard#1',
     ];
@@ -414,12 +418,12 @@ class PinnedFieldWriteCoverageTest extends TestCase
      * write the census structurally cannot see, and it would arrive as a SILENCE rather than
      * as a red.
      *
-     * So the raw verb is derived too and pinned to the two bodies that may legitimately reach
-     * it. A third reds HERE, naming the site, instead of passing unnoticed THERE. It does not
+     * So the raw verb is derived too and pinned to the bodies that may legitimately reach
+     * it. Any other reds HERE, naming the site, instead of passing unnoticed THERE. It does not
      * forbid a new primitive — it forbids one arriving without anyone deciding whether the pin
      * reaches it.
      */
-    public function test_the_only_raw_patch_calls_in_app_are_the_two_client_primitives(): void
+    public function test_the_only_raw_patch_calls_in_app_are_the_listed_client_primitives(): void
     {
         $control = <<<'PHP'
         <?php
@@ -473,7 +477,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
         $this->assertSame(
             self::RAW_PATCH_SITES,
             $derived,
-            'a `->patch(` call in app/ has appeared outside the two client primitives that own the '
+            'a `->patch(` call in app/ has appeared outside the listed client primitives that own the '
             .'verb. That matters because the pin census above polices `->patchCard(` sites ONLY, on '
             .'the premise that a card field write can be expressed no other way — so a field write '
             .'spelled straight onto the raw verb is invisible to it and reaches a pinned card '

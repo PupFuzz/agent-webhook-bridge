@@ -243,7 +243,10 @@ class UnvalidatedCallSiteTest extends TestCase
         //      one fact that makes the Mezzanine keys binding — is unknown. A FAIL on those keys
         //      would accuse an install that may need none of them; the per-agent loop already
         //      reports the load failure itself.
-        'app/Bridge/Check/Checks/IdleNudgePostureCheck.php' => 4,
+        //   5. the fleet token file is there and THIS process could not read it — limb (b): the
+        //      nudge reads it as its own user, so a mode that stopped this run says nothing
+        //      about that read.
+        'app/Bridge/Check/Checks/IdleNudgePostureCheck.php' => 5,
         // PLUS (card#11150 / DL-449) the role-permission leg: the board read carried no
         // readable list of the caller's permissions, so whether the role grants `task.update`
         // was never measured — limb (a), and the only other way to find out is to write.
@@ -332,6 +335,9 @@ class UnvalidatedCallSiteTest extends TestCase
         // setting unset or relative, a file that is not JSON, a kanban API base with no host.
         // A seat with no id is a measured answer (`fail` for a board-tools agent, else `warn`).
         'app/Bridge/Check/Checks/AgentKanbanUserRosterCheck.php' => 1,
+        // The config dir could not be listed, so whether a file for the default agent exists was
+        // not measured: limb (a).
+        'app/Bridge/Check/Checks/AgentDefaultAgentCheck.php' => 1,
         // card#5698 sub-shape (2): the channel token EXISTS and this process cannot read
         // it. `bridge:check` reads that token as the operator while `channel_push` reads it
         // inside the receiver request as another OS user, so the mode that stopped US is no
@@ -355,6 +361,12 @@ class UnvalidatedCallSiteTest extends TestCase
         // few lines below already routes through `PathVisibility` for its unseeable half
         // and keeps `fail` for its measured half. This is the third state neither covered.
         'app/Bridge/Tools/BoardToolAgentResolver.php' => 1,
+        // Limb (b) again, for the two secrets the receiver reads as its own user: the file is
+        // there and THIS process could not read it. `AgentApiTokenCheck` is deliberately not
+        // here for the same state: `bridge:provision` reads that token as the operator, who
+        // is normally the user running this check, so its `warn` is about the right reader.
+        'app/Bridge/Check/Checks/AgentWebhookSecretCheck.php' => 1,
+        'app/Bridge/Check/Checks/WritebackTokenCheck.php' => 1,
         // card#9150. FIVE sites, and each is a DIFFERENT way this run failed to enumerate a
         // repo's webhooks: no receiver URL to look for (the comparand did not resolve — limb
         // (c)); the composed receiver URL reaches no route in this app, so GitHub is never
@@ -432,6 +444,10 @@ class UnvalidatedCallSiteTest extends TestCase
         // the account a listed token authenticates as was not measured.
         'app/Bridge/Check/Checks/GitHubTokenSourcesCheck.php' => 2,
         'app/Bridge/Check/Checks/ReceiverPostMaxSizeCheck.php' => 3,
+        // One site for every global check, limb (a): the check asked for the state directory and the
+        // install configures none, so what it reads there was skipped. The missing setting itself is
+        // a `fail` of `install.config_dir`.
+        'app/Bridge/Check/CheckRunner.php' => 1,
     ];
 
     public function test_the_unvalidated_construction_sites_are_exactly_these(): void

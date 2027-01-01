@@ -9,6 +9,7 @@ use App\Bridge\Support\Severity;
 use App\Bridge\Support\TokenPath;
 use App\Bridge\Writeback\WritebackConfig;
 use Illuminate\Support\Facades\File;
+use Tests\Support\MakesFilesUnreadable;
 use Tests\Support\MaterializesChecks;
 use Tests\TestCase;
 
@@ -24,6 +25,7 @@ use Tests\TestCase;
  */
 class WritebackTokenCheckTest extends TestCase
 {
+    use MakesFilesUnreadable;
     use MaterializesChecks;
 
     private string $dir;
@@ -49,9 +51,10 @@ class WritebackTokenCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertSame(
-            'writeback: no kanban writeback token at '.$this->tokenPath().' — the move will fail until you place a least-privilege token (chmod 600)',
-            $findings[0]->message,
+            'writeback: no kanban writeback token at '.$this->tokenPath().' — the move will fail',
+            $findings[0]->summary,
         );
+        $this->assertSame('place a least-privilege token at '.$this->tokenPath().' (chmod 600, owned by the user the receiver runs as)', $findings[0]->remedy);
     }
 
     /**
@@ -87,7 +90,22 @@ class WritebackTokenCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
-        $this->assertStringContainsString('is group/world-readable (mode 0644) — chmod 600', $findings[0]->message);
+        $this->assertStringContainsString('is group/world-readable (mode 0644) — the move will fail until fixed', $findings[0]->summary);
+        $this->assertSame('chmod 600 '.$this->tokenPath(), $findings[0]->remedy);
+    }
+
+    public function test_a_token_this_user_cannot_read_is_unvalidated_and_names_the_file_and_the_reader(): void
+    {
+        File::put($this->tokenPath(), 'shhh');
+        $this->makeUnreadable($this->tokenPath());
+
+        $findings = $this->findings();
+
+        $this->assertCount(1, $findings);
+        $this->assertSame(Severity::Unvalidated, $findings[0]->severity);
+        $this->assertStringStartsWith('writeback: secret file at '.$this->tokenPath().' exists but the user running bridge:check cannot read it — a receiver that cannot read it moves no card', $findings[0]->summary);
+        $this->assertStringStartsWith('make the user the receiver runs as its owner', (string) $findings[0]->remedy);
+        $this->assertStringNotContainsString('shhh', $findings[0]->message);
     }
 
     /**

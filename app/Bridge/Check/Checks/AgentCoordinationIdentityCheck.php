@@ -21,7 +21,7 @@ use App\Bridge\Support\Finding;
  * (`Actor::$name` non-null means the registry already decided). The seat's live-wake is
  * structurally dead while every other signal — the webhook, the socket, the exit code —
  * says the install is healthy. The same key breaks an impl-wake seat one family over:
- * `CoordinationClassifier::makeImplIntent()`'s docblock already states the invariant.
+ * `ImplCiWakeFamily::intent()`'s docblock already states the invariant.
  *
  * ⛔ IT IS A `warn` AND IT DISCLOSES WHAT IT CANNOT TELL APART, BECAUSE THE COMBINATION
  * IS NOT ALWAYS WRONG — that is a measured claim here, not a hedge. Two install states
@@ -95,30 +95,22 @@ final class AgentCoordinationIdentityCheck implements Check
             $name = $config->agentName;
 
             if ($ctx->registry->isSharedGithubId($id)) {
-                yield Finding::warn(
-                    "agent {$name}: identity.github_user_id = {$id} is declared inline on an agent running CoordinationClassifier, "
-                    .'AND shared-identities.json declares that same account shared. The shared declaration WINS, so attribution is '
-                    .'correct today and this key is doing nothing — it is a second copy of a declaration that already exists one file '
-                    .'over. Delete the key: the day the shared entry is edited or removed, this copy silently becomes the account→agent '
-                    .'mapping that drops every coordination post as `echo: own write`.'
-                );
+                yield Finding::warn("agent {$name}: identity.github_user_id = {$id} repeats an account that shared-identities.json already declares shared, so this key does nothing today")
+                    ->withRemedy("delete identity.github_user_id from {$name}.yml")
+                    ->withDetail('the agent runs CoordinationClassifier. The shared declaration WINS, so attribution is correct today. The day the shared entry is edited or removed, this copy silently becomes the account→agent mapping that drops every coordination post as `echo: own write`.');
 
                 continue;
             }
 
-            yield Finding::warn(
-                "agent {$name}: identity.github_user_id = {$id} is declared inline on an agent running CoordinationClassifier, and "
-                ."no shared-identities.json entry declares that account shared. ⚠ IF SEVERAL AGENTS POST UNDER ACCOUNT {$id} THIS "
-                ."SEAT IS DEAF: the registry resolves every event from it to \"{$name}\", the pre-classify echo gate drops each one "
-                .'as `echo: own write` before classify, and the FROM:-line re-attribution that makes suppression per-agent on a '
-                .'shared account never runs (it short-circuits on a named actor). Nothing else reports that — the webhook still '
-                ."verifies, the dispatch row is still written, and this command still exits 0. ⚑ IF ACCOUNT {$id} IS THIS AGENT'S "
-                .'ALONE this config is CORRECT and this line is expected: that is the distinct-account topology docs/consumer-guide.md '
-                .'§ Coordination intents calls the default for an install sharing no account. WHICH ONE IT IS CANNOT BE READ FROM '
-                .'THIS HOST — who else posts under an upstream account is not a fact any local read establishes — so this is a '
-                .'question, not a verdict. If the account is shared: delete the key (preferred — the shared-account model needs no '
-                .'per-agent github id), or declare the account once in shared-identities.json.'
-            );
+            yield Finding::warn("agent {$name}: identity.github_user_id = {$id} is set on an agent running CoordinationClassifier, and no shared-identities.json entry declares that account shared: if other agents post under it too, THIS SEAT IS DEAF")
+                ->withRemedy("find out who posts under account {$id}. Only this agent: change nothing, this line is expected. Several agents: delete identity.github_user_id from {$name}.yml, or declare the account once in shared-identities.json")
+                ->withDetail(
+                    'WHICH ONE IT IS CANNOT BE READ FROM THIS HOST, so this is a question, not a verdict. '
+                    ."On a shared account the registry resolves every event from it to \"{$name}\", the echo gate drops each one as `echo: own write` before "
+                    .'classify, and the FROM:-line re-attribution never runs. Nothing else reports that: the webhook still verifies, the dispatch row '
+                    .'is still written, and this command still exits 0. An account that is this agent\'s ALONE is the distinct-account topology '
+                    .'docs/consumer-guide.md § Coordination intents calls the default, and this config is CORRECT for it.'
+                );
         }
 
         yield Silence::because('no agent pairs CoordinationClassifier with an inline identity.github_user_id — the combination this leg exists for, which most installs correctly never write');

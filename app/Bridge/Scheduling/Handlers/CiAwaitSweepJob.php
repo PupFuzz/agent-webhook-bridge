@@ -106,7 +106,7 @@ final class CiAwaitSweepJob implements JobHandler
      * command that fixes it — or null when nothing stands in the way. Read by `bridge:check`'s
      * `ci_await.awaits` leg. Never throws; an unreadable answer is itself named.
      */
-    public static function clockGap(): ?string
+    public static function clockGap(): ?JobClockGap
     {
         return JobClockGap::of(
             self::spec(),

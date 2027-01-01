@@ -139,6 +139,16 @@ class ForeignRelayAdoptionTest extends TestCase
                 .'owed GitHub-write record\'s own path: the path plus the fixed permissions-fault sentence, or the path plus a fixed phrase; '
                 .'and a config fault on this install\'s own writeback.json, read to ask whether an owed comment\'s repo is still mapped.',
         ],
+        'Bridge/InitCommand.php' => [
+            'relays' => 2, 'escaped' => 0,
+            'ruling' => '✔ NOT FOREIGN ×2 — a `ConfigException`: this command\'s own refusals, over option values the '
+                .'operator typed and this install\'s paths, account names and subscriptions, or `AgentConfig::load()`\'s '
+                .'fault over the agent\'s own YAML, whose parse error quotes the broken line. That file is meant to hold '
+                .'paths and never a secret value; a credential pasted into it is removed only when `SecretScrubber` '
+                .'knows its key or shape. Not escaped: the refusals are the operator\'s instructions, and the escape\'s '
+                .'length bound would cut them. And a local fault from creating a directory or file: a path with PHP\'s '
+                .'own reason, or `random_bytes()`\'s, never the content that was being written.',
+        ],
         'Bridge/JobsCommand.php' => [
             'relays' => 1, 'escaped' => 0,
             'ruling' => '✔ NOT FOREIGN ×1 — a `JobSpecException` over options the operator typed.',
@@ -153,10 +163,12 @@ class ForeignRelayAdoptionTest extends TestCase
                 .'kanban search and a count the body did not carry.',
         ],
         'Bridge/ProvisionCommand.php' => [
-            'relays' => 6, 'escaped' => 3,
-            'ruling' => '⛔ FOREIGN ×1 — the `API error` arm, relaying the kanban response body from '
+            'relays' => 7, 'escaped' => 4,
+            'ruling' => '⛔ FOREIGN ×1 — `apiErrorText()`, relaying the kanban response body from '
                 .'`WebhookProvisioner::ensure()`\'s live calls, credential-redacted in full before it is bounded '
-                .'(`ProvisionCommand::apiErrorText()`, DL-377). ✔ NOT FOREIGN ×5 — local secret-file permission '
+                .'(DL-377). Two arms print it, `API error` and `SECRET STILL MISSING`, and each escapes it. '
+                .'✔ NOT FOREIGN ×6 — the fixed sentence of a `WebhookSecretRepairException`, whose cause goes '
+                .'through `apiErrorText()`; local secret-file permission '
                 .'and read faults on paths this install configured; the receiver-base refusal, a `ConfigException` '
                 .'`UrlValidator::configDoorHttpUrl()` composes from this install\'s own `BRIDGE_RECEIVER_BASE_URL` before any '
                 .'request is made, quoting it through `SecretScrubber::url()`; the per-subscription API-base refusal '

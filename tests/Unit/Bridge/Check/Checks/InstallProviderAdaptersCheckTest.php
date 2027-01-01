@@ -53,10 +53,11 @@ class InstallProviderAdaptersCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
-        $this->assertSame(
+        $this->assertStringStartsWith(
             'bridge.providers.gitlab is configured but has no adapter (WebhookAdapterFactory::SUPPORTED = kanban, github)',
-            $findings[0]->message,
+            $findings[0]->summary,
         );
+        $this->assertStringStartsWith('remove `gitlab` from `providers` in config/bridge.php', (string) $findings[0]->remedy);
     }
 
     public function test_a_providers_value_that_is_not_an_array_yields_nothing(): void

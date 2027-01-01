@@ -14,6 +14,7 @@ use App\Models\BoardToolsClientCall;
 use App\Models\BoardToolsConfigSeen;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Support\AssertsDocPointers;
 use Tests\Support\MaterializesChecks;
 use Tests\Support\UsesUnmigratedDatabase;
@@ -59,8 +60,8 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString('board_tools: agent impl: block LOST', $findings[0]->message);
         // BOTH remedies, because only the operator knows which happened.
-        $this->assertStringContainsString('Re-add the block from the deploy\'s source of truth', $findings[0]->message);
-        $this->assertStringContainsString('retire the seat explicitly', $findings[0]->message);
+        $this->assertStringContainsString('if the seat is still in use, re-add the block to impl.yml from the deploy\'s source of truth', (string) $findings[0]->remedy);
+        $this->assertStringContainsString('retire the seat explicitly: put `board_tools: {retired: "<ISO date> — <reason>"}` in impl.yml', (string) $findings[0]->remedy);
         $this->assertStringContainsString('docs/board-tools.md § Retiring a seat', $findings[0]->message);
         // The YAML is still there, so the recreate-run-delete cure does NOT apply.
         $this->assertStringNotContainsString('recreate impl.yml', $findings[0]->message);
@@ -83,7 +84,7 @@ class BoardToolsLostCheckTest extends TestCase
         $findings = $this->findingsOf(new BoardToolsLostCheck, $ctx);
 
         $this->assertCount(1, $findings);
-        $this->assertStringContainsString('(transport ssh, scope-less — CI tools only)', $findings[0]->message);
+        $this->assertStringContainsString('transport ssh, scope-less — CI tools only', (string) $findings[0]->detail);
         $this->assertStringNotContainsString('board , swimlane', $findings[0]->message);
     }
 
@@ -100,7 +101,12 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertStringContainsString('block LOST', $findings[0]->message);
         // The operator cannot write a `retired:` key into a file that does not exist, so the
         // line has to say how to get one written.
-        $this->assertStringContainsString('recreate impl.yml holding only that block, run bridge:check once (it prints RETIRED), then delete it', $findings[0]->message);
+        $this->assertStringContainsString('recreate impl.yml holding only `board_tools: {retired: "<ISO date> — <reason>"}`, run bridge:check once (it prints RETIRED), then delete it', (string) $findings[0]->remedy);
+
+        // The block it prints is read as a retirement by the parser it is pasted for.
+        preg_match('/`(board_tools: [^`]+)`/', (string) $findings[0]->remedy, $m);
+        $pasted = AgentConfig::fromArray('impl', (array) Yaml::parse(str_replace(['<ISO date>', '<reason>'], ['2026-12-28', 'gone'], $m[1])));
+        $this->assertSame('2026-12-28 — gone', $pasted->boardTools?->retiredReason);
     }
 
     /**
@@ -158,9 +164,10 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Fail, $findings[0]->severity);
         $this->assertStringContainsString(
-            'an enabled board_tools block was seen at '.now()->toIso8601String().' (transport ssh, board 10, swimlane 4)',
-            $findings[0]->message,
+            'an enabled board_tools block was seen at '.now()->toIso8601String().', and the current config has no board_tools block',
+            $findings[0]->summary,
         );
+        $this->assertSame('transport ssh, board 10, swimlane 4', $findings[0]->detail);
         $this->assertStringNotContainsString('seen from', $findings[0]->message);
     }
 
@@ -295,6 +302,7 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('retired in config but the tombstone could NOT be recorded', $findings[0]->message);
+        $this->assertStringStartsWith('do not delete impl.yml until a run prints RETIRED', (string) $findings[0]->remedy);
         $this->assertStringContainsString('do not delete impl.yml until a run prints RETIRED', $findings[0]->message);
     }
 
@@ -320,6 +328,7 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]->severity);
         $this->assertStringContainsString('retired in config but the tombstone could NOT be recorded', $findings[0]->message);
+        $this->assertStringStartsWith('do not delete impl.yml until a run prints RETIRED', (string) $findings[0]->remedy);
         $this->assertStringNotContainsString('tombstone on record', $findings[0]->message);
     }
 
@@ -383,7 +392,7 @@ class BoardToolsLostCheckTest extends TestCase
         $this->assertStringContainsString('could NOT read the config-seen ledger', $findings[0]->message);
         $this->assertStringContainsString('a LOST block cannot be detected on this run', $findings[0]->message);
         $this->assertStringContainsString('a retired: key in config cannot be confirmed against its tombstone', $findings[0]->message);
-        $this->assertStringContainsString('has not run `php artisan migrate` since the upgrade that added board_tools_config_seen', $findings[0]->message);
+        $this->assertStringContainsString('has not run `php artisan migrate --force` since the upgrade that added board_tools_config_seen, run it, then re-run bridge:check', (string) $findings[0]->remedy);
     }
 
     /**

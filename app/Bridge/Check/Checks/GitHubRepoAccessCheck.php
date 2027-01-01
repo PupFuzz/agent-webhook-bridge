@@ -43,7 +43,8 @@ use App\Bridge\Writeback\TokenResolution;
  * `workflow_run` reads are not asked here: `ci_await.awaits` asks them, for the repos `ci_await`
  * accepts, with the same resolution.
  *
- * Cost: per repo, one read, one per declared read, and — per thread kind a declared write lands on —
+ * Cost: per repo, one repo read (none where `reconcile.repo_tokens` already made it in this run with
+ * the same token), one per declared read, and — per thread kind a declared write lands on —
  * one thread-list read and one write probe.
  */
 final class GitHubRepoAccessCheck implements Check
@@ -83,7 +84,7 @@ final class GitHubRepoAccessCheck implements Check
             }
         }
 
-        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($ctx->writeback));
+        $probe = new GitHubRepoProbe(GitHubTokenResolver::forWriteback($ctx->writeback), $ctx->githubRepoReads);
         foreach ($repos as $repo => $declared) {
             $access = $probe->access($repo, array_column($declared['reads'], 'leg'), array_column($declared['writes'], 'leg'));
             if ($access !== null) {
@@ -106,35 +107,45 @@ final class GitHubRepoAccessCheck implements Check
         $refusedOther = $access->with(GitHubAccess::RefusedNotPermission);
         $unmeasured = $access->with(GitHubAccess::Unmeasured);
         $unprobeable = $access->with(GitHubAccess::Unprobeable);
-        $notMeasured = ($unmeasured === [] ? '' : ' NOT measured: '.self::list($unmeasured).' — not evidence the token is good or bad; re-run bridge:check.')
-            .($unprobeable === [] ? '' : ' NOT measurable on this repo: '.self::list($unprobeable).' — a re-run will not change that while the repo stays so; not evidence the token is good or bad.');
+        $unknown = array_filter([
+            $unmeasured === [] ? '' : 'NOT measured: '.self::list($unmeasured).' — not evidence the token is good or bad',
+            $unprobeable === [] ? '' : 'NOT measurable on this repo: '.self::list($unprobeable).' — a re-run will not change that while the repo stays so; not evidence the token is good or bad',
+        ]);
         $dependents = fn (array $probed): string => implode(', ', array_values(array_unique(array_merge(...array_map(fn (GitHubProbedLeg $leg): array => self::dependents($leg->subject, $declared), $probed)))));
         $repoint = '(its write_token_path in writeback.json, or its [git-credential-map] key in the coord credential store)';
 
         if ($wrote !== []) {
-            return Finding::warn("github repo access: the write probe on {$repo}, made with the token from {$access->source}, was ACCEPTED: ".self::list([$wrote[0]]).'.');
+            return Finding::warn("github repo access: the write probe on {$repo}, made with the token from {$access->source}, was ACCEPTED")
+                ->withDetail(self::list([$wrote[0]]));
         }
-        $parts = [];
+        $faults = $fixes = $details = [];
         if ($refused !== []) {
             $needs = implode('; ', array_unique(array_map(fn (GitHubProbedLeg $leg): string => $leg->needs, $refused)));
-            $parts[] = "{$repo} resolves its GitHub token from {$access->source}, and GitHub REFUSES that token to ".self::list($refused).". The legs on {$repo} that need it — {$dependents($refused)} — are refused on every attempt and drop what they decided (the bridge logs each with token_source). "
-                ."Give the token at {$access->source} {$needs} on {$repo}, or point {$repo} at a token that has it {$repoint}.";
+            $faults[] = 'GitHub REFUSES it a permission';
+            $fixes[] = "give the token at {$access->source} {$needs} on {$repo}, or point {$repo} at a token that has it {$repoint}";
+            $details[] = 'GitHub REFUSES that token to '.self::list($refused).". The legs on {$repo} that need it — {$dependents($refused)} — are refused on every attempt and drop what they decided (the bridge logs each with token_source)";
         }
         if ($refusedOther !== []) {
-            $parts[] = "GitHub REFUSES the token {$repo} resolves from {$access->source} to ".self::list($refusedOther)." — not for a missing permission, so granting one will not fix it. The legs on {$repo} that need it — {$dependents($refusedOther)} — are refused on every attempt. "
-                ."Clear the cause for that token (authorize it for the organization's SAML SSO, or let this host through the organization's IP allow list), or point {$repo} at a token that is not blocked {$repoint}.";
+            $faults[] = 'GitHub REFUSES it for another cause than a permission';
+            $fixes[] = "clear the cause for that token (authorize it for the organization's SAML SSO, or let this host through the organization's IP allow list), or point {$repo} at a token that is not blocked {$repoint}";
+            $details[] = 'GitHub REFUSES that token to '.self::list($refusedOther)." — not for a missing permission, so granting one will not fix it. The legs on {$repo} that need it — {$dependents($refusedOther)} — are refused on every attempt";
         }
         if ($belowRole !== []) {
-            $parts[] = "the token {$repo} resolves from {$access->source} belongs to an account whose role on {$repo} cannot ".self::list($belowRole)." — inferred from the repo read, not a request GitHub refused. The legs on {$repo} that need it — {$dependents($belowRole)} — will be refused. "
-                ."Give the token's ACCOUNT at least the Triage role on {$repo}, or point {$repo} at a token whose account has it {$repoint}.";
+            $faults[] = "its account's role on the repo is too low";
+            $fixes[] = "give the token's ACCOUNT at least the Triage role on {$repo}, or point {$repo} at a token whose account has it {$repoint}";
+            $details[] = "the token belongs to an account whose role on {$repo} cannot ".self::list($belowRole)." — inferred from the repo read, not a request GitHub refused. The legs on {$repo} that need it — {$dependents($belowRole)} — will be refused";
         }
-        if ($parts !== []) {
-            return Finding::warn('github repo access: '.implode(' And ', $parts).' Then re-run bridge:check.'.$notMeasured);
+        if ($faults !== []) {
+            return Finding::warn("github repo access: {$repo} resolves its GitHub token from {$access->source}, and ".implode(', and ', $faults).', so the legs that need it cannot work')
+                ->withRemedy(implode('; and ', $fixes).'. A person does this, never an agent; then re-run bridge:check')
+                ->withDetail(implode('. ', [...$details, ...$unknown]));
         }
-        if ($unmeasured !== [] || $unprobeable !== []) {
+        if ($unknown !== []) {
             $granted = $access->with(GitHubAccess::Granted);
+            $finding = Finding::unvalidated("github repo access: whether the token {$repo} resolves from {$access->source} can serve every leg on that repo was NOT established")
+                ->withDetail("the legs: {$legs}. ".implode('. ', $unknown).($granted === [] ? '' : '. Measured: it can '.self::list($granted)));
 
-            return Finding::unvalidated("github repo access: whether the token {$repo} resolves from {$access->source} can serve {$legs} was NOT established.{$notMeasured}".($granted === [] ? '' : ' Measured: it can '.self::list($granted).'.'));
+            return $unmeasured === [] ? $finding : $finding->withRemedy('re-run bridge:check, which asks GitHub again');
         }
 
         return Finding::ok("github repo access: the token {$repo} resolves from {$access->source} can ".self::list($access->legs)." for {$legs}.");

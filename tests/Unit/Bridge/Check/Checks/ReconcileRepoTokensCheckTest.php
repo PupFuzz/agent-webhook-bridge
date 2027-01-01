@@ -6,6 +6,7 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\ReconcileRepoTokensCheck;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
+use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
 use Illuminate\Http\Client\ConnectionException;
@@ -83,7 +84,19 @@ class ReconcileRepoTokensCheckTest extends TestCase
             $findings[0]['message'],
         );
         $this->assertStringContainsString('bridge:reconcile will SKIP this repo', $findings[0]['message']);
-        $this->assertStringContainsString('Fix or replace the token at that source', $findings[0]['message']);
+        $this->assertStringContainsString("\n  fix: fix or replace the token at that source (a person, never an agent)", $findings[0]['message']);
+    }
+
+    /** A 5xx or a rate limit is no verdict on the token, so the fix must not have it replaced. */
+    public function test_a_server_error_does_not_ask_for_another_token(): void
+    {
+        Http::fake(['https://api.github.com/*' => Http::response([], 502)]);
+
+        $findings = $this->findings();
+
+        $this->assertCount(1, $findings);
+        $this->assertStringContainsString("HTTP 502, so bridge:reconcile will SKIP this repo\n  fix: re-run bridge:check later", $findings[0]['message']);
+        $this->assertStringNotContainsString('replace the token at that source', $findings[0]['message']);
     }
 
     /**
@@ -138,9 +151,9 @@ class ReconcileRepoTokensCheckTest extends TestCase
         // The three properties the message owes, asserted separately because a single
         // substring would green on a rewording that dropped any one of them: it names the
         // repo (above), it refuses to convict the token, and it names the operator action.
-        $this->assertStringContainsString('was NOT validated for this repo', $findings[0]['message']);
-        $this->assertStringContainsString('not evidence the token is bad', $findings[0]['message']);
-        $this->assertStringContainsString('Re-run bridge:check once connectivity', $findings[0]['message']);
+        $this->assertStringContainsString('The token was NOT validated', $findings[0]['message']);
+        $this->assertStringContainsString('not evidence that it is bad', $findings[0]['message']);
+        $this->assertStringContainsString("\n  fix: re-run bridge:check once this host reaches api.github.com", $findings[0]['message']);
 
         $this->assertSame(1, $attempts, 'the probe must have run and reported the blip, not been skipped');
     }
@@ -155,10 +168,26 @@ class ReconcileRepoTokensCheckTest extends TestCase
 
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
-        $this->assertStringContainsString("until you set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a read-only token (chmod 600, owned by the config dir's owner), or remove it;", $findings[0]['message']);
+        $this->assertStringContainsString("\n  fix: set owner/repo's write_token_path in writeback.json to the absolute path of a token file holding a token that can read its pull requests (chmod 600, owned by the config dir's owner), or remove it, then re-run bridge:check", $findings[0]['message']);
+        // The file serves the bridge's GitHub writes for the repo too: a read-only token there would end them.
+        $this->assertStringNotContainsString('read-only', $findings[0]['message']);
+        $this->assertStringEndsWith(GitHubTokenResolver::givenTokenNote(self::REPO, 'Pull requests READ'), $findings[0]['message']);
         $this->assertStringNotContainsString('[git-credential-map]', $findings[0]['message']);
         $this->assertStringNotContainsString('export GH_TOKEN', $findings[0]['message']);
         Http::assertNothingSent();
+    }
+
+    /** The single file and the store serve the writes as well, so the fix for a repo with no token of its own has the same bound. */
+    public function test_a_repo_with_no_token_is_not_told_to_place_a_read_only_one(): void
+    {
+        putenv('GH_TOKEN');
+        Http::fake();
+
+        $findings = $this->findings();
+
+        $this->assertStringContainsString("\n  fix: place a token that can read its pull requests (chmod 600), map it", $findings[0]['message']);
+        $this->assertStringNotContainsString('read-only', $findings[0]['message']);
+        $this->assertStringEndsWith(GitHubTokenResolver::givenTokenNote(self::REPO, 'Pull requests READ'), $findings[0]['message']);
     }
 
     /**

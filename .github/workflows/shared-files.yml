@@ -1,0 +1,28 @@
+name: Shared files
+
+# No `paths:` filter: a filter that stops matching makes the check absent, not red. `edited` is the
+# only event that a change of the base branch fires.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pin-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: copied files match the checksums in their PIN
+        uses: PupFuzz/agent-board-toolkit/pin-check@b4be85924a600a89440f1792c995c893275b1f5e  # v0.61.0
+        with:
+          # Every PIN is listed by name, so that deleting one fails the check.
+          pins: |
+            .github/dependency-audit/PIN
+            .github/dl-traceability/PIN
+            .github/pr-body-lint/PIN

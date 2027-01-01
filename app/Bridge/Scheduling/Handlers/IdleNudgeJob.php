@@ -4,6 +4,7 @@ namespace App\Bridge\Scheduling\Handlers;
 
 use App\Bridge\Dispatch\Actor;
 use App\Bridge\Dispatch\Intent;
+use App\Bridge\Dispatch\IntentLog;
 use App\Bridge\Exceptions\UnreadableFileException;
 use App\Bridge\IdleNudge\Evaluation;
 use App\Bridge\IdleNudge\FleetSnapshot;
@@ -25,6 +26,7 @@ use App\Bridge\Scheduling\JobCapability;
 use App\Bridge\Scheduling\JobContext;
 use App\Bridge\Scheduling\JobHandler;
 use App\Bridge\Scheduling\JobOutcome;
+use App\Bridge\Scheduling\JobSpec;
 use App\Bridge\Support\AuthoredIntentPush;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\DbClock;
@@ -71,6 +73,19 @@ final class IdleNudgeJob implements JobHandler
     public function name(): string
     {
         return self::NAME;
+    }
+
+    /** The instance `bridge:check` offers: nothing declares it by itself, an operator inserts it. */
+    public static function spec(): JobSpec
+    {
+        return new JobSpec(
+            name: 'idle-nudge',
+            handler: self::NAME,
+            intervalS: 600,
+            owner: 'operator',
+            docsRef: 'docs/periodic-jobs.md',
+            justification: 'only a clock can notice an idle seat',
+        );
     }
 
     public function capability(): JobCapability
@@ -257,8 +272,8 @@ final class IdleNudgeJob implements JobHandler
     }
 
     /**
-     * Each line's last push time, from the dispatch that staged it, joined through the delivery id
-     * the line id embeds (`IntentLog`: `<delivery_id>:<agent>:<index>`). Three answers:
+     * Each webhook line's last push time, from the dispatch that staged it, joined through the
+     * delivery id the line id embeds ({@see IntentLog::deliveryIdOf()}). Three answers:
      *  - a float — `agent_dispatches.push_attempted_at`, epoch seconds on the DB clock;
      *  - `false` — no stamp AND `processed_at` is NULL: the dispatch never completed (a durable
      *    handler threw after staging, or staging failed partway), so no push reached the line and
@@ -276,11 +291,7 @@ final class IdleNudgeJob implements JobHandler
     {
         $deliveryOf = [];
         foreach ($lineIds as $id) {
-            $parts = explode(':', $id);
-            $index = array_pop($parts);
-            $owner = array_pop($parts);
-            $delivery = implode(':', $parts);
-            $deliveryOf[$id] = ($owner === $agent && $delivery !== '' && ctype_digit((string) $index)) ? $delivery : null;
+            $deliveryOf[$id] = IntentLog::deliveryIdOf($id, $agent);
         }
 
         $stamps = [];
