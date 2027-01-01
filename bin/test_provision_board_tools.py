@@ -98,7 +98,7 @@ class _KeyFixtures:
 
 
 def _unsafe_values(value):
-    """`value` with each tail that would break the quoted forced command it is written into. The
+    """`value` with each tail that is unsafe in a line of `authorized_keys` or in a path. The
     newline is its own case: a pattern's `$` also matches before a final newline, so only
     `fullmatch` refuses it."""
     return [value + tail for tail in ("\n", ";id", '"')]
@@ -1827,7 +1827,7 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertEqual(len(self._authz_lines()), 1)
         self.assertIn("already present (same key)", out)
 
-    # --- values that end up in the pinned line ------------------------------ #
+    # --- the pinned line, and the account whose file holds it ---------------- #
 
     def test_an_unsafe_value_is_refused_and_nothing_is_written(self):
         safe = {"--agent": "impl", "--artisan": "/opt/bridge/artisan", "--ssh-account": "bridge"}
@@ -3771,6 +3771,13 @@ class BoardCallLinkFromTheBootstrap(unittest.TestCase):
                 self.assertEqual(steps, ["board-call-status: linked", f"launcher shim: wrote {shim}"])
                 with open(shim, encoding="utf-8") as fh:
                     self.assertEqual(pbt._shim_value(fh.read(), "BRIDGE_CLAUDE_EXTRA_ARGS"), "--a")
+
+    def test_the_launcher_step_has_one_caller_which_also_links(self):
+        """The test above can only run the modes that exist. A new mode that calls the launcher step
+        directly would leave a seat without its `bridge-board-call` link."""
+        with open(os.path.join(_HERE, "provision-board-tools.py"), encoding="utf-8") as fh:
+            self.assertEqual(fh.read().count("_offer_launcher_shim("), 2,
+                             "its definition and its one caller, _offer_seat_programs")
 
 
 class LauncherShim(unittest.TestCase):
