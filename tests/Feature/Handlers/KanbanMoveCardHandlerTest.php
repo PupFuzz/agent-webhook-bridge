@@ -3905,7 +3905,7 @@ pull request it already names', $notes[0]);
      * ⛔ THE POPULATION IS EVERY OUTCOME THE HANDLER CAN RECEIVE, NOT THE PR-DRIVEN ONES ALONE,
      * and it is read off the code rather than chosen: `WritebackConfig::OUTCOMES` plus the
      * handler-internal `reopened` (DL-195), which has no config stage of its own and resolves
-     * to `opened`'s at `KanbanMoveCardHandler::handle()`. The docs claim the refusal is taken
+     * to `opened`'s in `CardMoveRequest::stageOutcome()`. The docs claim the refusal is taken
      * on every one of them; a provider missing two of them made that claim an assertion rather
      * than a control, and
      * unlike the pin — whose `started` / `reopened` behaviour is governed by the DL-194 and
