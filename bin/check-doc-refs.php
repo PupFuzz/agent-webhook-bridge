@@ -1188,7 +1188,7 @@ foreach (scannedSources($root) as $rel) {
 /**
  * THIRD CHECK — coverage-membership claims (DL-243).
  *
- * `docs/check-golden-coverage.md` is GENERATED and BOUNDED to `CheckCommand::handle()`. A check
+ * `docs/check-golden-coverage.md` is GENERATED and BOUNDED to `CheckCommand`. A check
  * that migrated into the registry has no predicates left there, so a comment claiming its
  * predicate is one of that file's disclosed gaps is FALSE BY CONSTRUCTION — no regeneration can
  * make it true again. Nothing else catches it: a false comment is still valid PHP that passes
@@ -1270,8 +1270,8 @@ $claimMarkers = [
 
 /**
  * The fourth way, and the root the other three are consequences OF: name the bound itself — the
- * file is generated from `CheckCommand::handle()`, so a check that migrated out is absent from it
- * by construction. "enumerates predicates in", "walks … only" and "no longer lives in" are three
+ * committed numbers were measured in `CheckCommand::handle()`, so a check that migrated out is
+ * absent from them by construction. "enumerates predicates in", "walks … only" and "no longer lives in" are three
  * spellings of that one statement and the next author will write a fourth, so what is matched is
  * the BOUND being named, not the verb that names it.
  *
@@ -1774,7 +1774,7 @@ if ($errors !== [] || $citeErrors !== [] || $claimErrors !== [] || $sampleErrors
         foreach ($claimErrors as $e) {
             fwrite(STDERR, "  - {$e}\n");
         }
-        fwrite(STDERR, "\ndocs/check-golden-coverage.md is generated from CheckCommand::handle() alone, so a\nmigrated check is absent from it BY CONSTRUCTION — and absence there is not protection.\nSay so in the same block: that absence from the file is not protection, that it does not\nspeak for the predicate in either direction, or that the leg was never a disclosed gap.\nSee DL-243.\n");
+        fwrite(STDERR, "\ndocs/check-golden-coverage.md is generated from CheckCommand alone, so a\nmigrated check is absent from it BY CONSTRUCTION — and absence there is not protection.\nSay so in the same block: that absence from the file is not protection, that it does not\nspeak for the predicate in either direction, or that the leg was never a disclosed gap.\nSee DL-243.\n");
     }
     if ($sampleErrors !== []) {
         fwrite(STDERR, "`bridge:check` output quoted in markdown (a hand copy of console output the golden corpus does not print):\n");

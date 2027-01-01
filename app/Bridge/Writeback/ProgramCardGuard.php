@@ -21,7 +21,7 @@ namespace App\Bridge\Writeback;
  * ⛔ IT REFUSES THE STAMP, NOT ONLY THE MOVE, AND THAT IS THE WHOLE PLACEMENT ARGUMENT.
  * Pinning a parent (`no-automove` / a `block_reason`) is the nearest thing an operator can do
  * today and it covers HALF the defect: {@see PinGuard} is consulted in
- * `KanbanMoveCardHandler::handle()` on an arm that deliberately STAMPS before returning (the
+ * `KanbanMoveCardHandler` on an arm that deliberately STAMPS before returning (the
  * pin governs the card's STAGE, not its refs — see that consult's own comment), so a pinned
  * parent still has a leg's PR refs written onto it. This consult therefore sits UPSTREAM of
  * every stamp call site rather than beside the pin, where it would inherit exactly that.

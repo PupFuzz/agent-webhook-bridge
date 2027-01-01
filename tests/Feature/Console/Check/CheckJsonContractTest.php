@@ -275,7 +275,7 @@ class CheckJsonContractTest extends TestCase
     public function test_an_envelope_failure_is_in_the_document_and_the_verdict_agrees_with_it(): void
     {
         // THE FALSE-CLEAN GUARD. A malformed agent YAML is reported by a fail-soft
-        // envelope in `handle()`, not by any registered check. Omitting it would produce
+        // envelope in `checkAgents()`, not by any registered check. Omitting it would produce
         // a document whose every check is clean and whose `ok` is false, with nothing in
         // it naming the cause — machine-readable false clean, which is the exact defect
         // this program exists to remove.
@@ -532,8 +532,8 @@ class CheckJsonContractTest extends TestCase
                     // Two legs that cannot answer, one on each side of the registry boundary:
                     // a `channel.url` with no port (nothing to connect to ⇒ the liveness leg
                     // never runs) and a `writeback.json` with mappings but no writeback token
-                    // (the board client cannot be constructed ⇒ `handle()`'s second fail-soft
-                    // envelope fires and the whole WritebackProbe slot is skipped).
+                    // (the board client cannot be constructed ⇒ the fail-soft envelope of
+                    // `CheckCommand::probeWritebackBoards()` fires and the whole WritebackProbe slot is skipped).
                     $install->boot()
                         ->agent('prod-agent', "subscriptions:\n  - provider: kanban\n    scopes: [5]\n"
                             ."channel:\n  url: http://127.0.0.1/push\n")

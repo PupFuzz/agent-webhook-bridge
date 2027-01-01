@@ -21,7 +21,7 @@ use App\Bridge\Support\Finding;
  * logs collisions AT CONSTRUCTION — `collisions()` only returns what the build already
  * accumulated — so a check that built its own instance would re-log every collision on a
  * colliding install. Two checks read this registry; one build is the only shape that does
- * not double-log. The build stays in `handle()` as derivation (plan constraint (c)).
+ * not double-log. The build is derivation, in `CheckCommand::checkRoster()`.
  *
  * THE MESSAGE IS `AgentRegistry`'s, NOT THIS CLASS'S. It composes the collision text from
  * the axis, the value and the sharing agents; duplicating that here would be a second

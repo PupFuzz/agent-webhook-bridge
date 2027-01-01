@@ -292,13 +292,21 @@ class PreflightFailClosed(unittest.TestCase):
             sb.preflight(_args(), FakeFs(php=None))
         self.assertIn("php", str(cm.exception).lower())
 
+    # An unknown user is refused as well, so only the message shows that the name check refused.
+    # The trailing newline needs `fullmatch`: a pattern's `$` also matches before a final newline.
     def test_bad_agent_name_rejected(self):
-        with self.assertRaises(sb.PreflightError):
-            sb.preflight(_args(agent="foo;rm"), FakeFs())
+        for bad in ("foo;rm", _AGENT + "\n"):
+            with self.subTest(agent=bad):
+                with self.assertRaises(sb.PreflightError) as cm:
+                    sb.preflight(_args(agent=bad), FakeFs())
+                self.assertIn(f"--agent {bad!r} must match", str(cm.exception))
 
     def test_bad_ssh_account_rejected(self):
-        with self.assertRaises(sb.PreflightError):
-            sb.preflight(_args(ssh_account="../etc"), FakeFs())
+        for bad in ("../etc", _ACCOUNT + "\n"):
+            with self.subTest(ssh_account=bad):
+                with self.assertRaises(sb.PreflightError) as cm:
+                    sb.preflight(_args(ssh_account=bad), FakeFs())
+                self.assertIn(f"--ssh-account {bad!r} must match", str(cm.exception))
 
 
 class ExecuteCertifyAndBootstrap(unittest.TestCase):

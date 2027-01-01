@@ -59,6 +59,13 @@ final class PrOutcome
     /** A pull request closed without merging. {@see self::movesCard()} is false for it. */
     public const CLOSED_UNMERGED = 'closed_unmerged';
 
+    /**
+     * A reopened pull request, on a mapping that opted in to reviving its card (`revive_on_reopen`).
+     * Internal to the move: it reuses `stages.opened`, so it has no stage of its own and is not in
+     * {@see WritebackConfig::OUTCOMES}.
+     */
+    public const REOPENED = 'reopened';
+
     /** The move outcome for a MERGED pull request, from its base ref. */
     public static function forMergedBase(string $baseRef): string
     {

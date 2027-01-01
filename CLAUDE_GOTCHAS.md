@@ -228,7 +228,7 @@ A helper whose stub set ends in a `'*'` catch-all (or a bare `Http::fake()`, whi
 
 **Fix:** the later caller's stubs must be registered **ahead** of the defaults, which means passing them *through* the helper rather than calling `Http::fake()` after it:
 ```php
-private function moveLegInstall(GoldenInstall $i, array $stubs = []): void
+private static function moveLegInstall(GoldenInstall $i, array $stubs = []): void
 {
     // ...
     Http::fake($stubs + [
@@ -248,7 +248,7 @@ Caller-first placement is the same knife's other edge, and it is why an override
 
 **Discovery:** DL-247 / card#5552. The `writeback-board-unreadable` golden fixture registered a single blanket 500 — `Http::fake(fn () => Http::response(['message' => 'nope'], 500))` — *after* `moveLegInstall()`, whose default set ends in `'*'`. The 500 never ran, and the fixture captured **fully healthy** output for its entire life — committed, reviewed, and green the whole time. The cure splits it into two board-scoped 500s passed through the helper: scoped, not blanket, for the reason above. A sibling audit (card#5584) over all 426 `Http::fake` / `Http::fakeSequence` call sites in `tests/` found no second live instance; the one adjacent shape worth knowing is `CheckGoldenTest::test_the_capture_does_not_depend_on_terminal_width()`, which calls `captureFixture()` twice in one test method with no HTTP reset between them (`bootGoldenInstall()` resets the host and the install, **not** the stub set). It is benign only because both calls name the same fixture, so the stacked second registration is byte-identical to the first — pass two *different* fixture names there and the second one's HTTP plane is silently the first one's (its builder registers a bare catch-all `Http::fake()`, which answers everything).
 
-**Related:** `Illuminate\Http\Client\Factory::fake()` + `::stubUrl()` and `Illuminate\Http\Client\PendingRequest::buildStubHandler()` in `vendor/` (cited by method, not line — `laravel/framework` is `^13.8`, so vendor line numbers drift on any patch bump), `tests/Feature/Console/Check/CheckGoldenTest.php` `moveLegInstall()` (the `$stubs + [...]` cure and its docblock), `tests/Support/CheckGolden/BootsGoldenInstall.php` (resets the host and install, not the stubs), `CLAUDE_DECISIONS.md` DL-247, `CLAUDE_TESTING.md` (the "Register the whole stub set once" paragraph under § Feature tests).
+**Related:** `Illuminate\Http\Client\Factory::fake()` + `::stubUrl()` and `Illuminate\Http\Client\PendingRequest::buildStubHandler()` in `vendor/` (cited by method, not line — `laravel/framework` is `^13.8`, so vendor line numbers drift on any patch bump), `tests/Support/CheckGolden/WritebackFixtures.php` `moveLegInstall()` (the `$stubs + [...]` cure and its docblock), `tests/Support/CheckGolden/BootsGoldenInstall.php` (resets the host and install, not the stubs), `CLAUDE_DECISIONS.md` DL-247, `CLAUDE_TESTING.md` (the "Register the whole stub set once" paragraph under § Feature tests).
 
 ---
 

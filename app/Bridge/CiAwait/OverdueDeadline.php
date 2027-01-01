@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * How long a `ci_await` waits before it is OVERDUE — the repo's normal CI time (card#11674). The
+ * How long a `ci_await` waits before it is OVERDUE — the repo's normal CI time. The
  * seat is told once, by `ci_await_overdue`, and checks CI by hand only then.
  *
  * ⭐ DERIVED FROM WHAT THE BRIDGE ALREADY STORES — NO GITHUB READ. `ci_head_runs` holds every
@@ -20,18 +20,18 @@ use Throwable;
  * deadline is the {@see PERCENTILE}th percentile of those times (nearest rank) plus a margin of a
  * quarter of it, at least {@see MARGIN_MIN_SECONDS}.
  *
- * ⛔ A SHA IS NOT ONE CI SESSION, SO A HEAD IS NEVER TIMED FROM ITS FIRST RUN TO ITS LAST
- * (card#11952). One SHA collects runs from arrivals hours apart: a PR edit or reopen runs the
+ * ⛔ A SHA IS NOT ONE CI SESSION, SO A HEAD IS NEVER TIMED FROM ITS FIRST RUN TO ITS LAST.
+ * One SHA collects runs from arrivals hours apart: a PR edit or reopen runs the
  * `pull_request` workflows again as attempt 1, a `dev` → `main` release PR is opened long after
  * the head's `push` runs, and a `schedule` or `workflow_dispatch` run fires on the default branch's
- * unchanged tip. Timed first-to-last, those gaps became CI time and pushed the deadline past the
- * await's own expiry, so `ci_await_overdue` could never fire. Every workflow one arrival starts is
+ * unchanged tip. Timed first-to-last, those gaps would count as CI time and push the deadline past
+ * the await's own expiry, so `ci_await_overdue` could never fire. Every workflow one arrival starts is
  * created at that arrival, so its longest run is how long the arrival's CI took, and a later
  * arrival cannot stretch it. ⚠ The cost: when one wait spans two arrivals minutes apart (a push,
  * then the PR opened on it), the gap between them is not counted — the margin is what covers it.
  *
  * ⛔ ONLY RUNS A COMMIT STARTED ARE SAMPLED — {@see HeadRuns::COMMIT_EVENTS}, an allow-list, the
- * same one the await's settle judges (card#11958). A `schedule` or `workflow_dispatch` run is not
+ * same one the await's settle judges. A `schedule` or `workflow_dispatch` run is not
  * timed, and need not be complete for its head to be a sample. An event outside the list cuts both
  * ways: a head with ONLY such runs is no sample (fewer samples, then the {@see MIN_HEADS} default),
  * and on a head that also has listed runs a longer unlisted run is left out, so its time is SHORTER

@@ -4,65 +4,46 @@
 > Measured against `app/Console/Commands/Bridge/CheckCommand.php` over the
 > 49 branch predicates in `handle()`, in 50 minutes. Decision record: **DL-242**.
 
-> ⚠ **STALE — the counts below are NOT this branch's.** Predicates have been added to
-> `handle()` since the run above: the `CheckSlot::Jobs` emit for the periodic-job registry's
-> posture leg (card#8425 / DL-325), the `CheckSlot::Standup` emit for the standup digest's
-> (card#8683 / DL-345), the `foreach` that renders the NEXT STEPS block (card#8959 /
-> DL-352), the `CheckSlot::BoardToolsLost` emit for the LOST-block leg (card#8973 /
-> DL-360), the `CheckSlot::GithubWebhook` emit for the github webhook-subscription leg
-> (card#9150 / DL-368), the `CheckSlot::IdleNudge` emit for the idle nudge's posture leg
-> (card#9422 / DL-380), and the `CheckSlot::GithubTokenFile` emit for the GitHub token-file leg
-> (card#11201 / DL-453). ⛔ **Re-derive the live count with
-> `php bin/check-golden-predicates.php --json | jq length` rather than reading one here** —
-> it is the DENOMINATOR the currency guard compares, it moves with the source, and a figure
-> written into this banner is a second copy of it that goes stale on the next predicate
-> added (this banner has already carried a stale one). The header's **49** is the only number
-> that is not a restatement: it is what the mutation run actually measured. The measurement
-> was NOT re-run — it is a ~50-minute mutation pass that must execute on a COPY of the repo,
-> and none of the additions touches a predicate the tables below name.
+> ⚠ **STALE — the counts below are NOT this branch's.** The mutation pass has not been run
+> since `CheckCommand` changed. Since that run, slots were added, the text report left the
+> command for `app/Bridge/Check/CheckTextRenderer.php`, and `handle()` was cut into one method
+> per phase. The **49** above is what the run measured, in `handle()` alone; `php
+> bin/check-golden-predicates.php --json | jq length` prints the count of today, over every
+> method of the command. The pass takes about 50 minutes and rewrites the source, so it runs on
+> a COPY of the repository.
 
-> ⚠ **SUBJECT MOVED — the predicates described below are NOT this branch's.** The
-> predicates present but never measured are
-> `if ! $this->emitReport($runner->run(CheckSlot::Jobs, $ctx))` (card#8425 / DL-325),
-> `if ! $this->emitReport($runner->run(CheckSlot::Standup, $ctx))` (card#8683 / DL-345),
-> `foreach $this->nextStepsOutput($nextSteps)` (card#8959 / DL-352),
-> `if ! $this->emitReport($runner->run(CheckSlot::BoardToolsLost, $ctx))` (card#8973 / DL-360)
-> `if ! $this->emitReport($runner->run(CheckSlot::GithubWebhook, $ctx))` (card#9150 /
-> DL-368), `if ! $this->emitReport($runner->run(CheckSlot::IdleNudge, $ctx))` (card#9422 /
-> DL-380) and `if ! $this->emitReport($runner->run(CheckSlot::GithubTokenFile, $ctx))`
-> (card#11201 / DL-453). ⛔ **This list is a set of NAMES, deliberately carrying no count**: the last
-> revision opened by saying how many there were, and the figure was falsified by the very next
-> predicate added. `php bin/check-golden-predicates.php --json` is what enumerates them.
-> Their verdicts are therefore UNKNOWN here, in either direction — they are
-> not in the disclosed-gap table because they were not measured, which is a different thing
-> from being protected. ⚑ The last one is measured ELSEWHERE and that is not the same claim:
-> `tests/Feature/Console/Check/CheckNextStepsTest.php` watched three mutants of the
-> derivation behind it go red, and 43 golden captures move with it — so it is covered, by a
-> named suite, and still not by THIS artifact's measurement. ⚑ **The DL-360 predicate is
-> covered the same way and carries the same caveat:** `tests/Feature/Console/BridgeCommandsTest.php`
-> drives BOTH of its branches end to end — an install whose recorded block is gone exits 1,
-> the same install with the block present exits 0 — so it is covered, by a named suite, and
-> still not by THIS artifact's measurement. ⚑ **The DL-368 predicate likewise:**
-> `tests/Feature/Console/Check/GitHubWebhookSubscriptionCheckTest.php` drives both of its
-> branches end to end — a confirmed-missing hook exits 1, every could-not-look state exits 0 —
-> and the `github-webhook-missing` golden capture pins the same pair; covered by named suites,
-> and still not by THIS artifact's measurement. ⚑ **The DL-453 predicate likewise:**
-> `tests/Feature/Console/Check/GitHubTokenFileCheckTest.php` drives both of its branches end to
-> end — a proven-unusable token file exits 1, a usable one exits 0 — and the writeback golden
-> captures without a token file pin the `fail` arm; covered by named suites, and still not by
-> THIS artifact's measurement. Re-running the ~50-minute mutation pass for an
-> added predicate was not warranted. Re-run
-> `php bin/check-golden-mutate.php` to retire both banners.
+> ⚠ **SUBJECT MOVED — the predicates described below are NOT this branch's.**
+> - **Emits are no predicates any more.** `if ! $this->emitReport($runner->run(…))` is a plain
+>   call of `emit()`, which remembers a `fail` itself. Only `CheckSlot::AgentClassifier` is still
+>   asked for its answer.
+> - **Spelled differently now:** the context is `$this->ctx`, `$this->json` is `$json`, and these
+>   are negated, with an early return: `$declares`, the test for `writeback.json`, the one for
+>   its mappings, `$ctx->boardToolsEnabled !== []` and `$this->json`. The loop over the agent
+>   files reads `SubscriptionRegistry::eachConfig()`. `$githubScopes` is looped over where
+>   `$cfg->subscriptions` was filtered a second and a third time.
+> - **Gone from the command:** the loops and tests that read the severities of the pinned key line
+>   back. `SshPinnedLineCheck` publishes that itself, and `SshPinnedLineCheckTest.php` covers it.
+>   `if $ctx->boardToolsClient !== null` became the return of the `catch` before it. `if
+>   $this->unvalidatedCount > 0` is in `CheckTextRenderer`, and so is every other branch of the
+>   text report. This file says nothing about that class;
+>   `tests/Unit/Console/CheckInventoryLineTest.php`, `CheckOutputChannelTest.php` and
+>   `CheckCommandSeverityContractTest.php` call it directly.
+> - **Never measured:** `if $loaded instanceof Throwable` and `if $scopedAgents === []`. They are
+>   not in the table of gaps because nobody measured them, which is not the same as being
+>   protected. The golden captures `agents-aborted-beside-a-healthy-one` and
+>   `board-tools-without-board-scope` were made for them.
+>
+> `php bin/check-golden-mutate.php` writes this file again and removes both banners.
 
 > ⚑ **WHAT IS GUARDED HERE, AND WHAT IS NOT (card#7992).** Two suite guards keep this file
 > honest about its SUBJECT — the predicate count stated above, and the set of conditions the
-> tables below name. Both are compared against a live enumeration of `handle()` on every suite
+> tables below name. Both are compared against a live enumeration of the command on every suite
 > run, and a disagreement must be declared in a banner under this header, so neither can drift
 > in silence. **The verdicts are NOT guarded.** Nothing re-derives `observed` /
 > `observed-via-abort` / `UNOBSERVED`, because re-deriving them IS this measurement. They are
 > only as current as the mutation run that wrote this file, and a regenerated golden capture, a
 > changed check implementation or a changed config default can move one without any guard going
-> red. A green suite is therefore evidence that this file describes THIS `handle()`, and no
+> red. A green suite is therefore evidence that this file describes THIS command, and no
 > evidence at all about how current the three columns are.
 
 > ⚑ **A CONFIG DEFAULT MOVED UNDER THIS MEASUREMENT (card#10918 / DL-441), and it was not
@@ -82,8 +63,7 @@
 > - `command grep -L 'standup: ON (the default) but NOT SET UP' tests/Fixtures/check-golden/*.txt`
 > - `command grep -L 'no ENABLED .idle_nudge. job instance exists' tests/Fixtures/check-golden/*.txt`
 >
-> Both slots' own predicates are already in the never-measured list in the banner above, so no
-> verdict below claims them. For every OTHER predicate the change can only ADD differing output
+> Neither slot was in the command when the run was taken, so no verdict below claims them. For every OTHER predicate the change can only ADD differing output
 > to a mutant's capture — a line that was already different stays different — so it can turn an
 > UNOBSERVED verdict observed, never an observed one unobserved; the table may therefore overstate the gaps, not understate them.
 

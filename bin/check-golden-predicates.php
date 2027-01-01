@@ -2,7 +2,9 @@
 <?php
 
 /**
- * Enumerate the branch predicates in `CheckCommand::handle()` (DL-242 stage 0).
+ * Enumerate the branch predicates of `CheckCommand` (DL-242 stage 0), in every method of the class:
+ * handle() only calls the phases of a run, and a branch in a phase it left out would go unmeasured
+ * with nothing said.
  *
  * The plan's rule is that the golden fixture set is DERIVED from these predicates
  * rather than invented — enumerate the `if`/`elseif`/`foreach` conditions, and any one
@@ -27,7 +29,6 @@ use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
 
 const TARGET = __DIR__.'/../app/Console/Commands/Bridge/CheckCommand.php';
-const METHOD = 'handle';
 
 $code = file_get_contents(TARGET);
 if ($code === false) {
@@ -41,12 +42,9 @@ if ($ast === null) {
     exit(2);
 }
 
-$method = (new NodeFinder)->findFirst(
-    $ast,
-    fn (Node $n) => $n instanceof Node\Stmt\ClassMethod && $n->name->toString() === METHOD,
-);
-if (! $method instanceof Node\Stmt\ClassMethod) {
-    fwrite(STDERR, 'no '.METHOD."() found\n");
+$class = (new NodeFinder)->findFirstInstanceOf($ast, Node\Stmt\Class_::class);
+if (! $class instanceof Node\Stmt\Class_) {
+    fwrite(STDERR, "no class found\n");
     exit(2);
 }
 
@@ -56,7 +54,7 @@ if (! $method instanceof Node\Stmt\ClassMethod) {
  * — the mutator negates the first and empties the second.
  */
 $predicates = [];
-foreach ((new NodeFinder)->find($method->stmts ?? [], fn (Node $n) => $n instanceof Node\Stmt\If_
+foreach ((new NodeFinder)->find($class->stmts, fn (Node $n) => $n instanceof Node\Stmt\If_
     || $n instanceof Node\Stmt\ElseIf_
     || $n instanceof Node\Stmt\Foreach_) as $node) {
     $expr = $node instanceof Node\Stmt\Foreach_ ? $node->expr : $node->cond;
@@ -101,7 +99,7 @@ printf("%-22s %-8s %s\n", 'id', 'kind', 'condition');
 foreach ($predicates as $predicate) {
     printf("%-22s %-8s %s\n", $predicate['id'], $predicate['kind'], mb_strimwidth($predicate['source'], 0, 96, '…'));
 }
-printf("\n%d predicates in %s::%s() (%s)\n", count($predicates), basename(TARGET), METHOD,
+printf("\n%d predicates in %s (%s)\n", count($predicates), basename(TARGET),
     implode(', ', array_map(
         fn (string $k) => $k.': '.count(array_filter($predicates, fn (array $p) => $p['kind'] === $k)),
         ['if', 'elseif', 'foreach'],

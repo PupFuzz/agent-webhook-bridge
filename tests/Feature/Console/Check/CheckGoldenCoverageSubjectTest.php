@@ -2,6 +2,8 @@
 
 namespace Tests\Feature\Console\Check;
 
+use App\Console\Commands\Bridge\CheckCommand;
+use ReflectionClass;
 use Tests\Support\CheckGolden\ReadsGoldenPredicates;
 use Tests\TestCase;
 
@@ -38,7 +40,7 @@ use Tests\TestCase;
  * golden capture, a changed check implementation, a changed config default, or any other input
  * that run executes can move a verdict with this term green. It also says nothing about whether
  * any particular predicate is protected: absence from the disclosed-gap list is not protection
- * in either direction, the file being bounded to `CheckCommand::handle()` alone.
+ * in either direction, the file being bounded to `CheckCommand` alone.
  *
  * ⚑ ONE FURTHER BOUND, because this term reads the JSON and banners the MARKDOWN. That the
  * rendered table was built from the record compared here is the GENERATOR's guarantee — it writes
@@ -77,7 +79,7 @@ class CheckGoldenCoverageSubjectTest extends TestCase
             $this->assertStringNotContainsString(
                 self::SUBJECT_BANNER,
                 $doc,
-                self::DOC.' describes exactly the branch predicates `handle()` holds, so its subject is '
+                self::DOC.' describes exactly the branch predicates `CheckCommand` holds, so its subject is '
                     .'current — but the file still carries the SUBJECT MOVED banner. Remove it; a banner '
                     .'that outlives the staleness it announces trains readers to ignore it.',
             );
@@ -89,7 +91,7 @@ class CheckGoldenCoverageSubjectTest extends TestCase
             self::SUBJECT_BANNER,
             $doc,
             'The measurement in '.self::ARTIFACT.' was taken over a different set of branch predicates '
-                .'than `CheckCommand::handle()` holds now, so the condition strings '.self::DOC.' prints '
+                .'than `CheckCommand` holds now, so the condition strings '.self::DOC.' prints '
                 ."no longer identify predicates in this source.\n\n"
                 ."MEASURED but no longer present:\n".$this->render($this->surplus($measured, $live))
                 ."PRESENT but never measured:\n".$this->render($this->surplus($live, $measured))
@@ -102,6 +104,39 @@ class CheckGoldenCoverageSubjectTest extends TestCase
                 .'and NO guard re-derives them — a regenerated golden capture, a changed check '
                 .'implementation or a changed config default moves a verdict with this term green.',
         );
+    }
+
+    /**
+     * A method the enumerator skipped would take its branches out of the count, the table and the
+     * mutation pass, and both guards of this artifact would stay green.
+     *
+     * "Branches" means here an `if` or a `foreach` at the start of a line. A method that branches
+     * only in another way, by `match`, `?:` or `catch`, is not looked at, and the enumerator does
+     * not list those either.
+     */
+    public function test_the_enumeration_reaches_every_method_of_the_command_that_branches(): void
+    {
+        $file = (string) (new ReflectionClass(CheckCommand::class))->getFileName();
+        $source = (array) file($file);
+        $lines = array_column($this->livePredicates(), 'line');
+
+        $branching = 0;
+        foreach ((new ReflectionClass(CheckCommand::class))->getMethods() as $method) {
+            if ($method->getFileName() !== $file) {
+                continue;
+            }
+            [$from, $to] = [$method->getStartLine(), $method->getEndLine()];
+            $body = implode('', array_slice($source, $from - 1, $to - $from + 1));
+            if (preg_match('/^\s*(if|foreach) \(/m', $body) !== 1) {
+                continue;
+            }
+            $branching++;
+            $this->assertNotEmpty(
+                array_filter($lines, static fn (int $line): bool => $line >= $from && $line <= $to),
+                "bin/check-golden-predicates.php enumerates no predicate of CheckCommand::{$method->getName()}(), which branches.",
+            );
+        }
+        $this->assertGreaterThan(1, $branching, 'the scan found at most one branching method, so it measured nothing.');
     }
 
     /**

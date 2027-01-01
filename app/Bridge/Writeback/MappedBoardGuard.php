@@ -367,9 +367,8 @@ final class MappedBoardGuard
         // this branch and the one below cannot both apply and their order is not a ranking.
         if ($lookupRefused !== null) {
             // A 4xx on a BOARD-SCOPED read says nothing about whose card the id is — the query
-            // named a board this install declares — so the foreign-id hypothesis is excluded
-            // here and the slug says the token's scope instead.
-            $reason = RefusalContext::readReason('boardscope', $lookupRefused, foreignIdExcluded: true);
+            // named a board this install declares — which is what readReason() asks of its callers.
+            $reason = RefusalContext::readReason('boardscope', $lookupRefused);
             $alerts->warnAndNotifyCardIdWithheld(
                 'mapped_board_guard.board_scope_lookup_4xx',
                 $arm.': REFUSED — '.($multi

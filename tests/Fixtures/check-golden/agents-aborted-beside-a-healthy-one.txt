@@ -1,0 +1,42 @@
+exit: 1
+--- output ---
+OK: config dir: <INSTALL>
+WARN: config dir <INSTALL> is group/world-accessible (mode 0755), and it holds secrets
+  fix: chmod 700 <INSTALL>, owned by the user the receiver runs as; first move BRIDGE_STATE_DIR out of it in .env (then `php artisan config:cache` if cached) if other OS users read inboxes there (docs/multi-agent.md)
+OK: secret dir: <INSTALL>
+UNVALIDATED: receiver post_max_size: UNMEASURED — the web PHP has not recorded its limits yet; it must be at least 1M
+  fix: re-run bridge:check after the next webhook; if this line stays, the log says why (`could not record the web PHP limits`)
+  detail: read it now: `php-fpmX.Y -i | grep -E '^(Loaded Configuration File|post_max_size)'` (X.Y: your pool), then `sudo grep -rn post_max_size /etc/php/*/fpm/`, where a pool's php_admin_value or php_value wins (mod_php: apache2's php.ini and the vhost)
+OK: database: connected
+OK: install-suffix DSN check: ok
+UNVALIDATED: ci_await: the agent configs could not be read, so which repos ci_await accepts, and whether GitHub lets this install read their workflow runs, was NOT checked
+  detail: config file <INSTALL>/alpha-agent.yml is not valid YAML: Malformed inline YAML string at line 2. (the "agent config" FAIL line for that file has the fix)
+OK: inbox surfacing config: ok (layout=shared)
+OK: retention: on (delete >30d + null payloads >7d, every 86400s, 500 rows/pass)
+OK: retention: database 1.2 GiB · webhook_events 12345 rows, 11987 still carry a payload holding 894.0 MiB (~73% of the database) · oldest row 12.4d old, inside the 30d delete window.
+UNVALIDATED: retention: could NOT determine whether the receiver ends a request before retention runs; without PHP-FPM, a client may wait for a pass
+  fix: `fpm-fcgi` on the `receiver post_max_size:` line (there after a webhook) is PHP-FPM: nothing to do. Else move to it, or schedule bridge:prune as the user the receiver runs as and set BRIDGE_RETENTION_ENABLED=false in .env (then `php artisan config:cache` if cached)
+  detail: no php-fpm is on this run's PATH (it can be in /usr/sbin)
+WARN: standup: ON (the default) but NOT SET UP — BRIDGE_STANDUP_AGENT names no seat, so NOTHING is pushed
+  fix: set BRIDGE_STANDUP_AGENT in .env to the agent that gets the digest (its `<agent>.yml` name), or BRIDGE_STANDUP_ENABLED=false to decline it; run `php artisan config:cache` again if the config is cached, and re-run bridge:check
+UNVALIDATED: idle_nudge: the agent YAMLs could not be loaded, so which agents it judges is unknown and every pass is unmeasured until they load
+  detail: config file <INSTALL>/alpha-agent.yml is not valid YAML: Malformed inline YAML string at line 2. (the "agent config" or "config dir" FAIL line has the fix). Whether any agent needs Mezzanine is not known either
+WARN: idle_nudge: enabled, but no ENABLED `idle_nudge` job instance exists, so nothing runs it
+  fix: run `php artisan bridge:jobs add idle-nudge --handler=idle_nudge --interval=600 --owner='operator' --docs-ref='docs/periodic-jobs.md' --justification='only a clock can notice an idle seat'` as the user the receiver runs as, or decline it: BRIDGE_IDLE_NUDGE_ENABLED=false in .env (then `php artisan config:cache` if cached)
+FAIL: agent config alpha-agent: config file <INSTALL>/alpha-agent.yml is not valid YAML: Malformed inline YAML string at line 2.
+  fix: correct alpha-agent.yml in the config dir as this error says, then re-run bridge:check; docs/config-schema.md lists the keys
+FAIL: agent beta-agent: classifier class App\Bridge\Classifiers\NoSuchClassifier not found
+  fix: correct `classifier.class` in beta-agent.yml, or the class it names, as this error says, then re-run bridge:check; see docs/customization.md
+OK: agent config ok: prod-agent
+WARN: agent prod-agent: kanban:5 has no secret at <INSTALL>/kanban/webhook-secret-scope-5 — run bridge:provision
+WARN: agent prod-agent: kanban API token not readable at <INSTALL>/kanban/token — bridge:provision will SKIP kanban scopes
+OK: agent roster: the coord roster at <INSTALL>/coordination.config.json is readable by this run's OS user (uid <UID>). ⚠ The receiver reads it as its PHP-FPM pool user, which this run does not measure: run sudo -u <pool user> php artisan bridge:check to measure that user (a pool user that cannot read it refuses every take as install_fault.coord_config_unreadable and answers 5xx to kanban deliveries).
+WARN: agent beta-agent: subscribes to kanban events but is no seat of the coord roster, so kanban events are not attributed to it, and its own kanban writes are not suppressed as its echoes
+  fix: if it is a seat, set identity.coord_seat in beta-agent.yml to the seat's name, or add the seat to the roster; if its seat belongs to ANOTHER roster, set identity.peer_kanban_user_id to its own kanban user id
+  detail: the roster has no seat named 'beta-agent', and the agent declares no identity.coord_seat. The roster is the coordination project's coordination.config.json: where this install reads a deployed copy, change the project's file and deploy it again.
+OK: agent prod-agent: kanban user 137 (seat 'prod-agent' on 'kanban.example.com' in the coord roster)
+checks: 56 registered · 37 ran (14 reported above, 23 with nothing to report) · 2 opt-in probes not requested · 17 did not run (this install has no readable writeback.json, so the PR-to-card writeback is off; no agent has an enabled board_tools block). All 56 are accounted for — nothing was skipped uncounted.
+4 finding(s) reported `unvalidated` — not a failure, and not a pass either: those legs could not answer their own question, so this run says nothing about what they would have found (see the lines above). This counts the legs that REPORTED being unable to measure; a leg that failed to notice it measured nothing is not counted here — it may say nothing, or say what it would have concluded.
+NEXT STEPS — 2 item(s) on this install are not wired end to end, across board tools (the two-way board window: read, file and correct your own cards from your agent session) and the github subscriptions this install declares. One line each, naming the ONE command to run next. THIS BLOCK adds no check and no verdict of its own and moves no exit code — every fault a line points at is already reported above, at its own severity, and some of those DO fail the run.
+next step 1/2 — beta-agent: no `board_tools:` block in beta-agent.yml, so this agent has no board window at all — no reading, filing or correcting its own cards from inside its session, and no `ci_await`. Whether it needs one is decided by the seat's ROLE, which this run cannot read from the YAML: A PM OR SOLO SEAT ALWAYS GETS BOARD TOOLS — run `php artisan bridge:provision-tools --agent=beta-agent`; it prints a paste-ready `board_tools:` skeleton (it never edits YAML); paste that into beta-agent.yml and re-run bridge:check. An IMPL seat needs no kanban token — every card write through the bridge is made with the bridge's writeback token — and either block works for it: a scope-less one (`board_tools:` with `enabled: true` and no board scope, serving only the CI tools) or a scoped one. For an agent that needs no `board_tools:` block at all, put `board_tools:` with `enabled: false` under it in beta-agent.yml — that records the decision, and this line goes away. See docs/board-tools.md § Same-box enablement (Apache/FPM).
+next step 2/2 — prod-agent: no `board_tools:` block in prod-agent.yml, so this agent has no board window at all — no reading, filing or correcting its own cards from inside its session, and no `ci_await`. Whether it needs one is decided by the seat's ROLE, which this run cannot read from the YAML: A PM OR SOLO SEAT ALWAYS GETS BOARD TOOLS — run `php artisan bridge:provision-tools --agent=prod-agent`; it prints a paste-ready `board_tools:` skeleton (it never edits YAML); paste that into prod-agent.yml and re-run bridge:check. An IMPL seat needs no kanban token — every card write through the bridge is made with the bridge's writeback token — and either block works for it: a scope-less one (`board_tools:` with `enabled: true` and no board scope, serving only the CI tools) or a scoped one. For an agent that needs no `board_tools:` block at all, put `board_tools:` with `enabled: false` under it in prod-agent.yml — that records the decision, and this line goes away. See docs/board-tools.md § Same-box enablement (Apache/FPM).

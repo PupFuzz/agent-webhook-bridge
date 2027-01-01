@@ -18,7 +18,9 @@ use Tests\TestCase;
  * to mint the bug again (canon #7).
  *
  * POPULATION, re-derived every run rather than counted once: every `Log::warning(` and
- * `Log::error(` call site in `app/Bridge/Handlers/Kanban*Handler.php`. `Log::error` is IN
+ * `Log::error(` call site in `app/Bridge/Handlers/Kanban*Handler.php` and in the
+ * `app/Bridge/Writeback` classes those files import, less {@see self::SHARED}. A class that only
+ * another Writeback class uses is NOT in the population. `Log::error` is IN
  * the population deliberately — a permanent refusal that only writes an error line is the
  * same defect at a different level, and excluding it would report clean over a population
  * that had been narrowed to exclude the sibling.
@@ -47,10 +49,8 @@ use Tests\TestCase;
  * --fix` being the first caller of the primitive outside the handler files), and carried a
  * STATED BOUND for a writer anywhere else in `app/` — a declaration with no check, over a
  * population the OTHER half of the same boundary was already deriving in full. The LEVEL-keyed
- * leg is unchanged and still sees only the six handlers: `KanbanClient`'s three correlation
- * diagnostics and `CardCollapse`'s archive-contract error are a real sibling shape at the
- * shared-client layer, where there is no `(repo, outcome)` tuple to dedup on; they are recorded
- * as a remainder on card#5968 rather than silently included or silently dropped.
+ * leg sees the handlers and the steps they import, and leaves out the classes on
+ * {@see self::SHARED}, each with its reason.
  *
  * Both legs are ACCOUNTED-FOR lists rather than prohibitions, and both hold set equality, not
  * subset: a new bare log call or a new board read reds, and so does a list entry whose site has
@@ -58,6 +58,23 @@ use Tests\TestCase;
  */
 class WritebackRefusalSignalCoverageTest extends TestCase
 {
+    /**
+     * The imported classes with bare log calls that are NOT a step of one handler, each with the
+     * reason its calls are not held to {@see self::ALLOWED}. Every other imported class is a step: a
+     * refusal in it is a refusal of the handler.
+     *
+     * @var array<string, string>
+     */
+    private const SHARED = [
+        'CardCollapse' => 'shared primitive: its archive-contract error has no (repo, outcome) tuple to dedup an alert on',
+        'GitHubReadClient' => 'shared client: reports an unreadable response, decides no move',
+        'KanbanClient' => 'shared client: its read diagnostics have no (repo, outcome) tuple to dedup an alert on',
+        'OwnerlessStart' => 'logs after a move that landed, and pairs the line with notifyMovedWithoutOwner itself',
+        'PinGuard' => 'its bare call reports a degraded card row; its refusal goes through warnAndNotify',
+        'PrCorrelationCommenter' => 'reports a comment that was not posted; the refusal behind it has already alerted',
+        'WritebackAlertNotifier' => 'the alert primitive itself',
+    ];
+
     /**
      * Every bare `Log::warning`/`Log::error` in the writeback handlers, each with the
      * reason it does NOT route through the paired alert primitive.
@@ -145,11 +162,7 @@ class WritebackRefusalSignalCoverageTest extends TestCase
 
         // ── Not a card at all. These read a CONFIG block, a webhook envelope or a response
         // header that happens to spell the same key; there is no card and no tenant decision.
-        'Bridge/Writeback/WritebackConfig.php::load#1' => 'CONFIG, not a card: `writeback.json`\'s mapping must declare a numeric board — this is the OTHER side of the compare, the value `$mapping->boardId` later carries',
-        'Bridge/Writeback/WritebackConfig.php::load#2' => 'CONFIG: the `is_numeric` half of that parse-time validation',
-        'Bridge/Writeback/WritebackConfig.php::load#3' => 'CONFIG: the cast that builds `WritebackMapping::$boardId`',
-        'Bridge/Writeback/WritebackConfig.php::load#4' => 'CONFIG, still not a card (card#9850 / DL-404): the optional `boards` key may not RE-DECLARE the mapped board, so this compares two values out of the same config object — one board with two stage maps and nothing reconciling them is the DL-293 duplicate-key shape, and it fails the config closed at load rather than picking one silently',
-        'Bridge/Writeback/WritebackConfig.php::load#5' => 'CONFIG: the second half of that same parse-time compare, rendered into its message so the operator can find the line in their own file',
+        'Bridge/Writeback/WritebackMappingParser.php::parseMapping#1' => 'CONFIG, not a card: `writeback.json`\'s mapping must declare a numeric board — this is the OTHER side of the compare, the value `$mapping->boardId` later carries, and the value a `boards` key may not re-declare',
         'Bridge/Writeback/CoordConfigTerminals.php::terminalNamesForBoardId#1' => 'CONFIG: selects the `kanban.boards[]` entry describing a board id — a config block lookup, not a card membership decision',
         'Bridge/Writeback/CoordConfigTerminals.php::terminalNamesForBoardId#2' => 'CONFIG: the compare that picks that block',
         'Bridge/Writeback/CoordConfigTerminals.php::issuePopulationsForBoardId#1' => 'CONFIG: the same block selection for the issue-population axis',
@@ -177,11 +190,24 @@ class WritebackRefusalSignalCoverageTest extends TestCase
         $this->assertGreaterThanOrEqual(6, count($files), 'the handler population came back short — the glob, not the code, is what changed');
 
         $found = [];
-        foreach ($files as $file) {
-            foreach (self::bareLogCalls((string) file_get_contents($file), basename($file)) as $site) {
+        $sharedSeen = [];
+        foreach ([...$files, ...self::writebackClassesImportedBy($files)] as $file) {
+            $sites = self::bareLogCalls((string) file_get_contents($file), basename($file));
+            $class = basename($file, '.php');
+            if (isset(self::SHARED[$class])) {
+                $sharedSeen[$class] = $sites !== [];
+
+                continue;
+            }
+            foreach ($sites as $site) {
                 $found[$site] = true;
             }
         }
+        $this->assertEqualsCanonicalizing(
+            array_keys(self::SHARED),
+            array_keys(array_filter($sharedSeen)),
+            'a class on SHARED is no longer imported by a handler or has no bare log call left — delete its entry',
+        );
 
         // Set equality in both directions, order-independent (glob order is filesystem
         // order). An empty $found cannot pass: ALLOWED is non-empty, so a scanner that
@@ -427,6 +453,21 @@ class WritebackRefusalSignalCoverageTest extends TestCase
             ['subject: a real bare warning', 'subject: a real bare error'],
             self::bareLogCalls($source, 'Fixture.php'),
         );
+    }
+
+    /**
+     * @param  list<string>  $files
+     * @return list<string>
+     */
+    private static function writebackClassesImportedBy(array $files): array
+    {
+        $classes = [];
+        foreach ($files as $file) {
+            preg_match_all('/^use App\\\\Bridge\\\\Writeback\\\\(\w+)/m', (string) file_get_contents($file), $m);
+            array_push($classes, ...$m[1]);
+        }
+
+        return array_map(fn (string $class): string => app_path("Bridge/Writeback/{$class}.php"), array_values(array_unique($classes)));
     }
 
     /**

@@ -5,9 +5,12 @@ namespace Tests\Feature\Console;
 use App\Bridge\Console\StrippingConsoleKernel;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Fixtures\Console\ChokeFixtureCommand;
+use Tests\Support\ArtisanSubprocess;
 use Tests\Support\SplitConsoleOutput;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
@@ -42,19 +45,23 @@ class OutputChokeTest extends TestCase
 
     private const ARGV_PAYLOAD = "X\e[2K\revil\u{009B}31m\u{202E}bidi\u{200B}\x07";
 
+    private string $dir;
+
     private string $payloadFile;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->payloadFile = tempnam(sys_get_temp_dir(), 'choke-payload-');
+        $this->dir = TempPath::unique('output-choke');
+        mkdir($this->dir, 0o700);
+        $this->payloadFile = $this->dir.'/payload';
         file_put_contents($this->payloadFile, self::PAYLOAD);
     }
 
     protected function tearDown(): void
     {
-        @unlink($this->payloadFile);
+        File::deleteDirectory($this->dir);
 
         parent::tearDown();
     }
@@ -219,29 +226,10 @@ class OutputChokeTest extends TestCase
      */
     private function runArtisan(array $args, bool $fixture = false): array
     {
-        $command = [PHP_BINARY];
-        if ($fixture) {
-            array_push($command, '-d', 'auto_prepend_file='.base_path('tests/Fixtures/Console/register-choke-fixture.php'));
-        }
-
-        // LOG_CHANNEL is pinned because a checkout's `.env` may select the `stderr` channel,
-        // which writes a reported exception to fd 2 around the choke — a named bound of
-        // DL-393, not something this test measures.
-        $process = proc_open(
-            array_merge($command, [base_path('artisan')], $args),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            base_path(),
-            ['PATH' => (string) getenv('PATH'), 'HOME' => (string) getenv('HOME'), 'LOG_CHANNEL' => 'null'],
-        );
-        $this->assertIsResource($process, 'could not start the artisan subprocess');
-
-        fclose($pipes[0]);
-        $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        return [proc_close($process), $stdout, $stderr];
+        // The helper's `null` log channel matters here: the `stderr` channel writes a reported
+        // exception to fd 2 around the choke, a named bound of DL-393 that this does not measure.
+        return ArtisanSubprocess::run($args, $this->dir, phpFlags: $fixture
+            ? ['-d', 'auto_prepend_file='.base_path('tests/Fixtures/Console/register-choke-fixture.php')]
+            : []);
     }
 }

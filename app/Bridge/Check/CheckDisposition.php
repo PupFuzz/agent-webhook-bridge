@@ -11,8 +11,8 @@ namespace App\Bridge\Check;
  * `bridge:check`, and the operator gets no account at all rather than a partial one.)
  * Measurement at the start of the stage showed the emission form is false on every
  * install shape the corpus covers: on the baseline install 13 of 37 checks are never
- * invoked at all (whole slots sit behind conditional envelopes in
- * `CheckCommand::handle()`), 13 more run and report nothing, and 2 opt-in probes are
+ * invoked at all (whole slots sit behind conditional envelopes in `CheckCommand`'s
+ * `checkAgents()`, `checkWriteback()` and `checkBoardTools()`), 13 more run and report nothing, and 2 opt-in probes are
  * never asked to look — 9 of 37 emit anything at all. (Stated in this enum's OWN terms
  * because an earlier revision said "15 more run and report nothing", a PRE-taxonomy
  * count that folded {@see self::NotRequested} into {@see self::Silent}: the two are
@@ -75,7 +75,8 @@ enum CheckDisposition: string
 
     /**
      * Registered, but its slot was never invoked this run — the conditional envelope
-     * around it in `CheckCommand::handle()` did not open (no `writeback.json`, no
+     * around it in `CheckCommand` (`checkAgents()`, `checkWriteback()`, `checkBoardTools()` and
+     * the methods those call) did not open (no `writeback.json`, no
      * enabled `board_tools` block, no agent configs, or a fail-soft catch fired).
      *
      * THIS IS THE CASE THE STAGE EXISTS FOR. `CheckRunner`'s own docblock named it

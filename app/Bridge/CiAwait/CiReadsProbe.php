@@ -5,7 +5,7 @@ namespace App\Bridge\CiAwait;
 use App\Bridge\Exceptions\CiRunsReadException;
 
 /**
- * What {@see CiAwaitService::probeReads()} found: the runs read failed, or it answered and listed no
+ * What {@see CiRunsReader::probeReads()} found: the runs read failed, or it answered and listed no
  * run (so no jobs read was made), or the jobs read of the run it listed failed, or both answered.
  * At most one of the two failures is set, and `$runId` is set wherever the jobs read was made.
  */

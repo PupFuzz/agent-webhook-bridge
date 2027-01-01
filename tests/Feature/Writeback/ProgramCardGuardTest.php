@@ -5,13 +5,13 @@ namespace Tests\Feature\Writeback;
 use App\Bridge\Writeback\ProgramCardGuard;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Feature\Handlers\KanbanMoveCardHandlerTest;
+use Tests\Feature\Handlers\KanbanMoveCardProgramParentTest;
 use Tests\TestCase;
 
 /**
  * The PREDICATE and the DECLARATION legs of card#9929. What the refusal DOES to a card — that
  * nothing is moved and nothing is stamped — is asserted against the live handler in
- * {@see KanbanMoveCardHandlerTest}, with a leg card as the control;
+ * {@see KanbanMoveCardProgramParentTest}, with a leg card as the control;
  * this class pins the two things that live here rather than there.
  *
  * ⛔ THE SECOND LEG IS A SEAM CHECK, NOT A DOC-TIDINESS ONE. This refusal was designed as a

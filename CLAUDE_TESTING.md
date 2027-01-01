@@ -88,6 +88,7 @@ ParaTest gives each test file to one of several PHPUnit processes (DL-524, DL-52
 - Do not create, change or remove anything in the checkout: not `storage/framework/down` (it turns every other process's HTTP tests into 503s), not `bootstrap/cache`, not `.env`, not a directory under `examples/`. A test about the checkout itself builds a copy and points the app at it with `setBasePath()`, as `BridgeCommandsTest::test_check_skips_the_version_leg_for_a_repo_direct_server_path` does.
 - Bind port 0 and read the port back; never a fixed port.
 - On a database server, read the database name from the connection, never write one down, and change nothing server-wide (`SET GLOBAL`, a user, a named lock).
+- Start a `php artisan` child through `Tests\Support\ArtisanSubprocess`. A child loads the checkout's `.env`, and neither `config()` nor `Http::fake()` reaches it, so on a deployed checkout it would use the live directories, database, secrets and board. The helper gives it the test's own directories, an in-memory database and an empty value for every other setting a config file reads. `ArtisanSubprocessTest` checks that against a made-up `.env` in a throwaway checkout; its comment names what it cannot see.
 - Do not read the real stdin. In a ParaTest process it is the open pipe that brings the next test file, so a read to the end never returns. A command reads stdin through `App\Bridge\Tools\ToolsCallStdio`, which `Tests\TestCase` binds to an empty stream for every test; a test about the stdin payload binds its own `FakeToolsCallStdio` or starts a subprocess.
 
 **HTTP testing — no separate PHP server.** The old Python suite booted `php -S` in the background and posted HTTP requests from outside the process. Feature tests hit the real route in-process via `$this->postJson()` or `$this->call()`:
@@ -537,7 +538,9 @@ python3 bin/build-client-pack.py --verify-commit HEAD
 `tests/Feature/Console/Check/CheckGoldenTest.php` captures `bridge:check`'s exact stdout + exit
 code into `tests/Fixtures/check-golden/*.txt`, one file per install shape (the harness owns how
 many; a count restated here is a second copy that drifts on the next fixture — the general rule
-is `CLAUDE_CONVENTIONS.md` § *Derived figures*, DL-350, and this is one application of it). It exists because
+is `CLAUDE_CONVENTIONS.md` § *Derived figures*, DL-350, and this is one application of it). The
+fixtures are in the `*Fixtures` classes of `tests/Support/CheckGolden/`, one class per family, and a
+new one goes into the class of its family as one `GoldenFixture`: its name, its setup and its subjects. It exists because
 the DL-242 Check-registry migration holds stages 0–7 to a byte-identical output contract; it is
 what turns that from an intention into a measurement.
 
@@ -557,19 +560,20 @@ what turns that from an intention into a measurement.
   never reached the install shape it is named for is indistinguishable from one that works — it
   just pins some other, healthier output forever. Three were in exactly that state with three
   unrelated causes (card#5552). Every fixture therefore declares at least one substring its render
-  must CONTAIN, in `CheckGoldenTest::subjects()`, asserted against the capture in the same
+  must CONTAIN, in the `subjects` of its `GoldenFixture`, asserted against the capture in the same
   data-provider run and deliberately AFTER the golden compare — so a `UPDATE_GOLDEN=1` regen cannot
   mint a fixture that measures nothing. A fixture whose subject is an ABSENCE declares that in
-  `absentSubjects()` as well, never instead: a notContains alone is satisfied by an empty capture,
-  so every fixture carries a positive subject too. `test_every_fixture_declares_a_subject` is what
-  makes the declaration mandatory rather than opt-in — the next fixture added cannot skip it.
+  `absent` as well, never instead: a notContains alone is satisfied by an empty capture,
+  so every fixture carries a positive subject too. `test_every_fixture_declares_a_subject` refuses
+  an empty list, and `test_the_golden_files_and_the_fixtures_name_each_other` a golden file without a
+  fixture, so neither the declaration nor the fixture can be left out.
 - **Two golden files with the same bytes are one measurement, not two.** Byte-identical fixtures
   red unless the pairing is declared in `CheckGoldenTest::CONTROL_PAIRS`, and a declared pair must
   STILL be identical — a pairing that has quietly stopped holding is a defect in the other
   direction, so the allow-list is asserted both ways rather than being an escape hatch. The one
   legitimate pair exists because its value is the DIFF against a third fixture, not its own bytes.
 - **A green golden suite is not full protection.** `docs/check-golden-coverage.md` names, by
-  mutation, the predicates in `handle()` that flipping changes no golden file. Read it before
+  mutation, the predicates in `CheckCommand` that flipping changes no golden file. Read it before
   concluding a `bridge:check` refactor is covered.
 - **A coverage claim names the scope it was MEASURED at, and the two scopes have two different
   instruments.** *Fixture scope* — "no golden fixture renders X" — comes from a grep of
@@ -590,7 +594,7 @@ what turns that from an intention into a measurement.
   reds once and is attributed to one of them. So "nothing else observes this arm" out of a batch
   run means *no other test asserts that arm's message* — confirm no cross-arm message overlap in
   the same pass, or re-run the arm alone before stating it any more strongly.
-- **`docs/check-golden-coverage.md` enumerates `handle()`'s predicates and nothing else.** A
+- **`docs/check-golden-coverage.md` enumerates `CheckCommand`'s predicates and nothing else.** A
   migrated check's predicates are not in it and cannot become so, so a comment claiming
   membership in its disclosed-gap list is false by construction rather than merely stale — state
   the fixture-scope fact instead. Absence from that file was never protection either way.
@@ -598,7 +602,7 @@ what turns that from an intention into a measurement.
   `tests/Unit/Bridge/Check/`, `tests/Support/CheckGolden/` and `tests/Feature/Console/Check/`, a
   comment block naming that file — or the bare phrase "disclosed gap" — must also say what naming
   it does not buy. Satisfy it by stating the bound in the SAME SENTENCE as the mention (that the
-  file is generated from `CheckCommand::handle()`), or by drawing the consequence anywhere in the
+  committed numbers were measured in `CheckCommand::handle()`; the rule looks for `handle()`), or by drawing the consequence anywhere in the
   block: that absence from it is not protection, that it does not speak in either direction, or
   that the leg was never a disclosed gap. The rule is a whitelist on purpose — an unrecognised
   wrong sentence would pass silently, where an unrecognised right one merely fails loudly. It

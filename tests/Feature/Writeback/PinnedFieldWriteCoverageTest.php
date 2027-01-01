@@ -9,92 +9,57 @@ use Tests\Feature\AgentTools\BoardTakeCardStartTest;
 use Tests\Feature\Handlers\KanbanBlockReasonHandlerTest;
 use Tests\Feature\Handlers\KanbanCoordCardHandlerTest;
 use Tests\Feature\Handlers\KanbanDependabotCardHandlerTest;
-use Tests\Feature\Handlers\KanbanMoveCardHandlerTest;
+use Tests\Feature\Handlers\KanbanMoveCardPinTest;
 use Tests\Support\SourceScan;
 use Tests\TestCase;
 
 /**
- * THE STRUCTURAL ENFORCER FOR THE PIN'S FIELD-WRITE HALF (card#8557).
+ * The structural enforcer for the pin's FIELD-WRITE half. A pin holds a card's stage, its
+ * lifecycle and the fields {@see PinGuard::PINNED_FIELDS} names. The stage-and-lifecycle half is a
+ * census a reader runs by hand (`PinGuard`'s docblock owns the `moveCard(` / `archiveCard(`
+ * recipe); this class is the field half, and it runs itself.
  *
- * DL-178's pin governs a card's STAGE, its LIFECYCLE (DL-335's archive) and — since
- * card#8557 — the FIELDS {@see PinGuard::PINNED_FIELDS} names. The stage-and-lifecycle half
- * has a census a reader is told to run by hand (`PinGuard`'s docblock owns the
- * `moveCard(` / `archiveCard(` recipe). This class is the FIELD half, and it runs itself.
+ * POPULATION: every `->patchCard(` call in every `*.php` under `app/`, derived on every run, never
+ * a list of producers: a list cannot show the producer nobody added to it. It is read with PHP's
+ * own tokenizer, so a docblock mention, a `{@see}` and the declaration are not sites.
+ * {@see KanbanClient::patchCard} is the single primitive a field write is expressed in
+ * ({@see KanbanClient::archiveCard} deliberately is not — it sends a top-level `_action` CONTROL
+ * key), and that premise is checked too
+ * ({@see test_the_only_raw_patch_calls_in_app_are_the_listed_client_primitives}). Sites are keyed
+ * `<path under app/>::<enclosing function>#<ordinal>` — never by line number, whose only
+ * remediation ("re-derive the offsets") would absorb a new producer without a second thought.
  *
- * ⭐ WHY IT EXISTS, and the incident is the argument. The field-write ruling was justified by
- * a PROSE ROSTER of the producers that write a card's name. The roster said two. The code had
- * three: `board_correct_card` wrote `$fields['name']` from a file containing ZERO `PinGuard`
- * references, and implementing the ruling against the roster would have shipped a pin that one
- * live path walked straight through — the exact defect the ruling exists to remove, re-minted
- * by the fix for it. A roster is a snapshot; the population is a property of the tree. So the
- * population is DERIVED here, every run, and the rule is applied to whatever the derivation
- * returns rather than to a list somebody wrote down.
- *
- * POPULATION: every `->patchCard(` call in every `*.php` under `app/` — the same recipe
- * `PinGuard`'s docblock and the `PATCH /api/v3/tasks/{id}.json` row of
- * `docs/kanban-integration-contract.md` state, asked of PHP's own tokenizer so that a docblock
- * mention, a `{@see}` and the declaration itself are excluded by CONSTRUCTION rather than by a
- * regex the next spelling walks past. {@see KanbanClient::patchCard} is the single primitive a
- * field write is expressed in ({@see KanbanClient::archiveCard} deliberately is not — it sends
- * a top-level `_action` CONTROL key), so a producer absent from this census is absent from the
- * bridge — a PREMISE, and one this class no longer merely asserts: the raw verb is derived too
- * ({@see test_the_only_raw_patch_calls_in_app_are_the_listed_client_primitives}), so a field write
- * spelled straight onto `->patch(` reds instead of arriving as a silence. Sites are keyed
- * `<path under app/>::<enclosing function>#<ordinal>` — never by line
- * number, whose only remediation ("re-derive the offsets") is the same action that absorbs a
- * real new producer without a second thought.
- *
- * ⭐ THE RULE IS DERIVED, NOT DECLARED, and that is the whole difference from a roster. A site
- * is clean when EITHER its field set is an array LITERAL naming no governed field, OR a
- * `PinGuard::` consult precedes it in the same function body. A field set the scanner cannot
- * read — a variable, a caller-built array — is treated as POSSIBLY GOVERNED and needs the
- * consult, which is the safe direction: the site that shipped the defect is exactly that shape.
- * There is no exemption list to add a new producer to, so a new producer cannot be exempted
- * quietly.
+ * THE RULE: a site is clean when EITHER its field set is made of array literals that name no
+ * governed field, OR a `PinGuard::` consult precedes it in the same function body. A field set the
+ * scanner cannot read in full — a variable, a caller-built array, a literal with a spread or a key
+ * that is not a plain quoted string, a union with either — is treated as POSSIBLY GOVERNED and
+ * needs the consult, which is the safe direction. There is no exemption list, so a new producer
+ * cannot be exempted quietly.
  *
  * ⛔ STATED BOUNDS — WHAT A GREEN RUN SAYS, AND IT IS LESS THAN THE CLASS NAME SUGGESTS.
  * It says exactly two things: no `patchCard` site writes a governed field without a
  * `PinGuard::` CALL somewhere textually before it in the same body, and every derived
  * producer CITES at least one test method that EXISTS. It does NOT say "no pinned card can
  * be written", and it does NOT say the cited tests assert what their names claim.
- *  - **The consult is verified to be PRESENT, not to be HONOURED, and that gap is wider than
- *    "somebody forgot to act on it".** A DEFEATED consult reads identically to a live one
- *    here: `false && PinGuard::isPinnedAgainst(...)`, or a call whose result is assigned and
- *    never read, satisfies this leg. That is DEMONSTRATED rather than reasoned about — at
- *    PR #651's R1 a live `name` producer that computed the verdict and discarded it, cited
- *    against an existing-but-unrelated test method, passed BOTH legs of this class, phpstan
- *    and pint.
- *  - **THE TWO LEGS DO NOT COMPOSE INTO THE GUARANTEE.** The scanner half cannot see a
- *    defeated consult, and the witness half only asks `method_exists()` — so the exploit
- *    above is not a hole in one leg that the other covers. It is a hole in both, at one site.
- *  - **What the witness leg IS worth, stated so nobody has to infer it:** it stops a producer
- *    from having NO evidence at all, which is the state `board_correct_card` was in and is a
- *    state that really happened. That is the whole of it. The evidence is read by a REVIEWER,
- *    and the behavioural tests {@see PIN_WITNESSES} cites — not this class — are what say a
- *    refusal fires.
- *  - **The honest fix was DECLINED ON COST, not overlooked:** parsing the honoured
- *    `if (…) { return; }` shape means either copying `GetCardTenantCheckCoverageTest`'s
- *    private scanner or hoisting a security-critical predicate inside an unrelated change.
- *    If this class is ever asked to carry the guarantee its name implies, that parse is the
- *    work, and it belongs in its own change.
+ *  - **The consult is verified to be PRESENT, not to be HONOURED.** A defeated consult reads
+ *    identically to a live one here: `false && PinGuard::isPinnedAgainst(...)`, or a call whose
+ *    result is assigned and never read, satisfies this leg.
+ *  - **The two legs do not add up to the guarantee.** The scanner cannot see a defeated consult,
+ *    and the witness leg only asks `method_exists()`, so a defeated consult cited against a real
+ *    but unrelated test passes both.
+ *  - **What the witness leg IS worth:** it stops a producer from having NO evidence at all. The
+ *    evidence is read by a REVIEWER, and the behavioural tests {@see PIN_WITNESSES} cites — not
+ *    this class — are what say a refusal fires.
  *  - **Control flow between the consult and the write is not modelled** — same body, textually
- *    earlier. A write reachable AROUND the consult is not caught here.
+ *    earlier. A write reachable AROUND the consult is not caught here. Closing this bound or the
+ *    first one means parsing the honoured `if (…) { return; }` shape.
  *  - **`tests/` is not in the population.** A test double is not a writeback.
- *  - **A literal key that is not a plain quoted string** (an interpolation, a spread, a
- *    constant) is not read as a key, so the site's field set comes back UNREADABLE and the
- *    site is required to consult — loud, in the safe direction, never a silent pass.
- *  - **The PREMISE leg matches ONE SPELLING of the raw verb, and that is narrower than its own
- *    method name reads.** Its predicate is an ARROW call on the token `patch` — `->patch(` and
- *    `?->patch(` — so `Http::patch(` (static), a variable method name (`->{$verb}(`) and
- *    `->send('PATCH', …)` are all outside it; the last of those is already in-tree in
- *    `ChannelPushTransport`, which is the same *"the counter-shape already exists"* argument
- *    that motivated the leg. MEASURED at PR #651's R2, not reasoned: a live, governed,
- *    unguarded `name` write spelled `$this->http()->send('PATCH', …)` in `KanbanClient` passes
- *    this class, phpstan and pint. So a green run says *no new ARROW `patch` call has appeared
- *    outside the listed client primitives* — never *a card field write cannot be spelled any other
- *    way*. Widening the predicate to the other spellings was declined here in favour of stating
- *    the bound: a widening owes a fixture arm per spelling, and one without moves the gap rather
- *    than closing it.
+ *  - **The PREMISE leg matches ONE SPELLING of the raw verb**, which is narrower than its method
+ *    name reads: an ARROW call on the token `patch` (`->patch(`, `?->patch(`). `Http::patch(`
+ *    (static), a variable method name (`->{$verb}(`) and `->send('PATCH', …)` are outside it, and
+ *    `ChannelPushTransport` already uses the last. So a green run says *no new ARROW `patch` call
+ *    has appeared outside the listed client primitives* — never *a card field write cannot be
+ *    spelled any other way*. Widening the predicate needs a fixture arm per spelling.
  *  - **This says nothing about the STAGE half of the pin.** `moveCard(` / `archiveCard(` are a
  *    different population with a different rule; `PinGuard`'s docblock owns that recipe.
  */
@@ -132,31 +97,22 @@ class PinnedFieldWriteCoverageTest extends TestCase
     private const GUARD_CLASS = 'PinGuard';
 
     /** What {@see fieldSetAt} answers for a field set the tokenizer cannot read off the call. */
-    private const UNREADABLE_FIELD_SET = '(not an array literal at the call site)';
+    private const UNREADABLE_FIELD_SET = '(not readable in full at the call site)';
 
     /** What {@see consultBefore} answers when no consult precedes the write. */
     private const NO_CONSULT = '(no PinGuard consult in this body)';
 
     /**
-     * ⭐ EVERY DERIVED SITE, MAPPED TO THE TESTS THAT DRIVE IT AGAINST A PINNED CARD — the
-     * BEHAVIOURAL half of this check, and the half the ruling on card#8557 owes: one test
-     * that sees the refusal fire LOUDLY, and one that proves an ordinary field write still
-     * succeeds on the same pinned row. Both are required over EVERY producer the derivation
-     * returns, not over a hand-listed two, which is why the keys are asserted SET-EQUAL to
-     * the derived population rather than merely checked for membership: a NEW producer reds
-     * until it has evidence, and evidence for a producer that has gone reds as a stale
-     * exemption.
+     * EVERY DERIVED SITE, MAPPED TO THE TESTS THAT DRIVE IT AGAINST A PINNED CARD — the
+     * BEHAVIOURAL half of this check: one test that sees the refusal fire LOUDLY, and one that
+     * proves an ordinary field write still succeeds on the same pinned row. The keys are asserted
+     * SET-EQUAL to the derived population: a NEW producer reds until it has evidence, and evidence
+     * for a producer that has gone reds as a stale entry.
      *
-     * ⛔ THIS IS NOT THE PRODUCER ROSTER, and reading it as one is the mistake this whole
-     * class exists to make impossible. A site is here BECAUSE the scanner found it. The
-     * roster is a property of the tree.
+     * ⛔ This is not the producer roster. A site is here BECAUSE the scanner found it.
      *
-     * ⚠ WHAT IT CHECKS AND WHAT IT DOES NOT: the method is verified to EXIST, not to assert
-     * what its name claims. A reviewer reads the tests; this leg stops a producer from
-     * having none at all — which is the state `board_correct_card` was in. It does NOT
-     * close the defeated-consult hole in the leg above, and reading the two as though they
-     * compose is the specific mistake this class's STATED BOUNDS warns about — an entry
-     * here citing a real-but-unrelated method is green, and was built to prove it.
+     * ⚠ The cited method is verified to EXIST, not to assert what its name claims; the class
+     * docblock's STATED BOUNDS say what follows from that.
      *
      * @var array<string, list<string>>
      */
@@ -167,7 +123,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
             KanbanCoordCardHandlerTest::class.'::test_a_pinned_card_is_not_restamped_and_the_refusal_is_loud',
             KanbanCoordCardHandlerTest::class.'::test_a_card_tagged_no_automove_is_not_restamped_either',
         ],
-        // GOVERNED — the DL-328 twin of the leg above, same shape.
+        // GOVERNED — the dependabot twin of the leg above, same shape.
         'Bridge/Handlers/KanbanDependabotCardHandler.php::restampNames#1' => [
             KanbanDependabotCardHandlerTest::class.'::test_a_pinned_card_is_not_restamped_and_the_refusal_is_loud',
             KanbanDependabotCardHandlerTest::class.'::test_a_card_tagged_no_automove_is_not_restamped_either',
@@ -182,20 +138,16 @@ class PinnedFieldWriteCoverageTest extends TestCase
             AgentToolsCallTest::class.'::test_a_pinned_card_still_takes_a_description_correction',
             AgentToolsCallTest::class.'::test_a_correction_carrying_a_name_beside_a_description_writes_neither',
         ],
-        // UNGOVERNED — the DL-372 card CLAIM, and an explicit ruling rather than an
-        // oversight (see that entry's Decision 6): PINNED_FIELDS names `name` alone, the
-        // hold exists so a card stops changing UNDER the operator through automation with
-        // no human in the loop, and a take is a deliberate act by the caller. Widening the
-        // const would change what every producer that shares it refuses. The witnesses are
-        // the pair this class asks for over a producer: the claim LANDS on a pinned card,
-        // and the pin is still seen to refuse a `name` correction on the same row — so a
-        // future widening of the pin cannot make this entry quietly false in either
-        // direction.
+        // UNGOVERNED — the card CLAIM. The hold exists so a card stops changing UNDER the operator
+        // through automation with no human in the loop, and a take is a deliberate act by the
+        // caller; DL-372 Decision 6 owns that ruling. The witnesses are the pair: the claim LANDS
+        // on a pinned card, and the pin still refuses a `name` correction on the same row — so a
+        // future widening of the pin cannot make this entry quietly false in either direction.
         'Bridge/Tools/BoardTakeCardTool.php::call#1' => [
             AgentToolsCallTest::class.'::test_a_take_lands_on_a_pinned_card_because_the_pin_governs_the_name_and_not_the_claim',
             AgentToolsCallTest::class.'::test_a_name_correction_on_a_pinned_card_is_refused_by_name',
         ],
-        // UNGOVERNED — the card#11267 / DL-459 assign-at-birth writes the same single field as the
+        // UNGOVERNED — the assign-at-birth writes the same single field as the
         // take above (`assigned_user_id`) on the card the call just created, so the same ruling
         // holds: a card created already carrying `no-automove` is still assigned, and the pin is
         // still seen to refuse a `name` correction.
@@ -203,12 +155,12 @@ class PinnedFieldWriteCoverageTest extends TestCase
             BoardSeatCardsTest::class.'::test_create_assigns_a_card_born_pinned_because_the_pin_governs_the_name_and_not_the_claim',
             AgentToolsCallTest::class.'::test_a_name_correction_on_a_pinned_card_is_refused_by_name',
         ],
-        // UNGOVERNED — the card#10869 TAKEOVER writes the same single field as the take above
+        // UNGOVERNED — the TAKEOVER writes the same single field as the take above
         // (`assigned_user_id`), so the same ruling holds: the claim lands on a pinned card.
         'Bridge/Tools/BoardTakeCardTool.php::takeOver#1' => [
             AgentToolsCallTest::class.'::test_a_takeover_lands_on_a_pinned_card_because_the_pin_governs_the_name_and_not_the_claim',
         ],
-        // UNGOVERNED — the card#11150 start form's assignee write on a card ALREADY In Progress
+        // UNGOVERNED — the start form's assignee write on a card ALREADY In Progress
         // (no move, so the column is not touched): the same single field as the take above, so
         // it lands on a pinned card. Its MOVE is a `moveCard(` site and the pin holds it there —
         // the second witness is that refusal, so a start is seen to honour the pin on the column
@@ -222,18 +174,17 @@ class PinnedFieldWriteCoverageTest extends TestCase
         // The witness pins both facts in one delivery: no stage PATCH, and the payload PATCH
         // beside it lands.
         'Bridge/Writeback/KanbanClient.php::moveCard#1' => [
-            KanbanMoveCardHandlerTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
+            KanbanMoveCardPinTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
         ],
         // UNGOVERNED — the correlation stamp, and the reason a blanket freeze was rejected:
         // dropping it would strand a held card OUTSIDE `bridge:reconcile`'s population, so
         // the backstop could never complete the move once the pin was lifted.
         'Bridge/Writeback/KanbanClient.php::stampCorrelationRefs#1' => [
-            KanbanMoveCardHandlerTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
+            KanbanMoveCardPinTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
         ],
-        // UNGOVERNED — the DL-193 draft overlay, and an explicit card#8557 ruling rather than
-        // an oversight: its add-if-missing guard reads `block_reason` only, so a TAG-only pin
-        // still takes the write. The witness carries the three reasons that is the designed
-        // outcome, and reds if any of them stops holding.
+        // UNGOVERNED — the draft overlay, by ruling (DL-342): its add-if-missing guard reads
+        // `block_reason` only, so a TAG-only pin still takes the write. The witness carries the
+        // three reasons that is the designed outcome, and reds if any of them stops holding.
         'Bridge/Writeback/KanbanClient.php::setBlockReason#1' => [
             KanbanBlockReasonHandlerTest::class.'::test_a_tag_pinned_card_still_takes_the_draft_marker_and_that_is_the_ruling',
         ],
@@ -263,13 +214,12 @@ class PinnedFieldWriteCoverageTest extends TestCase
             'these `->patchCard(` sites in app/ can write a field the DL-178 pin governs and never ask '
             .'PinGuard whether the card is held. Each value is the field set the scanner could read off '
             .'the call — `'.self::UNREADABLE_FIELD_SET.'` means it could not read one, which is treated as '
-            .'possibly-governed on purpose (the producer that shipped this defect was exactly that shape). '
-            .'A site that genuinely writes only ungoverned fields fixes this by spelling its field set as a '
-            .'literal AT the call; anything else asks PinGuard::refusesFieldWrite() (which alerts, for a '
-            .'writeback arm with a repo and an outcome) or PinGuard::isPinnedAgainst() (for a caller that '
+            .'possibly-governed on purpose. A site that genuinely writes only ungoverned fields fixes this '
+            .'by spelling its field set as a literal AT the call; anything else asks '
+            .'PinGuard::refusesFieldWrite() (which alerts, for a writeback arm with a repo and an outcome) or PinGuard::isPinnedAgainst() (for a caller that '
             .'reports its own refusal), and then adds a witness to PIN_WITNESSES. ⛔ Do NOT answer this '
-            .'red by adding the site to a list: there is no exemption list here, because the prose roster '
-            .'this class replaced missed a producer that was live and pin-blind.',
+            .'red by adding the site to a list: there is no exemption list here, because the population is '
+            .'derived from the source on every run.',
         );
     }
 
@@ -292,9 +242,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
             'the set of `->patchCard(` producers in app/ is not the set this class has evidence for. A NEW '
             .'producer needs a test that drives it against a PINNED card and asserts what happens — the '
             .'refusal fired LOUDLY if it writes a field the pin governs, or the write still landing if it '
-            .'does not. Both are the acceptance criterion the card#8557 ruling shipped with, and both are '
-            .'owed over EVERY producer this derivation returns rather than over a hand-listed two: the '
-            .'roster that preceded this class named two and the code had three. A MISSING producer is a '
+            .'does not. Both are owed over EVERY producer this derivation returns. A MISSING producer is a '
             .'stale citation — delete the entry.',
         );
 
@@ -321,7 +269,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
         $this->assertSame(
             ['name'],
             PinGuard::PINNED_FIELDS,
-            'PinGuard::PINNED_FIELDS has moved. That is the card#8557 ruling itself — a pinned card is '
+            'PinGuard::PINNED_FIELDS has moved. That is the DL-342 ruling itself — a pinned card is '
             .'immune to a STAGE move and to a NAME write, and other field writes stay in policy — so '
             .'changing it changes what the system REFUSES and is an operator decision, not a refactor. '
             .'Widening it silently would also strand every producer of the new field on the unguarded side '
@@ -333,7 +281,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
     /**
      * The instrument's own control, both directions on one fixture whose answer is known.
      * Without it a scanner that matched nothing would report a clean repo, and one that matched
-     * comment prose would report noise as defects — both wearing the same green.
+     * comment prose would report noise as defects.
      */
     public function test_the_scanner_discriminates_a_real_write_from_a_comment(): void
     {
@@ -407,20 +355,124 @@ class PinnedFieldWriteCoverageTest extends TestCase
     }
 
     /**
+     * The control for {@see fieldSetAt}: a field set is read only when EVERY part of it is an array
+     * literal with quoted keys. A part the scanner skipped would leave the set looking complete,
+     * and an unguarded write of a governed field would pass the rule.
+     */
+    public function test_a_field_set_with_an_unreadable_part_is_unreadable(): void
+    {
+        $source = <<<'PHP'
+        <?php
+        class Fixture
+        {
+            public function spread(): void
+            {
+                $client->patchCard($id, ['description' => $d, ...$fields]);
+            }
+
+            public function unionWithAVariable(): void
+            {
+                $client->patchCard($id, ['description' => $d] + $extra);
+            }
+
+            public function unionWithALiteral(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ['name' => $n]);
+            }
+
+            public function unionWithATernaryOfLiterals(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [] : ['name' => $n]));
+            }
+
+            public function unionWithATernaryHoldingAVariable(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [] : $extra));
+            }
+
+            public function unionWithASpreadInABranch(): void
+            {
+                $client->patchCard($id, ['description' => $d] + ($n === null ? [...$extra] : []));
+            }
+
+            public function literalAsACondition(): void
+            {
+                $client->patchCard($id, ['description' => $d] ? $fields : []);
+            }
+
+            public function onlyTheTopLevelIsTheFieldSet(): void
+            {
+                $client->patchCard($this->id($a, $b), [
+                    'payload' => ['name' => $n, ...$refs],
+                    'description' => "{$a},{$b}]",
+                ]);
+            }
+        }
+        PHP;
+
+        $this->assertSame(
+            [
+                'Fixture.php::spread#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithAVariable#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithALiteral#1' => 'description, name',
+                'Fixture.php::unionWithATernaryOfLiterals#1' => 'description, name',
+                'Fixture.php::unionWithATernaryHoldingAVariable#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::unionWithASpreadInABranch#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::literalAsACondition#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::onlyTheTopLevelIsTheFieldSet#1' => 'description, payload',
+            ],
+            array_map(
+                static fn (array $site): string => $site['fields'],
+                SourceScan::sites($source, 'Fixture.php', self::writeSiteAt(...)),
+            ),
+            'the scanner reads a field set as complete although a part of it is unreadable, or no longer '
+            .'reads one that is made of array literals only.',
+        );
+    }
+
+    /** The same control for the KEY: one the scanner would have to evaluate makes the set unreadable. */
+    public function test_a_field_set_with_a_key_that_must_be_evaluated_is_unreadable(): void
+    {
+        $source = <<<'PHP'
+        <?php
+        class Fixture
+        {
+            public function assembledKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, 'na'.'me' => $n]);
+            }
+
+            public function escapedKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, "\x6eame" => $n]);
+            }
+        }
+        PHP;
+
+        $this->assertSame(
+            [
+                'Fixture.php::assembledKey#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::escapedKey#1' => self::UNREADABLE_FIELD_SET,
+            ],
+            array_map(
+                static fn (array $site): string => $site['fields'],
+                SourceScan::sites($source, 'Fixture.php', self::writeSiteAt(...)),
+            ),
+            'the scanner reads a key it cannot resolve as a field name, so a write of a governed field '
+            .'under that key would pass the rule.',
+        );
+    }
+
+    /**
      * THE POPULATION'S OWN PREMISE, DERIVED RATHER THAN ASSERTED. Everything above polices
-     * `->patchCard(` sites, and the SCOPE of that rests on one claim: `patchCard` is the
-     * single primitive a card field write is expressed in, so a producer absent from that
-     * census is absent from the bridge. The claim is true at this head, and nothing was
-     * keeping it true — while the shape that breaks it is already in-tree, because
-     * {@see \App\Bridge\Writeback\KanbanClient::archiveCard} is a SECOND raw `->patch(` in
-     * the same class. A future `renameCard()` spelled
-     * `$this->http()->patch("/tasks/{$id}.json", ['name' => $n])` would be a governed field
-     * write the census structurally cannot see, and it would arrive as a SILENCE rather than
-     * as a red.
+     * `->patchCard(` sites, on the claim that `patchCard` is the single primitive a card field
+     * write is expressed in. A `renameCard()` spelled
+     * `$this->http()->patch("/tasks/{$id}.json", ['name' => $n])` would break it — a governed
+     * field write the census cannot see — and {@see \App\Bridge\Writeback\KanbanClient::archiveCard}
+     * shows that a second raw `->patch(` in that class is an ordinary thing to write.
      *
-     * So the raw verb is derived too and pinned to the bodies that may legitimately reach
-     * it. Any other reds HERE, naming the site, instead of passing unnoticed THERE. It does not
-     * forbid a new primitive — it forbids one arriving without anyone deciding whether the pin
+     * So the raw verb is derived too and pinned to the bodies that may reach it. That does not
+     * forbid a new primitive; it forbids one arriving without anyone deciding whether the pin
      * reaches it.
      */
     public function test_the_only_raw_patch_calls_in_app_are_the_listed_client_primitives(): void
@@ -536,8 +588,8 @@ class PinnedFieldWriteCoverageTest extends TestCase
 
     /**
      * The field set the call at $open writes, as a sorted comma-joined key list — or
-     * {@see UNREADABLE_FIELD_SET} when the second argument is not an array literal the scanner
-     * can read keys off.
+     * {@see UNREADABLE_FIELD_SET} when any part of the second argument could hold a key the
+     * scanner cannot read.
      *
      * ⚠ UNREADABLE IS NOT EMPTY, and conflating them is how this leg would fail OPEN: an
      * unreadable field set may contain any field, so it is treated as possibly-governed.
@@ -547,63 +599,119 @@ class PinnedFieldWriteCoverageTest extends TestCase
      */
     private static function fieldSetAt(array $tokens, int $open): string
     {
-        $comma = self::topLevelComma($tokens, $open);
-        if ($comma === null || ($tokens[$comma + 1][1] ?? null) !== '[') {
+        $comma = self::endOfExpression($tokens, $open + 1, ',');
+        $set = self::unionAt($tokens, $comma + 1);
+
+        // Anything but the end of the argument (a `?`, a `??`, an index) makes the arrays read so
+        // far only a part of the expression.
+        if ($set === null || $set['keys'] === [] || ! in_array($tokens[$set['end']][0] ?? null, [',', ')'], true)) {
             return self::UNREADABLE_FIELD_SET;
         }
-
-        $keys = [];
-        $unreadable = false;
-        for ($i = $comma + 2, $depth = 1; $i < count($tokens) && $depth > 0; $i++) {
-            $depth += match ($tokens[$i][1]) {
-                '[', '(' => 1,
-                ']', ')' => -1,
-                default => 0,
-            };
-            if ($depth !== 1 || ($tokens[$i + 1][1] ?? null) !== '=>') {
-                continue;
-            }
-            // A key that is not a plain quoted string (an interpolation, a constant, a
-            // spread) is a field name this scanner cannot resolve — the site's whole field
-            // set is then unreadable, never silently short by one key.
-            if ($tokens[$i][0] !== T_CONSTANT_ENCAPSED_STRING) {
-                $unreadable = true;
-
-                continue;
-            }
-            $keys[] = trim($tokens[$i][1], '\'"');
-        }
-
-        if ($unreadable || $keys === []) {
-            return self::UNREADABLE_FIELD_SET;
-        }
+        $keys = array_unique($set['keys']);
         sort($keys);
 
         return implode(', ', $keys);
     }
 
     /**
-     * The index of the call's first TOP-LEVEL comma, or null when it has none.
+     * The keys of the array expression at $at, and the index after it: array literals joined by
+     * `+`, where an operand after the first may be `(<condition> ? <union> : <union>)` and then
+     * contributes the keys of both branches. Null when any operand is something else.
      *
      * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
      */
-    private static function topLevelComma(array $tokens, int $open): ?int
+    private static function unionAt(array $tokens, int $at): ?array
     {
-        for ($i = $open, $depth = 0; $i < count($tokens); $i++) {
-            $depth += match ($tokens[$i][1]) {
-                '(', '[' => 1,
-                ')', ']' => -1,
-                default => 0,
-            };
-            if ($depth === 0) {
+        $set = self::literalAt($tokens, $at);
+        while ($set !== null && ($tokens[$set['end']][0] ?? null) === '+') {
+            $next = $set['end'] + 1;
+            $operand = ($tokens[$next][0] ?? null) === '('
+                ? self::ternaryAt($tokens, $next)
+                : self::literalAt($tokens, $next);
+            $set = $operand === null ? null : ['keys' => [...$set['keys'], ...$operand['keys']], 'end' => $operand['end']];
+        }
+
+        return $set;
+    }
+
+    /**
+     * {@see unionAt}'s answer for the parenthesised ternary opening at $open.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
+     */
+    private static function ternaryAt(array $tokens, int $open): ?array
+    {
+        $then = self::unionAt($tokens, self::endOfExpression($tokens, $open + 1, '?') + 1);
+        if ($then === null || ($tokens[$then['end']][0] ?? null) !== ':') {
+            return null;
+        }
+        $else = self::unionAt($tokens, $then['end'] + 1);
+        if ($else === null || ($tokens[$else['end']][0] ?? null) !== ')') {
+            return null;
+        }
+
+        return ['keys' => [...$then['keys'], ...$else['keys']], 'end' => $else['end'] + 1];
+    }
+
+    /**
+     * {@see unionAt}'s answer for one array literal at $open. Every element must be a plain quoted
+     * string, then `=>`: a spread, a constant, an interpolated, an escaped or an assembled key is a
+     * field name this scanner cannot resolve, and the set must not come back short by it.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     * @return array{keys: list<string>, end: int}|null
+     */
+    private static function literalAt(array $tokens, int $open): ?array
+    {
+        if (($tokens[$open][0] ?? null) !== '[') {
+            return null;
+        }
+
+        $keys = [];
+        $at = $open + 1;
+        while (($tokens[$at][0] ?? null) !== ']') {
+            if (($tokens[$at][0] ?? null) !== T_CONSTANT_ENCAPSED_STRING
+                || str_contains($tokens[$at][1], '\\')
+                || ($tokens[$at + 1][0] ?? null) !== T_DOUBLE_ARROW) {
                 return null;
             }
-            if ($depth === 1 && $tokens[$i][1] === ',') {
-                return $i;
+            $keys[] = trim($tokens[$at][1], '\'"');
+            $at = self::endOfExpression($tokens, $at + 2, ',');
+            if (($tokens[$at][0] ?? null) === ',') {
+                $at++;
             }
         }
 
-        return null;
+        return ['keys' => $keys, 'end' => $at + 1];
+    }
+
+    /**
+     * The index of the first $stop at or after $from that is not inside a nested bracket, or of the
+     * closing bracket that ends the enclosing one when no $stop comes before it.
+     *
+     * Token TYPES are compared, not texts: the text of a piece of an interpolated string can be a
+     * bare `,` or `]`.
+     *
+     * @param  list<array{0: int|string, 1: string}>  $tokens
+     */
+    private static function endOfExpression(array $tokens, int $from, string $stop): int
+    {
+        for ($i = $from, $depth = 0; $i < count($tokens); $i++) {
+            $type = $tokens[$i][0];
+            $closes = in_array($type, [')', ']', '}'], true);
+            if ($depth === 0 && ($closes || $type === $stop)) {
+                return $i;
+            }
+            $depth += match (true) {
+                $closes => -1,
+                in_array($type, ['(', '[', '{', T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true) => 1,
+                default => 0,
+            };
+        }
+
+        return count($tokens);
     }
 
     /**

@@ -23,6 +23,14 @@ use Illuminate\Support\Facades\File;
  */
 final class GoldenInstall
 {
+    public const KANBAN_AGENT_YAML = "subscriptions:\n  - provider: kanban\n    scopes: [5]\n";
+
+    public const GITHUB_AGENT_YAML = "identity:\n  github_user_id: 555\n"
+        ."subscriptions:\n  - provider: github\n    scopes: [\"owner/repo\"]\n";
+
+    public const CARD_MOVE_AGENT_YAML = self::GITHUB_AGENT_YAML
+        ."classifier:\n  class: App\\Bridge\\Classifiers\\GitHubPrCardMoveClassifier\n";
+
     /** config_dir and secret_dir are the same path, the single-dir layout most installs use. */
     public readonly string $root;
 
@@ -85,6 +93,12 @@ final class GoldenInstall
         // giving the fixtures' one agent, `prod-agent`, a kanban user on the pinned host. A
         // fixture about an unset or unreadable roster overrides `bridge.coord_config_path`.
         return $this->roster(['prod-agent' => 137]);
+    }
+
+    /** The smallest install that exits 0: the baseline and one agent that reads one kanban board. */
+    public function bootWithKanbanAgent(): self
+    {
+        return $this->boot()->agent('prod-agent', self::KANBAN_AGENT_YAML);
     }
 
     /**

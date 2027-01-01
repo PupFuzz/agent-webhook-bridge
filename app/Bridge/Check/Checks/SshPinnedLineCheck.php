@@ -4,9 +4,11 @@ namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\NextSteps;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\Finding;
+use App\Bridge\Support\Severity;
 use App\Bridge\Tools\SshProbeEnvironment;
 use App\Bridge\Tools\SshTransportProbe;
 
@@ -24,22 +26,13 @@ use App\Bridge\Tools\SshTransportProbe;
  * caller's iteration is a SECOND per-agent loop, distinct from the main config loop.
  * That is the pair of iterations that made {@see CheckSlot} necessary.
  *
- * THE DL-225 ADVISORY IS DELIBERATELY NOT HERE. It reads these findings' severities but
- * emits AFTER the whole loop, so folding it in would either reorder output or make this
- * check stateful across agents. It is {@see BoardToolsSshDefaultAdvisoryCheck}, registered
- * into its own {@see CheckSlot::BoardToolsSshAdvisory} and run by a SECOND per-agent pass
- * in `CheckCommand::handle()` — a stage-7b unit, not stage 1's.
+ * It also publishes, in {@see CheckContext::$sshSetupIncomplete}, whether it could certify the
+ * agent's ssh setup. {@see BoardToolsSshDefaultAdvisoryCheck} reads that. The advice has a slot of
+ * its own because it prints after the key lines of ALL agents.
  */
 final class SshPinnedLineCheck implements PerAgentCheck
 {
-    /**
-     * Public because the DL-225 advisory selects THIS check's findings out of the
-     * slot's report by id. A bare string at that call site would silently widen the
-     * advisory's predicate the moment stage 2-7 registers a second check in the same
-     * slot — it would start treating an unrelated check's finding as "ssh setup
-     * incomplete", and after DL-251 the predicate is extensionally "anything but `ok`",
-     * so ANY non-green line from a sibling check would qualify.
-     */
+    /** Public because {@see NextSteps} selects this check's findings by it. */
     public const ID = 'board_tools.ssh_pinned_line';
 
     public function __construct(private readonly SshProbeEnvironment $env) {}
@@ -58,6 +51,11 @@ final class SshPinnedLineCheck implements PerAgentCheck
         $probe = new SshTransportProbe($this->env, $config->boardTools?->sshAccount);
 
         foreach ($probe->probePinnedLine($config->agentName) as $finding) {
+            // Complete means certified in full. A key line found while another file could not be read
+            // is not: that file can hold a second line for this agent.
+            if ($finding->severity !== Severity::Ok) {
+                $ctx->sshSetupIncomplete[$config->agentName] = true;
+            }
             yield $finding->scoped('board_tools ssh');
         }
     }

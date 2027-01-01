@@ -2,6 +2,7 @@
 
 namespace App\Bridge\Check;
 
+use App\Bridge\Check\Checks\SshPinnedLineCheck;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciliation;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\AgentRegistry;
@@ -16,34 +17,17 @@ use App\Bridge\Writeback\WritebackLeg;
 /**
  * The derived model of the install every {@see Check} asserts against (DL-242).
  *
- * `CheckCommand::handle()` conflates two jobs: DERIVING this model and ASSERTING
- * on it. The derivation is interleaved with the assertions — `$configs` accumulates
- * inside the per-agent config loop, `$githubScopeConsumers` inside that same loop's
- * subscription walk, `$writeback` and `$client` later still — and the last consumer
- * reads them near the end of the method. That interleaving is why the method resists
- * ordinary extract-method refactoring, and it is why this type exists.
+ * `CheckCommand` fills it while it runs the checks, one phase after the other, and not before
+ * them: `checkAgents()` and the methods it calls for each agent, `checkRoster()`,
+ * `checkWriteback()`, `probeWritebackBoards()`, `checkEventConsumers()`, `checkBoardTools()` and
+ * `checkBoardToolsBoards()`. That is why the properties are public and mutable, and why a check
+ * can read a field too early; a field with that trap says so. A few fields are filled
+ * by a check instead, for a reader that runs after it, {@see self::$sshSetupIncomplete} for one.
  *
- * The derivation sites are NAMED, never cited by `handle()` line number — the migration
- * this type exists to serve invalidates offsets every stage. See
- * `docs/CHECK-REGISTRY-PLAN.md` § Stage 2 result.
- *
- * PROPERTIES ARE PUBLIC AND MUTABLE ON PURPOSE, for the duration of the migration
- * only. Plan constraint (c): during stages 1-7 the surviving inline derivation code
- * in `handle()` populates this object, migrated checks read it, and unmigrated code
- * keeps its local variables. Producer and consumer of `$githubScopeConsumers` are
- * necessarily migrated in different stages, so they must communicate through here in
- * the interim. The final stage makes this a builder's product, at which point these
- * become readonly and set once — the target design's "built ONCE, before any check
- * runs."
- *
- * ONE DERIVATION LIVES HERE RATHER THAN IN `handle()`, and the exception is stated so the
- * rule above is not read as broken: {@see self::recordCoordCardFamilies} owns the shape
- * the three coord-card family maps share, because handle() held that shape three times
- * over (card#8305). It is not a check and asserts nothing — it is the FILL of fields this
- * class already documents, in the key form this class already owns. {@see self::recordWritebackLegs}
- * is the same kind of fill, for the same reason: the per-leg maps share that shape, and
- * it keeps the fill out of `handle()`'s measured predicate set (card#12050) — the PROBE
- * that decides which legs a classifier drives stays in `handle()`.
+ * TWO FILLS LIVE HERE AND NOT IN THE COMMAND: {@see self::recordCoordCardFamilies} and
+ * {@see self::recordWritebackLegs}. Each owns the shape that several maps of this class share.
+ * Neither is a check, and neither asserts anything. The probe that decides which legs a
+ * classifier drives is in `CheckCommand::recordWhatTheAgentDrives()`.
  *
  * FIELDS ARE ADDED PER STAGE, as the checks that read them migrate. Each one is a
  * derivation some migrating check was MEASURED to need, never a guess at what checks
@@ -109,7 +93,7 @@ final class CheckContext
      *
      * `declared` IS TRI-STATE: true = declares, false = does not implement the interface,
      * NULL = implements it but the declaration could not be read (card#5698). `null` is
-     * never a synonym for `false` here — see `CheckCommand`'s producing comment.
+     * never a synonym for `false` here — see `CheckCommand::declaredEvents()`.
      *
      * @var array<string, list<array{agent: string, class: string, consumed: list<string>, declared: ?bool}>>
      */
@@ -125,8 +109,8 @@ final class CheckContext
      * card#5229 rules out — and would re-run the per-scope query behind the other
      * renderer's back.
      *
-     * NULL MEANS THE DERIVATION NEVER RAN, which `CheckCommand::handle()` cannot produce
-     * — it publishes this unconditionally, before the {@see CheckSlot::EventConsumer}
+     * NULL MEANS THE DERIVATION NEVER RAN, which `CheckCommand::checkEventConsumers()`
+     * cannot produce — it publishes this unconditionally, before the {@see CheckSlot::EventConsumer}
      * slot. It is reachable only from a hand-built context, and the check treats it as
      * nothing to report rather than as an empty (clean) reconciliation: the two are not
      * the same claim, which is the distinction
@@ -314,14 +298,10 @@ final class CheckContext
      * Record every coord-card family $cfg enables, against every github scope it
      * subscribes to — the ONE owner of the three maps' derivation (card#8305).
      *
-     * THE DERIVATION IS HERE AND NOT IN `CheckCommand::handle()`, against this class's
-     * general rule that handle() populates it: what was hoisted is not a check, it is the
-     * SHAPE those three maps share. handle() held it three times over — the raw-config
-     * family test, the subscription walk, the provider filter and the DL-293 key form,
-     * byte-near-identical and differing only in a string and a field — and the third copy
-     * is what made a fourth leg easy to forget: the create family shipped with only one of
-     * its two `bridge:check` legs (card#8305 half 1). Three copies of one shape is where
-     * the primitive belongs beside the fields it fills, not at the one call site.
+     * THE DERIVATION IS HERE AND NOT IN ITS CALLER, `CheckCommand::recordWhatTheAgentDrives()`,
+     * because the three maps share one SHAPE: the raw-config family test, the subscription walk,
+     * the provider filter and the DL-293 key form. A copy per map differs only in a string and a
+     * field, which makes the leg of one family easy to forget.
      *
      * WHAT REMAINS BELOW IS THE FAMILY ↔ MAP BINDING, WHICH IS DATA AND NOT DUPLICATION.
      * The three maps are separate on purpose ({@see self::$coordCardRelaneScopes}) — the
@@ -464,9 +444,8 @@ final class CheckContext
      * The validated secret dir, or null when it is unset / not absolute — the state in
      * which the token-path legs cannot form a path to check at all.
      *
-     * ONE NULLABLE FIELD, NOT A BOOL + STRING PAIR: `handle()` carries both a
-     * `$secretDir` and a `$hasSecretDir` derived from it, and two fields that can
-     * disagree is a state no check should have to reason about.
+     * ONE NULLABLE FIELD, NOT A BOOL + STRING PAIR, which could disagree.
+     * `CheckCommand::checkAgents()` fills it.
      */
     public ?string $secretDir = null;
 
@@ -533,19 +512,9 @@ final class CheckContext
     public ?KanbanClient $boardToolsClient = null;
 
     /**
-     * Agent name => its ssh setup is INCOMPLETE or could not be verified, read back off
-     * the {@see CheckSlot::BoardToolsSsh} findings' severities. Absent ⇒ verified, or
-     * that slot never ran for the agent.
-     *
-     * THE FIRST FIELD HERE THAT IS NOT A FACT ABOUT THE INSTALL — it is a fact about what
-     * another check REPORTED, so it exists only after that slot has run and it changes
-     * meaning if that slot's severities are re-assigned — which DL-251 did, moving both of
-     * the pinned-line leg's `warn`s to `unvalidated`; the predicate that reads this widened
-     * in the same commit. Every other field is derived from config, the filesystem or a board
-     * read, and is therefore true independently of the registry. The cost is a real
-     * coupling: the DL-225 advisory that reads this is downstream of another check's
-     * SEVERITY vocabulary, not of the install, and `CheckCommand` narrows that coupling
-     * to one check id rather than the whole slot (see its readback).
+     * Agent name => its ssh setup is INCOMPLETE or could not be verified, published by
+     * {@see SshPinnedLineCheck}. Absent ⇒ verified, or that check never ran for the agent, so
+     * it is empty until {@see CheckSlot::BoardToolsSsh} has run.
      *
      * @var array<string, true>
      */

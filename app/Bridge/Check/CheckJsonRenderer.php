@@ -11,7 +11,7 @@ use JsonException;
  * `bridge:check --format=json` — the run as DATA (card#5229, DL-249 stage 9).
  *
  * THE SECOND RENDERER OVER THE SAME REPORT, which is the split stage 8 built the seam
- * for: `CheckCommand`'s text methods own the operator's sentences, this owns the machine
+ * for: {@see CheckTextRenderer} owns the operator's sentences, this owns the machine
  * document, and both read the same {@see CheckInventory} + {@see CheckResult}s.
  * {@see CheckInventory} carries no prose precisely so that neither renderer's voice ends
  * up inside the other.
@@ -23,8 +23,8 @@ use JsonException;
  * consumer's guard; the test is ours.
  *
  * WHY THE DOCUMENT CARRIES `findings_outside_registry` AT ALL, since a registry-shaped
- * document would be tidier: four fail-soft envelopes in `CheckCommand::handle()` print
- * findings that belong to no registered check — a malformed agent YAML, an unloadable
+ * document would be tidier: four fail-soft envelopes in `CheckCommand` (`checkAgents()`,
+ * `checkWriteback()`, `probeWritebackBoards()` and `checkBoardToolsBoards()`) print findings that belong to no registered check — a malformed agent YAML, an unloadable
  * `writeback.json`, and two client-construction failures. Two of them set the exit code.
  * Omitting them would produce a document whose `checks` are all clean and whose `ok` is
  * false, with nothing in it explaining why: a machine-readable false clean, which is the
@@ -64,7 +64,7 @@ final class CheckJsonRenderer
      *
      * @param  bool  $ok  the run's verdict, the SAME variable that decides the exit code
      * @param  list<CheckResult>  $results
-     * @param  list<Finding>  $unattributed  findings from `handle()`'s fail-soft envelopes, which belong to no registered check
+     * @param  list<Finding>  $unattributed  findings from `CheckCommand`'s fail-soft envelopes, which belong to no registered check
      * @param  list<NextStep>  $nextSteps
      * @return array<string, mixed>
      */
@@ -189,7 +189,7 @@ final class CheckJsonRenderer
      *
      * `command` AND `doc` ARE READ OFF THE VALUE, NEVER COMPOSED HERE, so the command a
      * machine consumer runs is byte-identical to the one the operator report printed. The
-     * SENTENCE around it is `CheckCommand`'s and is deliberately absent: it is that
+     * SENTENCE around it is `CheckTextRenderer`'s and is deliberately absent: it is that
      * renderer's voice, and a consumer keying on it would re-create the message-text
      * coupling this whole surface exists to break.
      *

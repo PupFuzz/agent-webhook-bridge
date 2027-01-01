@@ -7,9 +7,9 @@ namespace App\Bridge\Check;
  * scope-keyed NEGATIVE taken from {@see CheckContext}'s five scope maps is evidence
  * (card#5698).
  *
- * THE DEFECT THIS EXISTS TO REMOVE. `CheckCommand`'s per-agent loop aborts an agent in two
- * places — its YAML did not parse, or its classifier did not resolve — and BOTH `continue`
- * before the agent's subscriptions reach {@see CheckContext::$writebackEmittingScopes},
+ * THE DEFECT THIS EXISTS TO REMOVE. `CheckCommand` aborts an agent in two places —
+ * `checkAgents()` when its YAML did not parse, and `checkAgent()` when its classifier did not
+ * resolve — and BOTH do so before the agent's subscriptions reach {@see CheckContext::$writebackEmittingScopes},
  * {@see CheckContext::$coordCardCreateScopes}, {@see CheckContext::$coordCardMoveScopes},
  * {@see CheckContext::$coordCardRelaneScopes} or {@see CheckContext::$githubScopeConsumers}.
  * Every consumer of those maps then reads "this scope is absent" as "the operator did not
@@ -26,7 +26,7 @@ namespace App\Bridge\Check;
  * there is one is what keeps a single broken YAML from erasing a healthy install's findings.
  *
  * THE SEVERITY THIS FEEDS NEVER MOVES THE EXIT CODE, and that is true by construction, not
- * by convention: both abort sites already set `$ok = false` before recording here, so a run
+ * by convention: both abort sites have already printed a `fail`, which fails the run, before recording here, so a run
  * with an incomplete roster is a failing run whatever the legs downstream say about it.
  */
 final class AgentScopeCoverage

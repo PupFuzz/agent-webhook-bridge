@@ -70,7 +70,7 @@ class GitHubTokenFileConsumerRegistryTest extends TestCase
         // (bridge:check) warns with the read's own error when none answers; a repo no reader has a
         // token for, or whose token GitHub refuses, ends the await at once (card#11600), and
         // `ci_await.awaits` reads every received repo once and FAILs naming it — "no GitHub read token: …".
-        'App\Bridge\CiAwait\CiAwaitService' => 'receiver delivery and HTTP-door registration (both inside the receiver), bridge:tick sweep and ssh-door registration (CLI); reported by ci_await.awaits',
+        'App\Bridge\CiAwait\CiRunsReader' => 'receiver delivery and HTTP-door registration (both inside the receiver), bridge:tick sweep and ssh-door registration (CLI); reported by ci_await.awaits',
     ];
 
     /** The checks that resolve a token to ask about the consumers' repos; neither is one. */

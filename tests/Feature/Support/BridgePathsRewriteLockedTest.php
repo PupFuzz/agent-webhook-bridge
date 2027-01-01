@@ -4,6 +4,7 @@ namespace Tests\Feature\Support;
 
 use App\Bridge\Support\BridgePaths;
 use Illuminate\Support\Facades\File;
+use Tests\Support\LockProbe;
 use Tests\TestCase;
 
 /**
@@ -53,14 +54,7 @@ class BridgePathsRewriteLockedTest extends TestCase
         $lockWasFreeMidTransform = null;
 
         BridgePaths::filterJsonlLocked($this->path, function (array $line) use (&$lockWasFreeMidTransform) {
-            // A separate open file description contends for flock exactly as another
-            // process would, so this is a real probe of the lock, not a mock.
-            $other = fopen($this->path, 'c+');
-            $lockWasFreeMidTransform = flock($other, LOCK_EX | LOCK_NB);
-            if ($lockWasFreeMidTransform) {
-                flock($other, LOCK_UN);
-            }
-            fclose($other);
+            $lockWasFreeMidTransform = LockProbe::isFree($this->path);
 
             return $line['id'] !== 'a';
         });
@@ -137,9 +131,12 @@ class BridgePathsRewriteLockedTest extends TestCase
         fclose($fh);
         $fileBytes = filesize($this->path);
 
-        $before = memory_get_usage(true);
+        // The PEAK, not the usage after the call: a whole-file string is freed on return. Without
+        // `true`, so that memory the process already holds free cannot hide an allocation.
+        memory_reset_peak_usage();
+        $before = memory_get_peak_usage();
         [$read, $kept] = BridgePaths::filterJsonlLocked($this->path, fn (array $l) => $l['id'] === 'e19999');
-        $growth = memory_get_usage(true) - $before;
+        $growth = memory_get_peak_usage() - $before;
 
         $this->assertSame([20000, 1], [$read, $kept]);
         $this->assertGreaterThan(60 * 1024 * 1024, $fileBytes, 'the fixture must be big enough to matter');

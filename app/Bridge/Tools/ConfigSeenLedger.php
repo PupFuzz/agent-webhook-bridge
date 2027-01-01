@@ -58,7 +58,7 @@ final class ConfigSeenLedger
      * Record the sightings in one run's parsed configs: every ENABLED block, and every
      * `retired:` key.
      *
-     * THE LOOP LIVES HERE RATHER THAN IN `CheckCommand::handle()` ON PURPOSE. `handle()`'s
+     * THE LOOP LIVES HERE RATHER THAN IN `CheckCommand` ON PURPOSE. The command's
      * branch predicates are the population `docs/check-golden-coverage.md` measures and
      * `bin/check-golden-predicates.php` enumerates, so a `foreach` with an `if` inside it
      * would add three predicates to a mutation-measured surface to express one fact. Here it

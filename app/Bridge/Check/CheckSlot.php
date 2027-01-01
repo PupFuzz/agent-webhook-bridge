@@ -100,8 +100,8 @@ enum CheckSlot: string
      * The HEAD of the per-agent config iteration, immediately after that agent's YAML
      * parsed: can its classifier be resolved at all?
      *
-     * THE ONLY ABORT SLOT. `CheckCommand` reads this slot's report and `continue`s the
-     * iteration on a `fail`, so every remaining leg for that agent is skipped — the
+     * THE ONLY ABORT SLOT. `CheckCommand::checkAgent()` reads this slot's report and returns
+     * on a `fail`, so every remaining leg for that agent is skipped — the
      * semantics the inline code held, where an unresolvable classifier meant there was
      * no point asserting anything else about the agent. That makes registration here
      * different in kind from every other slot: A CHECK WHOSE `fail` SHOULD NOT SKIP THE
@@ -260,7 +260,7 @@ enum CheckSlot: string
      *
      * PER-AGENT AND INSIDE AN ENVELOPE — the pairing is the point. Its guard is the
      * SECOND kanban client ({@see CheckContext::$boardToolsClient}), whose construction
-     * failure skips this slot and the two ssh slots below with one warn.
+     * failure skips this slot with one warn. The slots below run without that client.
      */
     case BoardToolsState = 'board-tools-state';
 
@@ -285,11 +285,10 @@ enum CheckSlot: string
      * The DL-225 flipped-default advisory, in a SECOND pass over the same ssh agents.
      *
      * IT IS A SEPARATE SLOT BECAUSE ITS LOOP IS SEPARATE, and its loop is separate
-     * because it reads {@see self::BoardToolsSsh}'s findings: the advisory fires per
-     * agent but only once that slot has reported for EVERY agent, so folding it into
-     * that slot would emit each agent's advisory before the next agent's pinned-line
-     * result. It is the first slot whose input is another slot's REPORT rather than a
-     * fact about the install (see {@see CheckContext::$sshSetupIncomplete}).
+     * because the advice prints after the pinned-line results of EVERY agent: folding it
+     * into {@see self::BoardToolsSsh} would emit each agent's advice before the next agent's
+     * result. Its input is what the pinned-line check publishes in
+     * {@see CheckContext::$sshSetupIncomplete}, not that slot's report.
      */
     case BoardToolsSshAdvisory = 'board-tools-ssh-advisory';
 

@@ -173,7 +173,7 @@ class GetCardTenantCheckCoverageTest extends TestCase
      * @var array<string, string>
      */
     private const ID_GUARDED_BY_PRE_READ_CHECK = [
-        'Bridge/Handlers/KanbanMoveCardHandler.php::handle#1' => 'card#8375 / DL-323 — the `payload.card_id` token arm',
+        'Bridge/Handlers/KanbanMoveCardHandler.php::loadMove#1' => 'card#8375 / DL-323 — the `payload.card_id` token arm',
         'Bridge/Handlers/KanbanBlockReasonHandler.php::handle#1' => 'card#8415 / DL-330 — the draft-overlay arm, the same token grammar',
     ];
 
