@@ -8,6 +8,7 @@ use App\Bridge\Support\HmacSignature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
+use Tests\Support\ArtisanSubprocess;
 use Tests\TestCase;
 
 /**
@@ -275,22 +276,11 @@ class SignCommandTest extends TestCase
      */
     private function runInSubprocess(array $args, string $stdin): array
     {
-        $process = proc_open(
-            array_merge([PHP_BINARY, base_path('artisan'), 'bridge:sign'], $args),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            base_path(),
-            ['PATH' => getenv('PATH'), 'HOME' => getenv('HOME'), 'BRIDGE_SECRET_DIR' => $this->secretDir]
+        return ArtisanSubprocess::run(
+            ['bridge:sign', ...$args],
+            $this->secretDir,
+            ['BRIDGE_SECRET_DIR' => $this->secretDir],
+            $stdin,
         );
-        $this->assertIsResource($process, 'could not start the artisan subprocess');
-
-        fwrite($pipes[0], $stdin);
-        fclose($pipes[0]);
-        $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        return [proc_close($process), $stdout, $stderr];
     }
 }
