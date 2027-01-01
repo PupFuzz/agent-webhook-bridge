@@ -76,6 +76,7 @@ class WritebackMappingParserTest extends TestCase
     public static function validSettings(): array
     {
         return [
+            'stage ids, as integers' => [['stages' => ['merged' => '52']], ['stages' => ['merged' => 52]]],
             'promote_on_release' => [['stages' => ['merged' => 62, 'merged_to_main' => 63], 'promote_on_release' => true], ['promoteOnRelease' => true]],
             'swimlane_id' => [['swimlane_id' => 31], ['swimlaneId' => 31]],
             'started, with the stages it may promote from' => [
