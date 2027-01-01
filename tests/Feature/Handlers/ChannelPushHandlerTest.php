@@ -40,7 +40,7 @@ class ChannelPushHandlerTest extends TestCase
 
     /**
      * Calls $test with a directory and a real listening socket in it. Every send is answered by
-     * a fake, so a refusal that is missing shows as a push that succeeds, not as another error.
+     * a fake, so a missing refusal that no later check backs up shows as a push that succeeds.
      *
      * @param  callable(string $dir, string $socket): void  $test
      */
