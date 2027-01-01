@@ -102,6 +102,23 @@ class _KeyFixtures:
         _mint_keypair(cls.other)
 
 
+def _unsafe_values(value):
+    """`value` with each tail that would break the quoted forced command it is written into. The
+    newline is its own case: a pattern's `$` also matches before a final newline, so only
+    `fullmatch` refuses it."""
+    return [value + tail for tail in ("\n", ";id", '"')]
+
+
+def _assert_unsafe_agents_refused(case, run):
+    """`run(argv)` drives one mode of the tool; each unsafe `--agent` must be refused by the name
+    check itself, not by whatever fails later."""
+    for bad in _unsafe_values("kanban-solo"):
+        with case.subTest(agent=bad):
+            with case.assertRaises(SystemExit) as cm:
+                run(["--agent", bad])
+            case.assertIn(f"--agent {bad!r} must match", str(cm.exception))
+
+
 class AuthorizedKeyShape(unittest.TestCase):
     def test_real_single_line_ecdsa_accepted(self):
         self.assertTrue(pbt.is_authorized_key_shape(_REAL_ECDSA))
@@ -394,12 +411,8 @@ class KnownHostsAction(unittest.TestCase):
 
 
 class AllowlistRegexes(unittest.TestCase):
-    """Test the three allowlist regexes using .fullmatch() (not .match()).
-
-    The trailing-newline reject assertions are load-bearing: if the code is
-    reverted to .match(), Python's $ matches before a final newline and these
-    tests FAIL.
-    """
+    """What the three patterns accept and refuse. These cases do not run the tool: that each mode
+    applies its pattern, to the whole value, is tested with that mode (`_unsafe_values`)."""
 
     # --- _AGENT_RE accept cases ------------------------------------------- #
     def test_agent_re_accepts_kanban_solo(self):
@@ -422,7 +435,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._AGENT_RE.fullmatch(""))
 
     def test_agent_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._AGENT_RE.fullmatch("kanban-solo\n"))
 
     # --- _ARTISAN_RE accept cases ----------------------------------------- #
@@ -443,7 +455,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._ARTISAN_RE.fullmatch("a b"))
 
     def test_artisan_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._ARTISAN_RE.fullmatch("/opt/bridge/artisan\n"))
 
     # --- _SSH_ACCOUNT_RE accept cases -------------------------------------- #
@@ -470,7 +481,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._SSH_ACCOUNT_RE.fullmatch(""))
 
     def test_ssh_account_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._SSH_ACCOUNT_RE.fullmatch("bridge-user\n"))
 
 
@@ -1094,6 +1104,9 @@ class RoleBHostBLeg(unittest.TestCase):
 
     def _backups(self):
         return sorted(n for n in os.listdir(self.project) if n.startswith(".mcp.json.bak-"))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, self._run)
 
     # --- 1. --ssh-key names the key that is actually used ------------------- #
 
@@ -1809,7 +1822,20 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertEqual(len(self._authz_lines()), 1)
         self.assertIn("already present (same key)", out)
 
-    # --- card#11283: `--from` --------------------------------------------- #
+    # --- values that end up in the pinned line ------------------------------ #
+
+    def test_an_unsafe_value_is_refused_and_nothing_is_written(self):
+        safe = {"--agent": "impl", "--artisan": "/opt/bridge/artisan", "--ssh-account": "bridge"}
+        for flag, value in safe.items():
+            for bad in _unsafe_values(value):
+                with self.subTest(flag=flag, value=bad):
+                    home = tempfile.mkdtemp(dir=self.tmp.name)
+                    with self.assertRaises(SystemExit) as cm:
+                        self._run([flag, bad], home=home)
+                    self.assertIn(f"{flag} {bad!r} must match", str(cm.exception))
+                    self.assertEqual(os.listdir(home), [], "no .ssh, so no authorized_keys")
+
+    # --- `--from` ----------------------------------------------------------- #
 
     def test_from_pins_the_key_to_the_given_addresses(self):
         rc, _ = self._run(extra_argv=["--from", "127.0.0.1,::1"])
@@ -2372,6 +2398,10 @@ class CertifyOnly(unittest.TestCase):
              contextlib.redirect_stdout(buf):
             rc = pbt.main(argv)
         return rc, calls, buf.getvalue()
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        self._write_mcp()
+        _assert_unsafe_agents_refused(self, self._run)
 
     def test_it_certifies_with_the_RECORDED_key_and_target(self):
         self._write_mcp()
@@ -3257,9 +3287,13 @@ class BootstrapClientEntryPoint(unittest.TestCase):
 
     def test_transport_flags_are_refused(self):
         for flag in (["--ssh-target", "b@h"], ["--ssh-port", "22"], ["--ssh-key", "/k"]):
-            with self.assertRaises(SystemExit) as cm:
-                self._run(extra=flag)
-            self.assertIn("cannot be given with --bootstrap-client", str(cm.exception))
+            with self.subTest(flag=flag[0]):
+                with self.assertRaises(SystemExit) as cm:
+                    self._run(extra=flag)
+                self.assertIn("cannot be given with --bootstrap-client", str(cm.exception))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, lambda argv: self._run(extra=argv))
 
     def test_it_is_a_role_b_flag(self):
         with self.assertRaises(SystemExit) as cm:
@@ -3740,6 +3774,9 @@ class LauncherShim(unittest.TestCase):
 
     def _home_files(self):
         return sorted(os.listdir(self.home))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, lambda argv: self._write(*argv))
 
     def test_the_root_shim_name_is_the_one_the_client_updater_writes(self):
         # Lockstep with client-update.mjs LAUNCHER: a rename on either side reds here.
