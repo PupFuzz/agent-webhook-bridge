@@ -88,7 +88,7 @@ class KanbanMoveCardNoRegressionTest extends KanbanMoveCardTestCase
 
     /**
      * An `opened` event on a card at Released (53), with the log spied on. The move to In Review (50) is the
-     * one the guard refuses when it can read the order.
+     * one the guard refuses when it can place both stages in the order.
      *
      * @param  array<string, mixed>  $preloadData
      */
