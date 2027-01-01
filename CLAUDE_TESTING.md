@@ -538,7 +538,9 @@ python3 bin/build-client-pack.py --verify-commit HEAD
 `tests/Feature/Console/Check/CheckGoldenTest.php` captures `bridge:check`'s exact stdout + exit
 code into `tests/Fixtures/check-golden/*.txt`, one file per install shape (the harness owns how
 many; a count restated here is a second copy that drifts on the next fixture — the general rule
-is `CLAUDE_CONVENTIONS.md` § *Derived figures*, DL-350, and this is one application of it). It exists because
+is `CLAUDE_CONVENTIONS.md` § *Derived figures*, DL-350, and this is one application of it). The
+fixtures are in the `*Fixtures` classes of `tests/Support/CheckGolden/`, one class per family, and a
+new one goes into the class of its family as one `GoldenFixture`: its name, its setup and its subjects. It exists because
 the DL-242 Check-registry migration holds stages 0–7 to a byte-identical output contract; it is
 what turns that from an intention into a measurement.
 
@@ -558,12 +560,13 @@ what turns that from an intention into a measurement.
   never reached the install shape it is named for is indistinguishable from one that works — it
   just pins some other, healthier output forever. Three were in exactly that state with three
   unrelated causes (card#5552). Every fixture therefore declares at least one substring its render
-  must CONTAIN, in `CheckGoldenTest::subjects()`, asserted against the capture in the same
+  must CONTAIN, in the `subjects` of its `GoldenFixture`, asserted against the capture in the same
   data-provider run and deliberately AFTER the golden compare — so a `UPDATE_GOLDEN=1` regen cannot
   mint a fixture that measures nothing. A fixture whose subject is an ABSENCE declares that in
-  `absentSubjects()` as well, never instead: a notContains alone is satisfied by an empty capture,
-  so every fixture carries a positive subject too. `test_every_fixture_declares_a_subject` is what
-  makes the declaration mandatory rather than opt-in — the next fixture added cannot skip it.
+  `absent` as well, never instead: a notContains alone is satisfied by an empty capture,
+  so every fixture carries a positive subject too. `test_every_fixture_declares_a_subject` refuses
+  an empty list, and `test_the_golden_files_and_the_fixtures_name_each_other` a golden file without a
+  fixture, so neither the declaration nor the fixture can be left out.
 - **Two golden files with the same bytes are one measurement, not two.** Byte-identical fixtures
   red unless the pairing is declared in `CheckGoldenTest::CONTROL_PAIRS`, and a declared pair must
   STILL be identical — a pairing that has quietly stopped holding is a defect in the other
