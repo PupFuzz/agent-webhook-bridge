@@ -199,6 +199,27 @@ class TheControls(unittest.TestCase):
 class TheFixtureIsTheRealArtifact(unittest.TestCase):
     """The fixture is only evidence if it is what v0.79.0 actually said."""
 
+    #: (path at the tag, text on the block's first line, text on its last line)
+    BLOCKS = [
+        ('CLAUDE_DEPLOYMENT.md', "SCOPE='<org/repo>'", '# then: php artisan bridge:stats'),
+        ('docs/multi-host.md', '# A port no other service on either host uses',
+         'echo "Save this token securely:'),
+        ('docs/multi-host.md', '# From host A:', 'http://127.0.0.1:8788/'),
+        ('docs/provider-adapters.md', 'mkdir -p "$BRIDGE_SECRET_DIR/your_provider"',
+         'chmod 600 "$BRIDGE_SECRET_DIR'),
+        ('docs/writeback.md', 'install -m 600 /dev/stdin', 'install -m 600 /dev/stdin'),
+    ]
+
+    @staticmethod
+    def _block(source: str, first: str, last: str) -> str:
+        """The lines from the first one carrying `first` to the next one carrying
+        `last`. The end is searched from the start and not from the top of the file:
+        an earlier hit would give an empty block, which every fixture contains."""
+        lines = source.split('\n')
+        start = next(i for i, line in enumerate(lines) if first in line)
+        end = next(i for i in range(start, len(lines)) if last in lines[i])
+        return '\n'.join(lines[start:end + 1])
+
     def _git_show(self, path: str) -> str:
         try:
             out = subprocess.run(['git', '-C', _REPO, 'show', f'v0.79.0:{path}'],
@@ -214,33 +235,10 @@ class TheFixtureIsTheRealArtifact(unittest.TestCase):
         return out.stdout
 
     def test_every_fence_here_is_verbatim_v0790(self) -> None:
-        blocks = {
-            'CLAUDE_DEPLOYMENT.md': ("SCOPE='<org/repo>'", '# then: php artisan bridge:stats'),
-            'docs/provider-adapters.md': ('mkdir -p "$BRIDGE_SECRET_DIR/your_provider"',
-                                          'chmod 600 "$BRIDGE_SECRET_DIR'),
-            'docs/writeback.md': ('install -m 600 /dev/stdin', 'install -m 600 /dev/stdin'),
-        }
         fixture = _fixture_text()
-        for path, (first, last) in blocks.items():
-            with self.subTest(path=path):
-                source = self._git_show(path)
-                lines = source.split('\n')
-                a = next(i for i, l in enumerate(lines) if first in l)
-                b = next(i for i, l in enumerate(lines) if last in l)
-                self.assertIn('\n'.join(lines[a:b + 1]), fixture)
-
-    def test_the_multi_host_fences_are_verbatim_v0790(self) -> None:
-        source = self._git_show('docs/multi-host.md').split('\n')
-        fixture = _fixture_text()
-        for first, last in [
-            ('# A port no other service on either host uses',
-             'echo "Save this token securely:'),
-            ('# From host A:', 'http://127.0.0.1:8788/'),
-        ]:
-            with self.subTest(first=first):
-                a = next(i for i, l in enumerate(source) if first in l)
-                b = next(i for i, l in enumerate(source) if last in l)
-                self.assertIn('\n'.join(source[a:b + 1]), fixture)
+        for path, first, last in self.BLOCKS:
+            with self.subTest(path=path, first=first):
+                self.assertIn(self._block(self._git_show(path), first, last), fixture)
 
 
 def _tracked_markdown() -> list[str]:
