@@ -1537,305 +1537,260 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
 class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
     """A bound named in prose and asserted nowhere is a claim, not a bound.
 
-    ONE PIN PER BOUND, AND THE MAPPING IS CHECKED RATHER THAN COUNTED. The module
-    docstring tags every bound it discloses `BOUND(<slug>)`; `PINS` below maps each
-    slug to the test that pins it, and
-    `test_the_bounds_NAMED_upstairs_are_exactly_the_bounds_pinned_here` asserts the
-    two sets are equal in BOTH directions. That guard is the repair, and the thing
-    it repairs is a COUNT: this docstring, DL-324 and `docs/CHANGELOG.md` each said
-    "the five disclosed bounds ... now have one" while ELEVEN of nineteen had no
-    pin at all — and before that this same docstring said "the two" while asserting
-    one. A count is a second thing to keep true, and every bound added falsifies it
-    without touching a line of it. A set that is checked cannot go stale quietly.
+    The tool's docstring tags every bound it discloses `BOUND(<slug>)`; `PINS` holds,
+    per slug, the bytes of whole docs and the verdict the program must return for
+    each. The tests below check that both name the same bounds, that every verdict
+    still holds, and that each direction a disclosure names has a payload.
 
     Each pin fixes the CURRENT behaviour, so closing a bound reds this class and
-    forces the disclosure to be rewritten instead of being left saying the bound is
-    still open. A green that only ever passes proves nothing, so each case also
-    carries the payload that DOES red — the same bytes with the blockquote marker
-    removed, the same command without the function around it — which is what makes
-    the green a measurement of the bound rather than of the fixture.
+    forces the disclosure to be rewritten. A silent bound also carries the payload
+    that DOES red, the same bytes without the thing the bound is about: that is what
+    makes the green a measurement of the bound and not of a doc nothing scanned.
 
-    ⚠ A NAME MAPPING IS NOT A BEHAVIOUR, WHICH IS WHAT THE FIFTH ROUND'S GUARD COULD
-    NOT SEE. Both sets it compares are lists of NAMES, so both stay complete while a
-    bullet describes behaviour the tool does not have: `BOUND(heredoc)` named an
-    `argv` false positive for every heredoc body, and an assignment-shaped body had
-    been silently green the whole time. So each pin now carries its PAYLOADS AS DATA
-    — the bytes of a doc and the verdict this program must return for it — and the
-    two tests below re-run every one of them and require a payload in every direction
-    the disclosure's own markers name.
+    ⚠ SOME OF THESE ARE FALSE POSITIVES RATHER THAN SILENT GREENS, pinned in that
+    direction on purpose: a loud arm can be waived, so it is disclosed and not fixed.
+    Which ones they are is read out of the tool's own markers.
 
-    WHAT EACH PIN'S GREEN IS WORTH. Where a one-line mutation can CLOSE a bound,
-    the pin was watched failing under it (`COMMAND_PREFIXES` losing `timeout`,
-    `STDIN_SINKS` losing `openssl`, `READING_COMMANDS` losing `tee`, the splitter's
-    separator set losing `(){}`, and either half of the tag↔pin mapping above).
-    Where no cheap mutation exists — an indented-block parser, function / loop /
-    alias / `eval` resolution, following a value across an assignment, a
-    whole-environment printer arm — the RED TWIN in the same test is what the green
-    is measured against, and it is the only thing standing between these cases and
-    a suite of assertions that pass because nothing was scanned.
-
-    ⚠ SOME OF THESE ARE FALSE POSITIVES RATHER THAN SILENT GREENS, and are pinned in
-    that direction on purpose: `prefix-operand` reds naming a command `5`,
-    `tee-outside-a-pipeline` renders a message that names the wrong direction, and
-    `heredoc` reds on a command-shaped body while staying silent on an
-    assignment-shaped one. A loud arm is waivable, which is why it is disclosed
-    rather than fixed; the pin exists so that fixing it forces the disclosure to move
-    with it. WHICH bounds those are is not a list kept here — it is read out of the
-    tool's own markers by
-    `test_a_bound_declares_a_payload_in_every_DIRECTION_its_prose_names`, because a
-    list here would be one more thing to keep true.
-
-    ⛔ AND THE LIMIT NONE OF THIS TOUCHES: every mechanism in this class reads the
-    DISCLOSED list. A bound nobody wrote down has no tag, no pin and no payload, and
-    nothing here is looking for it.
+    ⛔ THE LIMIT: everything here reads the DISCLOSED list. A bound nobody wrote down
+    has no tag and no payload, and nothing here is looking for it.
     """
 
-    #: slug in the module docstring's `BOUND(<slug>)` tag → (the test that pins it,
-    #: the payloads it is disclosed over). A dotted test name is a pin that already
-    #: lived in another class, because the bound is about what is READ rather than
-    #: about how shell is parsed; it is referenced here rather than copied, so there
-    #: is still exactly one pin per bound.
-    #:
-    #: THE PAYLOADS ARE WHAT MAKES THIS A REGISTRY OF BEHAVIOUR RATHER THAN OF NAMES.
-    #: Each is a whole doc plus the verdict this program must return for it, re-run by
-    #: `test_every_DECLARED_PAYLOAD_still_gets_its_DECLARED_VERDICT`. Rewriting a
-    #: disclosure without moving the behaviour — or moving the behaviour without
-    #: rewriting the disclosure — reds here.
-    #:
-    #: Where a payload here repeats one inside the method that pins the same bound,
-    #: that overlap is deliberate rather than missed: the METHOD carries what a table
-    #: cannot — the message text, the red twin read in context — and the TABLE
-    #: carries the disclosure-level witness over every bound uniformly. Both assert
-    #: against the live program, so a behaviour change reds both; neither can go
-    #: quietly stale against the other.
+    #: slug in the tool's `BOUND(<slug>)` tag → the payloads the bound is disclosed
+    #: over. A comment here adds to the tool's own paragraph on the bound.
     PINS = {
         'not-markdown': (
-            'ThisCheckoutIsGreen.test_the_fixture_is_out_of_the_default_walk', (
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), (), 'leak.sh'),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), (), 'leak.sh'),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
+        ),
+        # Only fences are found, so the block is invisible rather than merely unparsed.
         'indented-block': (
-            'test_a_four_space_INDENTED_block_is_not_a_fence', (
-                Payload('Read it back yourself:\n\n'
-                        '    echo "$BRIDGE_WEBHOOK_SECRET"\n\ndone.\n', ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
-            )),
+            Payload('Read it back yourself:\n\n'
+                    '    echo "$BRIDGE_WEBHOOK_SECRET"\n\ndone.\n', ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
+        ),
         'non-shell-info': (
-            'ProseIsNeverRead.test_a_non_shell_fence_is_not_executable', (
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', 'text'), ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', 'json'), ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', 'text'), ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', 'json'), ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
+        ),
+        # Braces around the language are not in SHELL_INFO.
         'pandoc-info': (
-            'test_a_pandoc_or_quarto_INFO_STRING_reads_as_a_non_shell_fence', (
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', '{bash}'), ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', '{.bash}'), ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', '{bash}'), ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', '{.bash}'), ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n', '{sh}'), ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
+        ),
+        # An opener is matched after leading WHITESPACE only.
         'blockquote-fence': (
-            'test_a_fence_inside_a_BLOCKQUOTE_is_not_seen_as_a_fence_at_all', (
-                Payload('> ```bash\n> echo "$BRIDGE_WEBHOOK_SECRET"\n> ```\n', ()),
-                Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
-            )),
+            Payload('> ```bash\n> echo "$BRIDGE_WEBHOOK_SECRET"\n> ```\n', ()),
+            Payload(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'), ('stdout',)),
+        ),
         'root-prompt': (
-            'test_a_ROOT_PROMPT_line_in_a_prompt_style_fence_is_never_read', (
-                Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET"\n', 'console'), ()),
-                Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET"\n',
-                               'shell-session'), ()),
-                Payload(_fence('# curl -H "Authorization: Bearer '
-                               '$BRIDGE_CHANNEL_TOKEN" http://x/\n', 'console'), ()),
-                Payload(_fence('# echo "${BRIDGE_WEBHOOK_SECRET:-none}"\n',
-                               'console'), ()),
-                Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET" >> /var/log/x.log\n',
-                               'console'), ()),
-                # The `history` leg of the five this bound's prose claims green.
-                # It was claimed and unpinned: `history` is the one rule that reads
-                # a LITERAL rather than an expansion, so a payload naming a secret
-                # by `$NAME` could not have exercised it.
-                Payload(_fence('# printf \'%s\' "placeholder-value" > '
-                               '/etc/bridge/webhook-secret-scope-kanban\n',
-                               'console'), ()),
-                Payload(_fence('$ printf \'%s\' "placeholder-value" > '
-                               '/etc/bridge/webhook-secret-scope-kanban\n',
-                               'console'), ('history',)),
-                Payload(_fence('$ echo "$BRIDGE_WEBHOOK_SECRET"\n', 'console'),
-                        ('stdout',)),
-                Payload(_fence('$ curl -H "Authorization: Bearer '
-                               '$BRIDGE_CHANNEL_TOKEN" http://x/\n', 'console'),
-                        ('argv',)),
-            )),
+            Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET"\n', 'console'), ()),
+            Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET"\n',
+                           'shell-session'), ()),
+            Payload(_fence('# curl -H "Authorization: Bearer '
+                           '$BRIDGE_CHANNEL_TOKEN" http://x/\n', 'console'), ()),
+            Payload(_fence('# echo "${BRIDGE_WEBHOOK_SECRET:-none}"\n',
+                           'console'), ()),
+            Payload(_fence('# echo "$BRIDGE_WEBHOOK_SECRET" >> /var/log/x.log\n',
+                           'console'), ()),
+            # `history` is the one rule that reads a LITERAL rather than an
+            # expansion, so a payload naming a secret by `$NAME` cannot exercise it.
+            Payload(_fence('# printf \'%s\' "placeholder-value" > '
+                           '/etc/bridge/webhook-secret-scope-kanban\n',
+                           'console'), ()),
+            Payload(_fence('$ printf \'%s\' "placeholder-value" > '
+                           '/etc/bridge/webhook-secret-scope-kanban\n',
+                           'console'), ('history',)),
+            Payload(_fence('$ echo "$BRIDGE_WEBHOOK_SECRET"\n', 'console'),
+                    ('stdout',)),
+            Payload(_fence('$ curl -H "Authorization: Bearer '
+                           '$BRIDGE_CHANNEL_TOKEN" http://x/\n', 'console'),
+                    ('argv',)),
+        ),
+        # Only a NAME the vocabulary recognises is read as holding a secret, so one
+        # assignment is enough to lose the value.
         'variable-routing': (
-            'test_a_value_routed_through_several_VARIABLES_is_not_followed', (
-                Payload(_fence('X="$SECRET"\necho "$X"\n'), ()),
-                Payload(_fence('X="$SECRET"\nY="$X"\necho "$Y"\n'), ()),
-                Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('X="$SECRET"\necho "$X"\n'), ()),
+            Payload(_fence('X="$SECRET"\nY="$X"\necho "$Y"\n'), ()),
+            Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
+        ),
+        # A body that NAMES a secret still reds (last payload), so this bound is not
+        # "functions are invisible": what is lost is the value handed in as a PARAMETER.
         'function': (
-            'test_a_value_routed_through_a_FUNCTION_parameter_is_not_followed', (
-                Payload(_fence('show() { cat "$1"; }\nshow "$TOKEN_FILE"\n'), ()),
-                Payload(_fence('cat "$TOKEN_FILE"\n'), ('stdout',)),
-                Payload(_fence('show() { cat "$TOKEN_FILE"; }\nshow\n'), ('stdout',)),
-            )),
+            Payload(_fence('show() { cat "$1"; }\nshow "$TOKEN_FILE"\n'), ()),
+            Payload(_fence('cat "$TOKEN_FILE"\n'), ('stdout',)),
+            Payload(_fence('show() { cat "$TOKEN_FILE"; }\nshow\n'), ('stdout',)),
+        ),
         'loop': (
-            'test_a_value_routed_through_a_LOOP_variable_is_not_followed', (
-                Payload(_fence('for f in "$TOKEN_FILE"; do cat "$f"; done\n'), ()),
-                Payload(_fence('cat "$TOKEN_FILE"\n'), ('stdout',)),
-            )),
+            Payload(_fence('for f in "$TOKEN_FILE"; do cat "$f"; done\n'), ()),
+            Payload(_fence('cat "$TOKEN_FILE"\n'), ('stdout',)),
+        ),
+        # `alias` is a builtin, so the `argv` rule skips it, and it prints nothing, so
+        # the `stdout` rule has nothing to read. The call site carries no expansion at
+        # all.
         'alias': (
-            'test_an_ALIAS_body_is_never_resolved', (
-                Payload(_fence('alias leak=\'echo "$SECRET"\'\nleak\n'), ()),
-                Payload(_fence('alias leak="echo $SECRET"\nleak\n'), ()),
-                Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('alias leak=\'echo "$SECRET"\'\nleak\n'), ()),
+            Payload(_fence('alias leak="echo $SECRET"\nleak\n'), ()),
+            Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
+        ),
+        # `eval` is a builtin, so unlike `sh -c` its double-quoted spelling is not an
+        # `argv` finding either.
         'eval': (
-            'test_an_eval_STRING_OPERAND_is_not_recursed_into', (
-                Payload(_fence('eval "echo $SECRET"\n'), ()),
-                Payload(_fence("eval 'echo \"$SECRET\"'\n"), ()),
-                Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
-            )),
+            Payload(_fence('eval "echo $SECRET"\n'), ()),
+            Payload(_fence('eval "echo \\$SECRET"\n'), ()),
+            Payload(_fence("eval 'echo \"$SECRET\"'\n"), ()),
+            Payload(_fence('echo "$SECRET"\n'), ('stdout',)),
+        ),
+        # The red is not the bound but the correct answer: the PARENT shell expands a
+        # double-quoted operand into the child's argv before the child starts.
         'sh-c-operand': (
-            'test_a_single_quoted_sh_c_OPERAND_is_not_recursed_into', (
-                Payload(_fence('sh -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n'), ()),
-                Payload(_fence('bash -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n'), ()),
-                Payload(_fence('sh -c "echo $BRIDGE_WEBHOOK_SECRET"\n'), ('argv',)),
-            )),
+            Payload(_fence('sh -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n'), ()),
+            Payload(_fence('bash -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n'), ()),
+            Payload(_fence('sh -c "echo $BRIDGE_WEBHOOK_SECRET"\n'), ('argv',)),
+        ),
         'heredoc': (
-            'test_a_heredoc_body_is_read_as_commands_in_BOTH_DIRECTIONS', (
-                Payload(_fence('cat <<EOF > /etc/bridge/app.conf\n'
-                               'secret = "$BRIDGE_SECRET"\nEOF\n'), ('argv',)),
-                Payload(_fence("cat <<'EOF' > /etc/bridge/app.conf\n"
-                               'secret = "$BRIDGE_SECRET"\nEOF\n'), ('argv',)),
-                Payload(_fence('cat <<EOF\ntoken=$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
-                Payload(_fence('cat <<EOF\nexport TOKEN=$BRIDGE_CHANNEL_TOKEN\n'
-                               'EOF\n'), ()),
-                Payload(_fence('cat <<EOF\n$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
-                Payload(_fence('cat <<-EOF\ntoken=$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
-                Payload(_fence('cat <<EOF | base64\ntoken=$BRIDGE_CHANNEL_TOKEN\n'
-                               'EOF\n'), ()),
-            )),
+            Payload(_fence('cat <<EOF > /etc/bridge/app.conf\n'
+                           'secret = "$BRIDGE_SECRET"\nEOF\n'), ('argv',)),
+            Payload(_fence("cat <<'EOF' > /etc/bridge/app.conf\n"
+                           'secret = "$BRIDGE_SECRET"\nEOF\n'), ('argv',)),
+            Payload(_fence('cat <<EOF\ntoken=$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
+            Payload(_fence('cat <<EOF\nexport TOKEN=$BRIDGE_CHANNEL_TOKEN\n'
+                           'EOF\n'), ()),
+            Payload(_fence('cat <<EOF\n$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
+            Payload(_fence('cat <<-EOF\ntoken=$BRIDGE_CHANNEL_TOKEN\nEOF\n'), ()),
+            Payload(_fence('cat <<EOF | base64\ntoken=$BRIDGE_CHANNEL_TOKEN\n'
+                           'EOF\n'), ()),
+        ),
+        # The reading command's input path is `&3`, and nothing carries the opener's
+        # path forward to it.
         'no-fd-table': (
-            'test_there_is_no_fd_TABLE_so_an_opened_secret_file_is_lost', (
-                Payload(_fence('exec 3< /etc/bridge/webhook-secret-scope\n'
-                               'cat <&3\n'), ()),
-                Payload(_fence('cat < /etc/bridge/webhook-secret-scope\n'),
-                        ('stdout',)),
-            )),
+            Payload(_fence('exec 3< /etc/bridge/webhook-secret-scope\n'
+                           'cat <&3\n'), ()),
+            Payload(_fence('cat < /etc/bridge/webhook-secret-scope\n'),
+                    ('stdout',)),
+        ),
+        # The expansion walk for a secret VALUE is not depth-limited (last payload), so
+        # this is a bound on the secret-FILE leg alone.
         'nested-substitution': (
-            'test_a_NESTED_substitution_is_read_one_level_deep_on_the_FILE_leg', (
-                Payload(_fence('echo "$(echo "$(cat "$TOKEN_FILE")")"\n'), ()),
-                Payload(_fence('echo "$(cat "$TOKEN_FILE")"\n'), ('stdout',)),
-                Payload(_fence('echo "$(echo "$SECRET")"\n'), ('stdout',)),
-            )),
+            Payload(_fence('echo "$(echo "$(cat "$TOKEN_FILE")")"\n'), ()),
+            Payload(_fence('echo "$(cat "$TOKEN_FILE")"\n'), ('stdout',)),
+            Payload(_fence('echo "$(echo "$SECRET")"\n'), ('stdout',)),
+        ),
         'group-tail': (
-            'test_a_pipeline_TAIL_that_is_a_GROUP_or_SUBSHELL_loses_the_mark', (
-                Payload(_fence('echo "$SECRET" | { base64; }\n'), ()),
-                Payload(_fence('echo "$SECRET" | (base64)\n'), ()),
-                Payload(_fence('echo "$SECRET" | base64\n'), ('stdout',)),
-                Payload(_fence('echo "$SECRET" |& base64\n'), ('stdout',)),
-            )),
+            Payload(_fence('echo "$SECRET" | { base64; }\n'), ()),
+            Payload(_fence('echo "$SECRET" | (base64)\n'), ()),
+            Payload(_fence('echo "$SECRET" | base64\n'), ('stdout',)),
+            Payload(_fence('echo "$SECRET" |& base64\n'), ('stdout',)),
+        ),
         'prefix-operand': (
-            'test_a_command_PREFIX_that_takes_an_operand_leaves_it_behind', (
-                Payload(_fence('printf \'%s\' "$SECRET" | timeout 5 sha256sum\n'),
-                        ('stdout',)),
-                Payload(_fence('printf \'%s\' "$SECRET" | sudo sha256sum\n'), ()),
-            )),
+            Payload(_fence('printf \'%s\' "$SECRET" | timeout 5 sha256sum\n'),
+                    ('stdout',)),
+            Payload(_fence('printf \'%s\' "$SECRET" | sudo sha256sum\n'), ()),
+        ),
+        # A bare dump resolves every value while naming none. The red says the green is
+        # the bound and not a broken vocabulary.
         'bare-env-dump': (
-            'test_a_WHOLE_ENVIRONMENT_dump_names_nothing_the_walk_can_find', (
-                Payload(_fence('env\n'), ()),
-                Payload(_fence('printenv\n'), ()),
-                Payload(_fence('env | grep SECRET\n'), ()),
-                Payload(_fence('printenv BRIDGE_WEBHOOK_SECRET\n'), ('stdout',)),
-            )),
+            Payload(_fence('env\n'), ()),
+            Payload(_fence('printenv\n'), ()),
+            Payload(_fence('env | grep SECRET\n'), ()),
+            Payload(_fence('printenv BRIDGE_WEBHOOK_SECRET\n'), ('stdout',)),
+        ),
         'bare-printer-dump': (
-            'test_a_bare_PRINTER_with_no_operand_is_the_same_bound', (
-                Payload(_fence('declare -p\n'), ()),
-                Payload(_fence('typeset -p\n'), ()),
-                Payload(_fence('export -p\n'), ()),
-                Payload(_fence('set\n'), ()),
-                Payload(_fence('declare -p BRIDGE_WEBHOOK_SECRET\n'), ('stdout',)),
-            )),
+            Payload(_fence('declare -p\n'), ()),
+            Payload(_fence('typeset -p\n'), ()),
+            Payload(_fence('export -p\n'), ()),
+            Payload(_fence('set\n'), ()),
+            Payload(_fence('declare -p BRIDGE_WEBHOOK_SECRET\n'), ('stdout',)),
+        ),
+        # Membership in STDIN_SINKS is per COMMAND, not per mode. The `-hmac` spelling
+        # is caught by the `argv` rule and does not depend on this leg, which keeps the
+        # bound narrow.
         'sink-in-another-mode': (
-            'test_a_SINK_whose_stdout_is_its_stdin_in_another_MODE', (
-                Payload(_fence('printf \'%s\' "$SECRET" | openssl base64\n'), ()),
-                Payload(_fence('printf \'%s\' "$SECRET" | openssl dgst -sha256\n'),
-                        ()),
-                Payload(_fence('printf \'%s\' "$SECRET" | base64\n'), ('stdout',)),
-                Payload(_fence('openssl dgst -sha256 -hmac "$SECRET" -hex\n'),
-                        ('argv',)),
-            )),
+            Payload(_fence('printf \'%s\' "$SECRET" | openssl base64\n'), ()),
+            Payload(_fence('printf \'%s\' "$SECRET" | openssl dgst -sha256\n'),
+                    ()),
+            Payload(_fence('printf \'%s\' "$SECRET" | base64\n'), ('stdout',)),
+            Payload(_fence('openssl dgst -sha256 -hmac "$SECRET" -hex\n'),
+                    ('argv',)),
+        ),
+        # `.env` is a SUBSTRING, so the template that ships, with placeholders and no
+        # value, matches it too. `cp .env.example .env` is the line the install runbooks
+        # carry, and `cp` is not a reading command: one wrong message, not a broken
+        # runbook.
         'env-template': (
-            'test_the_shipped_TEMPLATE_matches_the_secret_store_marker_too', (
-                Payload(_fence('cat .env.example\n'), ('stdout',)),
-                Payload(_fence('cp .env.example .env\n'), ()),
-                Payload(_fence('cat .env\n'), ('stdout',)),
-            )),
+            Payload(_fence('cat .env.example\n'), ('stdout',)),
+            Payload(_fence('cp .env.example .env\n'), ()),
+            Payload(_fence('cat .env\n'), ('stdout',)),
+        ),
+        # `agent-webhook-bridge/` is a SUBSTRING, so this project's own checkout matches
+        # it like the config store does. The `php … artisan` and URL payloads are green
+        # because neither command reads the path. The last payload is the unanchored
+        # LEFT side: a directory whose name ENDS in the segment, still a checkout.
         'source-checkout': (
-            'test_the_SOURCE_CHECKOUT_matches_the_config_store_marker_too', (
-                Payload(_fence('cat ~/agent-webhook-bridge/README.md\n'), ('stdout',)),
-                Payload(_fence('tail -f /var/www/agent-webhook-bridge/storage/logs/'
-                               'laravel.log\n'), ('stdout',)),
-                Payload(_fence('php /path/to/agent-webhook-bridge/artisan '
-                               'bridge:inbox\n'), ()),
-                Payload(_fence('curl -sSL https://raw.githubusercontent.com/PupFuzz/'
-                               'agent-webhook-bridge/dev/bin/x.py -o x.py\n'), ()),
-                Payload(_fence('cat ~/.config/agent-webhook-bridge/kanban.yml\n'),
-                        ('stdout',)),
-                Payload(_fence('cat ~/dev-agent-webhook-bridge/README.md\n'),
-                        ('stdout',)),
-            )),
+            Payload(_fence('cat ~/agent-webhook-bridge/README.md\n'), ('stdout',)),
+            Payload(_fence('tail -f /var/www/agent-webhook-bridge/storage/logs/'
+                           'laravel.log\n'), ('stdout',)),
+            Payload(_fence('php /path/to/agent-webhook-bridge/artisan '
+                           'bridge:inbox\n'), ()),
+            Payload(_fence('curl -sSL https://raw.githubusercontent.com/PupFuzz/'
+                           'agent-webhook-bridge/dev/bin/x.py -o x.py\n'), ()),
+            Payload(_fence('cat ~/.config/agent-webhook-bridge/kanban.yml\n'),
+                    ('stdout',)),
+            Payload(_fence('cat ~/dev-agent-webhook-bridge/README.md\n'),
+                    ('stdout',)),
+        ),
         'tee-outside-a-pipeline': (
-            'test_tee_OUTSIDE_a_pipeline_still_names_the_wrong_direction', (
-                Payload(_fence('tee /etc/bridge/webhook-secret-scope-kanban\n'),
-                        ('stdout',)),
-                Payload(_fence('printf \'%s\' "$SECRET" | tee '
-                               '/etc/bridge/webhook-secret-scope-kanban\n'),
-                        ('stdout',)),
-            )),
+            Payload(_fence('tee /etc/bridge/webhook-secret-scope-kanban\n'),
+                    ('stdout',)),
+            Payload(_fence('printf \'%s\' "$SECRET" | tee '
+                           '/etc/bridge/webhook-secret-scope-kanban\n'),
+                    ('stdout',)),
+        ),
+    }
+
+    #: slug → the test that asserts more about that bound than a verdict: a message
+    #: text, every info string, a control outside the bound. A dotted name is a test of
+    #: another class.
+    ALSO_PINNED_BY = {
+        'not-markdown':
+            'ThisCheckoutIsGreen.test_the_fixture_is_out_of_the_default_walk',
+        'non-shell-info':
+            'ProseIsNeverRead.test_a_non_shell_fence_is_not_executable',
+        'root-prompt':
+            'test_a_ROOT_PROMPT_line_in_a_prompt_style_fence_is_never_read',
+        'heredoc':
+            'test_a_heredoc_body_is_read_as_commands_in_BOTH_DIRECTIONS',
+        'group-tail':
+            'test_a_pipeline_TAIL_that_is_a_GROUP_or_SUBSHELL_loses_the_mark',
+        'prefix-operand':
+            'test_a_command_PREFIX_that_takes_an_operand_leaves_it_behind',
+        'tee-outside-a-pipeline':
+            'test_tee_OUTSIDE_a_pipeline_still_names_the_wrong_direction',
     }
 
     def test_the_bounds_NAMED_upstairs_are_exactly_the_bounds_pinned_here(self) -> None:
-        """The drift guard the three counts should have been.
-
-        Both failures this class has already had ran the SAME way — a bound
-        disclosed with no pin — so `disclosed <= PINS` alone would have caught
-        them. The other direction is here for the failure that has not happened
-        yet: a bound CLOSED, its tag deleted, and a pin left behind asserting
-        behaviour the tool no longer has, which is a green that means nothing.
-        """
+        """Both directions: a bound disclosed with no pin, and a pin left behind for a
+        bound that was closed and its tag deleted."""
         with open(_TOOL, encoding='utf-8') as fh:
             disclosed = set(re.findall(r'BOUND\(([a-z-]+)\)', fh.read()))
         self.assertEqual(disclosed, set(self.PINS),
                          'the module docstring and this class disagree about which '
                          'bounds exist')
-        for slug, (ref, _) in sorted(self.PINS.items()):
+        self.assertLessEqual(set(self.ALSO_PINNED_BY), set(self.PINS))
+        for slug, ref in sorted(self.ALSO_PINNED_BY.items()):
             owner_name, _sep, method = ref.rpartition('.')
             owner = globals()[owner_name] if owner_name else type(self)
             with self.subTest(bound=slug):
                 self.assertTrue(hasattr(owner, method), f'{ref} does not exist')
 
     def test_every_DECLARED_PAYLOAD_still_gets_its_DECLARED_VERDICT(self) -> None:
-        """The leg the tag↔pin guard cannot cover: that the DISCLOSURE is true of the
-        PROGRAM.
-
-        The guard above proves the two SETS agree. Both of them are lists of names,
-        so both can be complete while a bullet says the tool does one thing and the
-        tool does another — which is what had happened to BOUND(heredoc), whose prose
-        named an `argv` false positive for every body while an assignment-shaped body
-        had always been silently green. Each pin therefore carries the BYTES of a doc
-        and the verdict this program must return for it, and this test runs the lot
-        through the REAL entry point: `scan_paths` over a directory, not `scan_text`
-        over a string, because BOUND(not-markdown) is about which files are read at
-        all.
-
-        ⛔ WHAT THIS CANNOT CLOSE, AND IT IS NOT A DETAIL: a bound nobody wrote down.
-        Every mechanism here — the tag scan, the pin registry, this payload table —
-        reads the DISCLOSED list, so an unnamed bound has no tag, no pin, no payload
-        and nothing looking for it. This proves the disclosed bounds behave as
-        disclosed. It says nothing whatever about the undisclosed ones, and no
-        arrangement of this file could.
-        """
+        """That the DISCLOSURE is true of the PROGRAM; the test above compares names
+        only. It runs the real entry point, `scan_paths` over a directory, because
+        BOUND(not-markdown) is about which files are read at all."""
         seen = 0
-        for slug, (_, payloads) in sorted(self.PINS.items()):
+        for slug, payloads in sorted(self.PINS.items()):
             self.assertTrue(payloads, f'{slug} discloses a bound and declares no '
                                       f'payload, so nothing checks its prose')
             for index, payload in enumerate(payloads):
@@ -1868,14 +1823,9 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
                 for slug, text in zip(parts[1::2], parts[2::2])}
 
     def test_a_bound_declares_a_payload_in_every_DIRECTION_its_prose_names(self) -> None:
-        """A payload table can be complete and still one-sided.
-
-        BOUND(heredoc) is why this exists: its bullet named a loud false positive, its
-        pin asserted that loud arm, and the silent arm — the shape a real config
-        heredoc actually has — was disclosed nowhere and pinned nowhere. Direction is
-        therefore read off the disclosure's own markers and REQUIRED of the data, so
-        a bound cannot name a direction that nothing exercises.
-        """
+        """A payload table can be complete and still one-sided: a bound with a loud and
+        a silent arm could pin only one of them. So the direction is read off the
+        disclosure's own markers and REQUIRED of the data."""
         segments = self._disclosures()
         self.assertEqual(set(self.PINS), set(segments),
                          'a bound is disclosed somewhere other than in its own '
@@ -1892,7 +1842,7 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
                     if other != slug:
                         self.assertNotIn(f'BOUND({other})', text,
                                          'one bullet swallowed another')
-                verdicts = [p.verdict for p in self.PINS[slug][1]]
+                verdicts = [p.verdict for p in self.PINS[slug]]
                 if slug in loud:
                     self.assertTrue(any(v for v in verdicts),
                                     'disclosed as a FALSE POSITIVE and no payload '
@@ -1901,102 +1851,6 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
                     self.assertIn((), verdicts,
                                   'a silent direction is disclosed and no payload '
                                   'here is green')
-
-    def test_the_SOURCE_CHECKOUT_matches_the_config_store_marker_too(self) -> None:
-        """`agent-webhook-bridge/` is a SUBSTRING, so this project's own source
-        CHECKOUT — spelled the same way as the config store under `~/.config/` —
-        matches it too, and a reader on any ordinary file in it reds naming a secret
-        store that holds none.
-
-        The green is what says this is one wrong message rather than a broken
-        runbook: `php /path/to/agent-webhook-bridge/artisan …` is the invocation
-        shape `docs/consumer-guide.md` and `docs/multi-host.md` carry (in a `json`
-        and an un-tagged fence, neither of which this tool reads as shell), and it is
-        green even in a `bash` fence, because `php` is not a reading command; a URL
-        carrying the same segment is green for the same reason. The last case is the
-        red twin the bound is measured against — a reader on the real store, which is
-        the finding the marker exists to produce.
-
-        The LAST case is the direction the bullet's "unanchored on the left" sentence
-        names: a directory whose name ENDS in the segment matches too, and it is
-        still a checkout, so it belongs to this bound rather than beside it.
-        """
-        self.assertEqual(['stdout'], _rules('cat ~/agent-webhook-bridge/README.md\n'))
-        self.assertEqual(['stdout'], _rules(
-            'tail -f /var/www/agent-webhook-bridge/storage/logs/laravel.log\n'))
-        self.assertEqual([], _rules(
-            'php /path/to/agent-webhook-bridge/artisan bridge:inbox\n'))
-        self.assertEqual([], _rules(
-            'curl -sSL https://raw.githubusercontent.com/PupFuzz/'
-            'agent-webhook-bridge/dev/bin/x.py -o x.py\n'))
-        self.assertEqual(['stdout'], _rules(
-            'cat ~/.config/agent-webhook-bridge/kanban.yml\n'))
-        self.assertEqual(['stdout'], _rules(
-            'cat ~/dev-agent-webhook-bridge/README.md\n'))
-
-    def test_the_shipped_TEMPLATE_matches_the_secret_store_marker_too(self) -> None:
-        """`.env` is a SUBSTRING, so `.env.example` — the template that ships, with
-        placeholders and no value — matches it too, and a reader on the template
-        reds naming a secret store that holds none.
-
-        The green is what says this is one wrong message rather than a broken
-        runbook: `cp .env.example .env` is the line `CLAUDE_DEPLOYMENT.md` and
-        `CLAUDE_GOTCHAS.md` actually contain, and `cp` is not a reading command. The
-        third case is the red twin the bound is measured against — the same command
-        on the populated file, which is the finding the marker exists to produce.
-        """
-        self.assertEqual(['stdout'], _rules('cat .env.example\n'))
-        self.assertEqual([], _rules('cp .env.example .env\n'))
-        self.assertEqual(['stdout'], _rules('cat .env\n'))
-
-    def test_a_four_space_INDENTED_block_is_not_a_fence(self) -> None:
-        """Only fences are found, so an indented block is invisible rather than
-        merely unparsed. The same bytes inside a fence red."""
-        self.assertEqual([], [f.rule for f in _scan(
-            'Read it back yourself:\n\n    echo "$BRIDGE_WEBHOOK_SECRET"\n\ndone.\n')])
-        self.assertEqual(['stdout'], _rules('echo "$BRIDGE_WEBHOOK_SECRET"\n'))
-
-    def test_a_value_routed_through_several_VARIABLES_is_not_followed(self) -> None:
-        """Only a NAME the vocabulary recognises is read as holding a secret, so one
-        assignment is enough to lose the value."""
-        self.assertEqual([], _rules('X="$SECRET"\necho "$X"\n'))
-        self.assertEqual([], _rules('X="$SECRET"\nY="$X"\necho "$Y"\n'))
-        self.assertEqual(['stdout'], _rules('echo "$SECRET"\n'))
-
-    def test_a_value_routed_through_a_FUNCTION_parameter_is_not_followed(self) -> None:
-        """A function BODY's commands are read as ordinary top-level commands — so a
-        body that NAMES a secret still reds, and this bound is not "functions are
-        invisible". What is lost is the value handed in as a PARAMETER."""
-        self.assertEqual([], _rules('show() { cat "$1"; }\nshow "$TOKEN_FILE"\n'))
-        self.assertEqual(['stdout'], _rules('cat "$TOKEN_FILE"\n'))
-        self.assertEqual(['stdout'], _rules('show() { cat "$TOKEN_FILE"; }\nshow\n'))
-
-    def test_a_value_routed_through_a_LOOP_variable_is_not_followed(self) -> None:
-        """The same act through a loop variable rather than a parameter."""
-        self.assertEqual([], _rules(
-            'for f in "$TOKEN_FILE"; do cat "$f"; done\n'))
-        self.assertEqual(['stdout'], _rules('cat "$TOKEN_FILE"\n'))
-
-    def test_an_ALIAS_body_is_never_resolved(self) -> None:
-        """`alias` is a shell builtin, so the `argv` rule skips it, and it is not a
-        printing command, so the `stdout` rule has nothing to read. The call site
-        carries no expansion at all."""
-        for body in ('alias leak=\'echo "$SECRET"\'\nleak\n',
-                     'alias leak="echo $SECRET"\nleak\n'):
-            with self.subTest(body=body.strip()):
-                self.assertEqual([], _rules(body))
-        self.assertEqual(['stdout'], _rules('echo "$SECRET"\n'))
-
-    def test_an_eval_STRING_OPERAND_is_not_recursed_into(self) -> None:
-        """Read as an ordinary argument, exactly as `sh -c`'s is — and because
-        `eval` is a builtin the `argv` rule does not report it either, so all three
-        spellings are green."""
-        for body in ('eval "echo $SECRET"\n',
-                     'eval "echo \\$SECRET"\n',
-                     "eval 'echo \"$SECRET\"'\n"):
-            with self.subTest(body=body.strip()):
-                self.assertEqual([], _rules(body))
-        self.assertEqual(['stdout'], _rules('echo "$SECRET"\n'))
 
     def test_a_pipeline_TAIL_that_is_a_GROUP_or_SUBSHELL_loses_the_mark(self) -> None:
         """`_split_segments` ends the pipeline at the standalone `{` / `(`, so the
@@ -2022,43 +1876,10 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
         self.assertIn('ends at `5`', findings[0].message)
         self.assertEqual([], _rules('printf \'%s\' "$SECRET" | sudo sha256sum\n'))
 
-    def test_a_WHOLE_ENVIRONMENT_dump_names_nothing_the_walk_can_find(self) -> None:
-        """Bare `env` / `printenv` resolves every value while naming none, so there
-        is no `$`-expansion and no secret NAME for any rule to read. Given an
-        OPERAND `printenv` reds — the control that says this green is the bound and
-        not a broken vocabulary."""
-        for body in ('env\n', 'printenv\n', 'env | grep SECRET\n'):
-            with self.subTest(body=body.strip()):
-                self.assertEqual([], _rules(body))
-        self.assertEqual(['stdout'], _rules('printenv BRIDGE_WEBHOOK_SECRET\n'))
-
-    def test_a_bare_PRINTER_with_no_operand_is_the_same_bound(self) -> None:
-        """`declare -p` and friends with no operand dump the whole set."""
-        for body in ('declare -p\n', 'typeset -p\n', 'export -p\n', 'set\n'):
-            with self.subTest(body=body.strip()):
-                self.assertEqual([], _rules(body))
-        self.assertEqual(['stdout'],
-                         _rules('declare -p BRIDGE_WEBHOOK_SECRET\n'))
-
-    def test_a_SINK_whose_stdout_is_its_stdin_in_another_MODE(self) -> None:
-        """Membership in STDIN_SINKS is per-COMMAND, not per-mode. `openssl` is
-        listed because `dgst` is a form the rule prescribes, so `| openssl base64`
-        prints the value and is green. Its argv-borne twin — the DL-322 member — is
-        caught by the `argv` rule and does not depend on this leg, which is what
-        keeps the bound narrow."""
-        self.assertEqual([], _rules('printf \'%s\' "$SECRET" | openssl base64\n'))
-        self.assertEqual([], _rules(
-            'printf \'%s\' "$SECRET" | openssl dgst -sha256\n'))
-        self.assertEqual(['stdout'], _rules('printf \'%s\' "$SECRET" | base64\n'))
-        self.assertEqual(['argv'],
-                         _rules('openssl dgst -sha256 -hmac "$SECRET" -hex\n'))
-
     def test_tee_OUTSIDE_a_pipeline_still_names_the_wrong_direction(self) -> None:
-        """The second false positive, and the one whose MESSAGE is false: `tee <path>`
-        on its own WRITES that path, and the reader message says it puts the file's
-        contents on stdout. Inside a secret-carrying pipeline the tail message — the
-        true one — fires instead, which is the fix DL-324's fourth round made and
-        the reason this remainder is worth pinning rather than assuming closed."""
+        """A false positive whose MESSAGE is false: `tee <path>` on its own WRITES that
+        path, and the reader message says it puts the file's contents on stdout. Inside
+        a secret-carrying pipeline the tail message, the true one, fires instead."""
         alone = _scan('```bash\ntee /etc/bridge/webhook-secret-scope-kanban\n```\n')
         self.assertEqual(['stdout'], [f.rule for f in alone])
         self.assertIn('puts the contents of', alone[0].message)
@@ -2069,19 +1890,11 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
 
     def test_a_heredoc_body_is_read_as_commands_in_BOTH_DIRECTIONS(self) -> None:
         """A heredoc is not tracked at all, and WHICH WAY that is wrong depends on the
-        body — which the disclosure got wrong twice.
-
-        The fourth round scoped it to an UNQUOTED `<<EOF` and the fifth widened it to
-        both quotings, but both wrote the bound as a FALSE POSITIVE full stop. It is
-        that only for a body the reader parses as a command carrying a secret in an
-        ARGUMENT. The commoner config shape is SILENT: `token=$SECRET` is eaten whole
-        by the assignment-prefix strip in `_read_command`, `export TOKEN=$SECRET`
-        names a builtin the `argv` rule skips and no printing rule reads, and a bare
-        `$SECRET` line puts the expansion in the command NAME. So the arm an author
-        SEES is loud and the arm that would matter is silent, in every heredoc
-        spelling. Wording, not the parser: teaching it heredocs changes what CI
-        rejects.
-        """
+        body. One that reads as a command with a secret in an ARGUMENT is a false
+        positive. The commoner config shape is SILENT: `token=$SECRET` is eaten whole
+        by the assignment-prefix strip, `export TOKEN=$SECRET` names a builtin the
+        `argv` rule skips and no printing rule reads, and a bare `$SECRET` line puts
+        the expansion in the command NAME."""
         for body in (
             'cat <<EOF > /etc/bridge/app.conf\nsecret = "$BRIDGE_SECRET"\nEOF\n',
             "cat <<'EOF' > /etc/bridge/app.conf\nsecret = \"$BRIDGE_SECRET\"\nEOF\n",
@@ -2107,12 +1920,9 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
 
     def test_a_ROOT_PROMPT_line_in_a_prompt_style_fence_is_never_read(self) -> None:
         """`_strip_comment` runs BEFORE the prompt strip, and to it a `#` starting a
-        word is a comment — so a root-prompt line is emptied and the command in it
-        never reaches a rule. The `#` arm of that prompt regex was therefore
-        UNREACHABLE, and the regex is narrowed to `$` so the source stops claiming
-        coverage it never had; the BEHAVIOUR is unchanged and disclosed as
-        BOUND(root-prompt), because closing it means ruling that a comment inside a
-        prompt-style fence is a command — a change to what CI rejects.
+        word is a comment, so a root-prompt line is emptied before any rule sees it.
+        Closing that means ruling that a comment inside a prompt-style fence is a
+        command, which would change what CI rejects.
 
         The `$ ` spelling of the identical line is the control: it reds, so the fence
         is being read and the green above is the prompt's doing.
@@ -2143,52 +1953,6 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
             ['stdout', 'waiver-no-reason'],
             sorted(f.rule for f in _scan('```console\n# doc-fence-lint: allow\n'
                                          '$ echo "$BRIDGE_WEBHOOK_SECRET"\n```\n')))
-
-    def test_a_fence_inside_a_BLOCKQUOTE_is_not_seen_as_a_fence_at_all(self) -> None:
-        """An opener is matched after leading WHITESPACE only, so `> ` in front of
-        the backticks makes the whole body invisible rather than merely unparsed."""
-        self.assertEqual([], [f.rule for f in _scan(
-            '> ```bash\n> echo "$BRIDGE_WEBHOOK_SECRET"\n> ```\n')])
-        self.assertEqual(['stdout'], _rules('echo "$BRIDGE_WEBHOOK_SECRET"\n'))
-
-    def test_a_pandoc_or_quarto_INFO_STRING_reads_as_a_non_shell_fence(self) -> None:
-        """Braces around the language are not in SHELL_INFO."""
-        for info in ('{bash}', '{.bash}', '{sh}'):
-            with self.subTest(info=info):
-                self.assertEqual([], [f.rule for f in _scan(
-                    f'```{info}\necho "$BRIDGE_WEBHOOK_SECRET"\n```\n')])
-        self.assertEqual(['stdout'], _rules('echo "$BRIDGE_WEBHOOK_SECRET"\n'))
-
-    def test_there_is_no_fd_TABLE_so_an_opened_secret_file_is_lost(self) -> None:
-        """`exec 3<` a secret file and the reading command's input path is `&3`;
-        nothing carries the opener's path forward to it. Spelled without the fd —
-        the same act — it reds."""
-        self.assertEqual([], _rules(
-            'exec 3< /etc/bridge/webhook-secret-scope\ncat <&3\n'))
-        self.assertEqual(['stdout'], _rules(
-            'cat < /etc/bridge/webhook-secret-scope\n'))
-
-    def test_a_single_quoted_sh_c_OPERAND_is_not_recursed_into(self) -> None:
-        """A `-c` string is read as an ordinary argument, exactly as `eval`'s is.
-        The double-quoted twin reds under `argv`, and that is not the bound but the
-        correct answer: the PARENT shell expands it into the child's argv before
-        the child starts."""
-        for body in (
-            'sh -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n',
-            'bash -c \'echo "$BRIDGE_WEBHOOK_SECRET"\'\n',
-        ):
-            with self.subTest(body=body.strip()):
-                self.assertEqual([], _rules(body))
-        self.assertEqual(['argv'], _rules('sh -c "echo $BRIDGE_WEBHOOK_SECRET"\n'))
-
-    def test_a_NESTED_substitution_is_read_one_level_deep_on_the_FILE_leg(self) -> None:
-        """`$(cat <secret file>)` marks its enclosing command; wrapped one level
-        further it does not. A nested secret VALUE expansion is unaffected — the
-        expansion walk is not depth-limited — which is what makes this a bound on
-        the FILE leg specifically."""
-        self.assertEqual(['stdout'], _rules('echo "$(cat "$TOKEN_FILE")"\n'))
-        self.assertEqual([], _rules('echo "$(echo "$(cat "$TOKEN_FILE")")"\n'))
-        self.assertEqual(['stdout'], _rules('echo "$(echo "$SECRET")"\n'))
 
 
 class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
