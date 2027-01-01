@@ -7,7 +7,7 @@ use Illuminate\Support\Carbon;
 
 /**
  * The ONE answer to "is this head settled, and how did it end?" over a list of its workflow runs
- * (card#11667) — used by `ci_await` on the list it reads from GitHub and by the per-head aggregate
+ * — used by `ci_await` on the list it reads from GitHub and by the per-head aggregate
  * on the runs the bridge tracked from `workflow_run` deliveries, so the two apply one predicate.
  * They judge different lists: the await only the runs a commit started (below), the aggregate
  * every run delivered.
@@ -29,20 +29,20 @@ use Illuminate\Support\Carbon;
  * that one reads JOBS and the base branch's required contexts, neither of which a run list
  * carries; the summary says so and names `ci-read` as the authoritative one.
  *
- * ⛔ SETTLED IS ONLY AS COMPLETE AS THE LIST IT JUDGES (card#11938). Over GitHub's own run list
+ * ⛔ SETTLED IS ONLY AS COMPLETE AS THE LIST IT JUDGES. Over GitHub's own run list
  * (`ci_await`) it says every run a commit started on the head is terminal — and `ci_await` reads
- * each deciding run's jobs before it believes that (card#12072), and refuses a list that omits a run
- * it already knows on the head as partial before it judges one (card#12197); over the runs the bridge was told of
+ * each deciding run's jobs before it believes that, and refuses a list that omits a run
+ * already known on the head ({@see KnownRuns}); over the runs the bridge was told of
  * (the per-head aggregate) it says only that those are — a workflow still queued that no delivery
  * has reported is not in that list. The payload's `basis` names which list it judged, and only a
  * GitHub read carries `all_terminal: true`.
  *
- * ⛔ AN AWAIT JUDGES ONLY THE RUNS A COMMIT STARTED (card#11958) — {@see ofCommit()}, over
+ * ⛔ AN AWAIT JUDGES ONLY THE RUNS A COMMIT STARTED — {@see ofCommit()}, over
  * {@see COMMIT_EVENTS}. A `schedule` or `workflow_dispatch` run fires on the default branch's
- * unchanged tip: a nightly run still going held the await open, and a nightly red (a CVE published
- * overnight) turned the wait red though the commit changed nothing. Those runs are dropped BEFORE
- * the latest run per workflow is picked, so a workflow that runs on `push` and on `schedule` is
- * decided by its push run, not by the newer nightly one. ⚠ Any event outside the list is dropped,
+ * unchanged tip: a nightly run still going would hold the await open, and a nightly red (a CVE
+ * published overnight) would turn the wait red though the commit changed nothing. Those runs are
+ * dropped BEFORE the latest run per workflow is picked, so a workflow that runs on `push` and on
+ * `schedule` is decided by its push run, not by the newer nightly one. ⚠ Any event outside the list is dropped,
  * even one a commit caused (`pull_request_target`, `merge_group`, an `on: workflow_run` follow-on):
  * its run neither holds the head open nor turns it red. The per-head aggregate still uses
  * {@see of()} — every run delivered, whatever started it.
@@ -53,7 +53,7 @@ final class HeadRuns
     public const GREEN_CONCLUSIONS = ['success', 'neutral', 'skipped'];
 
     /**
-     * The conclusions a red aggregate does NOT list (card#11667, sola-pm on rt#614): every other
+     * The conclusions a red aggregate does NOT list: every other
      * deciding run — `neutral` included, though it reads green — is named with its url, so a seat
      * can act without reading CI.
      */
@@ -71,16 +71,16 @@ final class HeadRuns
      */
     public const COMMIT_EVENTS = ['push', 'pull_request'];
 
-    /** `basis` of a `ci_settled` judged on GitHub's run list for the head: every run on it is terminal, and every job of each deciding run (card#12072). */
+    /** `basis` of a `ci_settled` judged on GitHub's run list for the head: every run on it is terminal, and every job of each deciding run. */
     public const BASIS_GITHUB_READ = 'github_read';
 
     /** `basis` of a `ci_settled` judged on the runs `workflow_run` deliveries reported: those are complete, nothing more. */
     public const BASIS_DELIVERED_RUNS = 'delivered_runs';
 
-    /** `source` of a `ci_settled` sent by the seat's own `ci_await` (card#12430). */
+    /** `source` of a `ci_settled` sent by the seat's own `ci_await`. */
     public const SOURCE_WAIT = 'wait';
 
-    /** `source` of a `ci_settled` sent by the per-head aggregate, {@see CiHeadAggregate} (card#12430). */
+    /** `source` of a `ci_settled` sent by the per-head aggregate, {@see CiHeadAggregate}. */
     public const SOURCE_AGGREGATE = 'aggregate';
 
     /**
@@ -235,7 +235,7 @@ final class HeadRuns
             'all_terminal' => $basis === self::BASIS_GITHUB_READ ? true : null,
             'runs_verdict' => $this->verdict(),
             'non_success_runs' => $this->nonSuccessRuns(),
-            'measured_at' => Carbon::instance($measuredAt)->utc()->format('Y-m-d\TH:i:s.v\Z'),
+            'measured_at' => self::instant($measuredAt),
         ];
     }
 
@@ -244,7 +244,7 @@ final class HeadRuns
     {
         $deciding = $this->decidingRuns();
         $superseded = count($this->runs) - count($deciding);
-        $where = "{$repoName}@".substr($headSha, 0, 12).($pr === null ? '' : " (PR #{$pr})");
+        $where = self::headLabel($repoName, $headSha, $pr);
         $delivered = $basis === self::BASIS_DELIVERED_RUNS;
         $head = $delivered ? "On {$where}, every workflow run delivered so far is complete" : "CI settled on {$where}";
         if ($this->verdict() === self::GREEN) {
@@ -258,6 +258,18 @@ final class HeadRuns
             .($delivered ? '. Decided from the workflow_run deliveries this bridge received, not GitHub\'s run list: a run no delivery has reported yet (one still queued) is not counted, and ci_await reads the full list' : '')
             .self::replacedClause($replacedBy)
             .'. Run-level only: ci-read stays the authoritative verdict (it reads jobs and the branch\'s required checks).';
+    }
+
+    /** How an event's summary names a head. */
+    public static function headLabel(string $repoName, string $headSha, ?int $pr): string
+    {
+        return "{$repoName}@".substr($headSha, 0, 12).($pr === null ? '' : " (PR #{$pr})");
+    }
+
+    /** How an event or an answer writes an instant: UTC, to the millisecond. */
+    public static function instant(DateTimeInterface $at): string
+    {
+        return Carbon::instance($at)->utc()->format('Y-m-d\TH:i:s.v\Z');
     }
 
     /**

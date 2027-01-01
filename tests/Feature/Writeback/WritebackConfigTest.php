@@ -1421,4 +1421,195 @@ class WritebackConfigTest extends TestCase
             'sets but no outcome' => ['{"started_from_stages":[94]}', 'mapping for owner/repo boards board 13 needs a non-empty stages object'],
         ];
     }
+
+    #[DataProvider('numericOutcomeKeys')]
+    public function test_a_numeric_outcome_key_is_refused(string $mapping, string $message): void
+    {
+        $this->write('{"mappings":{"owner/repo":'.$mapping.'}}');
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        WritebackConfig::load($this->dir);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function numericOutcomeKeys(): array
+    {
+        $allowed = '(allowed: started, opened, merged, merged_to_main, closed_unmerged)';
+
+        return [
+            'in stages, where the message names the key' => ['{"board_id":8,"stages":{"7":50}}', "writeback.json: mapping for owner/repo has an unknown stage outcome '7' {$allowed}"],
+            'in boards, where the message names its type' => ['{"board_id":8,"boards":{"13":{"7":50}}}', "writeback.json: mapping for owner/repo boards board 13 has an unknown stage outcome 'integer' {$allowed}"],
+        ];
+    }
+
+    /**
+     * Only the first fault of a mapping is reported, so the order of the checks decides what the
+     * operator reads. Each step repairs the fault the step before it reported, and nothing else.
+     */
+    public function test_the_faults_of_one_mapping_are_reported_in_a_fixed_order(): void
+    {
+        $mapping = [
+            'board_id' => 'x',
+            'stages' => 'x',
+            'started_from_stages' => 'x',
+            'unpark_from_stages' => 'x',
+            'hold_marker_tags' => 'x',
+            'draft_block_reason' => '',
+            'card_id_tag_template' => '',
+            'promote_on_release' => true,
+            'swimlane_id' => 'x',
+            'create_coord_cards' => true,
+            'coord_card_stage_id' => 'x',
+            'coord_card_terminal_stage_id' => 'x',
+            'move_coord_cards' => true,
+            'coord_card_lane_stage_ids' => 'x',
+            'issue_population' => 'x',
+            'boards' => 'x',
+        ];
+        $steps = [
+            [[], 'needs a numeric board_id'],
+            [['board_id' => 8], 'stages must be an object keyed by outcome'],
+            [['stages' => ['bogus' => 'x']], "has an unknown stage outcome 'bogus'"],
+            [['stages' => ['merged' => 'x']], "stage 'merged' must be a numeric workflow_stage_id"],
+            [['stages' => ['merged' => 52]], 'started_from_stages must be a list'],
+            [['started_from_stages' => [46]], 'unpark_from_stages must be a list'],
+            [['unpark_from_stages' => [46]], 'stage id(s) 46 appear in BOTH'],
+            [['unpark_from_stages' => [51]], 'hold_marker_tags must be a list'],
+            [['hold_marker_tags' => ['gate']], 'draft_block_reason must be a non-empty string'],
+            [['draft_block_reason' => 'draft'], 'card_id_tag_template must be a non-empty string'],
+            [['card_id_tag_template' => 'id:{n}'], 'sets promote_on_release but is missing'],
+            [['promote_on_release' => false], 'swimlane_id must be a numeric swimlane id'],
+            [['swimlane_id' => 31], 'coord_card_stage_id must be a numeric workflow_stage_id'],
+            [['coord_card_stage_id' => null], 'sets create_coord_cards but no coord_card_stage_id'],
+            [['create_coord_cards' => false], 'coord_card_terminal_stage_id must be a numeric workflow_stage_id'],
+            [['coord_card_terminal_stage_id' => null], 'sets move_coord_cards but no coord_card_terminal_stage_id'],
+            [['coord_card_terminal_stage_id' => 21], 'but no coord_card_stage_id — a reopened coord card'],
+            [['coord_card_stage_id' => 21], 'coord_card_terminal_stage_id must differ from coord_card_stage_id'],
+            [['coord_card_terminal_stage_id' => 99, 'move_coord_cards' => false], 'coord_card_lane_stage_ids must be a non-empty object'],
+            [['coord_card_lane_stage_ids' => ['urgent' => 'x']], "has an unknown lane 'urgent'"],
+            [['coord_card_lane_stage_ids' => ['now' => 'x']], "lane 'now' must be a numeric workflow_stage_id"],
+            [['coord_card_lane_stage_ids' => ['now' => 99, 'next' => 99]], "lane 'now' must differ from coord_card_terminal_stage_id"],
+            [['coord_card_lane_stage_ids' => ['now' => 13, 'next' => 13]], "maps lanes 'now' and 'next' to the same stage id 13"],
+            [['coord_card_lane_stage_ids' => ['now' => 13]], "must carry the 'later' lane"],
+            [['coord_card_lane_stage_ids' => ['later' => 15]], 'neither create_coord_cards nor move_coord_cards'],
+            [['move_coord_cards' => true], 'issue_population must be one of'],
+            [['issue_population' => 'all'], 'boards must be a non-empty object'],
+            [['boards' => ['x' => 'x']], "boards has a non-numeric board key 'x'"],
+            [['boards' => ['8' => 'x']], 'boards re-declares board_id 8'],
+            [['boards' => ['13' => 'x']], 'boards board 13 needs a non-empty stages object'],
+            [['boards' => ['13' => ['bogus' => 'x', 'started_from_stages' => 'x']]], 'boards board 13 started_from_stages must be a list'],
+            [['boards' => ['13' => ['bogus' => 'x']]], "boards board 13 has an unknown stage outcome 'bogus'"],
+            [['boards' => ['13' => ['merged' => 'x']]], "boards board 13 stage 'merged' must be a numeric workflow_stage_id"],
+        ];
+
+        foreach ($steps as [$repair, $message]) {
+            $mapping = array_replace($mapping, $repair);
+            $this->write((string) json_encode(['mappings' => ['owner/repo' => $mapping]]));
+            try {
+                WritebackConfig::load($this->dir);
+                $this->fail("the mapping loaded; expected: {$message}");
+            } catch (ConfigException $e) {
+                $this->assertStringStartsWith('writeback.json: mapping for owner/repo ', $e->getMessage());
+                $this->assertStringContainsString($message, $e->getMessage());
+            }
+        }
+
+        $mapping['boards'] = ['13' => ['merged' => 97]];
+        $this->write((string) json_encode(['mappings' => ['owner/repo' => $mapping]]));
+        $this->assertSame([8, 13], WritebackConfig::load($this->dir)?->mappingFor('owner/repo')?->declaredBoardIds());
+    }
+
+    /** Converting such a board_id to an integer raises an ErrorException, which callers do not expect. */
+    #[DataProvider('faultsBesideAnOversizedBoardId')]
+    public function test_another_fault_is_reported_before_an_oversized_board_id_is_converted(string $fault, string $message): void
+    {
+        $this->write('{"mappings":{"owner/repo":{"board_id":1e20,'.$fault.'}}}');
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        WritebackConfig::load($this->dir);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function faultsBesideAnOversizedBoardId(): array
+    {
+        return [
+            'in stages' => ['"stages":{"bogus":1}', "writeback.json: mapping for owner/repo has an unknown stage outcome 'bogus'"],
+            'in the key of a board' => ['"boards":{"x":{"opened":96}}', "writeback.json: mapping for owner/repo boards has a non-numeric board key 'x'"],
+        ];
+    }
+
+    public function test_a_fault_inside_a_mapping_is_reported_before_two_keys_naming_one_repo(): void
+    {
+        $this->write('{"mappings":{"owner/repo":{"board_id":8},"Owner/Repo":{"board_id":"x"}}}');
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('writeback.json: mapping for Owner/Repo needs a numeric board_id');
+        WritebackConfig::load($this->dir);
+    }
+
+    #[DataProvider('optionalMappingKeys')]
+    public function test_null_for_an_optional_key_means_the_key_is_absent(string $key): void
+    {
+        $this->write((string) json_encode(['mappings' => [
+            'owner/absent' => ['board_id' => 8],
+            'owner/null' => ['board_id' => 8, $key => null],
+        ]]));
+
+        $config = WritebackConfig::load($this->dir);
+        $this->assertEquals($config?->mappingFor('owner/absent'), $config?->mappingFor('owner/null'));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function optionalMappingKeys(): array
+    {
+        $keys = [
+            'stages', 'started_from_stages', 'unpark_from_stages', 'hold_marker_tags', 'draft_block_reason',
+            'revive_on_reopen', 'create_dependabot_cards', 'card_id_tag_template', 'create_coord_cards',
+            'coord_card_stage_id', 'coord_card_lane_stage_ids', 'move_coord_cards', 'coord_card_terminal_stage_id',
+            'issue_population', 'swimlane_id', 'draft_overlay', 'promote_on_release', 'write_token_path', 'boards',
+        ];
+
+        return array_combine($keys, array_map(fn (string $key) => [$key], $keys));
+    }
+
+    public function test_null_for_move_coord_cards_keeps_the_default_of_a_configured_terminal(): void
+    {
+        $this->write('{"mappings":{"owner/repo":{"board_id":8,"coord_card_stage_id":21,"coord_card_terminal_stage_id":99,"move_coord_cards":null}}}');
+
+        $this->assertTrue(WritebackConfig::load($this->dir)?->mappingFor('owner/repo')?->moveCoordCards);
+    }
+
+    public function test_a_non_numeric_identity_id_loads_as_null_and_keeps_the_mappings(): void
+    {
+        $this->write('{"identity_id":"someone","mappings":{"owner/repo":{"board_id":8}}}');
+
+        $config = WritebackConfig::load($this->dir);
+        $this->assertNotNull($config);
+        $this->assertNull($config->identityId);
+        $this->assertSame(8, $config->mappingFor('owner/repo')?->boardId);
+    }
+
+    #[DataProvider('badMappingsContainers')]
+    public function test_a_mappings_value_that_is_not_keyed_by_repo_throws(string $mappings, string $message): void
+    {
+        $this->write('{"mappings":'.$mappings.'}');
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        WritebackConfig::load($this->dir);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function badMappingsContainers(): array
+    {
+        $eachMapping = 'writeback.json: each mapping key must be a repo string and its value an object';
+
+        return [
+            'not an object' => ['"owner/repo"', 'writeback.json: mappings must be an object keyed by "owner/repo"'],
+            'a list' => ['[{"board_id":8}]', $eachMapping],
+            'a mapping that is not an object' => ['{"owner/repo":8}', $eachMapping],
+        ];
+    }
 }

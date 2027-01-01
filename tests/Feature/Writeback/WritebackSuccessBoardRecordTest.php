@@ -201,12 +201,12 @@ class WritebackSuccessBoardRecordTest extends TestCase
             'sites' => 1,
             'record' => 'PAIRED — `kanban_move_card: moved`; replaced the single config-sourced `board` key.',
         ],
-        'KanbanMoveCardHandler.php:stampCorrelationRefs' => [
+        'CorrelationRefStamper.php:stampCorrelationRefs' => [
             'sites' => 1,
             'record' => 'PAIRED — and load-bearing: on the already-in-stage self-heal this is the ONLY success '
                 .'record the delivery emits, since the `moved` line never fires there.',
         ],
-        'KanbanMoveCardHandler.php:addComment' => [
+        'CardNoteRecorder.php:addComment' => [
             'sites' => 1,
             'record' => 'PAIRED — the card note is a comment ROW written to the resolved card.',
         ],

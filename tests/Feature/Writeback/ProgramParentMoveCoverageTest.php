@@ -105,7 +105,7 @@ class ProgramParentMoveCoverageTest extends TestCase
         // board's mapped `started` column, from a `started_from_stages` column only.
         'Bridge/Tools/BoardTakeCardTool.php::start#1' => 'NON-TERMINAL: the start form moves a card only INTO the mapped `started` (In Progress) column, and only from a `started_from_stages` column, so it makes no completion claim about a parent',
         // The GitHub-PR event path — the FIRST consult (card#9929).
-        'Bridge/Handlers/KanbanMoveCardHandler.php::handle#1' => self::CONSULTS,
+        'Bridge/Handlers/KanbanMoveCardHandler.php::moveOrRefuse#1' => self::CONSULTS,
         // Shipped → Released. ⚠ THE WRITER THAT ACTUALLY FIRES on this install's releases.
         'Bridge/Handlers/KanbanPromoteReleasedHandler.php::promoteIfReleased#1' => 'TERMINAL: Shipped→Released; this body holds only the card id, and the consult is one frame up in the candidate scan where the ROW is — see UPSTREAM_CONSULTS, which checks that',
         // `bridge:reconcile --fix`, whose plan rows can carry a terminal target.

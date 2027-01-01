@@ -3,13 +3,15 @@
 namespace App\Models;
 
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\KnownRuns;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /**
  * One seat's declared wait for CI on one head (card#11200 / DL-452). Written, claimed and
- * deleted only by {@see CiAwaitService}; the row is data, the model carries no logic.
+ * deleted only by {@see CiAwaitService}, except `known_run_ids`, which {@see KnownRuns::acceptList()}
+ * writes; the row is data, the model carries no logic.
  *
  * @property int $id
  * @property string $uuid
