@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the two pure functions in provision-board-tools.py (FR #5010).
-
-Each must-fix has at least one case that goes RED if the guard is reverted:
-  - M1  full-line pubkey validation (multi-line / CRLF paste rejected)
-  - M3  HTTP->SSH re-provision deletes the sibling transport keys
-  - merge collision guard + refuse-on-unparseable + create-if-absent
-"""
+"""Unit tests for provision-board-tools.py: each of its modes, and the decisions under them."""
 
 import contextlib
 import functools
@@ -94,12 +88,30 @@ class _KeyFixtures:
         if cls.dir is not None:
             return
         cls.dir = tempfile.mkdtemp(prefix="pbt-keys-")
+        unittest.addModuleCleanup(shutil.rmtree, cls.dir)
         cls.plain = os.path.join(cls.dir, "plain")
         cls.encrypted = os.path.join(cls.dir, "encrypted")
         cls.other = os.path.join(cls.dir, "other")
         _mint_keypair(cls.plain)
         _mint_keypair(cls.encrypted, passphrase="a-real-passphrase")
         _mint_keypair(cls.other)
+
+
+def _unsafe_values(value):
+    """`value` with each tail that is unsafe in a line of `authorized_keys` or in a path. The
+    newline is its own case: a pattern's `$` also matches before a final newline, so only
+    `fullmatch` refuses it."""
+    return [value + tail for tail in ("\n", ";id", '"')]
+
+
+def _assert_unsafe_agents_refused(case, run):
+    """`run(argv)` drives one mode of the tool; each unsafe `--agent` must be refused by the name
+    check itself, not by whatever fails later."""
+    for bad in _unsafe_values("kanban-solo"):
+        with case.subTest(agent=bad):
+            with case.assertRaises(SystemExit) as cm:
+                run(["--agent", bad])
+            case.assertIn(f"--agent {bad!r} must match", str(cm.exception))
 
 
 class AuthorizedKeyShape(unittest.TestCase):
@@ -394,12 +406,8 @@ class KnownHostsAction(unittest.TestCase):
 
 
 class AllowlistRegexes(unittest.TestCase):
-    """Test the three allowlist regexes using .fullmatch() (not .match()).
-
-    The trailing-newline reject assertions are load-bearing: if the code is
-    reverted to .match(), Python's $ matches before a final newline and these
-    tests FAIL.
-    """
+    """What the three patterns accept and refuse. These cases do not run the tool: that each mode
+    applies its pattern, to the whole value, is tested with that mode (`_unsafe_values`)."""
 
     # --- _AGENT_RE accept cases ------------------------------------------- #
     def test_agent_re_accepts_kanban_solo(self):
@@ -422,7 +430,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._AGENT_RE.fullmatch(""))
 
     def test_agent_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._AGENT_RE.fullmatch("kanban-solo\n"))
 
     # --- _ARTISAN_RE accept cases ----------------------------------------- #
@@ -443,7 +450,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._ARTISAN_RE.fullmatch("a b"))
 
     def test_artisan_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._ARTISAN_RE.fullmatch("/opt/bridge/artisan\n"))
 
     # --- _SSH_ACCOUNT_RE accept cases -------------------------------------- #
@@ -470,7 +476,6 @@ class AllowlistRegexes(unittest.TestCase):
         self.assertIsNone(pbt._SSH_ACCOUNT_RE.fullmatch(""))
 
     def test_ssh_account_re_rejects_trailing_newline(self):
-        """RED-when-reverted: .match() accepts this."""
         self.assertIsNone(pbt._SSH_ACCOUNT_RE.fullmatch("bridge-user\n"))
 
 
@@ -733,14 +738,15 @@ class SelfCert(unittest.TestCase):
     def test_a_bridge_that_predates_served_tools_falls_back_to_board_my_cards(self):
         for old in (
             {"ok": False, "error": "unknown client-update `op` \"served_tools\" — this bridge serves client_manifest"},
-            # Every real pre-door bridge: no `reason` (it was added later, by DL-449).
+            # What a bridge without the served_tools door answers: no `reason`.
             {"ok": False, "error": "request must carry a non-empty `tool`"},
-            # The same refusal with DL-449's reason: accepted, though it cannot arrive from a
-            # served_tools ask — every bridge carrying that reason routes an `op` body to the door.
+            # With a `reason`: accepted, though it cannot arrive from a served_tools ask — every
+            # bridge that sends that reason routes an `op` body to the door.
             {"ok": False, "error": "request must carry a non-empty `tool`", "reason": "bad_request"},
         ):
-            sent = self._run_seq([(json.dumps(old), 1), (json.dumps({"ok": True, "result": {}}), 0)])
-            self.assertEqual(sent[1]["tool"], "board_my_cards")
+            with self.subTest(answer=old):
+                sent = self._run_seq([(json.dumps(old), 1), (json.dumps({"ok": True, "result": {}}), 0)])
+                self.assertEqual(sent[1]["tool"], "board_my_cards")
 
     def test_a_closed_door_is_never_read_as_an_old_bridge(self):
         with self.assertRaises(SystemExit):
@@ -1094,6 +1100,9 @@ class RoleBHostBLeg(unittest.TestCase):
 
     def _backups(self):
         return sorted(n for n in os.listdir(self.project) if n.startswith(".mcp.json.bak-"))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, self._run)
 
     # --- 1. --ssh-key names the key that is actually used ------------------- #
 
@@ -1624,12 +1633,21 @@ class VersionComparatorLockstep(unittest.TestCase):
         self.assertEqual(pbt._version_tuple("v1.x"), (0, 0))
 
     def test_deploy_snapshot_uses_this_comparator(self):
-        # The authority claim is only true while _deploy_snapshot actually decides on
-        # _version_tuple — a rewrite to a plain string/float compare would silently
-        # unbind the two implementations while every vector above still passed.
-        with open(os.path.join(_HERE, "provision-board-tools.py"), encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertIn("if _version_tuple(deployed_version) >= _version_tuple(bundled_version):", src)
+        # The vectors above call only `_version_tuple`; the seat gets what `_deploy_snapshot` decides.
+        for deployed, bundled, sign in self.VECTORS + [(b, a, -sign) for a, b, sign in self.VECTORS]:
+            with self.subTest(deployed=deployed, bundled=bundled), tempfile.TemporaryDirectory() as tmp:
+                source, deploy_dir = os.path.join(tmp, "bundled"), os.path.join(tmp, "deployed")
+                for directory, version in ((source, bundled), (deploy_dir, deployed)):
+                    os.makedirs(directory)
+                    StaleSnapshotRetention._pkg(directory, version)
+                with mock.patch.object(pbt, "_bundled_snapshot_dir", return_value=source), \
+                     mock.patch.object(pbt, "_require_node_20"), \
+                     mock.patch.object(pbt, "_npm_ci"), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    replaced = pbt._deploy_snapshot(deploy_dir)
+                self.assertEqual(replaced, sign < 0)
+                self.assertEqual(pbt._package_version(os.path.join(deploy_dir, "package.json")),
+                                 bundled if sign < 0 else deployed)
 
 
 class ExpectFingerprintParsing(unittest.TestCase):
@@ -1809,7 +1827,20 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertEqual(len(self._authz_lines()), 1)
         self.assertIn("already present (same key)", out)
 
-    # --- card#11283: `--from` --------------------------------------------- #
+    # --- the pinned line, and the account whose file holds it ---------------- #
+
+    def test_an_unsafe_value_is_refused_and_nothing_is_written(self):
+        safe = {"--agent": "impl", "--artisan": "/opt/bridge/artisan", "--ssh-account": "bridge"}
+        for flag, value in safe.items():
+            for bad in _unsafe_values(value):
+                with self.subTest(flag=flag, value=bad):
+                    home = tempfile.mkdtemp(dir=self.tmp.name)
+                    with self.assertRaises(SystemExit) as cm:
+                        self._run([flag, bad], home=home)
+                    self.assertIn(f"{flag} {bad!r} must match", str(cm.exception))
+                    self.assertEqual(os.listdir(home), [], "no .ssh, so no authorized_keys")
+
+    # --- `--from` ----------------------------------------------------------- #
 
     def test_from_pins_the_key_to_the_given_addresses(self):
         rc, _ = self._run(extra_argv=["--from", "127.0.0.1,::1"])
@@ -1828,7 +1859,7 @@ class RoleASelfAccountArm(unittest.TestCase):
 
     def test_a_from_value_that_could_close_the_option_is_refused(self):
         for bad in ['127.0.0.1",no-pty', "127.0.0.1 ::1", ""]:
-            with self.assertRaises(SystemExit):
+            with self.subTest(from_hosts=bad), self.assertRaises(SystemExit):
                 self._run(extra_argv=["--from", bad])
         self.assertFalse(os.path.exists(self.authz))
 
@@ -2254,10 +2285,10 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertFalse(os.path.exists(self.authz), "a mismatched run must write nothing")
 
     def test_expect_fingerprint_works_against_a_key_read_from_stdin(self):
-        # F11: `ssh-keygen -lf` needs a file and --pubkey-stdin has none, so the stdin
-        # arm temp-files the key. The temp file must not survive the run.
+        # `ssh-keygen -lf` needs a file and --pubkey-stdin has none, so the stdin arm
+        # temp-files the key. The temp file must not survive the run.
         fp = pbt.fingerprint_of_pubkey_file(self.pub_path)
-        before = set(os.listdir(tempfile.gettempdir()))
+        tool_tmp = tempfile.mkdtemp(dir=self.tmp.name)
         args = pbt.build_parser().parse_args([
             "--role", "a", "--agent", "impl", "--artisan", "/opt/bridge/artisan",
             "--ssh-account", "bridge", "--pubkey-stdin", "--expect-fingerprint", fp,
@@ -2266,15 +2297,14 @@ class RoleASelfAccountArm(unittest.TestCase):
         buf = io.StringIO()
         with mock.patch("pwd.getpwnam", return_value=pw), \
              mock.patch.object(sys, "stdin", io.StringIO(self.pubkey + "\n")), \
+             mock.patch.object(tempfile, "tempdir", tool_tmp), \
              mock.patch.object(os, "chown", side_effect=lambda *a, **k: self.chowns.append((a, k))), \
              contextlib.redirect_stdout(buf):
             rc = pbt.run_role_a(args)
 
         self.assertEqual(rc, 0)
         self.assertIn(f"Pinned fingerprint: {fp}", buf.getvalue())
-        leaked = [n for n in set(os.listdir(tempfile.gettempdir())) - before
-                  if n.startswith("provision-board-tools-")]
-        self.assertEqual(leaked, [], "the stdin temp key file must be unlinked")
+        self.assertEqual(os.listdir(tool_tmp), [], "the stdin temp key file must be unlinked")
 
     def test_the_closing_line_sends_the_seat_to_certify_only(self):
         # §1.5 — the old line sent the operator to `bridge:check --probe-tools-ssh` FROM
@@ -2342,15 +2372,14 @@ class CertifyOnly(unittest.TestCase):
         os.chmod(self.key_path, 0o600)
         shutil.copyfile(_KeyFixtures.plain + ".pub", self.key_path + ".pub")
 
-    def _write_mcp(self, env=None, channel="kanbanboard-agent", entry_present=True):
+    def _write_mcp(self, env=None, channel="kanbanboard-agent"):
         env = {
             "BRIDGE_TOOLS_SSH_TARGET": "bridge@hostA.example",
             "BRIDGE_TOOLS_SSH_KEY": self.key_path,
             "BRIDGE_TOOLS_SSH_PORT": "2222",
         } if env is None else env
-        entry = {"command": "node", "env": env} if entry_present else {}
         with open(self.mcp_path, "w", encoding="utf-8") as fh:
-            json.dump({"mcpServers": {channel: entry}}, fh)
+            json.dump({"mcpServers": {channel: {"command": "node", "env": env}}}, fh)
 
     def _run(self, extra_argv=()):
         argv = [
@@ -2358,7 +2387,6 @@ class CertifyOnly(unittest.TestCase):
             "--project-dir", self.project, "--channel-name", "kanbanboard-agent",
             *extra_argv,
         ]
-        args = pbt.build_parser().parse_args(argv)
         calls = {"self_cert": [], "known_hosts": [], "keygen": [], "deploy": [], "bootstrap": []}
         buf = io.StringIO()
         with mock.patch.object(pbt, "_bootstrap_after_certify",
@@ -2372,6 +2400,10 @@ class CertifyOnly(unittest.TestCase):
              contextlib.redirect_stdout(buf):
             rc = pbt.main(argv)
         return rc, calls, buf.getvalue()
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        self._write_mcp()
+        _assert_unsafe_agents_refused(self, self._run)
 
     def test_it_certifies_with_the_RECORDED_key_and_target(self):
         self._write_mcp()
@@ -3257,9 +3289,13 @@ class BootstrapClientEntryPoint(unittest.TestCase):
 
     def test_transport_flags_are_refused(self):
         for flag in (["--ssh-target", "b@h"], ["--ssh-port", "22"], ["--ssh-key", "/k"]):
-            with self.assertRaises(SystemExit) as cm:
-                self._run(extra=flag)
-            self.assertIn("cannot be given with --bootstrap-client", str(cm.exception))
+            with self.subTest(flag=flag[0]):
+                with self.assertRaises(SystemExit) as cm:
+                    self._run(extra=flag)
+                self.assertIn("cannot be given with --bootstrap-client", str(cm.exception))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, lambda argv: self._run(extra=argv))
 
     def test_it_is_a_role_b_flag(self):
         with self.assertRaises(SystemExit) as cm:
@@ -3696,13 +3732,52 @@ class BoardCallLinkFromTheBootstrap(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("board-call-status: kept", lines)
 
+    def _run_on_client_root(self, home, *mode):
+        """One entry point over a seat already on its client root, so the link and the launcher shim
+        are what is left to do; the ssh round-trip and the client install are stubbed."""
+        environ = {"HOME": home, "XDG_DATA_HOME": self.data,
+                   "PATH": os.path.join(home, ".local", "bin") + os.pathsep + os.environ["PATH"]}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environ), \
+             mock.patch.object(pbt, "_self_cert", return_value=0), \
+             mock.patch.object(pbt, "_seed_known_hosts"), \
+             mock.patch.object(pbt, "_bootstrap_client", return_value=False), \
+             contextlib.redirect_stdout(out):
+            rc = pbt.main(["--role", "b", "--agent", "a", "--project-dir", self.project, "--channel-name", "chan",
+                           "--claude-extra-args=--a", *mode])
+        return rc, out.getvalue().splitlines()
+
+    @unittest.skipIf(os.name == "nt", "a POSIX symlink")
+    @unittest.skipIf(_SSH_KEYGEN is None, "ssh-keygen not on PATH (banner printed at import)")
     def test_every_onboarding_entry_point_runs_the_step(self):
-        # The three entry points call one primitive; a fourth call of the launcher-shim step alone
-        # would skip the link.
+        _KeyFixtures.build()
+        os.makedirs(os.path.join(self.root, "bin"))
+        for name in ("entry.mjs", "bin/bridge-board-call", "bin/start-claude"):
+            open(os.path.join(self.root, name), "w").close()
+        env = {"BRIDGE_TOOLS_SSH_TARGET": "bridge@127.0.0.1", "BRIDGE_TOOLS_SSH_KEY": _KeyFixtures.plain}
+        with open(self.mcp_path, "w", encoding="utf-8") as fh:
+            json.dump({"mcpServers": {"chan": {
+                "command": "node", "args": [os.path.join(self.root, "entry.mjs")], "env": env}}}, fh)
+        transport = ("--ssh-target", "bridge@127.0.0.1", "--ssh-key", _KeyFixtures.plain)
+        for mode in (("--certify-only",), ("--self-cert", *transport), ("--bootstrap-client",)):
+            with self.subTest(mode=mode[0]):
+                home = tempfile.mkdtemp(dir=self.tmp.name)
+                os.makedirs(os.path.join(home, ".local", "bin"))
+                shim = os.path.join(home, "start-claude.sh")
+                rc, lines = self._run_on_client_root(home, *mode)
+                self.assertEqual(rc, 0)
+                steps = [line.split(" — ")[0] for line in lines
+                         if line.startswith(("board-call-status:", "launcher shim"))]
+                self.assertEqual(steps, ["board-call-status: linked", f"launcher shim: wrote {shim}"])
+                with open(shim, encoding="utf-8") as fh:
+                    self.assertEqual(pbt._shim_value(fh.read(), "BRIDGE_CLAUDE_EXTRA_ARGS"), "--a")
+
+    def test_the_launcher_step_has_one_caller_which_also_links(self):
+        """The test above can only run the modes that exist. A new mode that calls the launcher step
+        directly would leave a seat without its `bridge-board-call` link."""
         with open(os.path.join(_HERE, "provision-board-tools.py"), encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertEqual(src.count("_offer_launcher_shim("), 2, "its definition and its one caller, _offer_seat_programs")
-        self.assertEqual(src.count("_offer_seat_programs(args.channel_name, args.claude_extra_args)"), 3)
+            self.assertEqual(fh.read().count("_offer_launcher_shim("), 2,
+                             "its definition and its one caller, _offer_seat_programs")
 
 
 class LauncherShim(unittest.TestCase):
@@ -3740,6 +3815,9 @@ class LauncherShim(unittest.TestCase):
 
     def _home_files(self):
         return sorted(os.listdir(self.home))
+
+    def test_an_unsafe_agent_name_is_refused(self):
+        _assert_unsafe_agents_refused(self, lambda argv: self._write(*argv))
 
     def test_the_root_shim_name_is_the_one_the_client_updater_writes(self):
         # Lockstep with client-update.mjs LAUNCHER: a rename on either side reds here.
