@@ -97,7 +97,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
     private const GUARD_CLASS = 'PinGuard';
 
     /** What {@see fieldSetAt} answers for a field set the tokenizer cannot read off the call. */
-    private const UNREADABLE_FIELD_SET = '(not an array literal at the call site)';
+    private const UNREADABLE_FIELD_SET = '(not readable in full at the call site)';
 
     /** What {@see consultBefore} answers when no consult precedes the write. */
     private const NO_CONSULT = '(no PinGuard consult in this body)';
@@ -214,9 +214,9 @@ class PinnedFieldWriteCoverageTest extends TestCase
             'these `->patchCard(` sites in app/ can write a field the DL-178 pin governs and never ask '
             .'PinGuard whether the card is held. Each value is the field set the scanner could read off '
             .'the call — `'.self::UNREADABLE_FIELD_SET.'` means it could not read one, which is treated as '
-            .'possibly-governed on purpose. A site that genuinely writes only ungoverned fields fixes this by spelling its field set as a '
-            .'literal AT the call; anything else asks PinGuard::refusesFieldWrite() (which alerts, for a '
-            .'writeback arm with a repo and an outcome) or PinGuard::isPinnedAgainst() (for a caller that '
+            .'possibly-governed on purpose. A site that genuinely writes only ungoverned fields fixes this '
+            .'by spelling its field set as a literal AT the call; anything else asks '
+            .'PinGuard::refusesFieldWrite() (which alerts, for a writeback arm with a repo and an outcome) or PinGuard::isPinnedAgainst() (for a caller that '
             .'reports its own refusal), and then adds a witness to PIN_WITNESSES. ⛔ Do NOT answer this '
             .'red by adding the site to a list: there is no exemption list here, because the population is '
             .'derived from the source on every run.',
@@ -405,6 +405,11 @@ class PinnedFieldWriteCoverageTest extends TestCase
                 $client->patchCard($id, ['description' => $d, 'na'.'me' => $n]);
             }
 
+            public function escapedKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, "\x6eame" => $n]);
+            }
+
             public function onlyTheTopLevelIsTheFieldSet(): void
             {
                 $client->patchCard($this->id($a, $b), [
@@ -425,6 +430,7 @@ class PinnedFieldWriteCoverageTest extends TestCase
                 'Fixture.php::unionWithASpreadInABranch#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::literalAsACondition#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::assembledKey#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::escapedKey#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::onlyTheTopLevelIsTheFieldSet#1' => 'description, payload',
             ],
             array_map(
@@ -630,8 +636,8 @@ class PinnedFieldWriteCoverageTest extends TestCase
 
     /**
      * {@see unionAt}'s answer for one array literal at $open. Every element must be a plain quoted
-     * string, then `=>`: a spread, a constant, an interpolated or an assembled key is a field name
-     * this scanner cannot resolve, and the set must not come back short by it.
+     * string, then `=>`: a spread, a constant, an interpolated, an escaped or an assembled key is a
+     * field name this scanner cannot resolve, and the set must not come back short by it.
      *
      * @param  list<array{0: int|string, 1: string}>  $tokens
      * @return array{keys: list<string>, end: int}|null
@@ -645,7 +651,9 @@ class PinnedFieldWriteCoverageTest extends TestCase
         $keys = [];
         $at = $open + 1;
         while (($tokens[$at][0] ?? null) !== ']') {
-            if (($tokens[$at][0] ?? null) !== T_CONSTANT_ENCAPSED_STRING || ($tokens[$at + 1][0] ?? null) !== T_DOUBLE_ARROW) {
+            if (($tokens[$at][0] ?? null) !== T_CONSTANT_ENCAPSED_STRING
+                || str_contains($tokens[$at][1], '\\')
+                || ($tokens[$at + 1][0] ?? null) !== T_DOUBLE_ARROW) {
                 return null;
             }
             $keys[] = trim($tokens[$at][1], '\'"');
