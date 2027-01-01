@@ -296,6 +296,22 @@ class CheckGoldenTest extends TestCase
 
                 return $default;
 
+            case 'agents-aborted-beside-a-healthy-one':
+                // Both aborts of the agent loop, before an agent that finishes it: one agent's abort
+                // must not end the run of the next, and each agent's lines stay together.
+                $i->boot()
+                    ->agent('alpha-agent', "subscriptions: [\n")
+                    ->agent('beta-agent', "subscriptions:\n  - provider: kanban\n    scopes: [5]\n"
+                        ."classifier:\n  class: App\\Bridge\\Classifiers\\NoSuchClassifier\n")
+                    ->agent('prod-agent', $this->kanbanAgentYaml());
+
+                return $default;
+
+            case 'no-agent-configs':
+                $i->boot();
+
+                return $default;
+
             case 'agent-missing-secret-and-token':
                 // github subscription with no secret file and no API token: two warns
                 // per subscription, the provisioning-pending shape.
@@ -423,6 +439,12 @@ class CheckGoldenTest extends TestCase
 
                 return $default;
 
+            case 'writeback-without-mappings':
+                $i->boot()->agent('prod-agent', $this->kanbanAgentYaml())
+                    ->json('writeback.json', ['identity_id' => 4242, 'mappings' => new \stdClass]);
+
+                return $default;
+
                 // ---- writeback: the deep leg that reaches the board client ----
             case 'writeback-move-leg-coord-config-unset':
                 // The setting itself unset, so the compare falls back to the (pinned)
@@ -509,6 +531,24 @@ class CheckGoldenTest extends TestCase
                         ['id' => 55, 'name' => 'Backlog', 'position' => 1024.0],
                     ]]], 'swimlanes' => [['id' => 4, 'name' => 'Default']], 'permissions' => ['board.view', 'task.move', 'task.update']]]),
                 ]);
+
+                return $default;
+
+            case 'board-tools-client-unavailable':
+                // No writeback token, so no kanban client: the board state is not read, and the key
+                // line of the ssh agent must be judged all the same.
+                $this->sshInstall($i, "  transport: ssh\n");
+                unlink($i->path('kanban/writeback-token'));
+                $this->app->instance(SshProbeEnvironment::class, new GoldenSshEnvironment(authorizedKeys: self::GOOD_PINNED_LINE));
+
+                return $default;
+
+            case 'board-tools-without-board-scope':
+                $i->boot()
+                    ->agent('prod-agent', $this->kanbanAgentYaml()
+                        ."board_tools:\n  enabled: true\n  transport: http\n"
+                        ."  auth:\n    token_path: ".$i->path('tools-bearer')."\n")
+                    ->secret('tools-bearer', 'bearer-value');
 
                 return $default;
 
@@ -744,6 +784,8 @@ class CheckGoldenTest extends TestCase
             'standup-misconfigured',
             'agent-yaml-malformed',
             'agent-classifier-missing',
+            'agents-aborted-beside-a-healthy-one',
+            'no-agent-configs',
             'agent-missing-secret-and-token',
             'agent-channel-socket-parent-missing',
             'agent-channel-http-no-port',
@@ -754,12 +796,15 @@ class CheckGoldenTest extends TestCase
             'writeback-move-leg-agent-unread',
             'writeback-half-configured-triggers',
             'writeback-malformed',
+            'writeback-without-mappings',
             'writeback-move-leg-coord-config-unset',
             'writeback-move-leg-coord-config-unreadable',
             'writeback-move-leg-coord-config-agrees',
             'writeback-board-unreadable',
             'writeback-swimlane-collection-absent',
             'board-tools-http-enabled',
+            'board-tools-client-unavailable',
+            'board-tools-without-board-scope',
             'board-tools-client-half-wired',
             'board-tools-ssh-pinned-line',
             'board-tools-client-half-ssh-proven',
@@ -855,6 +900,12 @@ class CheckGoldenTest extends TestCase
             // ---- per-agent legs ----
             'agent-yaml-malformed' => ['is not valid YAML'],
             'agent-classifier-missing' => ['classifier class App\Bridge\Classifiers\NoSuchClassifier not found'],
+            'agents-aborted-beside-a-healthy-one' => [
+                'FAIL: agent config alpha-agent: ',
+                'agent beta-agent: classifier class App\Bridge\Classifiers\NoSuchClassifier not found',
+                'agent config ok: prod-agent',
+            ],
+            'no-agent-configs' => ['this install has no agent config files (no *.yml in the config dir)'],
             // Named for BOTH warns, so both are asserted — a one-string subject would let
             // either half rot silently.
             'agent-missing-secret-and-token' => [
@@ -900,6 +951,7 @@ class CheckGoldenTest extends TestCase
                 'no agent enables the coord-card-create family',
             ],
             'writeback-malformed' => ['is not a valid JSON object'],
+            'writeback-without-mappings' => ['writeback.json declares no repo mappings, so there is no board to probe'],
 
             // ---- writeback: the deep leg that reaches the board client ----
             'writeback-move-leg-coord-config-unset' => ['$COORD_CONFIG is not set'],
@@ -915,6 +967,11 @@ class CheckGoldenTest extends TestCase
             // The http plane prints nothing http-SPECIFIC, so the subject is that the plane
             // was reached at all — which is precisely what an aborted agent config denied it.
             'board-tools-http-enabled' => ['board_tools: agent prod-agent:'],
+            'board-tools-client-unavailable' => [
+                'the kanban writeback client is unavailable, so every board tool will fail at call time',
+                'board_tools ssh: the pinned line for agent prod-agent forces bridge:tools-call',
+            ],
+            'board-tools-without-board-scope' => ['every enabled board_tools agent is scope-less (CI tools only), so there is no board to read'],
             // Anchored on the verdict STEM, not the whole sentence: the caveat beside it is
             // operator text and gets reworded, while `REPORTED` + the age is the invariant
             // this fixture exists to reach.

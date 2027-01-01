@@ -4,15 +4,14 @@ namespace Tests\Feature\Console\Check;
 
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\WritebackSourceCoverageCheck;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Support\Finding;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
-use App\Console\Commands\Bridge\CheckCommand;
 use Illuminate\Console\OutputStyle;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use ReflectionMethod;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\Support\AssertsNoLiveControlByte;
@@ -44,7 +43,7 @@ use Tests\TestCase;
  *
  * THE ASSERTION IS THE SHARED CENSUS IN `Tests\Support\AssertsNoLiveControlByte`, driven
  * end to end through the REAL check, the real `CheckRunner` and the real
- * `CheckCommand::emitFinding()`, never through a message the test composed itself.
+ * `CheckTextRenderer::emitFinding()`, never through a message the test composed itself.
  */
 class ForeignCardFieldRenderTest extends TestCase
 {
@@ -188,12 +187,10 @@ class ForeignCardFieldRenderTest extends TestCase
     private function render(array $findings): string
     {
         $buffer = new BufferedOutput;
-        $command = new CheckCommand;
-        $command->setOutput(new OutputStyle(new ArrayInput([]), $buffer));
-        $emit = new ReflectionMethod(CheckCommand::class, 'emitFinding');
+        $renderer = new CheckTextRenderer(new OutputStyle(new ArrayInput([]), $buffer));
 
         foreach ($findings as $finding) {
-            $emit->invoke($command, $finding);
+            $renderer->emitFinding($finding);
         }
 
         return $buffer->fetch();

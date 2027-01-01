@@ -593,7 +593,7 @@ class EventFollowsConsumerCheckTest extends TestCase
     }
 
     /**
-     * Drive the same two halves `CheckCommand::handle()` does: reconcile, publish on the
+     * Drive the same two halves `CheckCommand::checkEventConsumers()` does: reconcile, publish on the
      * context, then render.
      *
      * DL-249 stage 9 split the derivation out ({@see EventConsumerReconciler}), and this

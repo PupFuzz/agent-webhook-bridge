@@ -353,7 +353,7 @@ class CheckRunnerTest extends TestCase
     public function test_the_report_flattens_severities_without_interpreting_them(): void
     {
         // The runner reports; it does not decide. The exit contract stays
-        // CheckCommand::emitFinding()'s one `fail` arm.
+        // CheckTextRenderer::emitFinding()'s one `fail` arm.
         $report = new CheckReport([
             new CheckResult('a', [Finding::fail('f'), Finding::unvalidated('u')]),
         ]);

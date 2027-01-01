@@ -22,12 +22,10 @@ parameters:
     level: 7
     paths:
         - app/Bridge
-        # The finding RENDERER, not a general widening of the analysed surface
-        # (card 5178). app/Bridge owns the Severity/Finding producers; the two
-        # consumers that must stay exhaustive over the vocabulary live here, and
-        # outside the analysed paths a fifth enum case would reach them as a
-        # runtime UnhandledMatchError instead of a CI error. Clean at level 7 when
-        # added — no baseline, no suppressions.
+        # Not a general widening of the analysed surface (card 5178). This command
+        # builds the context every check in app/Bridge/Check reads and turns their
+        # findings into the exit code, so a type error here is an error there. Clean
+        # at level 7 when added — no baseline, no suppressions.
         - app/Console/Commands/Bridge/CheckCommand.php
         # Same reason, same rule, two more consumers (card#8336/DL-322): both must stay
         # exhaustive over `WebhookSecretFailure`. The middleware's match decides the

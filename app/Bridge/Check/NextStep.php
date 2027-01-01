@@ -9,7 +9,7 @@ use App\Bridge\Tools\ServedTools;
  *
  * IT CARRIES DATA AND NO PROSE, for the reason {@see CheckInventory} carries none: two
  * renderers read it — {@see CheckJsonRenderer} emits it as a `next_steps` entry and
- * `CheckCommand` writes the operator's sentence from it — and a sentence on the value
+ * {@see CheckTextRenderer} writes the operator's sentence from it — and a sentence on the value
  * object would put one renderer's voice inside the other. What the two DO share is the
  * `command` and the `doc`, and they share them by reading this rather than by each
  * composing their own: a machine consumer that ran a different command from the one the

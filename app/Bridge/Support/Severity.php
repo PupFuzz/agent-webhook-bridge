@@ -12,8 +12,8 @@ namespace App\Bridge\Support;
  * renderer's `match` is exhaustive, so a fifth case is a static-analysis error at
  * every consumer rather than a green line.
  *
- * The renderer is NAMED, never imported: it is `CheckCommand::emitFinding()` in
- * `app/Console`, and this vocabulary must not take a dependency on its consumer.
+ * The renderer is NAMED, never imported: it is `CheckTextRenderer::emitFinding()` in
+ * `app/Bridge/Check`, and this vocabulary must not take a dependency on its consumer.
  *
  * WHAT EACH CASE MEANS HERE IS ITS RENDERING, and only that — the mapping below is
  * mechanical and true by construction of that method:

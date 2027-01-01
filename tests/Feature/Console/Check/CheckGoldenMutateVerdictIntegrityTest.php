@@ -48,7 +48,7 @@ use Tests\TestCase;
  * a genuine `observed-via-abort` carries a non-empty `failing` BY CONSTRUCTION, so an empty
  * one meant the corpus had reacted to nothing. That is false for one of the two abort shapes:
  *
- *   RENDERED — the mutant threw INSIDE one of the fail-soft envelopes in `handle()`. The
+ *   RENDERED — the mutant threw INSIDE one of the command's fail-soft envelopes. The
  *     command still prints, the golden capture still differs, phpunit records a FAILURE, and
  *     the failure message carries both the `fixture '<name>'` the scrape reads and a
  *     `Fatal error|Uncaught|…` token. Non-empty `failing`. This shape publishes.
@@ -87,7 +87,7 @@ use Tests\TestCase;
  * open on card#7994.
  *
  * Nor does it say anything about any particular predicate. The artifact this guards is
- * generated from `CheckCommand::handle()` alone, so a check that has already migrated into the
+ * generated from `CheckCommand` alone, so a check that has already migrated into the
  * registry has no predicates there at all — absence from its disclosed-gap list is NOT
  * protection, in either direction, and a refusal that never fires is not a coverage claim.
  */
@@ -313,7 +313,7 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
         // this guard the predicate scores UNOBSERVED, which the artifact renders as a DISCLOSED
         // GAP — the strongest claim it makes about a predicate — off a run that measured nothing.
         // ⛔ Nothing here is a claim about any real predicate's membership of that list, which is
-        // generated from `CheckCommand::handle()` alone: absence from it is not protection, in
+        // generated from `CheckCommand` alone: absence from it is not protection, in
         // either direction. What is under test is that an unmeasured iteration cannot reach the
         // list at all. Predicates 2 and 3
         // are green, so the pre-guard run would have produced three UNOBSERVED rows: a single
@@ -719,7 +719,7 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
         }
         file_put_contents($this->repo.'/app/Console/Commands/Bridge/CheckCommand.php', self::TARGET_SOURCE);
 
-        // The enumerator stub. The real one parses `handle()` with php-parser; this locates
+        // The enumerator stub. The real one parses the class with php-parser; this locates
         // each marker with `strpos` and emits the same record shape the generator consumes —
         // id / kind / line / inclusive byte range / source, with the id spelled
         // `<kind>-L<line>` exactly as the real enumerator spells it. It ignores `--json` and

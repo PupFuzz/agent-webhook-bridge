@@ -922,8 +922,8 @@ class WritebackMappingConfigCheckTest extends TestCase
      * @param  list<string>  $families  the coord-card families some agent enables on this
      *                                  scope — the three `CheckContext` maps
      *                                  `CheckContext::recordCoordCardFamilies()` fills from
-     *                                  `classifier.config.families` (card#8305; the
-     *                                  per-agent loop in `CheckCommand::handle()` calls it)
+     *                                  `classifier.config.families` (card#8305;
+     *                                  `CheckCommand::recordWhatTheAgentDrives()` calls it)
      * @param  ?string  $unreadAgent  an agent whose config never reached those maps, so a
      *                                negative taken from them is not evidence (card#5698)
      * @return list<array{severity: Severity, message: string, summary: string, remedy: ?string, detail: ?string}>

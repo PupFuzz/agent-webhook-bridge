@@ -6,15 +6,14 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\CheckRunner;
 use App\Bridge\Check\Checks\EventFollowsConsumerCheck;
 use App\Bridge\Check\CheckSlot;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciliation;
 use App\Bridge\Support\Severity;
 use App\Bridge\Tools\SshTransportProbe;
-use App\Console\Commands\Bridge\CheckCommand;
 use Illuminate\Console\OutputStyle;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
-use ReflectionProperty;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -23,28 +22,27 @@ use Tests\Support\FindingFactories;
 /**
  * The severity→exit contract of `bridge:check`'s finding renderer (card 5170).
  *
- * `emitFinding` is private and reached by reflection deliberately: what is under
- * test IS its internal severity→exit mapping, and asserting it through an observed
- * process exit code would only pin the severities that happen to be emitted today —
- * exactly the property that broke when a fourth severity was added.
+ * `emitFinding` is called directly: what is under test is its severity→exit mapping,
+ * and asserting it through an observed process exit code would only pin the severities
+ * that happen to be emitted today — exactly the property that broke when a fourth
+ * severity was added.
  */
 class CheckCommandSeverityContractTest extends TestCase
 {
     use FindingFactories;
 
-    private CheckCommand $command;
+    private CheckTextRenderer $renderer;
 
     private BufferedOutput $buffer;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->command = new CheckCommand;
         // Decorated: the rendering assertions below distinguish a styled (green
         // `info` / yellow `warn`) line from a plain one, which is only observable
         // when styling is emitted.
         $this->buffer = new BufferedOutput(OutputInterface::VERBOSITY_NORMAL, true);
-        $this->command->setOutput(new OutputStyle(new ArrayInput([]), $this->buffer));
+        $this->renderer = new CheckTextRenderer(new OutputStyle(new ArrayInput([]), $this->buffer));
     }
 
     /**
@@ -96,7 +94,7 @@ class CheckCommandSeverityContractTest extends TestCase
         $this->buffer->setDecorated(false);
         $finding = self::findingOf($severity, 'absent')->withRemedy('place it')->withDetail('looked once');
 
-        $this->assertSame($expected, (new ReflectionMethod($this->command, 'emitFinding'))->invoke($this->command, $finding));
+        $this->assertSame($expected, $this->renderer->emitFinding($finding));
         $this->assertSame(
             strtoupper($severity->value).": absent\n  fix: place it\n  detail: looked once\n",
             $this->buffer->fetch(),
@@ -127,11 +125,11 @@ class CheckCommandSeverityContractTest extends TestCase
         foreach (array_filter(Severity::cases(), fn (Severity $s) => $s !== Severity::Unvalidated) as $severity) {
             $this->emit($severity, 'a message');
         }
-        $this->assertSame(0, $this->tally());
+        $this->assertSame(0, $this->renderer->unvalidatedCount());
 
         $this->emit(Severity::Unvalidated, 'a message');
         $this->emit(Severity::Unvalidated, 'another message');
-        $this->assertSame(2, $this->tally());
+        $this->assertSame(2, $this->renderer->unvalidatedCount());
     }
 
     public function test_a_skipped_event_consumer_advisory_is_unvalidated_not_green(): void
@@ -163,60 +161,23 @@ class CheckCommandSeverityContractTest extends TestCase
         $report = (new CheckRunner)
             ->register(CheckSlot::EventConsumer, new EventFollowsConsumerCheck)
             ->run(CheckSlot::EventConsumer, $ctx);
-        $emit = new ReflectionMethod($this->command, 'emitReport');
 
-        // `unvalidated` never flips the exit — asserted here, at the command, because
-        // that is where the exit contract lives.
-        $this->assertTrue($emit->invoke($this->command, $report));
+        // `unvalidated` never flips the exit — asserted here, at the renderer, because
+        // its return value is what the exit code is made of.
+        $this->assertTrue($this->renderer->emitReport($report));
 
         $out = $this->buffer->fetch();
         $this->assertStringContainsString('event-consumer: check skipped', $out);
         $this->assertStringNotContainsString("\033[", $out);
-        $this->assertSame(1, $this->tally());
+        $this->assertSame(1, $this->renderer->unvalidatedCount());
     }
 
     /**
-     * The DL-225 ssh advisory's incomplete-setup predicate. POSITIVE membership, driven off
-     * `Severity::cases()` (card 5178) so a case added later is asserted here too.
+     * The pinned-line check counts every severity but `ok` as an incomplete ssh setup, and the
+     * flipped-default advisory prints on that. This pins the severities its probe can emit, so a new or
+     * re-assigned one forces a decision on whether the advisory should print for it.
      *
-     * ⚠ THIS ASSERTS THE MAP, AND THE MAP IS NOT THE HAZARD. DL-238(g) recorded the
-     * canon-#3 watch-item that the `!== 'ok'` proxy this replaced would sweep in any
-     * severity added later. DL-251 moves `unvalidated` to `true` — which LOOKS like the
-     * proxy's behaviour and is not the same thing: it is a decision made about the two
-     * findings this predicate's only caller can actually see (`SshPinnedLineCheck`'s), both
-     * of which the sweep re-assigned from `warn`. What is NOT fixed is that
-     * `unvalidated` now carries two opposite meanings on this path — "could not read
-     * authorized_keys" (setup IS incomplete) and, for any future structurally-unmeasurable
-     * finding, the opposite — with the SAME enum value. No severity assertion can separate
-     * them, so the guard below is a TRIPWIRE for the emitted set MOVING, not a proof that
-     * the map is right for whatever moved into it. DL-238(g) is NARROWED, not closed; the
-     * root-cause option (have `probePinnedLine()` report the fact rather than have the
-     * advisory infer it from a severity) is named in DL-251 and is out of stage-10 scope.
-     */
-    public function test_the_incomplete_setup_predicate_excludes_only_ok(): void
-    {
-        $incomplete = new ReflectionMethod(CheckCommand::class, 'severityMeansSetupIncomplete');
-
-        foreach (Severity::cases() as $case) {
-            $this->assertSame(
-                $case !== Severity::Ok,
-                $incomplete->invoke(null, $case),
-                "severityMeansSetupIncomplete({$case->value})",
-            );
-        }
-    }
-
-    /**
-     * THE TRIPWIRE the docblock above describes, and the reason the predicate's widening is
-     * not simply the rejected `!== 'ok'` proxy wearing a `match`: it pins the severity set
-     * `SshPinnedLineCheck` can actually EMIT, so a leg added to that check — or an existing
-     * one re-assigned again — reds here and forces someone to decide whether the DL-225
-     * advisory should fire for it.
-     *
-     * WHAT IT DOES NOT DO, stated because a guard that is trusted for more than it does is
-     * worse than none: it cannot tell anyone the RIGHT severity for a new leg, it says
-     * nothing about whether the advisory's reading of `unvalidated` is correct, and it
-     * constrains no other check.
+     * It cannot tell which severity is right for a new leg, and it constrains no other check.
      */
     public function test_the_pinned_line_leg_emits_only_the_severities_the_advisory_was_decided_for(): void
     {
@@ -243,29 +204,16 @@ class CheckCommandSeverityContractTest extends TestCase
         $this->assertSame(
             ['fail', 'ok', 'unvalidated'],
             $emitted,
-            'the severity set `SshPinnedLineCheck` can emit has MOVED — decide, per severity, whether the DL-225 flipped-default advisory should treat it as an incomplete ssh setup, then update this pin and `severityMeansSetupIncomplete()` together',
+            'the severity set `SshPinnedLineCheck` can emit has MOVED — decide, per severity, whether the DL-225 flipped-default advisory should treat it as an incomplete ssh setup, then update this pin and the check together',
         );
     }
 
     private function emit(Severity $severity, string $message): bool
     {
-        $emit = new ReflectionMethod($this->command, 'emitFinding');
-
         // One argument since DL-242 stage 1: the line prefix used to be the caller's
         // and is now folded into the message by the Check that yields it. The property
         // under test is unchanged — which severities flip the exit — so the prefix is
         // kept here, in the message, rather than dropped.
-        /** @var bool $result */
-        $result = $emit->invoke($this->command, self::findingOf($severity, 'agent x: '.$message));
-
-        return $result;
-    }
-
-    private function tally(): int
-    {
-        /** @var int $count */
-        $count = (new ReflectionProperty(CheckCommand::class, 'unvalidatedCount'))->getValue($this->command);
-
-        return $count;
+        return $this->renderer->emitFinding(self::findingOf($severity, 'agent x: '.$message));
     }
 }

@@ -56,7 +56,7 @@ enum NextStepState: string
      * correctly-configured install can sit in forever, and its own remedy for an agent that
      * needs no block at all — set `enabled: false` — would MUTE a FAIL printed two lines
      * above. What the line tells the operator (the default by seat role) is the renderer's
-     * to say, in `CheckCommand::nextStepSentence()`, not this state's. So the population is now
+     * to say, in `CheckTextRenderer::nextStepSentence()`, not this state's. So the population is now
      * *no block AND no record of one* — `next_steps` being empty still means nothing is
      * OUTSTANDING, never that every agent has a window.
      */

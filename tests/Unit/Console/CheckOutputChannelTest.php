@@ -4,11 +4,10 @@ namespace Tests\Unit\Console;
 
 use App\Bridge\Check\CheckDisposition;
 use App\Bridge\Check\CheckInventory;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Support\Severity;
-use App\Console\Commands\Bridge\CheckCommand;
 use Illuminate\Console\OutputStyle;
 use PHPUnit\Framework\TestCase;
-use ReflectionMethod;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -39,8 +38,8 @@ use Tests\Support\FindingFactories;
  * upstream would move a colour, but a channel collapsing into another is what this file
  * exists to red.
  *
- * The methods under test are private; reflection is deliberate. Reaching them through a
- * command run puts the undecorated capture back in the path, which is the blindness itself.
+ * The renderer is called directly: reaching it through a command run puts the undecorated
+ * capture back in the path, which is the blindness itself.
  */
 class CheckOutputChannelTest extends TestCase
 {
@@ -54,17 +53,15 @@ class CheckOutputChannelTest extends TestCase
     private const ON_RED = "\033[37;41m";
 
     /**
-     * A command whose output is a DECORATED buffer, plus the buffer to read back.
+     * A renderer whose output is a DECORATED buffer, plus the buffer to read back.
      *
-     * @return array{0: CheckCommand, 1: BufferedOutput}
+     * @return array{0: CheckTextRenderer, 1: BufferedOutput}
      */
     private function decorated(): array
     {
         $buffer = new BufferedOutput(OutputInterface::VERBOSITY_NORMAL, true);
-        $command = new CheckCommand;
-        $command->setOutput(new OutputStyle(new ArrayInput([]), $buffer));
 
-        return [$command, $buffer];
+        return [new CheckTextRenderer(new OutputStyle(new ArrayInput([]), $buffer)), $buffer];
     }
 
     /**
@@ -74,8 +71,8 @@ class CheckOutputChannelTest extends TestCase
      */
     private function emitted(CheckInventory $inventory): array
     {
-        [$command, $buffer] = $this->decorated();
-        (new ReflectionMethod(CheckCommand::class, 'emitInventory'))->invoke($command, $inventory);
+        [$renderer, $buffer] = $this->decorated();
+        $renderer->emitInventory($inventory);
 
         return explode("\n", rtrim($buffer->fetch(), "\n"));
     }
@@ -83,9 +80,8 @@ class CheckOutputChannelTest extends TestCase
     /** The rendering of one finding, and what `emitFinding()` returned for it. */
     private function rendered(Severity $severity): string
     {
-        [$command, $buffer] = $this->decorated();
-        (new ReflectionMethod(CheckCommand::class, 'emitFinding'))
-            ->invoke($command, self::findingOf($severity, 'the message'));
+        [$renderer, $buffer] = $this->decorated();
+        $renderer->emitFinding(self::findingOf($severity, 'the message'));
 
         return rtrim($buffer->fetch(), "\n");
     }

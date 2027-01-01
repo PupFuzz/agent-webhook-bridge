@@ -4,20 +4,22 @@ namespace Tests\Feature\Console\Check;
 
 use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\GitHubDeliveryHistoryCheck;
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Check\NextStep;
 use App\Bridge\Check\NextSteps;
 use App\Bridge\Check\NextStepState;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\DbClock;
 use App\Bridge\Support\SubscriptionConfig;
-use App\Console\Commands\Bridge\CheckCommand;
+use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
-use ReflectionMethod;
 use RuntimeException;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Tests\Support\AssertsDocPointers;
 use Tests\Support\AssertsNoLiveControlByte;
 use Tests\Support\CheckGolden\BootsGoldenInstall;
@@ -238,14 +240,14 @@ class GitHubDeliveryHistoryCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertForeignValueEscapedInto($findings[0]->message, $hostile, 'finding');
 
-        $sentence = (new ReflectionMethod(CheckCommand::class, 'nextStepSentence'))->invoke(new CheckCommand, new NextStep(
+        $renderer = new CheckTextRenderer(new OutputStyle(new ArrayInput([]), new NullOutput));
+        [, $sentence] = $renderer->nextStepsOutput([new NextStep(
             agent: 'gh-agent',
             state: NextStepState::GithubDeliverySilent,
             command: 'php artisan bridge:check',
             doc: NextSteps::DELIVERY_DOC,
             scope: $hostile,
-        ));
-        $this->assertIsString($sentence);
+        )]);
         $this->assertForeignValueEscapedInto($sentence, $hostile, 'next step');
     }
 

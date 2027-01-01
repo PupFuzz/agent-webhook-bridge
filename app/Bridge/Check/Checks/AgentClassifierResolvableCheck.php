@@ -31,7 +31,8 @@ use Throwable;
  *
  * ITS `ok` MESSAGE IS BROADER THAN WHAT IT MEASURES, and that is preserved rather than
  * corrected. The line reads `agent config ok: {name}`, but the YAML load it sounds like
- * it certifies happens in `handle()` — this check only reaches its first statement
+ * it certifies happens in `SubscriptionRegistry::eachConfig()`, which
+ * `CheckCommand::checkAgents()` walks — this check only reaches its first statement
  * because the load already succeeded. The id is the narrow, honest one; the message is
  * the shipped wording, held byte-identical because stages 0-7 are a pure refactor. Stage
  * 8's inventory is where the two can be reconciled without an operator-visible change

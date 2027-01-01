@@ -2,7 +2,7 @@
 <?php
 
 /**
- * Decide, BY EXPERIMENT, which of `handle()`'s branch predicates the golden fixture set
+ * Decide, BY EXPERIMENT, which of `CheckCommand`'s branch predicates the golden fixture set
  * can actually see (DL-242 stage 0). Writes `docs/check-golden-coverage.md`.
  *
  * WHY MUTATION AND NOT COVERAGE. The property stages 1-7 depend on is not "this line
@@ -40,7 +40,7 @@
  *
  * Artifacts are written only by a FULL run. Under `--only`/`--limit` the verdicts go to
  * stdout instead, because the generated header claims to cover every predicate in
- * `handle()` and a narrowed run would make that claim false.
+ * the command and a narrowed run would make that claim false.
  *
  * THE VERDICT IS READ FROM `--log-junit`, NEVER FROM THE SUITE'S STDOUT (card#8019). The JUnit
  * log is phpunit's own artifact, so it cannot drift with whichever result printer the tree
@@ -135,7 +135,7 @@ register_shutdown_function(static function () use ($junitLog): void {
  *
  * `errors` and `errorDetails` are likewise kept apart from `aborted`, because they tell the two
  * causes of an abort apart: a testcase phpunit recorded as an ERROR (the command threw past every
- * fail-soft envelope in `handle()`) or a `<failure>` message that tripped the fatal-error regex.
+ * fail-soft envelope in the command) or a `<failure>` message that tripped the fatal-error regex.
  * Collapsed into one boolean, both read as the same verdict.
  *
  * @return array{red: bool, code: int, failing: list<string>, aborted: bool, measured: bool, logState: string, errors: int, errorDetails: list<string>}
@@ -346,7 +346,7 @@ try {
         // THE TWO ABORT SHAPES ARE NOT THE SAME, and the first cut of this guard asserted a
         // claim that is FALSE for one of them — that a genuine abort names a fixture "by
         // construction", so an empty list means the corpus reacted to nothing:
-        //   RENDERED — the mutant threw INSIDE one of the fail-soft envelopes in `handle()`.
+        //   RENDERED — the mutant threw INSIDE one of the command's fail-soft envelopes.
         //     The command still prints, the golden capture still differs, phpunit records a
         //     FAILURE, and that failure's message carries both the `fixture '<name>'` the
         //     scrape reads and a `Fatal error|Uncaught|…` token. Non-empty `$failing`; this
@@ -361,7 +361,7 @@ try {
         //     provoked — exactly what this script's header says `observed-via-abort` is for.
         //     Not reachable on the tree last measured, which is all that can be said: the
         //     committed artifact holds no abort record of EITHER shape, so no predicate in it
-        //     aborts at all. That is a fact about that corpus and that `handle()`, not a
+        //     aborts at all. That is a fact about that corpus and that command, not a
         //     property of the code.
         //
         // REFUSING THE ESCAPED SHAPE IS A DELIBERATE RULING, not an accident of the predicate.
@@ -374,7 +374,7 @@ try {
         // The whole run is refused, not the one row, for the same reason every other
         // measurement-integrity failure here is (ABORTED / NO PREDICATES MEASURED /
         // DEGENERATE RESULT SET, all of which write nothing): the generated header makes a
-        // whole-population claim — "over the N branch predicates in handle()" — so one
+        // whole-population claim — "over the N branch predicates in `CheckCommand`" — so one
         // unmeasured predicate falsifies the document, and a rendered row is indistinguishable
         // from the real ones. It fires IN the loop because the remaining predicates would be
         // discarded anyway, and failing here saves up to ~55 minutes of a run whose artifact
@@ -407,7 +407,7 @@ try {
                 .'before this loop started — the unmutated suite ran green AND wrote a readable JUnit '
                 .'log — and this iteration wrote one too, so the harness answered and the answer names '
                 .'no fixture. This iteration: %d errored testcase(s)%s. Candidate causes, none asserted: '
-                .'(a) the mutant threw past every fail-soft envelope in handle(), so phpunit recorded '
+                .'(a) the mutant threw past every fail-soft envelope in the command, so phpunit recorded '
                 .'those testcases as ERRORS and an <error> carries no fixture name to scrape; (b) a '
                 .'<failure> message tripped the fatal-error regex but did not match the `fixture '
                 ."'<name>'` scrape. No golden file was shown to react either way, so there is nothing "
@@ -477,14 +477,14 @@ $viaAbort = array_values(array_filter($results, fn (array $r) => $r['status'] ==
 $gaps = array_values(array_filter($results, fn (array $r) => $r['status'] === 'UNOBSERVED'));
 
 // `--only`/`--limit` measure a SUBSET, and the generated header claims to cover every
-// predicate in handle(). Writing from a narrowed run would put a false denominator in the
+// predicate in the command. Writing from a narrowed run would put a false denominator in the
 // repo, so the verdicts go to stdout and the artifacts are left alone.
 $narrowed = isset($options['only']) || isset($options['limit']);
 
 // An empty result set is a measurement that never happened. It reaches here from a `--only`
 // that matched no id (an operator typo, which otherwise exits 0 having printed nothing) or
 // from an enumeration that returned no predicates at all — which on a FULL run would write a
-// report claiming to cover "the 0 branch predicates in handle()".
+// report claiming to cover "the 0 branch predicates in `CheckCommand`".
 if ($results === []) {
     fwrite(STDERR, "\nNO PREDICATES MEASURED: nothing was run, so there is no result to report.\n"
         ."Check the --only id against `php bin/check-golden-predicates.php`. No artifact was written.\n");
@@ -532,17 +532,17 @@ $doc = <<<MD
 
 > **Generated by `php bin/check-golden-mutate.php`. Do not hand-edit — regenerate it.**
 > Measured against `app/Console/Commands/Bridge/CheckCommand.php` over the
-> {$total} branch predicates in `handle()`, in {$minutes} minutes. Decision record: **DL-242**.
+> {$total} branch predicates in `CheckCommand`, in {$minutes} minutes. Decision record: **DL-242**.
 
 > ⚑ **WHAT IS GUARDED HERE, AND WHAT IS NOT (card#7992).** Two suite guards keep this file
 > honest about its SUBJECT — the predicate count stated above, and the set of conditions the
-> tables below name. Both are compared against a live enumeration of `handle()` on every suite
+> tables below name. Both are compared against a live enumeration of the command on every suite
 > run, and a disagreement must be declared in a banner under this header, so neither can drift
 > in silence. **The verdicts are NOT guarded.** Nothing re-derives `observed` /
 > `observed-via-abort` / `UNOBSERVED`, because re-deriving them IS this measurement. They are
 > only as current as the mutation run that wrote this file, and a regenerated golden capture, a
 > changed check implementation or a changed config default can move one without any guard going
-> red. A green suite is therefore evidence that this file describes THIS `handle()`, and no
+> red. A green suite is therefore evidence that this file describes THIS command, and no
 > evidence at all about how current the three columns are.
 
 The DL-242 plan holds stages 0-7 to a byte-identical output contract, enforced by

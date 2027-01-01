@@ -2,9 +2,9 @@
 
 namespace Tests\Feature\Console\Check;
 
+use App\Bridge\Check\CheckTextRenderer;
 use App\Bridge\Check\NextSteps;
 use App\Bridge\Tools\SshProbeEnvironment;
-use App\Console\Commands\Bridge\CheckCommand;
 use App\Models\BoardToolsClientCall;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -37,7 +37,7 @@ use Tests\TestCase;
  * without the feature" cannot be measured from inside the suite (the feature is not
  * switchable), so what is pinned instead is the property that would be violated: an install
  * that PRINTS the block still exits 0. A derivation that ever yielded a `fail` — the one
- * severity {@see CheckCommand::emitFinding()} flips the exit on
+ * severity {@see CheckTextRenderer::emitFinding()} flips the exit on
  * — reds here.
  */
 class CheckNextStepsTest extends TestCase

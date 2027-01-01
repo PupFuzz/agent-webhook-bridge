@@ -15,7 +15,7 @@ use App\Bridge\Support\Finding;
  *
  * IT READS `config('bridge.config_dir')` RAW, NOT `CheckContext::$configDir`, and that is
  * the one thing about this check a reviewer should not "simplify". The field is not merely
- * a worse source here — it is EMPTY: `handle()` assigns it while building the per-agent
+ * a worse source here — it is EMPTY: `CheckCommand::checkAgents()` assigns it just before its
  * scan, after the `Install` slot has already run, so at this check's runtime it still holds
  * its `null` default and the "simplification" would report every install as unset.
  *
