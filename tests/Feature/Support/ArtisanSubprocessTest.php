@@ -14,8 +14,8 @@ use Tests\TestCase;
  * throwaway checkout whose `.env` holds a made-up marker for every setting; this checkout's own
  * `.env` is never involved.
  *
- * Bound: settings that a config file reads. A `.env` name that only other code reads with
- * `getenv()` still reaches the child.
+ * Bounds: a setting that the config casts to a number shows no marker, and neither does a name that
+ * only other code reads with `getenv()`.
  */
 class ArtisanSubprocessTest extends TestCase
 {
@@ -50,6 +50,7 @@ class ArtisanSubprocessTest extends TestCase
 
         $config = $this->cachedConfig();
         $this->assertSame('null', $config['logging.default']);
+        $this->assertSame('null', $config['logging.deprecations.channel']);
         $this->assertSame('sqlite', $config['database.default']);
         $this->assertSame(':memory:', $config['database.connections.sqlite.database']);
         $this->assertSame('', $config['database.connections.sqlite.url']);

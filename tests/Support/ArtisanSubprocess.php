@@ -18,7 +18,7 @@ final class ArtisanSubprocess
 {
     public const CONFIG_CACHE = '/config-cache.php';
 
-    /** The settings that need a value of their own. Every other setting is passed empty. */
+    /** The settings that need an entry of their own. Every other one a config file reads is passed empty. */
     private const SETTINGS = [
         'APP_ENV' => 'production',
         'CACHE_STORE' => 'array',
@@ -26,6 +26,11 @@ final class ArtisanSubprocess
         'DB_DATABASE' => ':memory:',
         // Quoted: Laravel reads a bare `null` as no channel, and logs to the checkout's storage/.
         'LOG_CHANNEL' => '"null"',
+        'LOG_DEPRECATIONS_CHANNEL' => '"null"',
+        // App code reads these three with getenv(), so no config file names them.
+        'BRIDGE_TOOLS_SSH_KEY' => '',
+        'COORD_CONFIG' => '',
+        'GH_TOKEN' => '',
     ];
 
     /**
