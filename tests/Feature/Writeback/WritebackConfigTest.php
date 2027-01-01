@@ -55,7 +55,7 @@ class WritebackConfigTest extends TestCase
         $this->assertSame(53, $mapping->stageFor('merged_to_main'));
         $this->assertNull($mapping->stageFor('unmapped_outcome'));
         $this->assertNull($cfg->mappingFor('other/repo'));
-        $this->assertNull($mapping->swimlaneId);   // DL-027: absent ⇒ null
+        $this->assertNull($mapping->swimlaneId);
     }
 
     public function test_malformed_json_is_fail_closed(): void
@@ -73,8 +73,6 @@ class WritebackConfigTest extends TestCase
         $this->expectExceptionMessage('is not a valid JSON object');
         WritebackConfig::load($this->dir);
     }
-
-    // --- FR-4: alert_channel ---
 
     public function test_alert_channel_absent_is_null(): void
     {
@@ -110,9 +108,8 @@ class WritebackConfigTest extends TestCase
 
     public function test_malformed_alert_channel_does_not_fail_the_config_closed(): void
     {
-        // A malformed alert_channel (both socket+url) is an opt-in diagnostic — it
-        // must NOT disable the whole writeback; it loads, and bridge:check / the
-        // notifier surface/handle the bad channel.
+        // A socket and a url together are not valid. The channel only carries alerts, so it must
+        // not switch the card moves off: bridge:check reports it.
         $this->write(json_encode([
             'alert_channel' => ['socket' => '/run/alert.sock', 'url' => 'http://127.0.0.1:9931/'],
             'mappings' => ['o/r' => ['board_id' => 8, 'stages' => ['merged' => 52]]],
@@ -124,9 +121,7 @@ class WritebackConfigTest extends TestCase
 
     public function test_alert_channel_socket_expands_runtime_tokens(): void
     {
-        // FR-A: alert_channel.socket gets the same DL-039 ${XDG_RUNTIME_DIR}/${uid}
-        // expansion channel.socket has — applied at load, so the resolved path flows
-        // to both the runtime push and bridge:check.
+        // Expanded at load, so that the push and bridge:check use the same path.
         $prev = getenv('XDG_RUNTIME_DIR');
         putenv('XDG_RUNTIME_DIR=/tmp/xdg-fr-a');
         try {
@@ -144,10 +139,8 @@ class WritebackConfigTest extends TestCase
 
     public function test_alert_channel_unresolvable_socket_token_degrades_not_throws(): void
     {
-        // DL-171 fail-OPEN: an unresolvable ${...} token in alert_channel.socket must NOT
-        // fail the whole writeback closed (unlike the fail-closed channel.socket). The
-        // expansion throw is caught; the unexpanded value is kept so SocketPath::isValid
-        // rejects it → bridge:check warns + the runtime push is caught (log-only).
+        // Unlike channel.socket, which refuses such a token. The value is kept unexpanded, so that
+        // SocketPath::isValid rejects it: bridge:check warns, and the push only logs.
         $this->write(json_encode([
             'alert_channel' => ['socket' => '${BOGUS}/a.sock'],
             'mappings' => ['o/r' => ['board_id' => 8, 'stages' => ['merged' => 52]]],
@@ -175,11 +168,9 @@ class WritebackConfigTest extends TestCase
     }
 
     /**
-     * card#9850 r3: a board a mapping DECLARES in `boards` is a board that mapping writes to —
-     * its PRs narrow onto it and stamp their DL/PR refs onto cards there — so it counts toward
-     * both board-keyed reads exactly as `board_id` does. Only `octo/web` names board 8 as its
-     * `board_id`; `octo/coord` declares it. Board 5 is `octo/coord`'s alone (nobody declares
-     * it), and board 12 is untouched by `boards`, which is the single-board control.
+     * A mapping also writes to the boards it declares in `boards`, and its pull requests stamp
+     * their DL and PR references on cards there, so such a board counts like its `board_id`.
+     * Here only `octo/web` has board 8 as its `board_id`; `octo/coord` declares it.
      */
     public function test_a_board_declared_in_boards_counts_toward_sharing_and_hold_tags(): void
     {
@@ -232,10 +223,6 @@ class WritebackConfigTest extends TestCase
         WritebackConfig::load($this->dir);
     }
 
-    // loadDefault() — the shared config('bridge.config_dir') → load() resolve every
-    // event-time caller repeats (handlers + writeback classifiers). Each caller keeps
-    // its own fail branch; loadDefault only folds the resolve.
-
     public function test_load_default_returns_null_when_config_dir_unset(): void
     {
         config(['bridge.config_dir' => '']);
@@ -244,7 +231,6 @@ class WritebackConfigTest extends TestCase
 
     public function test_load_default_returns_null_when_writeback_json_absent(): void
     {
-        // config_dir set, but no writeback.json in it ⇒ writeback disabled.
         config(['bridge.config_dir' => $this->dir]);
         $this->assertNull(WritebackConfig::loadDefault());
     }
@@ -267,8 +253,7 @@ class WritebackConfigTest extends TestCase
 
     public function test_load_default_propagates_config_exception_on_malformed_file(): void
     {
-        // The fail branch every caller relies on: a malformed writeback.json still
-        // throws through loadDefault (fail-closed), it is not swallowed to null.
+        // Null would read as "writeback is off", so the callers need the exception.
         $this->write('not json');
         config(['bridge.config_dir' => $this->dir]);
         $this->expectException(ConfigException::class);
@@ -276,13 +261,9 @@ class WritebackConfigTest extends TestCase
         WritebackConfig::loadDefault();
     }
 
-    // ---- DL-293: a mapping key names a repo, and GitHub repo names are case-insensitive.
-
     public function test_mapping_key_matches_a_differently_cased_payload_repo(): void
     {
-        // The armed shape: the operator wrote the key the way every GitHub URL accepts and
-        // every `gh` command echoes, and the payload arrives in the owner's registered
-        // display casing. A raw key lookup made that a permanent silent no-match.
+        // GitHub accepts any casing of a repo name, but a payload always has the registered one.
         $this->write(json_encode(['mappings' => [
             'owner/Repo' => ['board_id' => 8, 'stages' => ['opened' => 50]],
         ]]));
@@ -295,11 +276,8 @@ class WritebackConfigTest extends TestCase
 
     public function test_a_mapping_key_spelled_exactly_as_the_payload_still_resolves(): void
     {
-        // THE REGRESSION LEG, and the one that would have caught the outage: every live
-        // mapping key on the reference fleet is non-canonical (`PupFuzz/...`) and so is the
-        // `repository.full_name` it is matched against. Canonicalizing only ONE side would
-        // have redded every production mapping at once, silently, through each call site's
-        // "repo not tracked" return.
+        // With only one side of the comparison canonicalized, a name with capitals would not
+        // match itself, and every caller would read that as a repo nobody tracks.
         $this->write(json_encode(['mappings' => [
             'PupFuzz/agent-webhook-bridge' => ['board_id' => 8, 'stages' => ['opened' => 50]],
             'PupFuzz/kanban-board' => ['board_id' => 5, 'stages' => ['opened' => 30]],
@@ -312,8 +290,6 @@ class WritebackConfigTest extends TestCase
 
     public function test_an_unmapped_repo_still_resolves_to_null(): void
     {
-        // The negative the widening must not swallow: matching case-insensitively is not
-        // matching everything.
         $this->write(json_encode(['mappings' => [
             'owner/Repo' => ['board_id' => 8, 'stages' => ['opened' => 50]],
         ]]));
@@ -336,7 +312,7 @@ class WritebackConfigTest extends TestCase
             WritebackConfig::load($this->dir);
             $this->fail('expected a ConfigException for two mapping keys naming one repo');
         } catch (ConfigException $e) {
-            // Both ORIGINAL spellings, so the operator can find the two lines in their file.
+            // Both spellings as written, so that the operator finds the two lines in the file.
             $this->assertStringContainsString('"Owner/Repo"', $e->getMessage());
             $this->assertStringContainsString('"owner/repo"', $e->getMessage());
             $this->assertStringContainsString('same repo (owner/repo)', $e->getMessage());
@@ -345,9 +321,7 @@ class WritebackConfigTest extends TestCase
 
     public function test_a_blank_mapping_key_fails_closed(): void
     {
-        // A key that canonicalizes to nothing can match no payload repo: it is a dead
-        // mapping, and a dead mapping is exactly the silent misconfiguration this fails
-        // closed on.
+        // It can match no repo, so the mapping would silently do nothing.
         $this->write(json_encode(['mappings' => [
             '   ' => ['board_id' => 8, 'stages' => ['opened' => 50]],
         ]]));
@@ -359,9 +333,8 @@ class WritebackConfigTest extends TestCase
 
     public function test_configured_repo_for_returns_the_spelling_the_operator_wrote(): void
     {
-        // The raw key is NOT interchangeable with the canonical one: it is what resolves a
-        // per-repo token from the store's case-sensitive [git-credential-map], so anything
-        // that matched a repo case-insensitively has to come back for it.
+        // The credential store's [git-credential-map] is case-sensitive, so a token is found only
+        // under the spelling the operator wrote.
         $this->write(json_encode(['mappings' => [
             'PupFuzz/agent-webhook-bridge' => ['board_id' => 8, 'stages' => ['opened' => 50]],
         ]]));
