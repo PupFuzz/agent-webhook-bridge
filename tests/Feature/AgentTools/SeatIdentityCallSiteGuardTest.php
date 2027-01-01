@@ -5,7 +5,6 @@ namespace Tests\Feature\AgentTools;
 use App\Bridge\Exceptions\ToolRefusalException;
 use App\Bridge\Tools\BoardToolDispatcher;
 use App\Bridge\Tools\SeatKanbanUser;
-use App\Bridge\Tools\Tool;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Assert;
 use Tests\Support\CallingSeatSeal;
