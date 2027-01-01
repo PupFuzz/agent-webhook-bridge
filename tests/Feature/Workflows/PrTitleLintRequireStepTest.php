@@ -377,7 +377,7 @@ class PrTitleLintRequireStepTest extends TestCase
             "under {$locale} a digit RANGE no longer answers by collation — the enumeration is not what is measured here");
 
         // GNU grep reads the same range as ASCII, so bash's engine is the cause.
-        $this->assertFalse($this->grepMatches('(^|[^0-9a-z_])dl-[0-9]+', $title),
+        $this->assertSame([], $this->grepMatchesAll('(^|[^0-9a-z_])dl-[0-9]+', [$title], $locale),
             'control: the same bracket range under grep -E must not match');
     }
 
