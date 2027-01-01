@@ -19,6 +19,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - Not caught: a `PIN` that is itself out of date, a change that edits a file and its checksum together, and a file that no `PIN` lists.
   - The other checks from agent-board-toolkit move from v0.57.2 to v0.61.0. The changelog check now fails when it cannot read the changelog or the list of changed files; it could pass before. The release job that moves cards now refuses a card when it could not work out which pull requests are not in the release; it could move such a card before. When a request of that job fails, its log shows only `curl`'s exit status, because `curl`'s own text could contain a proxy password.
   - Only CI and its docs change. There is nothing to do on an install.
+- **card#15455** — **`bridge:check` now shows the name of each GitHub token, so you know which one to revoke after a leak.** Each `github token source:` line has a new `name` field after the file. It shows the name the token was created under, or `UNNAMED` with the reason.
+  - The name comes from a small file beside the token file, `<token file>.name`. The agent framework's `coord-token place` writes it when it places a token. A token placed by hand has none, and that is normal.
+  - The name never decides whether a token is used, and it never changes the result of the check.
+  - There is nothing to do on an install. To give a token a name, place it again with `coord-token place`, from a framework release that writes names.
 
 ### Changed
 
