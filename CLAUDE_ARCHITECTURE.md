@@ -171,7 +171,7 @@ At-least-once is **borrowed**, not built — with ONE built exception, the rate-
 | `app/Models/BoardToolsClientCall.php` | Plain Eloquent model over the per-agent client-half stamp (`created_at` is the first successful call ever and never moves; `last_success_at` is the freshest) |
 | `app/Models/ScheduledJob.php` | Plain Eloquent model over one periodic-job INSTANCE (the row is DATA, the `handler` key names CODE that exists in this repo). ⛔ No secret, token or config value may be stored on it — every column is printed by `bridge:jobs`, `payload` included |
 | `app/Models/WritebackOwedWrite.php` | Plain Eloquent model over one owed write; written, drained and given up only by `App\Bridge\Writeback\OwedWriteQueue` |
-| `app/Models/CiAwait.php` | Plain Eloquent model over one CI await; written, claimed and deleted only by `App\Bridge\CiAwait\CiAwaitService` |
+| `app/Models/CiAwait.php` | Plain Eloquent model over one CI await; written, claimed and deleted only by `App\Bridge\CiAwait\CiAwaitService`, except `known_run_ids`, which `App\Bridge\CiAwait\KnownRuns::acceptList()` writes |
 | `app/Models/BoardToolsConfigSeen.php` | Plain Eloquent model over the per-agent config-seen witness (`created_at` is the first record ever and never moves; `first_seen_at`/`last_seen_at` bound the observed window, `retired_*` carry the operator's decision). ⛔ Its `$table` is PINNED — the Eloquent convention pluralizes the class to `board_tools_config_seens`, a table nothing creates |
 
 ### Classification + dispatch (the synchronous core)

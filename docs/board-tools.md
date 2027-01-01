@@ -2304,7 +2304,7 @@ when it is the run this delivery reports — so the delivered run is never added
 it, and nothing settles on it alone. Such a read sends nothing and is recorded like any failed read
 (*Read failures*); the sweep reads the head again. **A deleted run** (the UI, `gh run delete`, a
 retention job) leaves the list for good, so when no more known runs are missing than
-`CiAwaitService::MISSING_RUNS_LOOKED_UP`, each is read on its own (`GET
+`KnownRuns::MISSING_RUNS_LOOKED_UP`, each is read on its own (`GET
 /repos/{repo}/actions/runs/{id}`, one request each): a `404` means it is gone — it is dropped from
 `known_run_ids` and the rest of the list is judged as usual — while any other answer, a `200` or a
 failure, keeps the read failed. More missing than that, none is read. A run the bridge knows only

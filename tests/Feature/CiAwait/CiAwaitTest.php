@@ -3,6 +3,8 @@
 namespace Tests\Feature\CiAwait;
 
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiRunsReader;
+use App\Bridge\CiAwait\KnownRuns;
 use App\Bridge\ClientUpdate\CallerReport;
 use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
 use App\Bridge\Scheduling\JobContext;
@@ -972,7 +974,7 @@ class CiAwaitTest extends TestCase
         $this->sweepAt('2026-10-03T10:05:00.000Z');
 
         $this->assertSame([], $this->inbox());
-        $this->assertStringContainsString('more than '.CiAwaitService::MISSING_RUNS_LOOKED_UP.' are missing, so none was looked up', (string) CiAwait::query()->sole()->last_error);
+        $this->assertStringContainsString('more than '.KnownRuns::MISSING_RUNS_LOOKED_UP.' are missing, so none was looked up', (string) CiAwait::query()->sole()->last_error);
         $this->assertSentRunsReadsMatching('/actions/runs/', 0);
     }
 
@@ -1595,6 +1597,152 @@ class CiAwaitTest extends TestCase
         Http::assertNothingSent();
     }
 
+    // ---- the whole answer, for each state of a registration -------------------------------
+
+    /**
+     * Each row: the columns of another seat's await on the head (or null), GitHub's answer (status,
+     * runs, headers), and what differs from the answer {@see assertRegistrationAnswers()} starts from.
+     *
+     * @return array<string, array{0: ?array<string, mixed>, 1: array{0: int, 1: list<array{0: string, 1: string, 2: ?string}>, 2: array<string, string>}, 2: array<string, mixed>}>
+     */
+    public static function registrationAnswers(): array
+    {
+        $soon = '2026-10-03T10:10:00.000Z';
+        $open = [200, [['CI', 'in_progress', null], ['Lint', 'completed', 'success']], []];
+
+        return [
+            'read, still running' => [null, $open, ['state' => 'waiting', 'runs_total' => 2, 'runs_completed' => 1]],
+            'read a moment ago' => [['last_read_at' => '2026-10-03T09:59:50.000Z'], $open, ['state' => 'waiting', 'read_skipped' => 'cooldown']],
+            'rate limited' => [
+                ['retry_not_before' => $soon, 'last_error' => 'limited'], $open,
+                ['state' => 'waiting', 'read_skipped' => 'rate_limited', 'retry_not_before' => $soon],
+            ],
+            'waiting for the read that confirms a 403' => [
+                ['retry_not_before' => $soon, 'last_error' => 'refused', 'unconfirmed_status' => 403], $open,
+                ['state' => 'waiting', 'read_skipped' => 'unreadable_unconfirmed', 'retry_not_before' => $soon],
+            ],
+            'the read failed' => [
+                null, [502, [], []],
+                ['state' => 'unmeasured', 'read_error' => 'GitHub answered HTTP 502 to the workflow-run read'],
+            ],
+            'the read was rate limited' => [
+                null, [429, [], ['Retry-After' => '600']],
+                ['state' => 'unmeasured', 'read_error' => "GitHub answered HTTP 429 to the workflow-run read (rate limited until {$soon})", 'retry_not_before' => $soon],
+            ],
+            'already finished' => [
+                null, [200, [['CI', 'completed', 'success']], []],
+                ['state' => 'settled', 'expires_at' => null, 'overdue_at' => null, 'overdue_basis' => null, 'runs_total' => 1, 'runs_completed' => 1, 'warning' => null],
+            ],
+        ];
+    }
+
+    /**
+     * @param  ?array<string, mixed>  $other
+     * @param  array{0: int, 1: list<array{0: string, 1: string, 2: ?string}>, 2: array<string, string>}  $github
+     * @param  array<string, mixed>  $expected
+     */
+    #[DataProvider('registrationAnswers')]
+    public function test_a_registration_answers_exactly_this(?array $other, array $github, array $expected): void
+    {
+        config(['bridge.ci_await.read_cooldown' => 60]);
+        if ($other !== null) {
+            $this->seedAwait('seat-b');
+            CiAwait::query()->sole()->update($other);
+        }
+        [$status, $runs, $headers] = $github;
+        Http::fake([self::RUNS_URL => Http::response($this->runs($runs), $status, $headers), '127.0.0.1:*' => Http::response('ok', 200)]);
+
+        $this->assertRegistrationAnswers($expected);
+    }
+
+    public function test_a_registration_past_the_seat_budget_answers_exactly_this(): void
+    {
+        config(['bridge.ci_await.seat_reads_per_hour' => 1]);
+        $this->fakeGitHub([[$this->runs([['CI', 'in_progress', null]], sha: self::OTHER_SHA)]]);
+        $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::OTHER_SHA]);
+
+        $this->assertRegistrationAnswers(['state' => 'waiting', 'read_skipped' => 'seat_read_limited', 'retry_not_before' => '2026-10-03T11:00:00.000Z']);
+    }
+
+    public function test_a_registration_whose_evaluation_fails_answers_exactly_this(): void
+    {
+        DB::listen(static function (QueryExecuted $q): void {
+            if (str_contains($q->sql, 'ci_head_runs')) {
+                throw new RuntimeException('the tracked runs could not be read');
+            }
+        });
+        $this->fakeGitHub([[$this->runs([['CI', 'in_progress', null]])]]);
+
+        $this->assertRegistrationAnswers([
+            'state' => 'unmeasured', 'expires_at' => null, 'overdue_at' => null, 'overdue_basis' => null,
+            'read_error' => 'the await is stored, but evaluating it failed: the tracked runs could not be read',
+        ]);
+    }
+
+    public function test_a_registration_whose_settle_cannot_reach_the_inbox_answers_exactly_this(): void
+    {
+        $this->fakeGitHub([[$this->runs([['CI', 'completed', 'success']])]]);
+        File::put($this->dir.'/blocker', 'x');
+        config(['bridge.state_dir' => $this->dir.'/blocker/state']);
+
+        $this->assertRegistrationAnswers([
+            'state' => 'unmeasured', 'runs_total' => 1, 'runs_completed' => 1,
+            'read_error' => 'the await is stored and every run is terminal, but ci_settled could not be written to your inbox — the await is kept and the ci_await sweep emits it again',
+        ]);
+    }
+
+    public function test_a_refresh_after_the_overdue_event_answers_when_it_was_sent(): void
+    {
+        $this->seedAwait('seat-a', pr: 12);
+        CiAwait::query()->sole()->update(['overdue_at' => '2026-10-03T09:59:00.000Z', 'overdue_basis' => 'history', 'overdue_sent_at' => '2026-10-03T09:59:30.000Z']);
+        $this->fakeGitHub([[$this->runs([])]]);
+
+        $this->assertRegistrationAnswers([
+            'state' => 'waiting', 'refreshed' => true, 'runs_total' => 0, 'runs_completed' => 0,
+            'overdue_at' => '2026-10-03T09:59:00.000Z', 'overdue_basis' => 'history', 'overdue_sent_at' => '2026-10-03T09:59:30.000Z',
+        ]);
+    }
+
+    public function test_a_registration_on_an_unreadable_repo_is_refused_with_exactly_this(): void
+    {
+        Http::fake([self::RUNS_URL => Http::response(['message' => 'Not Found'], 404)]);
+
+        $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA, 'pr' => 12]);
+
+        $this->assertSame('repo_unreadable', $out->body()['reason']);
+        $this->assertSame(
+            'ci_await: this bridge cannot read `octo/widgets`\'s workflow runs on GitHub — GitHub answered HTTP 404 to the workflow-run read (token source: single token file, file '.$this->dir.'/github/token) — so nothing would ever tell you the CI there finished. Nothing was stored.'
+                .' Tell your operator, who can map octo/widgets in the coord credential store\'s [git-credential-map] to a key whose token can read its workflow runs, or set octo/widgets\'s write_token_path in writeback.json to a file holding such a token'
+                .' — or, if octo/widgets has no CI at all, list it in BRIDGE_CI_AWAIT_NO_CI_REPOS and run `php artisan config:cache`, since no token can read runs a repo does not have.',
+            $out->body()['error'],
+        );
+    }
+
+    /**
+     * Register seat-a for the head and compare every key of the answer. `$changes` replaces or adds
+     * to the answer of a new await on a head nothing was read for; a null `warning` means none.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function assertRegistrationAnswers(array $changes): void
+    {
+        $expected = $changes + [
+            'repo' => self::REPO, 'head_sha' => self::SHA, 'pr' => 12, 'refreshed' => false,
+            'expires_at' => '2026-10-03T16:00:00.000Z', 'overdue_at' => '2026-10-03T10:30:00.000Z', 'overdue_basis' => 'default',
+            'runs_total' => null, 'runs_completed' => null,
+            'warning' => "this bridge holds no stored workflow_run delivery from octo/widgets: if that repo's webhook does not send Workflow runs here, only the ci-await-sweep's own reads settle this await — at least one sweep interval after CI finishes, and only while that sweep runs. (None stored is not proof — retention prunes old deliveries.)",
+        ];
+        if ($expected['warning'] === null) {
+            unset($expected['warning']);
+        }
+
+        $answer = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA, 'pr' => 12])->body()['result'];
+
+        ksort($expected);
+        ksort($answer);
+        $this->assertSame($expected, $answer);
+    }
+
     // ---- quota (round 1, MINOR 4) --------------------------------------------------------
 
     public function test_a_new_await_past_the_per_seat_cap_is_refused_and_a_refresh_is_not(): void
@@ -2191,7 +2339,7 @@ class CiAwaitTest extends TestCase
             'registered_at' => '2026-10-03T10:00:00.000Z',
             'status' => 404,
             'error' => 'GitHub answered HTTP 404 to the workflow-run read (token source: single token file, file '.$this->dir.'/github/token)',
-            'remedy' => CiAwaitService::unreadableRemedy(self::REPO),
+            'remedy' => CiRunsReader::unreadableRemedy(self::REPO),
         ], $mine['payload']);
     }
 
