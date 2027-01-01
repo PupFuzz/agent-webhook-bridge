@@ -3,7 +3,6 @@
 namespace Tests\Feature\AgentTools;
 
 use App\Bridge\Exceptions\ToolRefusalException;
-use App\Bridge\Tools\BoardTakeCardTool;
 use App\Bridge\Tools\BoardToolDispatcher;
 use App\Bridge\Tools\SeatKanbanUser;
 use App\Bridge\Tools\Tool;
@@ -12,6 +11,7 @@ use PHPUnit\Framework\Assert;
 use Tests\Support\CallingSeatSeal;
 use Tests\Support\CoordRosterFixture;
 use Tests\Support\SourceScan;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
@@ -205,11 +205,21 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * @var array<string, string>
      */
     private const NAMING_FILES = [
-        'app/Bridge/Tools/BoardCorrectCardTool.php' => 'the assignee arm\'s one caller — its single call site is dispositioned above.',
-        'app/Bridge/Tools/BoardTakeCardTool.php' => 'the take tool, which WRITES the resolved id — its single call site is dispositioned above.',
-        'app/Bridge/Tools/SeatCardScope.php' => 'the seat\'s card scope (card#11267), whose one call site is dispositioned above.',
+        'app/Bridge/Tools/BoardCorrectCardTool.php' => 'the assignee arm — its call sites are dispositioned above.',
+        'app/Bridge/Tools/BoardTakeCardTool.php' => 'the take tool, which WRITES the resolved id — its call sites are dispositioned above.',
+        'app/Bridge/Tools/SeatCardScope.php' => 'the seat\'s card scope — its call sites are dispositioned above.',
         'app/Bridge/Tools/SeatKanbanUser.php' => 'the class\'s own declaration.',
     ];
+
+    private ?string $seatDir = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->seatDir !== null) {
+            File::deleteDirectory($this->seatDir);
+        }
+        parent::tearDown();
+    }
 
     /**
      * ⭐ LEG 1 — SET EQUALITY, BOTH DIRECTIONS, OVER EVERY `CallingSeat::` CALL SITE, AND THE
@@ -327,9 +337,9 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             $declared,
             $derived,
             'the set of `'.self::IDENTITY_CLASS.'::` call sites in this repository is not the set this class '
-            .'dispositions. A NEW site is no longer a way to write one seat\'s claim under another\'s — that '
-            .'resolver has no name parameter and answers only about the seat `CallingSeat` holds — so this is a '
-            .'DESIGN review rather than a security one: a second consumer of a seat\'s kanban user id should be '
+            .'dispositions. A NEW site cannot write one seat\'s claim under another\'s — the resolver has no '
+            .'name parameter and answers only about the seat `CallingSeat` holds — so this is a DESIGN '
+            .'review rather than a security one: a second consumer of a seat\'s kanban user id should be '
             .'read by somebody before it ships. Add it here WITH its reason. A MISSING site is a stale '
             .'disposition: delete the entry.',
         );
@@ -469,11 +479,10 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             $aliases,
             'a file in this repository imports `'.self::IDENTITY_CLASS.'` UNDER AN ALIAS, and that makes every '
             .'call site in it invisible to this class\'s call-site census — the class token there is the '
-            .'alias, so the site is not in the population and its first argument is never read. That is '
-            .'the exact hole card#9170\'s operator approval cannot have: the self-only property is the '
-            .'call graph\'s, and this is a call the graph does not show. Spell the class instead; if the '
-            .'alias is genuinely needed, the census has to learn import tables first and that is a change '
-            .'to this guard, not a refactor of the file.',
+            .'alias, so a second consumer of a seat\'s kanban user id would arrive without a review. It '
+            .'could not ask about another seat: the resolver answers only about the seat `CallingSeat` '
+            .'holds. Spell the class instead; if the alias is genuinely needed, the census has to learn '
+            .'import tables first and that is a change to this guard, not a refactor of the file.',
         );
     }
 
@@ -501,7 +510,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             public function f(): void
             {
                 foreach ($rows as $row) {
-                    $id = SeatKanbanUser::forCallingAgent($agentName, 'tool');
+                    $id = SeatKanbanUser::forCallingSeat('tool');
                 }
             }
         }
@@ -550,8 +559,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             'a file in this repository NAMES `'.self::IDENTITY_CLASS.'` in code and is not dispositioned. '
             .'Naming it is not the defect; what the naming says is that this file could INVOKE the resolver in '
             .'a shape the call-site census cannot read — a `::class` callable, a string class name, an alias — '
-            .'and the self-only '
-            .'property card#9170 was approved on is the call graph\'s alone. Establish what this file does '
+            .'and so consume a seat\'s kanban user id without a review. Establish what this file does '
             .'with the class and disposition it here, or delete the reference. (A `{@see}` in a docblock is '
             .'NOT a member: prose is dropped by the tokenizer before this census sees it.)',
         );
@@ -576,47 +584,37 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      */
     public function test_the_identity_resolver_answers_only_about_the_established_seat(): void
     {
-        $dir = sys_get_temp_dir().'/seat-identity-'.uniqid();
-        mkdir($dir, 0o700, true);
-        foreach (['me', 'other', 'pm'] as $name) {
-            file_put_contents($dir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
-        }
-        config(['bridge.config_dir' => $dir]);
-        CoordRosterFixture::configure($dir, ['me' => 111, 'other' => 222, 'pm' => 333]);
+        $this->configureSeats(['me' => 111, 'other' => 222, 'pm' => 333]);
 
-        try {
-            CallingSeatSeal::establishedAs('other');
-            $this->assertSame(
-                222,
-                SeatKanbanUser::forCallingSeat('board_take_card'),
-                'the resolver did not answer about the seat the door established.'
-            );
-            $this->assertSame(
-                222,
-                SeatKanbanUser::forCallingSeat('board_my_cards'),
-                'the answer moved between two calls in one process — the seat is WRITE-ONCE, so it must not.'
-            );
+        CallingSeatSeal::establishedAs('other');
+        $this->assertSame(
+            222,
+            SeatKanbanUser::forCallingSeat('board_take_card'),
+            'the resolver did not answer about the seat the door established.'
+        );
+        $this->assertSame(
+            222,
+            SeatKanbanUser::forCallingSeat('board_my_cards'),
+            'the answer moved between two calls in one process — the seat is WRITE-ONCE, so it must not.'
+        );
 
-            // The discriminator: the SAME roster, a different established seat, a different
-            // answer. Without this a resolver that always returned one fixed entry would pass
-            // the assertions above.
-            CallingSeatSeal::establishedAs('pm');
-            $this->assertSame(333, SeatKanbanUser::forCallingSeat('board_take_card'));
+        // The discriminator: the SAME roster, a different established seat, a different
+        // answer. Without this a resolver that always returned one fixed entry would pass
+        // the assertions above.
+        CallingSeatSeal::establishedAs('pm');
+        $this->assertSame(333, SeatKanbanUser::forCallingSeat('board_take_card'));
 
-            $this->assertSame(
-                ['tool'],
-                array_map(
-                    static fn (\ReflectionParameter $p): string => $p->getName(),
-                    (new \ReflectionMethod(SeatKanbanUser::class, 'forCallingSeat'))->getParameters(),
-                ),
-                'the resolver has grown a parameter beside `$tool`. The whole of card#9170\'s self-only '
-                .'property now rests on there being NO channel by which a caller supplies a seat — a name '
-                .'parameter, whatever it is called and however it is validated, restores the twelve poisoning '
-                .'shapes DL-372 Decision 7 was reversed over. That is an operator decision, not a refactor.'
-            );
-        } finally {
-            File::deleteDirectory($dir);
-        }
+        $this->assertSame(
+            ['tool'],
+            array_map(
+                static fn (\ReflectionParameter $p): string => $p->getName(),
+                (new \ReflectionMethod(SeatKanbanUser::class, 'forCallingSeat'))->getParameters(),
+            ),
+            'the resolver has grown a parameter beside `$tool`. The self-only property rests on there '
+            .'being NO channel by which a caller supplies a seat, and a name parameter is one, whatever it '
+            .'is called and however it is validated (DL-372 Decision 7b). That is an operator decision, '
+            .'not a refactor.'
+        );
     }
 
     /**
@@ -635,39 +633,15 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      */
     public function test_the_identity_resolver_refuses_a_kanban_user_id_two_seats_share(): void
     {
-        $dir = sys_get_temp_dir().'/seat-identity-'.uniqid();
-        mkdir($dir, 0o700, true);
-        foreach (['a', 'b', 'solo'] as $name) {
-            file_put_contents($dir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
-        }
-        config(['bridge.config_dir' => $dir]);
-        CoordRosterFixture::configure($dir, ['a' => 500, 'b' => 500, 'solo' => 777]);
+        $this->configureSeats(['a' => 500, 'b' => 500, 'solo' => 777]);
 
-        try {
-            CallingSeatSeal::establishedAs('solo');
-            $this->assertSame(777, SeatKanbanUser::forCallingSeat('board_take_card'));
+        CallingSeatSeal::establishedAs('solo');
+        $this->assertSame(777, SeatKanbanUser::forCallingSeat('board_take_card'));
 
-            CallingSeatSeal::establishedAs('a');
-            $this->expectException(ToolRefusalException::class);
-            $this->expectExceptionMessageMatches("/gives kanban user 500 to seat 'a' \\(yours\\) AND to seat 'b'.*NOTHING WAS WRITTEN.*INSTALL fault/s");
-            SeatKanbanUser::forCallingSeat('board_take_card');
-        } finally {
-            File::deleteDirectory($dir);
-        }
-    }
-
-    /**
-     * The tool that owns the one dispositioned site still exists and still names the door's
-     * parameter — so a rename that moved the site out of the population reds here rather than
-     * emptying the census quietly.
-     */
-    public function test_the_only_caller_is_the_take_tool(): void
-    {
-        $this->assertTrue(
-            method_exists(BoardTakeCardTool::class, 'call'),
-            'the dispositioned call site names BoardTakeCardTool::call; if that method has gone, the '
-            .'disposition is describing code that does not exist.'
-        );
+        CallingSeatSeal::establishedAs('a');
+        $this->expectException(ToolRefusalException::class);
+        $this->expectExceptionMessageMatches("/gives kanban user 500 to seat 'a' \\(yours\\) AND to seat 'b'.*NOTHING WAS WRITTEN.*INSTALL fault/s");
+        SeatKanbanUser::forCallingSeat('board_take_card');
     }
 
     /**
@@ -689,7 +663,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             /** A docblock naming 'SeatKanbanUser' inside quotes. */
             public function plainCallable(): void
             {
-                call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingAgent', $args['agent'], 'tool');
+                call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingSeat', 'tool');
             }
 
             public function doubleQuoted(): void
@@ -716,7 +690,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
 
             public function reflected(): void
             {
-                new \ReflectionMethod('App\Bridge\Tools\SeatKanbanUser', 'forCallingAgent');
+                new \ReflectionMethod('App\Bridge\Tools\SeatKanbanUser', 'forCallingSeat');
             }
 
             public function longerNameIsADifferentClass(): void
@@ -752,7 +726,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             [
                 // The plainest indirect call there is — and the shape leg 4's own failure
                 // message already claimed to close while the predicate could not see it.
-                'Fixture.php::plainCallable#1' => "'App\\Bridge\\Tools\\SeatKanbanUser::forCallingAgent'",
+                'Fixture.php::plainCallable#1' => "'App\\Bridge\\Tools\\SeatKanbanUser::forCallingSeat'",
                 'Fixture.php::doubleQuoted#1' => '"App\\\\Bridge\\\\Tools\\\\SeatKanbanUser"',
                 // An interpolated string is T_ENCAPSED_AND_WHITESPACE, a different token type.
                 'Fixture.php::interpolated#1' => 'App\\\\Bridge\\\\Tools\\\\SeatKanbanUser::',
@@ -772,8 +746,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             SourceScan::sites($source, 'Fixture.php', self::classMentionAt(...)),
             'leg 4 no longer reads a class name spelled as a STRING the way this fixture states. '
             .'A file can invoke this resolver through a string class name with no name token in it '
-            .'at all, which is how a new caller went green through every leg once already — '
-            .'and the absent arms are the bound that replaced the false one, unmoved by casefolding.',
+            .'at all, and only this leg sees that. The arms with no key are the stated bound.',
         );
     }
 
@@ -795,10 +768,8 @@ class SeatIdentityCallSiteGuardTest extends TestCase
         $outsideApp = array_values(array_filter($files, fn (string $p) => ! str_starts_with($p, 'app/')));
         $this->assertNotEmpty(
             $outsideApp,
-            'the population holds nothing outside `app/`, so it has silently narrowed back to the root '
-            .'this round widened it from. A fully-qualified call appended to a `routes/` file was '
-            .'MEASURED green against the `app/`-only population: every leg of this class would report a '
-            .'clean call graph while a second caller sat one directory away.',
+            'the population holds nothing outside `app/`. Every leg of this class would then report a clean '
+            .'call graph while a second caller sat in `routes/`.',
         );
 
         $this->assertSame(
@@ -807,6 +778,22 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             'this file\'s own fixtures spell the class in strings; a population that included `tests/` '
             .'would red on its own controls.',
         );
+    }
+
+    /**
+     * An install whose agents and coord roster hold exactly $seats (seat name => kanban user id).
+     *
+     * @param  array<string, int>  $seats
+     */
+    private function configureSeats(array $seats): void
+    {
+        $this->seatDir = TempPath::unique('seat-identity');
+        mkdir($this->seatDir, 0o700);
+        foreach (array_keys($seats) as $name) {
+            file_put_contents($this->seatDir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
+        }
+        config(['bridge.config_dir' => $this->seatDir]);
+        CoordRosterFixture::configure($this->seatDir, $seats);
     }
 
     /**
