@@ -109,6 +109,10 @@ class CheckGoldenCoverageSubjectTest extends TestCase
     /**
      * A method the enumerator skipped would take its branches out of the count, the table and the
      * mutation pass, and both guards of this artifact would stay green.
+     *
+     * "Branches" means here an `if` or a `foreach` at the start of a line. A method that branches
+     * only in another way, by `match`, `?:` or `catch`, is not looked at, and the enumerator does
+     * not list those either.
      */
     public function test_the_enumeration_reaches_every_method_of_the_command_that_branches(): void
     {

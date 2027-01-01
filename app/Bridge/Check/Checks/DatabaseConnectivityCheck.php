@@ -22,9 +22,8 @@ use Throwable;
  * THE `catch` IS THE CHECK'S OWN, and that is the narrow form the plan allows to
  * migrate: it wraps ONE probing call and no derivation, exactly as
  * {@see RetentionPostureCheck}'s marker read does. The whole-cluster fail-soft
- * envelopes stay in `handle()` for the opposite reason — they wrap derivation too,
- * so keeping them there makes semantic preservation a property of the method rather
- * than an assumption about its callees. `CheckRunner` deliberately does not catch.
+ * envelopes stay in `CheckCommand` (`checkWriteback()`, `probeWritebackBoards()`) for the
+ * opposite reason: they wrap derivation too. `CheckRunner` deliberately does not catch.
  *
  * IT SPANS BOTH CALLS DELIBERATELY. Resolving the connection can throw on its own (an
  * unknown driver, an unparseable DSN) before `getPdo()` is ever reached, so a `try`

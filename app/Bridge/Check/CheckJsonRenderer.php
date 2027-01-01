@@ -23,8 +23,8 @@ use JsonException;
  * consumer's guard; the test is ours.
  *
  * WHY THE DOCUMENT CARRIES `findings_outside_registry` AT ALL, since a registry-shaped
- * document would be tidier: four fail-soft envelopes in `CheckCommand::handle()` print
- * findings that belong to no registered check — a malformed agent YAML, an unloadable
+ * document would be tidier: four fail-soft envelopes in `CheckCommand` (`checkAgents()`,
+ * `checkWriteback()`, `probeWritebackBoards()` and `checkBoardToolsBoards()`) print findings that belong to no registered check — a malformed agent YAML, an unloadable
  * `writeback.json`, and two client-construction failures. Two of them set the exit code.
  * Omitting them would produce a document whose `checks` are all clean and whose `ok` is
  * false, with nothing in it explaining why: a machine-readable false clean, which is the
@@ -64,7 +64,7 @@ final class CheckJsonRenderer
      *
      * @param  bool  $ok  the run's verdict, the SAME variable that decides the exit code
      * @param  list<CheckResult>  $results
-     * @param  list<Finding>  $unattributed  findings from `handle()`'s fail-soft envelopes, which belong to no registered check
+     * @param  list<Finding>  $unattributed  findings from `CheckCommand`'s fail-soft envelopes, which belong to no registered check
      * @param  list<NextStep>  $nextSteps
      * @return array<string, mixed>
      */

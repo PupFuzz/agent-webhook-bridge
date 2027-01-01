@@ -598,7 +598,7 @@ what turns that from an intention into a measurement.
   `tests/Unit/Bridge/Check/`, `tests/Support/CheckGolden/` and `tests/Feature/Console/Check/`, a
   comment block naming that file — or the bare phrase "disclosed gap" — must also say what naming
   it does not buy. Satisfy it by stating the bound in the SAME SENTENCE as the mention (that the
-  file is generated from `CheckCommand::handle()`), or by drawing the consequence anywhere in the
+  committed numbers were measured in `CheckCommand::handle()`; the rule looks for `handle()`), or by drawing the consequence anywhere in the
   block: that absence from it is not protection, that it does not speak in either direction, or
   that the leg was never a disclosed gap. The rule is a whitelist on purpose — an unrecognised
   wrong sentence would pass silently, where an unrecognised right one merely fails loudly. It

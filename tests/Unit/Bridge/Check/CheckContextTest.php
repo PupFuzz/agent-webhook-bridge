@@ -18,10 +18,10 @@ use Tests\TestCase;
  * the shape to a primitive is what makes the properties below assertable at all, and the
  * golden corpus is the separate, byte-level evidence that the move changed no output.
  *
- * ⛔ WHAT THIS DOES NOT COVER: whether `handle()` CALLS this at the right point in its
- * per-agent loop. It is called after both aborts on purpose — an agent that never parsed,
+ * ⛔ WHAT THIS DOES NOT COVER: whether `CheckCommand` CALLS this at the right point of an
+ * agent. It is called after both aborts on purpose — an agent that never parsed,
  * or whose classifier did not resolve, must contribute nothing to these maps, which is the
- * whole premise of `AgentScopeCoverage`. That position is a property of `handle()` and is
+ * whole premise of `AgentScopeCoverage`. That position is a property of `CheckCommand::checkAgent()` and is
  * measured by the `writeback-move-leg-agent-unread` golden fixture, not here.
  */
 class CheckContextTest extends TestCase

@@ -23,7 +23,7 @@ namespace App\Bridge\Check;
  * WHAT IT DOES NOT ESTABLISH, stated because an unstated bound reads as a guarantee:
  *  - It cannot see a check NOBODY WROTE. It accounts for the registered set, and a leg
  *    that never became a `Check` is outside it — the same bound `check-golden-coverage.md`
- *    carries, one level up. That file is generated from `CheckCommand::handle()` alone, so
+ *    carries, one level up. That file is generated from `CheckCommand` alone, so
  *    a migrated check is absent from it BY CONSTRUCTION and **absence there is not
  *    protection** — it does not speak for a predicate in either direction (DL-243). The
  *    two bounds compose rather than cover for each other: this class cannot see an

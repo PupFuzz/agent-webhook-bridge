@@ -18,7 +18,7 @@ use Tests\TestCase;
  * count and the other is a predicate whose branches print the same bytes — so a green
  * golden suite says nothing about either, and this file is what makes them measured.
  * It runs the real command over a real install shape rather than a hand-built context:
- * what is under test is the derivation in `handle()`, not any one check.
+ * what is under test is the derivation in `CheckCommand::checkRoster()`, not any one check.
  */
 class SharedIdentitiesDerivationTest extends TestCase
 {
