@@ -71,7 +71,7 @@ final class CiRedNotice
                 return false;
             }
             try {
-                $event = CiAwaitService::runEvent($repo, $job['run_id']);
+                $event = CiRunsReader::runEvent($repo, $job['run_id']);
             } catch (CiRunsReadException $e) {
                 Log::warning('bridge ci_await: no ci_red for a failed job — what started its run could not be read', $context + ['error' => $e->getMessage()]);
 
@@ -88,7 +88,7 @@ final class CiRedNotice
         return CiAwaitService::intent(
             $await,
             self::KIND,
-            "A job failed on {$await->repo_name}@".substr($await->head_sha, 0, 12).($await->pr === null ? '' : " (PR #{$await->pr})")
+            'A job failed on '.HeadRuns::headLabel($await->repo_name, $await->head_sha, $await->pr)
                 .": {$job['job']} → {$job['conclusion']} in {$job['workflow']} run {$job['run_id']} ({$job['html_url']})."
                 .' This is an early notice, not a verdict: other jobs may still be running, and a job its workflow allows to fail (continue-on-error) reads the same while its run can still succeed.'
                 .' The wait stays registered, and its ending event (ci_settled, ci_await_unreadable or ci_await_expired) still follows. This notice is sent once per wait, so a later failure or a re-run sends no other.',

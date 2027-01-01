@@ -5,6 +5,7 @@ namespace App\Bridge\Tools;
 use App\Bridge\CiAwait\CiAwaitConfig;
 use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\CiAwait\CiRedNotice;
+use App\Bridge\CiAwait\CiRunsReader;
 use App\Bridge\CiAwait\OverdueDeadline;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\ToolRefusalException;
@@ -132,7 +133,7 @@ final class CiAwaitTool implements SelfScopedTool
         if ($result['unreadable'] !== null) {
             Log::warning('ci_await: refused — GitHub will not let this install read the repo', ['agent' => $agentName, 'repo' => $configured, 'head_sha' => $headSha, 'error' => $result['read_error']]);
 
-            throw new ToolRefusalException("ci_await: this bridge cannot read `{$configured}`'s workflow runs on GitHub — {$result['read_error']} — so nothing would ever tell you the CI there finished. ".($refreshed ? 'Your existing await on this head was removed.' : 'Nothing was stored.').' Tell your operator, who can '.CiAwaitService::unreadableRemedy($configured).'.', installFault: true, reason: 'repo_unreadable');
+            throw new ToolRefusalException("ci_await: this bridge cannot read `{$configured}`'s workflow runs on GitHub — {$result['read_error']} — so nothing would ever tell you the CI there finished. ".($refreshed ? 'Your existing await on this head was removed.' : 'Nothing was stored.').' Tell your operator, who can '.CiRunsReader::unreadableRemedy($configured).'.', installFault: true, reason: 'repo_unreadable');
         }
         try {
             $deliveryKnown = CiAwaitService::hasRecordedWorkflowRun($configured);

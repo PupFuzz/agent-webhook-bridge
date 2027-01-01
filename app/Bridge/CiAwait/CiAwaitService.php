@@ -12,30 +12,19 @@ use App\Bridge\Scheduling\JobRegistry;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\AuthoredIntentPush;
 use App\Bridge\Support\HandlerRegistry;
-use App\Bridge\Support\PastedSecretShape;
-use App\Bridge\Support\PathVisibility;
 use App\Bridge\Support\RedactedErrorText;
-use App\Bridge\Support\RefusalContext;
 use App\Bridge\Support\SubscriptionRegistry;
-use App\Bridge\Writeback\GitHubApi;
 use App\Bridge\Writeback\GitHubReadClient;
-use App\Bridge\Writeback\GitHubTokenResolver;
-use App\Bridge\Writeback\TokenFileFault;
-use App\Bridge\Writeback\TokenResolution;
 use App\Models\CiAwait;
 use App\Models\WebhookEvent;
-use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
-use UnexpectedValueException;
 
 /**
  * The `ci_settled` wake (card#11200 / DL-452): a seat declares that it is waiting for CI on one
@@ -58,7 +47,7 @@ use UnexpectedValueException;
  * a scheduled or dispatched run on the head neither holds it open nor turns it red, and is not in
  * the payload.
  *
- * ⛔ AND EVERY JOB OF EVERY DECIDING RUN MUST BE `completed` TOO (card#12072, {@see openJobs()}).
+ * ⛔ AND EVERY JOB OF EVERY DECIDING RUN MUST BE `completed` TOO (card#12072, {@see CiRunsReader::openJobs()}).
  * The run list can say a run is `completed` while that run's own jobs read still lists a job
  * `in_progress` (reported on rt#638 from the Actions API: a `semgrep` job open two and a half minutes past its run). A `ci_settled` sent
  * then is the await's ONE event, so it would never be followed by the real finish. Only once the
@@ -91,9 +80,9 @@ use UnexpectedValueException;
  * with the error recorded and logged by name; the sweep reads the head again like any other stale
  * head, and if no read ever answers the seat gets `ci_await_expired` carrying the last error at
  * expiry. ⛔ A failure that reading again cannot get past (card#11600: no read token for any reader,
- * or GitHub answered 404 — {@see githubRead()}) ends every await on the head at once with
+ * or GitHub answered 404 — {@see CiRunsReadException}) ends every await on the head at once with
  * `ci_await_unreadable`; a 401 or a non-rate-limited 403 does the same only when a read at least
- * {@see CONFIRM_AFTER_SECONDS} later answers the same status ({@see evaluate()}). A registration
+ * {@see CiRunsReader::CONFIRM_AFTER_SECONDS} later answers the same status ({@see evaluate()}). A registration
  * whose own read ends them is refused as `repo_unreadable`: a seat must not wait six hours on a repo this install's token cannot see.
  *
  * ⭐ THE DELIVERED RUN IS OVERLAID. The list API can lag the webhook: the run whose completion was
@@ -150,12 +139,6 @@ final class CiAwaitService
     /** Sent instead of waiting out the expiry when GitHub will not let this install read the repo (card#11600). */
     public const UNREADABLE = 'ci_await_unreadable';
 
-    /**
-     * How long a 401 or a non-rate-limited 403 waits for the read that confirms it (card#11600). One
-     * minute is what GitHub asks of a secondary rate limit that names no reset.
-     */
-    public const CONFIRM_AFTER_SECONDS = 60;
-
     /** `read_skipped` when the head is waiting for the read that confirms a 401 or 403 (card#11600). */
     public const UNREADABLE_UNCONFIRMED = 'unreadable_unconfirmed';
 
@@ -171,12 +154,6 @@ final class CiAwaitService
      * partial list (card#12197). More missing is a partial list without a lookup.
      */
     public const MISSING_RUNS_LOOKED_UP = 3;
-
-    /** How a failed run-list read is named in its error ({@see githubRead()}). */
-    private const RUNS_READ = 'the workflow-run read';
-
-    /** Inside the webhook's after-response callback and a job pass, never a human's patience. */
-    public const TIMEOUT_SECONDS = 8;
 
     /**
      * How long past `expires_at` an await whose event keeps failing to reach its seat's inbox is
@@ -353,17 +330,17 @@ final class CiAwaitService
         return [
             'state' => $state,
             'pr' => $mine === null ? $pr : $mine->pr,
-            'expires_at' => $mine === null ? null : self::instant($mine->expires_at),
-            'overdue_at' => $mine?->overdue_at === null ? null : self::instant($mine->overdue_at),
+            'expires_at' => $mine === null ? null : HeadRuns::instant($mine->expires_at),
+            'overdue_at' => $mine?->overdue_at === null ? null : HeadRuns::instant($mine->overdue_at),
             'overdue_basis' => $mine?->overdue_basis,
-            'overdue_sent_at' => $mine?->overdue_sent_at === null ? null : self::instant($mine->overdue_sent_at),
+            'overdue_sent_at' => $mine?->overdue_sent_at === null ? null : HeadRuns::instant($mine->overdue_sent_at),
             'runs_total' => $read['runs'] === null ? null : count($read['runs']),
             'runs_completed' => $read['runs'] === null ? null : count(array_filter($read['runs'], static fn (array $r): bool => $r['status'] === 'completed')),
             'read_error' => $emitFailed
                 ? 'the await is stored and every run is terminal, but ci_settled could not be written to your inbox — the await is kept and the ci_await sweep emits it again'
                 : $read['error'],
             'read_skipped' => $skipped,
-            'retry_not_before' => $seatRetryAt !== null ? self::instant($seatRetryAt) : ($read['retry_not_before'] === null ? null : self::instant($read['retry_not_before'])),
+            'retry_not_before' => $seatRetryAt !== null ? HeadRuns::instant($seatRetryAt) : ($read['retry_not_before'] === null ? null : HeadRuns::instant($read['retry_not_before'])),
             'unreadable' => null,
         ];
     }
@@ -462,7 +439,7 @@ final class CiAwaitService
         $dropped = 0;
         $giveUpBefore = $now->copy()->subSeconds(self::EMIT_GIVE_UP_AFTER_SECONDS);
         foreach ($due as $await) {
-            $result = $this->claimAndEmit($await, self::EXPIRED, self::expiredPayload($await), self::expiredSummary($await));
+            $result = $this->claimAndEmit($await, self::EXPIRED, CiAwaitMessages::expiredPayload($await), CiAwaitMessages::expiredSummary($await));
             $emitted += $result === EmitResult::Emitted ? 1 : 0;
             if ($result !== EmitResult::Failed) {
                 continue;
@@ -472,7 +449,7 @@ final class CiAwaitService
                 $dropped++;
                 Log::error('bridge ci_await: gave up on an await whose ci_await_expired could not be written to its seat\'s inbox — it is deleted UNDELIVERED; fix that inbox (bridge:check names it)', [
                     'agent' => $await->agent, 'repo' => $await->repo_name, 'head_sha' => $await->head_sha,
-                    'expires_at' => self::instant($await->expires_at),
+                    'expires_at' => HeadRuns::instant($await->expires_at),
                 ]);
             }
         }
@@ -528,7 +505,7 @@ final class CiAwaitService
             $runs = null;
         }
 
-        $result = $this->claimOnce($await, self::intent($await, self::OVERDUE, self::overdueSummary($await, $runs), self::overduePayload($await, $runs)), 'overdue_sent_at', $now, ['emit_failed_at' => null]);
+        $result = $this->claimOnce($await, self::intent($await, self::OVERDUE, CiAwaitMessages::overdueSummary($await, $runs), CiAwaitMessages::overduePayload($await, $runs)), 'overdue_sent_at', $now, ['emit_failed_at' => null]);
         if ($result === EmitResult::Failed) {
             self::markEmitFailed($await);
         }
@@ -664,7 +641,7 @@ final class CiAwaitService
 
     /**
      * Read the head once and settle every await on it when every deciding run, and every job of
-     * each, is terminal ({@see openJobs()}). A jobs read that fails is a failed read like the runs
+     * each, is terminal ({@see CiRunsReader::openJobs()}). A jobs read that fails is a failed read like the runs
      * read, under the same rules below.
      *
      * ⚠ The awaits are loaded BEFORE the read, deliberately: the read is slow, and a concurrent
@@ -679,7 +656,7 @@ final class CiAwaitService
      * again would answer the same, so each gets `ci_await_unreadable` now instead of
      * `ci_await_expired` hours later ({@see forgetUnreadable()}). A 404 or a missing token says so
      * at once; a 401 or a non-rate-limited 403 is recorded as `unconfirmed_status` with
-     * `retry_not_before` {@see CONFIRM_AFTER_SECONDS} out, and says so only when a read made at
+     * `retry_not_before` {@see CiRunsReader::CONFIRM_AFTER_SECONDS} out, and says so only when a read made at
      * least that long after one recorded on a loaded await answers the same status. Any other
      * outcome between them clears the record. `$silentAwaitId` is the await of a
      * registration making this read: it is removed WITHOUT an event, because that seat is answered
@@ -705,14 +682,14 @@ final class CiAwaitService
         if ($limiting !== null) {
             CiAwait::query()->whereKey($ids)->update(['retry_not_before' => $limiting->retry_not_before, 'last_error' => $limiting->last_error, 'unconfirmed_status' => $limiting->unconfirmed_status]);
             Log::info('bridge ci_await: the head is rate limited, so it was not read — the sweep reads it after the reset', [
-                'repo' => $repoName, 'head_sha' => $headSha, 'retry_not_before' => self::instant($limiting->retry_not_before),
+                'repo' => $repoName, 'head_sha' => $headSha, 'retry_not_before' => HeadRuns::instant($limiting->retry_not_before),
             ]);
 
             return ['retry_not_before' => Carbon::instance($limiting->retry_not_before), 'unconfirmed' => $limiting->unconfirmed_status !== null] + self::noRead();
         }
         $known = self::knownRunIds($repoName, $headSha, $awaits, $deliveredRun);
         try {
-            $runs = $this->readRuns($repoName, $headSha);
+            $runs = CiRunsReader::runs($repoName, $headSha);
             // Judged on the list AS GITHUB ANSWERED IT, before the overlay: the delivered run is a
             // known run, so a list that does not carry it is partial (card#12197).
             $listed = array_column(HeadRuns::ofCommit($runs)->runs, 'id');
@@ -725,12 +702,12 @@ final class CiAwaitService
             // no such run at all is NOT settled, and a run a newer run of its workflow supersedes does
             // not hold the head open. What it judged is what the answer counts (runs_total).
             $head = HeadRuns::ofCommit($runs);
-            $openJobs = $head->settled() ? $this->openJobs($repoName, $head) : [];
+            $openJobs = $head->settled() ? CiRunsReader::openJobs($repoName, $head) : [];
         } catch (CiRunsReadException $e) {
             // The column holds 1000 characters; a longer error would fail the write that records it.
             $error = mb_substr($e->getMessage(), 0, 1000);
             $confirmed = $e->needsConfirmation && $awaits->contains(static fn (CiAwait $a): bool => $a->unconfirmed_status === $e->status
-                && $a->last_read_at !== null && $a->last_read_at->lte($measuredAt->copy()->subSeconds(self::CONFIRM_AFTER_SECONDS)));
+                && $a->last_read_at !== null && $a->last_read_at->lte($measuredAt->copy()->subSeconds(CiRunsReader::CONFIRM_AFTER_SECONDS)));
             CiAwait::query()->whereKey($ids)->update(['last_read_at' => $measuredAt, 'last_error' => $error, 'open_jobs' => null, 'retry_not_before' => $e->retryNotBefore,
                 'unconfirmed_status' => $e->needsConfirmation ? $e->status : null]);
             if ($e->repoUnreadable || $confirmed) {
@@ -748,7 +725,7 @@ final class CiAwaitService
 
         if ($openRecord !== null) {
             Log::info('bridge ci_await: every deciding run reads completed, but a job of one is still running — not settled; the ci_await sweep reads the head again', [
-                'repo' => $repoName, 'head_sha' => $headSha, 'open_jobs' => $openRecord['count'], 'first_open_job' => self::describeJob($openRecord['first']),
+                'repo' => $repoName, 'head_sha' => $headSha, 'open_jobs' => $openRecord['count'], 'first_open_job' => CiAwaitMessages::describeJob($openRecord['first']),
             ]);
         }
         $emitFailed = [];
@@ -818,7 +795,7 @@ final class CiAwaitService
         $gone = [];
         $present = [];
         foreach ($missing as $runId) {
-            $sha = self::githubRead($repoName, "the read of run {$runId}", static fn (GitHubReadClient $client): ?string => $client->workflowRunHeadSha($repoName, $runId));
+            $sha = CiRunsReader::runHeadSha($repoName, $runId);
             if ($sha === null) {
                 $gone[] = $runId;
             } else {
@@ -920,7 +897,7 @@ final class CiAwaitService
 
                 continue;
             }
-            if ($this->claimAndEmit($await, self::UNREADABLE, self::unreadablePayload($await, $e, $error), self::unreadableSummary($await, $error)) === EmitResult::Failed) {
+            if ($this->claimAndEmit($await, self::UNREADABLE, CiAwaitMessages::unreadablePayload($await, $e, $error), CiAwaitMessages::unreadableSummary($await, $error)) === EmitResult::Failed) {
                 $failed[] = $await->id;
             }
         }
@@ -1017,228 +994,6 @@ final class CiAwaitService
         return EmitResult::Emitted;
     }
 
-    /**
-     * The jobs not yet `completed` of `$head`'s deciding runs, in run order — empty when every job of
-     * every deciding run is terminal (card#12072). One jobs read per
-     * deciding run, each GitHub's latest attempt, the list `ci-read` grades: the run list can say
-     * `completed` while that read still lists a job `in_progress` (reported on rt#638 from the Actions API), and a
-     * `ci_settled` sent then is never followed by another.
-     *
-     * ⚠ A 404 HERE IS NOT AN UNREADABLE REPO. The same token has just listed the run, which a token
-     * that cannot see the repo could not have done (a run deleted between the two reads is the
-     * likely cause, not measured); it is retryable, never {@see forgetUnreadable()}'s cause.
-     *
-     * @return list<array{workflow: string, run_id: int, html_url: string, job: string, status: string}>
-     *
-     * @throws CiRunsReadException naming why a run's whole job list was not read
-     */
-    private function openJobs(string $repoName, HeadRuns $head): array
-    {
-        $open = [];
-        foreach ($head->decidingRuns() as $run) {
-            $jobs = self::jobsRead($repoName, $run['id'], static fn (GitHubReadClient $client): array => $client->workflowJobsForRun($repoName, $run['id']));
-            foreach ($jobs as $job) {
-                if ($job['status'] !== 'completed') {
-                    $open[] = ['workflow' => $run['workflow'], 'run_id' => $run['id'], 'html_url' => $run['html_url'], 'job' => $job['name'], 'status' => $job['status']];
-                }
-            }
-        }
-
-        return $open;
-    }
-
-    /**
-     * @return list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>
-     *
-     * @throws CiRunsReadException naming why no complete run list was read
-     */
-    private function readRuns(string $repoName, string $headSha): array
-    {
-        return self::githubRead($repoName, self::RUNS_READ, static fn (GitHubReadClient $client): array => $client->workflowRunsForHead($repoName, $headSha));
-    }
-
-    /**
-     * A read of run `$runId`'s jobs, failing as {@see githubRead()} does except on a `404`: the run
-     * list read with the same token has just named the run, so a 404 is retryable (a run deleted
-     * between the reads, not measured), never an unreadable repo.
-     *
-     * @template T
-     *
-     * @param  callable(GitHubReadClient): T  $read
-     * @return T
-     *
-     * @throws CiRunsReadException
-     */
-    private static function jobsRead(string $repoName, int $runId, callable $read): mixed
-    {
-        return self::githubRead($repoName, "the jobs read of run {$runId}", static function (GitHubReadClient $client) use ($read, $runId): mixed {
-            try {
-                return $read($client);
-            } catch (RequestException $e) {
-                if ($e->response->status() === 404) {
-                    throw new UnexpectedValueException("GitHub answered HTTP 404 to the jobs read of run {$runId}, which the run list read with the same token had just listed — read again, not taken as an unreadable repo");
-                }
-
-                throw $e;
-            }
-        });
-    }
-
-    /**
-     * What started run `$runId` (`push`, `schedule`, …), read as any read an await makes.
-     *
-     * @throws CiRunsReadException
-     */
-    public static function runEvent(string $repoName, int $runId): string
-    {
-        return self::githubRead($repoName, "the read of run {$runId}", static fn (GitHubReadClient $client): string => $client->workflowRunEvent($repoName, $runId));
-    }
-
-    /**
-     * The two reads an await makes of `$repoName` — its workflow runs for any head, then the jobs of
-     * the run that list names — each made exactly as an await makes it (the same token resolution
-     * and failure classes), so `bridge:check` can say whether `ci_await` on that repo would be
-     * answered (card#11600, card#12968).
-     */
-    public static function probeReads(string $repoName): CiReadsProbe
-    {
-        try {
-            $runId = self::githubRead($repoName, self::RUNS_READ, static fn (GitHubReadClient $client): ?int => $client->probeWorkflowRuns($repoName));
-        } catch (CiRunsReadException $e) {
-            return CiReadsProbe::runsFailed($e);
-        }
-        if ($runId === null) {
-            return CiReadsProbe::noRun();
-        }
-        try {
-            self::jobsRead($repoName, $runId, static fn (GitHubReadClient $client) => $client->probeWorkflowJobs($repoName, $runId));
-        } catch (CiRunsReadException $e) {
-            return CiReadsProbe::jobsFailed($runId, $e);
-        }
-
-        return CiReadsProbe::read($runId);
-    }
-
-    /**
-     * Resolve `$repoName`'s read token as the receiver does and make `$read` with it, turning every
-     * way it can fail into a {@see CiRunsReadException} of its class (card#11600), whose message names
-     * the read by `$label` (card#12089: a failed jobs read must not be reported as the run list's):
-     *  - NOT READABLE — reading again cannot answer: no token resolved for any reader
-     *    ({@see noTokenForAnyReader()}), or GitHub answered 404 (its answer to a token that cannot
-     *    see a private repo). Its message names the token's source and file, never the token.
-     *  - NOT READABLE IF CONFIRMED — GitHub answered 401, or a 403 that is not a rate limit by its
-     *    headers or body. A secondary rate limit can answer 403 with no header and no reset
-     *    ("wait at least one minute"), and a token rotated outside the bridge can answer 401
-     *    briefly, so it is retryable with `retryNotBefore` {@see CONFIRM_AFTER_SECONDS} out, and
-     *    final only when that later read answers the same status ({@see evaluate()}).
-     *  - RETRYABLE — a rate limit (a 429, or a 403 that says so), any other status, no answer, or
-     *    a 200 whose body is not a run list (that message names its list itself).
-     *
-     * @template T
-     *
-     * @param  callable(GitHubReadClient): T  $read
-     * @return T
-     *
-     * @throws CiRunsReadException
-     */
-    private static function githubRead(string $repoName, string $label, callable $read): mixed
-    {
-        $token = (new GitHubTokenResolver)->resolveFor($repoName);
-        if (! $token->ok()) {
-            throw new CiRunsReadException('no GitHub read token: '.$token->problem.' ('.self::tokenOrigin($token).')', repoUnreadable: self::noTokenForAnyReader($token));
-        }
-
-        try {
-            return $read(new GitHubReadClient((string) $token->token, self::TIMEOUT_SECONDS));
-        } catch (RequestException $e) {
-            $status = $e->response->status();
-            $headerLimited = GitHubApi::headerSaysRateLimit($e->response);
-            $bodyLimited = ! $headerLimited && GitHubApi::bodySaysRateLimit($e->response);
-            $limited = $headerLimited || $bodyLimited;
-            // A limit only the body names carries no reset; GitHub asks for at least a minute.
-            $resetAt = $headerLimited ? self::rateLimitReset($e) : ($bodyLimited ? Carbon::now()->addSeconds(self::CONFIRM_AFTER_SECONDS) : null);
-            $unreadable = $status === 404;
-            $confirm = ! $limited && in_array($status, [401, 403], true);
-
-            throw new CiRunsReadException(
-                "GitHub answered HTTP {$status} to {$label}"
-                    .($limited ? ' (rate limited'.($resetAt === null ? '' : ' until '.self::instant($resetAt)).')' : '')
-                    .($unreadable || $confirm ? ' ('.self::tokenOrigin($token).')' : ''),
-                $confirm ? Carbon::now()->addSeconds(self::CONFIRM_AFTER_SECONDS) : $resetAt,
-                repoUnreadable: $unreadable,
-                status: $status,
-                needsConfirmation: $confirm,
-            );
-        } catch (ConnectionException $e) {
-            throw new CiRunsReadException("GitHub did not answer {$label}: ".RedactedErrorText::of($e));
-        } catch (UnexpectedValueException $e) {
-            throw new CiRunsReadException(RedactedErrorText::of($e));
-        }
-    }
-
-    /**
-     * Whether a token that did not resolve is missing for EVERY process, not only this one. The
-     * sweep also runs from `bridge:tick`, whose OS user may not be the receiver's: a file THIS
-     * process cannot read ({@see TokenFileFault::Unreadable}), a source it could not determine
-     * ({@see TokenFileFault::Undetermined} — `writeback.json` did not load, say), or an "absent"
-     * file under a directory it cannot traverse says nothing about the receiver's read, so ending
-     * every await on it would end awaits the receiver can still settle. Those stay retryable.
-     */
-    private static function noTokenForAnyReader(TokenResolution $token): bool
-    {
-        if ($token->fileFault === TokenFileFault::Absent) {
-            return $token->path !== null && PathVisibility::ancestorIsTraversable($token->path);
-        }
-
-        return in_array($token->fileFault, [TokenFileFault::Empty, TokenFileFault::NotAFile, TokenFileFault::InsecurePermissions, TokenFileFault::Misconfigured], true);
-    }
-
-    /**
-     * Where a repo's read token came from — or was looked for — as a message may print it:
-     * {@see TokenResolution::sourceLabel()} and the file, never the token. A store key's file is
-     * not printed: the key is what the operator fixes (card#12968).
-     */
-    private static function tokenOrigin(TokenResolution $token): string
-    {
-        return 'token source: '.$token->sourceLabel().($token->path === null || $token->storeKey !== null ? '' : ', file '.PastedSecretShape::displayPathSetting($token->path));
-    }
-
-    /**
-     * What an operator does about a repo this install's token cannot read: one sentence, carried by
-     * the `repo_unreadable` refusal, the `ci_await_unreadable` event and `bridge:check` alike. A repo
-     * that declares its own `write_token_path` is pointed at that entry alone: no other source
-     * stands in for it.
-     */
-    public static function unreadableRemedy(string $repoName): string
-    {
-        $tokenFix = (new GitHubTokenResolver)->writeTokenPathRemedyFor($repoName, ' holding a token that can read its workflow runs')
-            ?? "map {$repoName} in the coord credential store's [git-credential-map] to a key whose token can read its workflow runs, or set {$repoName}'s write_token_path in writeback.json to a file holding such a token";
-
-        return "{$tokenFix} — or, if {$repoName} has no CI at all, list it in BRIDGE_CI_AWAIT_NO_CI_REPOS and run `php artisan config:cache`, since no token can read runs a repo does not have";
-    }
-
-    /**
-     * When a rate-limited read says the quota comes back: `Retry-After` when present (what GitHub
-     * names for a secondary limit, and the more specific of the two — a secondary-limit 403 can
-     * also carry a primary `X-RateLimit-Reset` an hour out), read by
-     * {@see RefusalContext::retryAfterSeconds()} so an HTTP-date is understood too; else
-     * `X-RateLimit-Reset` (epoch seconds), but only when `X-RateLimit-Remaining` is `0` — a reset
-     * beside a quota that is not spent says nothing about this refusal. Null when neither applies.
-     */
-    private static function rateLimitReset(RequestException $e): ?Carbon
-    {
-        $after = RefusalContext::retryAfterSeconds($e);
-        if ($after !== null) {
-            return Carbon::now()->addSeconds($after);
-        }
-        $reset = $e->response->header('X-RateLimit-Reset');
-        if ($e->response->header('X-RateLimit-Remaining') === '0' && preg_match('/\A[0-9]{1,12}\z/', $reset) === 1) {
-            return Carbon::createFromTimestamp((int) $reset, 'UTC');
-        }
-
-        return null;
-    }
-
     private function upsert(string $agent, string $repoName, string $headSha, ?int $pr, Carbon $expiresAt, OverdueDeadline $overdue): bool
     {
         // ⛔ attempts: 2. The transaction makes a refused refresh store nothing, but its UPDATE holds a
@@ -1307,116 +1062,5 @@ final class CiAwaitService
                 'remedy' => 'php artisan bridge:jobs add '.CiAwaitSweepJob::INSTANCE.' --handler='.CiAwaitSweepJob::NAME.' (docs/periodic-jobs.md)',
             ]);
         }
-    }
-
-    /** @return array<string, mixed> */
-    private static function expiredPayload(CiAwait $await): array
-    {
-        return [
-            'repo' => $await->repo_name,
-            'head_sha' => $await->head_sha,
-            'pr' => $await->pr,
-            'registered_at' => self::instant($await->created_at),
-            'expires_at' => self::instant($await->expires_at),
-            'last_read_at' => $await->last_read_at === null ? null : self::instant($await->last_read_at),
-            'last_error' => $await->last_error,
-            'open_jobs' => $await->open_jobs,
-        ];
-    }
-
-    /**
-     * @param  ?list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>  $runs
-     * @return array<string, mixed>
-     */
-    private static function overduePayload(CiAwait $await, ?array $runs): array
-    {
-        return [
-            'repo' => $await->repo_name,
-            'head_sha' => $await->head_sha,
-            'pr' => $await->pr,
-            'registered_at' => self::instant($await->created_at),
-            'overdue_at' => $await->overdue_at === null ? null : self::instant($await->overdue_at),
-            'overdue_basis' => $await->overdue_basis,
-            'expires_at' => self::instant($await->expires_at),
-            'last_read_at' => $await->last_read_at === null ? null : self::instant($await->last_read_at),
-            'last_error' => $await->last_error,
-            'open_jobs' => $await->open_jobs,
-            'runs_seen' => $runs === null ? null : array_map(static fn (array $r): array => [
-                'workflow' => $r['workflow'], 'status' => $r['status'], 'conclusion' => $r['conclusion'], 'html_url' => $r['html_url'],
-            ], $runs),
-        ];
-    }
-
-    /** @param  ?list<array{status: string, workflow: string, html_url: string}>  $runs */
-    private static function overdueSummary(CiAwait $await, ?array $runs): string
-    {
-        $open = $runs === null ? [] : array_values(array_filter($runs, static fn (array $r): bool => $r['status'] !== 'completed'));
-        $seen = match (true) {
-            $runs === null => 'the runs its workflow_run deliveries reported could not be read',
-            $runs === [] => 'no workflow_run delivery for this head has reached the bridge',
-            $open === [] => 'every run its workflow_run deliveries reported is completed'.($await->open_jobs === null ? ', but no read has settled the head yet' : ''),
-            default => 'by the workflow_run deliveries the bridge received, still open: '.implode(', ', array_map(static fn (array $r): string => "{$r['workflow']} ({$r['status']}, {$r['html_url']})", $open)),
-        };
-
-        return "CI on {$await->repo_name}@".substr($await->head_sha, 0, 12).($await->pr === null ? '' : " (PR #{$await->pr})")
-            .' is OVERDUE — past '.($await->overdue_basis === OverdueDeadline::BASIS_OVERRIDE ? 'the deadline you set' : "this repo's normal CI time")
-            .' and not yet seen with every run and job finished; '.$seen
-            .self::openJobsClause($await)
-            .($await->last_error === null ? '' : " (last read failed: {$await->last_error})")
-            .'. Check it once now with ci-read. The wait stays registered, and its ending event (ci_settled, ci_await_unreadable or ci_await_expired) still follows.';
-    }
-
-    private static function expiredSummary(CiAwait $await): string
-    {
-        return "Stopped waiting for CI on {$await->repo_name}@".substr($await->head_sha, 0, 12).($await->pr === null ? '' : " (PR #{$await->pr})")
-            .' — the await expired before every run and job was seen terminal'
-            .self::openJobsClause($await)
-            .($await->last_error === null ? '' : " (last read failed: {$await->last_error})")
-            .'. Run ci-read on this head, or re-register with ci_await.';
-    }
-
-    /** What the await's last read found holding it (card#12089), as a summary clause — empty when nothing was recorded. */
-    private static function openJobsClause(CiAwait $await): string
-    {
-        $open = $await->open_jobs;
-        if ($open === null) {
-            return '';
-        }
-        $more = $open['count'] - 1;
-
-        return "; the bridge's last read found every run completed but {$open['count']} job".($open['count'] === 1 ? '' : 's').' still open: '
-            .self::describeJob($open['first']).($more > 0 ? ", plus {$more} more" : '');
-    }
-
-    /** @param  array{workflow: string, run_id: int, html_url: string, job: string, status: string}  $job */
-    private static function describeJob(array $job): string
-    {
-        return "{$job['job']} ({$job['status']}) in {$job['workflow']} run {$job['run_id']} ({$job['html_url']})";
-    }
-
-    /** @return array<string, mixed> */
-    private static function unreadablePayload(CiAwait $await, CiRunsReadException $e, string $error): array
-    {
-        return [
-            'repo' => $await->repo_name,
-            'head_sha' => $await->head_sha,
-            'pr' => $await->pr,
-            'registered_at' => self::instant($await->created_at),
-            'status' => $e->status,
-            'error' => $error,
-            'remedy' => self::unreadableRemedy($await->repo_name),
-        ];
-    }
-
-    private static function unreadableSummary(CiAwait $await, string $error): string
-    {
-        return "Stopped waiting for CI on {$await->repo_name}@".substr($await->head_sha, 0, 12).($await->pr === null ? '' : " (PR #{$await->pr})")
-            ." — this bridge's GitHub token cannot read that repo's workflow runs ({$error}), so no read would ever settle the wait. Tell your operator, who can "
-            .self::unreadableRemedy($await->repo_name).'.';
-    }
-
-    private static function instant(DateTimeInterface $at): string
-    {
-        return Carbon::instance($at)->utc()->format('Y-m-d\TH:i:s.v\Z');
     }
 }

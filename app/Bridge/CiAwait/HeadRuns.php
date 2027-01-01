@@ -235,7 +235,7 @@ final class HeadRuns
             'all_terminal' => $basis === self::BASIS_GITHUB_READ ? true : null,
             'runs_verdict' => $this->verdict(),
             'non_success_runs' => $this->nonSuccessRuns(),
-            'measured_at' => Carbon::instance($measuredAt)->utc()->format('Y-m-d\TH:i:s.v\Z'),
+            'measured_at' => self::instant($measuredAt),
         ];
     }
 
@@ -244,7 +244,7 @@ final class HeadRuns
     {
         $deciding = $this->decidingRuns();
         $superseded = count($this->runs) - count($deciding);
-        $where = "{$repoName}@".substr($headSha, 0, 12).($pr === null ? '' : " (PR #{$pr})");
+        $where = self::headLabel($repoName, $headSha, $pr);
         $delivered = $basis === self::BASIS_DELIVERED_RUNS;
         $head = $delivered ? "On {$where}, every workflow run delivered so far is complete" : "CI settled on {$where}";
         if ($this->verdict() === self::GREEN) {
@@ -258,6 +258,18 @@ final class HeadRuns
             .($delivered ? '. Decided from the workflow_run deliveries this bridge received, not GitHub\'s run list: a run no delivery has reported yet (one still queued) is not counted, and ci_await reads the full list' : '')
             .self::replacedClause($replacedBy)
             .'. Run-level only: ci-read stays the authoritative verdict (it reads jobs and the branch\'s required checks).';
+    }
+
+    /** How an event's summary names a head. */
+    public static function headLabel(string $repoName, string $headSha, ?int $pr): string
+    {
+        return "{$repoName}@".substr($headSha, 0, 12).($pr === null ? '' : " (PR #{$pr})");
+    }
+
+    /** How an event or an answer writes an instant: UTC, to the millisecond. */
+    public static function instant(DateTimeInterface $at): string
+    {
+        return Carbon::instance($at)->utc()->format('Y-m-d\TH:i:s.v\Z');
     }
 
     /**

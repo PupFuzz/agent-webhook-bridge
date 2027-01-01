@@ -3,6 +3,7 @@
 namespace Tests\Feature\CiAwait;
 
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiRunsReader;
 use App\Bridge\ClientUpdate\CallerReport;
 use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
 use App\Bridge\Scheduling\JobContext;
@@ -2337,7 +2338,7 @@ class CiAwaitTest extends TestCase
             'registered_at' => '2026-10-03T10:00:00.000Z',
             'status' => 404,
             'error' => 'GitHub answered HTTP 404 to the workflow-run read (token source: single token file, file '.$this->dir.'/github/token)',
-            'remedy' => CiAwaitService::unreadableRemedy(self::REPO),
+            'remedy' => CiRunsReader::unreadableRemedy(self::REPO),
         ], $mine['payload']);
     }
 
