@@ -79,39 +79,6 @@ class PrTitleLintTest extends TestCase
     private const DL_DIAGNOSTIC = "The title's 'DL-<number>' token is NOT a substitute";
 
     /**
-     * The vectors on which the REQUIRE step is known to disagree with the grammar
-     * and is pinned rather than fixed. Every entry must actually diverge — the
-     * divergence test drives this same list, so a stale exemption reds instead of
-     * silently excusing a vector from the agreement check.
-     *
-     * ⛔ EMPTY SINCE card#10031, and that is a RESULT, not a disarmed pin. `card4` was
-     * a FALSE GREEN: presence matched `card[-#]?4` while `CardTokenGrammar` rejects a
-     * single-digit glued token, so the gate certified a title that would never move
-     * the card. The SELECTION conjunct closes it by construction — the same grammar
-     * that rejects `card4` is now what the step selects with, so nothing is selected
-     * and the step reds. The agreement loop below drives this list and asserts it is
-     * exhausted, so re-introducing a divergence reds rather than being excused.
-     */
-    private const REQUIRE_STEP_DIVERGENCES = [];
-
-    /**
-     * The same idea for the DL half (card#5308): the vectors on which the step's DL
-     * DIAGNOSTIC is known to disagree with {@see DlTokenGrammar} and is pinned rather
-     * than fixed. Driven by the agreement loop below, which asserts each entry still
-     * diverges, so a stale exemption reds instead of silently excusing a vector.
-     *
-     * ⛔ EMPTY SINCE card#10031's second round, and that is a RESULT. `DL-12345` sat
-     * here because the step bounded its DL at four digits, so a 5-digit DL got no
-     * sentence explaining why it did not satisfy the gate. The pattern is the
-     * authority's shape now — `+` digits and no trailing boundary, which closes the
-     * collation-suppressed row beside it as well: a diagnostic's bound REDS NOTHING,
-     * so widening it costs no gate change and the justification that kept it
-     * ("repairing it changes what the gate accepts") retired with the accept arm it
-     * was written for.
-     */
-    private const REQUIRE_STEP_DL_MISSING_DIAGNOSTIC = [];
-
-    /**
      * FIXED (card#5300, user-approved): the DL arm's digit class was the RANGE
      * `[0-9]`, which bash resolves by COLLATION inside `[[ =~ ]]`, so under
      * `en_US.UTF-8` a Unicode-digit DL satisfied the gate while the classifier
@@ -752,40 +719,8 @@ class PrTitleLintTest extends TestCase
     }
 
     // ---------------------------------------------------------------------
-    // TIED — the warn step's accepted grammar vs the authority
+    // TIED — the warn step vs the authority
     // ---------------------------------------------------------------------
-
-    /**
-     * THE TIE. Two independent implementations, two answer sets, compared — never a
-     * hand-written expectation on either side. Three renderings because the lint's
-     * leading boundary is `(^|[^0-9a-z_])` where the grammar's is `\b`: the two must
-     * agree at the start of the subject, mid-prose, and inside a branch ref.
-     */
-    public function test_the_warn_steps_accepted_grammar_and_the_authority_return_the_same_answer_set(): void
-    {
-        $good = $this->stepRegex('Warn on a card or DL token', 'good');
-
-        // An empty vector set would make every comparison below `[] === []`. The
-        // tie must be incapable of passing by having measured nothing.
-        $this->assertNotEmpty(CardTokenGrammar::accepted(), 'the tie needs accepted vectors to compare');
-        $this->assertNotEmpty(CardTokenGrammar::rejected(), 'the tie needs rejected vectors to compare');
-
-        foreach (['%s', 'fix a thing %s', 'feat/%s-slug'] as $shape) {
-            $lintAccepts = $lintRejects = [];
-            foreach (CardTokenGrammar::VECTORS as $vector) {
-                if ($this->grepMatches($good, sprintf($shape, $vector))) {
-                    $lintAccepts[] = $vector;
-                } else {
-                    $lintRejects[] = $vector;
-                }
-            }
-
-            $this->assertSame(CardTokenGrammar::accepted(), $lintAccepts,
-                "rendered as '{$shape}': the lint accepts a different set than the grammar does");
-            $this->assertSame(CardTokenGrammar::rejected(), $lintRejects,
-                "rendered as '{$shape}': the lint rejects a different set than the grammar does");
-        }
-    }
 
     /**
      * The composition `warn iff looks && ! good` is only coherent while `looks` is a
@@ -1173,16 +1108,11 @@ class PrTitleLintTest extends TestCase
      * bounded on both sides) and it is the one with teeth — it reds the PR. Where it
      * agrees with the grammar, that agreement is asserted per vector: the gate must
      * pass exactly the titles that will actually move the card. Any vector it
-     * disagrees on is exempted by name in {@see self::REQUIRE_STEP_DIVERGENCES} and
-     * pinned below — a list card#10031 emptied, and the loop below is what holds it
-     * empty.
+     * disagreed on would red here.
      */
-    public function test_the_require_step_and_the_authority_agree_on_every_vector_but_the_pinned_ones(): void
+    public function test_the_require_step_and_the_authority_agree_on_every_vector(): void
     {
         foreach (CardTokenGrammar::VECTORS as $vector) {
-            if (in_array($vector, self::REQUIRE_STEP_DIVERGENCES, true)) {
-                continue;
-            }
             $id = self::branchIdFor($vector);
             $title = "fix a thing {$vector}";
             $correlates = CardTokenGrammar::parse($title) === $id;
@@ -1191,21 +1121,6 @@ class PrTitleLintTest extends TestCase
                 $correlates,
                 $this->runRequireStep($title, "fix/{$id}-slug") === 0,
                 "the gate must pass '{$title}' iff the grammar correlates it to card {$id}"
-            );
-        }
-
-        // THE EXEMPTION LIST IS ITSELF DRIVEN, so an empty one is a measured result and
-        // not a check that stopped asking: every named exemption must still diverge, or
-        // it is stale and belongs in the loop above. card#10031 emptied it — see the
-        // constant — and this leg is what reds if a divergence is re-introduced and
-        // quietly added here instead of fixed.
-        foreach (self::REQUIRE_STEP_DIVERGENCES as $vector) {
-            $id = self::branchIdFor($vector);
-            $title = "fix a thing {$vector}";
-            $this->assertNotSame(
-                CardTokenGrammar::parse($title) === $id,
-                $this->runRequireStep($title, "fix/{$id}-slug") === 0,
-                "'{$vector}' is exempted as a divergence but the gate and the grammar now AGREE on it — drop the exemption"
             );
         }
     }
@@ -1520,41 +1435,19 @@ class PrTitleLintTest extends TestCase
      * of the DL token in bash and still needs its answer set tied to the authority —
      * the same treatment, moved from the verdict to the message.
      */
-    public function test_the_require_steps_dl_diagnostic_agrees_with_the_authority_but_the_pinned_ones(): void
+    public function test_the_require_steps_dl_diagnostic_agrees_with_the_authority(): void
     {
         $this->assertNotEmpty(DlTokenGrammar::accepted(), 'the comparison needs accepted vectors');
         $this->assertNotEmpty(DlTokenGrammar::rejected(), 'the comparison needs rejected vectors');
 
         foreach (DlTokenGrammar::VECTORS as $vector) {
-            // A branch id no DL vector can coincidentally satisfy the CARD arm with —
-            // the card arm needs a literal `card`, which no DL vector carries.
-            $this->assertSame(1, $this->runRequireStep("fix a thing {$vector}", 'fix/999-slug'),
-                "'{$vector}': a DL is not a correlation token for this branch's card and must not green the gate");
-        }
-
-        // THE DIAGNOSTIC's answer set, tied to the authority exactly as the accept arm's
-        // was. The exemption list is EMPTY since the bound was widened to `+`, so this
-        // loop now covers every vector including the 5-digit one.
-        foreach (DlTokenGrammar::VECTORS as $vector) {
-            if (in_array($vector, self::REQUIRE_STEP_DL_MISSING_DIAGNOSTIC, true)) {
-                continue;
-            }
             $title = "fix a thing {$vector}";
-            $this->assertSame(
-                DlTokenGrammar::parse($title) !== null,
-                str_contains($this->runStep(self::REQUIRE_STEP, $title, 'fix/999-slug')[1], self::DL_DIAGNOSTIC),
-                "the step must name the DL in its failure text for '{$title}' iff the DL grammar parses it"
-            );
-        }
+            [$rc, $out] = $this->runStep(self::REQUIRE_STEP, $title, 'fix/999-slug');
 
-        // THE EXEMPTION LIST IS ITSELF DRIVEN, so an empty one is a measured result and
-        // not a check that stopped asking: every named exemption must still diverge, or
-        // it is stale and belongs in the loop above.
-        foreach (self::REQUIRE_STEP_DL_MISSING_DIAGNOSTIC as $vector) {
-            $this->assertNotNull(DlTokenGrammar::parse($vector), "'{$vector}' must still be a shape the grammar parses");
-            $this->assertStringNotContainsString(self::DL_DIAGNOSTIC,
-                $this->runStep(self::REQUIRE_STEP, "fix a thing {$vector}", 'fix/999-slug')[1],
-                "'{$vector}' is exempted as a divergence but the step DOES name it now — drop the exemption");
+            $this->assertSame(1, $rc,
+                "'{$vector}': a DL is not a correlation token for this branch's card and must not green the gate");
+            $this->assertSame(DlTokenGrammar::parse($title) !== null, str_contains($out, self::DL_DIAGNOSTIC),
+                "the step must name the DL in its failure text for '{$title}' iff the DL grammar parses it");
         }
 
         // THE CLOSURE, asserted at the vector that was pinned: a DL wider than the old
@@ -2297,101 +2190,6 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⭐ THE TITLE-DECIDABLE ROWS WHERE THE GATE AND THE PREDICATE DISAGREE, pinned so each
-     * is a RULING rather than a gap. The tie above cannot carry them: adding one to
-     * `closureCorpus()` reds that leg, and the obvious "repair" — teaching one side the
-     * other's answer — deletes either the CI opt-out or the runtime withholding, which are
-     * the two halves of the features they belong to.
-     *
-     * WHY THEY DIFFER, and why both sides are right. The step answers *must this author
-     * write a closure claim?*; the writeback answers *does this merge claim the card is
-     * done?* Those are different questions, and two inputs separate them:
-     *
-     *  - **`[no-close]`** (card#8344 / DL-327). The author has already answered the first —
-     *    a declared NON-closure — so the gate demands nothing and exits 0, while the
-     *    writeback reads the same literal as the declaration it is and vetoes the closing form.
-     *  - **A REVERT announced only in the TITLE** (card#8306). `Revert "… (closes card#N)"`
-     *    pushed to an ORDINARY branch is not covered by the step's `revert-*` exemption at
-     *    all: the step reads the quoted verb as a closing form and passes, while
-     *    `ClosureGrammar` subtracts the quoted span, so the writeback refuses.
-     *    ⚠ This one PREDATES the marker — the tie's docblock claim that its biconditional
-     *    covered everything a title can decide was false when written, which is why the
-     *    correction there is measured here rather than asserted there.
-     *
-     * ⭐ EVERY ROW BELOW POINTS THE SAME WAY — gate PASSES, writeback WITHHOLDS — because
-     * both rows are RULINGS, and that is the direction a ruling takes: it fails toward
-     * UNDER-promotion, which a human repairs by moving the card.
-     * ⛔ THAT IS A PROPERTY OF THESE TWO ROWS, NOT A UNIVERSAL, and the wording that made it
-     * one is corrected here: the reverse direction EXISTS and is priced — the enumerated
-     * separator class reds a merge the writeback moves (DL-272, pinned at
-     * {@see test_the_enumerated_separator_answers_the_same_in_every_locale()}). The whole
-     * disagreement set, both directions, each family with its control, is enumerated and
-     * measured at
-     * {@see test_the_enumerated_disagreement_families_point_the_direction_they_declare()};
-     * a new family has to be added THERE, where its direction is measured, rather than
-     * written into a sentence here.
-     *
-     * EACH ROW CARRIES ITS OWN ONE-VARIABLE CONTROL — the same title with the marker, or the
-     * revert wrapper, removed — because a disagreement asserted without one is satisfied by
-     * any title the gate happens to pass. The marker rows run over TWO titles because the
-     * control's verdict inverts between them (with a closing form both sides MOVE; without
-     * one both REFUSE — on either branch shape since DL-436), and the closing `assertNotSame`
-     * is what proves that pair is not one measurement taken twice.
-     */
-    public function test_the_gate_and_the_predicate_disagree_by_design_on_a_marker_and_on_a_revert(): void
-    {
-        $controlVerdicts = [];
-        foreach (['docs: cite the prior ruling (closes card#8286)', 'docs: cite the prior ruling (card#8286)'] as $control) {
-            $marked = str_replace('docs: cite the prior ruling ', 'docs: cite the prior ruling '.NoCloseGrammar::MARKER.' ', $control);
-            $this->assertSame($control, str_replace(NoCloseGrammar::MARKER.' ', '', $marked),
-                'the control differs from the marked title by more than the marker — it would not isolate it');
-
-            $id = CardTokenGrammar::parse($marked);
-            $this->assertSame(8286, $id, 'the marker must not disturb which card the title correlates');
-            $this->assertSame($id, CardTokenGrammar::parse($control));
-
-            foreach (['card-8286-context', 'docs/8286-context'] as $branch) {
-                // THE RUNTIME REFUSES, because the marker vetoes the closing form.
-                $this->assertFalse(ClosureGrammar::closesCard($marked, $id),
-                    'the closing form must be vetoed under the marker');
-
-                // THE GATE PASSES IT — the disagreement, asserted rather than tolerated.
-                $this->assertSame(0, $this->runClosureStep($marked, $branch),
-                    "the gate must PASS a declared non-closure on '{$branch}' — demanding a closure claim there is the over-promotion defect the marker exists to prevent");
-
-                // THE CONTROL: same title, marker removed ⇒ the two sides agree again.
-                $runtimeMoves = ClosureGrammar::closesCard($control, $id);
-                $this->assertSame($runtimeMoves, $this->runClosureStep($control, $branch) === 0,
-                    "without the marker the gate and the bridge must AGREE on '{$branch}' — otherwise the marker is not what carries the disagreement");
-                $controlVerdicts[$control] = $runtimeMoves;
-            }
-        }
-
-        [$withClosingForm, $withoutClosingForm] = array_values($controlVerdicts);
-        $this->assertNotSame($withClosingForm, $withoutClosingForm,
-            'both control titles reached the same verdict — the pair measured one direction twice');
-
-        // THE REVERT FAMILY, on an ORDINARY branch so the step's `revert-*` exemption is not
-        // what carries the answer: the quoted closing form is a closing form to the gate and
-        // is subtracted by the writeback. Its control is the SAME closing form UNQUOTED.
-        $reverted = 'Revert "feat: widget rework (closes card#4811)"';
-        $unquoted = 'feat: widget rework (closes card#4811)';
-        $branch = 'fix/streaming-timeout';
-        $revertId = CardTokenGrammar::parse($reverted);
-        $this->assertSame(4811, $revertId, 'the quoted revert must still CORRELATE the card — only the closure claim is refused');
-
-        $this->assertFalse(ClosureGrammar::closesCard($reverted, $revertId),
-            'the writeback must not read a closing form out of a quoted revert title');
-        $this->assertSame(0, $this->runClosureStep($reverted, $branch),
-            'the gate reads the quoted verb as a closing form and passes — the disagreement this row exists to pin');
-
-        $this->assertTrue(ClosureGrammar::closesCard($unquoted, $revertId),
-            'unquoted, the identical closing form must close — otherwise the quoting is not what carries the refusal');
-        $this->assertSame(0, $this->runClosureStep($unquoted, $branch),
-            'the control must pass the gate too, so the two rows differ only in the writeback verdict');
-    }
-
-    /**
      * ⭐ THE DISAGREEMENT SET, RENDERED RATHER THAN CLAIMED (card#8344 / DL-327, review R3).
      * Two rounds of review each replaced one hand-written universal about gate/predicate
      * disagreements with another, and a sibling leg in this same file falsified each in
@@ -2568,6 +2366,7 @@ class PrTitleLintTest extends TestCase
         // card#10850 / DL-436: the card's own branch no longer closes it, on either side.
         $rows[] = ['feat: thing (card#8286)', 'card-8286-context', 'agree', 'agree-red'];
         $rows[] = ['feat: thing (closes card#8286)', 'docs/8286-context', 'agree', 'agree-move'];
+        $rows[] = ['feat: thing (closes card#8286)', 'card-8286-context', 'agree', 'agree-move'];
         $rows[] = ['feat: closes the bug in card#8286', 'docs/8286-context', 'agree', 'agree-red'];
         $rows[] = ['feat: thing (closescard#8286)', 'docs/8286-context', 'agree', 'no-correlation'];
         $rows[] = ['chore: bump the lockfile', 'dependabot/npm/x', 'agree', 'no-correlation'];
@@ -2828,6 +2627,8 @@ class PrTitleLintTest extends TestCase
     public function test_every_scanned_card_token_regex_in_this_workflow_answers_identically(): void
     {
         $found = $this->cardTokenRegexAssignments();
+        $this->assertNotEmpty(CardTokenGrammar::accepted(), 'the tie needs accepted vectors to compare');
+        $this->assertNotEmpty(CardTokenGrammar::rejected(), 'the tie needs rejected vectors to compare');
 
         // The derivation has to be capable of MISSING one, or "they all agree" is a
         // statement about an empty set. Two conditions, both re-derived: more than one
