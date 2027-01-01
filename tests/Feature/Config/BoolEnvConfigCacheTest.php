@@ -3,6 +3,8 @@
 namespace Tests\Feature\Config;
 
 use Illuminate\Support\Facades\File;
+use Tests\Support\ArtisanSubprocess;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
@@ -16,25 +18,24 @@ use Tests\TestCase;
  * and check under `nope` → not reported. A leg that re-read the live environment would pass
  * neither.
  *
- * The cache goes to a temp file through `APP_CONFIG_CACHE`, never `bootstrap/cache/`, so a run
- * cannot leave a cached config behind in the checkout. Each child gets an explicit environment,
- * and `bridge:check` on that bare install fails for other reasons too; only the flag line and its
- * absence are asserted.
+ * {@see ArtisanSubprocess} keeps both children off the checkout's `.env` and writes the cache to
+ * this test's own directory, never `bootstrap/cache/`. `bridge:check` on that bare install fails
+ * for other reasons too; only the flag line and its absence are asserted.
  */
 class BoolEnvConfigCacheTest extends TestCase
 {
-    private string $cachePath;
+    private string $dir;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->cachePath = sys_get_temp_dir().'/bool-env-config-cache-'.getmypid().'.php';
-        File::delete($this->cachePath);
+        $this->dir = TempPath::unique('bool-env-config-cache');
+        mkdir($this->dir, 0o700);
     }
 
     protected function tearDown(): void
     {
-        File::delete($this->cachePath);
+        File::deleteDirectory($this->dir);
         parent::tearDown();
     }
 
@@ -64,7 +65,7 @@ class BoolEnvConfigCacheTest extends TestCase
         [$exit, $out] = $this->runArtisan(['config:cache'], $value);
 
         $this->assertSame(0, $exit, "config:cache failed:\n{$out}");
-        $this->assertFileExists($this->cachePath);
+        $this->assertFileExists($this->dir.ArtisanSubprocess::CONFIG_CACHE);
     }
 
     /**
@@ -73,27 +74,8 @@ class BoolEnvConfigCacheTest extends TestCase
      */
     private function runArtisan(array $args, string $spawnEnabled): array
     {
-        $process = proc_open(
-            array_merge([PHP_BINARY, base_path('artisan')], $args),
-            [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-            $pipes,
-            base_path(),
-            [
-                'PATH' => (string) getenv('PATH'),
-                'HOME' => (string) getenv('HOME'),
-                'LOG_CHANNEL' => 'null',
-                'APP_CONFIG_CACHE' => $this->cachePath,
-                'BRIDGE_SPAWN_ENABLED' => $spawnEnabled,
-            ],
-        );
-        $this->assertIsResource($process, 'could not start the artisan subprocess');
+        [$exit, $stdout, $stderr] = ArtisanSubprocess::run($args, $this->dir, ['BRIDGE_SPAWN_ENABLED' => $spawnEnabled]);
 
-        fclose($pipes[0]);
-        $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        return [proc_close($process), $stdout.$stderr];
+        return [$exit, $stdout.$stderr];
     }
 }
