@@ -3,127 +3,73 @@
 namespace Tests\Feature\AgentTools;
 
 use App\Bridge\Exceptions\ToolRefusalException;
-use App\Bridge\Tools\BoardTakeCardTool;
 use App\Bridge\Tools\BoardToolDispatcher;
 use App\Bridge\Tools\SeatKanbanUser;
-use App\Bridge\Tools\Tool;
 use Illuminate\Support\Facades\File;
 use PHPUnit\Framework\Assert;
 use Tests\Support\CallingSeatSeal;
 use Tests\Support\CoordRosterFixture;
 use Tests\Support\SourceScan;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 /**
- * THE STRUCTURAL ENFORCER FOR THE ONE PROPERTY card#9170's OPERATOR APPROVAL RESTS ON:
- * a seat may set the assignee to ITS OWN kanban user and no other.
+ * The structural guard around one property: a seat may set the assignee to ITS OWN kanban user
+ * and no other.
  *
- * ⛔⭐ READ THIS FIRST: THIS CLASS IS NO LONGER THE BOUNDARY, AND IT IS MUCH SMALLER THAN IT
- * WAS. Until round 5 the property was the CALL GRAPH's and this census WAS the whole
- * guarantee: it derived every `SeatKanbanUser::` call site and asserted that each passed the
- * door-derived `$agentName`, unrebound. **That leg is RETIRED because it was measured
- * UNCLOSEABLE**, and the measurement is the useful part, not the conclusion. A reference
- * alias — `$ref = &$agentName; $ref = $args['agent'];` — defeats the rebind leg while the
- * first argument still reads `$agentName`, and it EXECUTES: it returns another seat's id with
- * this class green. Eleven further shapes do the same (`extract()`, a variable variable,
- * by-reference out-params such as `preg_match` and `sscanf`, `foreach` binding,
- * list-destructuring, `??=`, a closure parameter of the same name), several of which put no
- * `$agentName =` token in the body at all. Closing that textually is data-flow analysis, and
- * unlike PHP 8's class-name token set — which is CLOSED at four, which is why THAT widening
- * was allowed to terminate — there is no grammar that bounds this one. A census whose next
- * hole is always unwritten is the defect it was built to prevent, wearing the guard's hat.
+ * ⛔ THIS CLASS IS NOT THE BOUNDARY. {@see SeatKanbanUser::forCallingSeat} takes `$tool` and
+ * nothing else; the seat comes from {@see CallingSeat}, a WRITE-ONCE process-local state the
+ * front door seals at {@see BoardToolDispatcher::dispatch}'s first statement. A second write is a
+ * THROW, so both orderings fail closed: a rogue that arrives second loses, and one that arrives
+ * first makes the DOOR's own establish throw, which fails the request and writes nothing. DL-372
+ * Decision 7b owns why the seat is a state and not an argument: no census can prove that an
+ * argument still holds the door's value.
  *
- * ⭐ SO THE ARGUMENT IS GONE. {@see SeatKanbanUser::forCallingSeat} takes `$tool` and NOTHING
- * ELSE; the seat comes from {@see CallingSeat}, a WRITE-ONCE process-local state the front
- * door seals at {@see BoardToolDispatcher::dispatch}'s first statement. Every one of the
- * twelve shapes above is a way of poisoning an argument, and none of them has a subject any
- * more. ⛔ This REVERSES DL-372 Decision 7, with the operator's explicit approval, and the
- * reversal is narrow: that decision declined a `DerivedAgentName` VALUE OBJECT, and its leg
- * (a) — PHP has no friend visibility, so the mint regress does not bottom out on a value —
- * was re-measured TRUE and is not what changed. A one-shot STATE is not a value: a second
- * write is a THROW, so the regress bottoms out on ORDERING, and both orderings fail closed
- * (a rogue that arrives second loses; a rogue that arrives FIRST makes the DOOR's own
- * establish throw, which 500s the request and writes nothing). Legs (b) and (c) were measured
- * FALSE — the name already travels through `Tool::call`, and *"documented extension point"*
- * is documented in 0 of the 5 docs consulted — and, load-bearing here, **`Tool::call`'s
- * signature is untouched by this design**, so the contract-breakage cost is zero.
+ * So no leg below is load-bearing for the self-only property. Each is kept for a second reason:
+ *  1. **The `CallingSeat` census** ({@see CALLING_SEAT_SITES}) — set equality, both directions,
+ *     over every `CallingSeat::<method>(` call site. A process that establishes twice dies with a
+ *     500 on a live door, so a new `establish` site is worth seeing before it ships. A new
+ *     `name()` reader resolves the SAME seat, but a second consumer of an identity is a design
+ *     question.
+ *  2. **The `SeatKanbanUser` census** ({@see DISPOSITIONED}) — set equality, because a new
+ *     CONSUMER of a seat's kanban id deserves to be read by somebody.
+ *  3. **No aliased import** of the resolver — the one spelling legs 1 and 2 cannot see by
+ *     DESIGN, refused rather than resolved.
+ *  4. **Which files may name the resolver at all** ({@see NAMING_FILES}) — the only leg that sees
+ *     an INDIRECT invocation (a `::class` callable array, a class name spelled as a string).
  *
- * ⛔ WHAT THIS CLASS IS NOW: BELT-AND-BRACES, AND THAT IS THE HONEST WORD FOR IT. Nothing
- * below is load-bearing for the self-only property — the state is — and each leg is kept for
- * a stated second reason:
- *  1. **THE `CallingSeat` CENSUS** ({@see CALLING_SEAT_SITES}) — set equality, both
- *     directions, over every `CallingSeat::<method>(` call site in the population. A NEW
- *     `establish` site is a REVIEW EVENT: it cannot silently win (whichever of the two runs
- *     second throws), but a process that establishes twice is a process whose board-tools
- *     call dies at a 500, so it is a liveness defect worth seeing before it ships. A new
- *     `name()` reader resolves the SAME seat and is reviewable for a different reason: the id
- *     it returns is an identity, and a second consumer of an identity is a design question.
- *  2. **THE `SeatKanbanUser` CENSUS** ({@see DISPOSITIONED}) — set equality only; there is no
- *     argument left to check. A second resolver call site is no longer a security event, and
- *     the assertion is kept because a second CONSUMER of a seat's kanban id still deserves to
- *     be read by somebody.
- *  3. **NO ALIASED IMPORT** of the resolver anywhere in the population — the one spelling
- *     legs 1 and 2 cannot see by DESIGN, refused rather than resolved.
- *  4. **WHICH FILES MAY NAME THE RESOLVER AT ALL** ({@see NAMING_FILES}) — kept, because it
- *     is the only leg that sees an INDIRECT invocation (a `::class` callable array, a class
- *     name spelled as a string), and because a new file naming the class is still the
- *     cheapest possible review trigger.
- *
- * ⛔ ONE POPULATION FOR EVERY LEG, AND IT IS NOT `app/` — measured, not assumed: a
- * fully-qualified call appended to a `routes/` file left this whole class GREEN when the
- * population was `app/` alone, and an `Artisan::command` that resolves a seat id is exactly
- * where somebody writes one. The population is {@see populationFiles} — **every `*.php` file
- * this repository TRACKS, except `tests/` and `vendor/`** — derived from `git ls-files` on
- * every run rather than from a list of roots, so a PHP root that does not exist yet is in it
- * the day it is added. ⚠ The legs MUST share it: leg 4 alone would red on a new `routes/`
- * caller, but dispositioning that file would then exempt it from legs 1–3.
+ * ⛔ ONE POPULATION FOR EVERY LEG, AND IT IS NOT `app/`: an `Artisan::command` in `routes/` is an
+ * ordinary place to resolve a seat id. {@see populationFiles} is every `*.php` file this
+ * repository TRACKS, except `tests/` and `vendor/`, read from `git ls-files` on every run, so a new
+ * PHP root is in it the day it is added. The legs MUST share it: a file dispositioned for leg 4
+ * alone would be exempt from legs 1–3.
  *
  * The predicate for legs 1 and 2 is ONE primitive ({@see staticCallSiteAt}) applied to two
- * class names: every `<class>::<method>(` call in the population, on PHP's own tokenizer
- * ({@see SourceScan::sites}), where `<class>` is any of the FOUR class-name-reference tokens
- * PHP 8 tokenises (`T_STRING`, `T_NAME_QUALIFIED`, `T_NAME_FULLY_QUALIFIED`,
- * `T_NAME_RELATIVE`) whose final `\`-segment EQUALS the subject class — so a mention in a
- * docblock or a `{@see}` is excluded by CONSTRUCTION and a qualified spelling is INCLUDED by
- * it. That set is CLOSED: PHP 8 has no fifth class-name token, so this enumeration terminates
- * rather than chasing a spelling ({@see namesClass}). Sites are keyed
+ * class names: every `<class>::<method>(` call, on PHP's own tokenizer ({@see SourceScan::sites}),
+ * where the final `\`-segment of `<class>` EQUALS the subject class in any spelling PHP tokenises
+ * ({@see namesClass}). Prose is excluded by construction. Sites are keyed
  * `<repo-relative path>::<enclosing function>#<ordinal>` and carry the METHOD called.
  *
  * ⛔ STATED BOUNDS — what a green run says, and it is narrower than the class name.
- *  - **It says nothing about whether the DISPATCHER still derives the name from a door.**
- *    That is `AgentToolsCallTest` / `ToolsCallCommandTest`'s, and those drive real doors.
- *    ⚠ THOSE TESTS PROVE THE TWO DOORS DERIVE THE NAME; THEY DO NOT PROVE
- *    {@see BoardToolDispatcher::dispatch} HAS NO OTHER CALLER. That population is the
- *    dispatcher's own call sites, not this class's, and no leg here walks it — read at source
- *    instead, presently exactly two (`app/Http/Controllers/AgentTools/AgentToolsController.php`
- *    and `app/Console/Commands/Bridge/ToolsCallCommand.php`, re-derived this round with
- *    `command grep -rn -- "->dispatch(" app/ routes/`; the other hits are the unrelated event
- *    dispatcher). ⭐ Since round 5 that gap is bounded rather than open: a second dispatcher
- *    caller inside one process does not get to establish a second seat — it throws.
- *  - **Reflection can still write {@see CallingSeat}'s private static.** Disclosed in that
- *    class's own docblock and NOT claimed closed here; the suite itself takes that break, from
- *    `tests/`, through `Tests\Support\CallingSeatSeal`.
- *  - ⛔⭐ **WHAT A CENSUS RESIDUAL NOW COSTS, WHICH IS THE WHOLE REASON THE DESIGN MOVED.**
- *    The spellings below are still invisible to these legs — that has not changed — but what
- *    an invisible call could ACHIEVE has. Under the retired argument rule an unseen call site
- *    silently returned another seat's id. Under the state, an unseen `CallingSeat::establish`
- *    cannot install a name the door did not derive in ANY ordering, and an unseen
- *    `SeatKanbanUser::forCallingSeat` can only ask about the seat the door sealed. The
- *    residual is therefore a REVIEW gap, not a boundary gap. Measured, one row per spelling:
- *     1. **A name NO SINGLE STRING TOKEN SPELLS CONTIGUOUSLY** — `'App\Bridge\Tools\Seat'
- *        .'KanbanUser'`, a name built from variables, a name read from `config()` at runtime,
- *        and `"App\Bridge\Tools\SeatKanban\x55ser"` were each planted and each stayed green.
- *     2. **A RUNTIME ALIAS REGISTERED BY A FILE THAT MAY ALREADY NAME THE CLASS** — a
- *        `class_alias()` in {@see SeatKanbanUser} or `BoardTakeCardTool`, then invoked under
- *        the alias, stays green; from ANY other file the argument is a string and leg 4 reds.
- *     3. **A FILE THIS REPOSITORY DOES NOT TRACK** — {@see populationFiles} is `git ls-files`,
- *        so an uncommitted working-copy file is outside the population and was measured green.
- *        That is the RIGHT direction, not merely the measured one: a filesystem walk needs a
- *        hand-maintained exclusion list whose next member is always the one nobody wrote down.
- *    ⚠ Written as three shapes and not as "and nothing else": the matrix is what this list
- *    reports, so a spelling nobody has planted is unmeasured rather than closed.
+ *  - **It says nothing about whether the DISPATCHER derives the name from a door.**
+ *    `AgentToolsCallTest` and `ToolsCallCommandTest` drive the two real doors. Neither they nor
+ *    this class prove that {@see BoardToolDispatcher::dispatch} has no other caller; a second
+ *    caller inside one process cannot establish a second seat — it throws.
+ *  - **Reflection can still write {@see CallingSeat}'s private static.** That class's docblock
+ *    discloses it; the suite itself does so, through `Tests\Support\CallingSeatSeal`.
+ *  - **Some spellings stay invisible to these legs.** What an invisible call can ACHIEVE is
+ *    bounded by the state: an unseen `establish` cannot install a name the door did not derive,
+ *    and an unseen `forCallingSeat` can only ask about the sealed seat. The gap is therefore one
+ *    of REVIEW, not of the boundary. Known shapes — not a complete list:
+ *     1. a name NO SINGLE STRING TOKEN SPELLS CONTIGUOUSLY: `'App\Bridge\Tools\Seat'
+ *        .'KanbanUser'`, a name built from variables or read from `config()`, an escape such as
+ *        `"App\Bridge\Tools\SeatKanban\x55ser"`;
+ *     2. a runtime alias (`class_alias()`) registered by a file that may already name the class;
+ *        from any other file the argument is a string and leg 4 reds;
+ *     3. a file this repository does not track. A filesystem walk would see it, and would need a
+ *        hand-maintained exclusion list instead.
  *  - **`tests/` and `vendor/` are not in the population.** A test double is not a door, and
- *    this very file's fixtures spell the class in strings — a population that included them
- *    would red on its own controls.
+ *    this very file's fixtures spell the class in strings.
  *  - **A site the walk cannot attribute to a method lands as `(file scope)`** rather than
  *    being skipped — loud, in the safe direction.
  */
@@ -169,19 +115,13 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * legitimate.
      *
      * ⛔ THIS IS NOT AN EXEMPTION LIST. The list exists so that a site APPEARING or GOING is a
-     * red in its own right (set equality, both directions). ⚠ Since round 5 a new site is a
-     * DESIGN question rather than a security one — the resolver answers only about the sealed
-     * seat, so a second caller cannot learn another seat's id by asking differently.
+     * red in its own right (set equality, both directions). A new site is a DESIGN question rather
+     * than a security one: the resolver answers only about the sealed seat.
      *
-     * ⛔⭐ AND THE OBVIOUS ASSUMPTION ABOUT A POISONED CALL IS WRONG — MEASURED, PHP 8.5.9 ON
-     * THIS HOST. `SeatKanbanUser::forCallingSeat($args['agent'], 'zz')` does NOT raise
-     * `ArgumentCountError`: PHP raises that for too FEW arguments to a userland function and
-     * silently IGNORES extra ones (`A::f('PAYLOAD', 'zz')` binds `'PAYLOAD'` to the single
-     * parameter and drops `'zz'`). So a planted poison binds to `$tool` — a refusal-message
-     * prefix — and the IDENTITY is untouched, because the seat was never a parameter. What
-     * rejects such a call site is phpstan at level 7 (`arguments.count`, watched red) and this
-     * set-equality census; nothing at runtime does, and saying otherwise would credit the
-     * language with a check it does not perform.
+     * ⛔ PHP does not reject an extra argument: `SeatKanbanUser::forCallingSeat($args['agent'],
+     * 'zz')` raises no `ArgumentCountError`. The payload binds to `$tool` — a refusal-message
+     * prefix — and the identity is untouched. What rejects such a call site is phpstan at level 7
+     * (`arguments.count`) and this census; nothing at runtime does.
      *
      * @var array<string, string>
      */
@@ -205,11 +145,21 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * @var array<string, string>
      */
     private const NAMING_FILES = [
-        'app/Bridge/Tools/BoardCorrectCardTool.php' => 'the assignee arm\'s one caller — its single call site is dispositioned above.',
-        'app/Bridge/Tools/BoardTakeCardTool.php' => 'the take tool, which WRITES the resolved id — its single call site is dispositioned above.',
-        'app/Bridge/Tools/SeatCardScope.php' => 'the seat\'s card scope (card#11267), whose one call site is dispositioned above.',
+        'app/Bridge/Tools/BoardCorrectCardTool.php' => 'the assignee arm — its call sites are dispositioned above.',
+        'app/Bridge/Tools/BoardTakeCardTool.php' => 'the take tool, which WRITES the resolved id — its call sites are dispositioned above.',
+        'app/Bridge/Tools/SeatCardScope.php' => 'the seat\'s card scope — its call sites are dispositioned above.',
         'app/Bridge/Tools/SeatKanbanUser.php' => 'the class\'s own declaration.',
     ];
+
+    private ?string $seatDir = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->seatDir !== null) {
+            File::deleteDirectory($this->seatDir);
+        }
+        parent::tearDown();
+    }
 
     /**
      * ⭐ LEG 1 — SET EQUALITY, BOTH DIRECTIONS, OVER EVERY `CallingSeat::` CALL SITE, AND THE
@@ -249,7 +199,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
     /**
      * LEG 1'S OWN CONTROL — the seat-call predicate, both directions on a fixture whose answer
      * is known. Without it a scanner matching nothing reports a clean repo and one matching
-     * prose reports noise as defects; both wear the same green (canon #9).
+     * prose reports noise as defects.
      */
     public function test_the_calling_seat_scanner_reads_a_real_call_and_ignores_prose_and_other_classes(): void
     {
@@ -312,9 +262,6 @@ class SeatIdentityCallSiteGuardTest extends TestCase
 
     /**
      * LEG 2 — SET EQUALITY, both directions, over the resolver's own call sites.
-     *
-     * ⚠ BELT-AND-BRACES SINCE ROUND 5, and the message says so rather than overclaiming: the
-     * resolver takes no name, so a new site cannot ask about another seat.
      */
     public function test_every_seat_identity_call_site_is_dispositioned(): void
     {
@@ -327,9 +274,9 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             $declared,
             $derived,
             'the set of `'.self::IDENTITY_CLASS.'::` call sites in this repository is not the set this class '
-            .'dispositions. A NEW site is no longer a way to write one seat\'s claim under another\'s — that '
-            .'resolver has no name parameter and answers only about the seat `CallingSeat` holds — so this is a '
-            .'DESIGN review rather than a security one: a second consumer of a seat\'s kanban user id should be '
+            .'dispositions. A NEW site cannot write one seat\'s claim under another\'s — the resolver has no '
+            .'name parameter and answers only about the seat `CallingSeat` holds — so this is a DESIGN '
+            .'review rather than a security one: a second consumer of a seat\'s kanban user id should be '
             .'read by somebody before it ships. Add it here WITH its reason. A MISSING site is a stale '
             .'disposition: delete the entry.',
         );
@@ -338,12 +285,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
     /**
      * LEG 2'S OWN CONTROL — both directions on one fixture whose answer is known. Without it
      * a scanner matching nothing reports a clean repo, and one matching prose reports noise as
-     * defects; both wear the same green (canon #9).
-     *
-     * ⚠ The first-argument and rebind arms this fixture used to carry are GONE with the leg
-     * they pinned: there is no first argument to read once the resolver takes no name. What
-     * survives is every arm about WHICH CALLS ARE SEEN, which is the half legs 2 and 4 still
-     * depend on.
+     * defects.
      */
     public function test_the_scanner_discriminates_a_real_call_from_prose_and_reads_the_method_called(): void
     {
@@ -422,18 +364,12 @@ class SeatIdentityCallSiteGuardTest extends TestCase
                 // has no key at all: a DIFFERENT class with the same method name is not a site.
                 'Fixture.php::everyMethodOnTheClassIsASite#1' => 'forCallingSeat',
                 'Fixture.php::everyMethodOnTheClassIsASite#2' => 'somethingElse',
-                // ⭐ THE THREE SPELLINGS THE FIRST CUT WAS BLIND TO, each measured GREEN as a
-                // planted second caller before the predicate was widened to cover it. PHP 8
-                // emits each as ONE token, so a predicate reading `T_STRING` alone saw none of
-                // them. `namespaceRelative` is `T_NAME_RELATIVE` — the fourth and LAST
-                // class-name-reference token PHP 8 defines; this `in_array` is now exhaustive.
+                // PHP 8 emits each of these spellings as ONE token that is not a `T_STRING`, so a
+                // predicate reading `T_STRING` alone would see none of them.
                 'Fixture.php::fullyQualified#1' => 'forCallingSeat',
                 'Fixture.php::namespaceQualified#1' => 'forCallingSeat',
                 'Fixture.php::namespaceRelative#1' => 'forCallingSeat',
-                // ⭐ CASE-INSENSITIVE, matching PHP's own class-name resolution — measured to
-                // execute WARM (something else in the same process already loaded the real
-                // class) and throw COLD (PSR-4 is case-sensitive on this filesystem); neither
-                // direction makes the call unreachable, only conditional.
+                // CASE-INSENSITIVE, matching PHP's own class-name resolution ({@see namesClass}).
                 'Fixture.php::caseVariant#1' => 'forCallingSeat',
                 // ⛔ AND THE FOUR NON-MEMBERS THAT KEEP THE WIDENING HONEST, none with a key:
                 // `MySeatKanbanUser` and its casefolded twin are DIFFERENT classes even under
@@ -453,11 +389,9 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * ⭐ LEG 3 — THE ALIASED SPELLING, REFUSED RATHER THAN RESOLVED.
      *
      * A `use App\Bridge\Tools\SeatKanbanUser as Roster;` makes the class token at every call
-     * site in that file `Roster`, and NO final-segment predicate can see it — measured: a
-     * planted aliased caller passing `$args['agent']` left this whole class GREEN. Teaching the
-     * walk to resolve import tables would buy the same guarantee for a per-file symbol table
-     * that has to be right about group imports, trait aliases and `class_alias`; refusing the
-     * alias buys it for four lines, and costs a spelling nothing in this tree uses.
+     * site in that file `Roster`, and NO final-segment predicate can see it. Teaching the walk to
+     * resolve import tables would need a per-file symbol table that is right about group imports,
+     * trait aliases and `class_alias`; refusing the alias costs a spelling nothing in this tree uses.
      */
     public function test_no_file_in_the_population_imports_the_identity_class_under_an_alias(): void
     {
@@ -469,11 +403,10 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             $aliases,
             'a file in this repository imports `'.self::IDENTITY_CLASS.'` UNDER AN ALIAS, and that makes every '
             .'call site in it invisible to this class\'s call-site census — the class token there is the '
-            .'alias, so the site is not in the population and its first argument is never read. That is '
-            .'the exact hole card#9170\'s operator approval cannot have: the self-only property is the '
-            .'call graph\'s, and this is a call the graph does not show. Spell the class instead; if the '
-            .'alias is genuinely needed, the census has to learn import tables first and that is a change '
-            .'to this guard, not a refactor of the file.',
+            .'alias, so a second consumer of a seat\'s kanban user id would arrive without a review. It '
+            .'could not ask about another seat: the resolver answers only about the seat `CallingSeat` '
+            .'holds. Spell the class instead; if the alias is genuinely needed, the census has to learn '
+            .'import tables first and that is a change to this guard, not a refactor of the file.',
         );
     }
 
@@ -501,7 +434,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             public function f(): void
             {
                 foreach ($rows as $row) {
-                    $id = SeatKanbanUser::forCallingAgent($agentName, 'tool');
+                    $id = SeatKanbanUser::forCallingSeat('tool');
                 }
             }
         }
@@ -516,22 +449,16 @@ class SeatIdentityCallSiteGuardTest extends TestCase
     }
 
     /**
-     * ⭐ LEG 4 — WHICH FILES MAY NAME THE CLASS AT ALL, which is what closes the invocation
-     * shapes a call-site predicate cannot express. `call_user_func([SeatKanbanUser::class,
-     * 'forCallingSeat'], 'tool')` is a call leg 2 does not see, because the
-     * tokens are a `::class` fetch inside an array literal and never a `<class>::<method>(`.
-     * Rather than grow the predicate a case per invocation shape — an enumeration whose next
-     * member is always unwritten — the census asks the question one level up.
+     * ⭐ LEG 4 — WHICH FILES MAY NAME THE CLASS AT ALL, for the invocation shapes a call-site
+     * predicate cannot express. `call_user_func([SeatKanbanUser::class, 'forCallingSeat'],
+     * 'tool')` is a call leg 2 does not see, because the tokens are a `::class` fetch inside an
+     * array literal and never a `<class>::<method>(`. Rather than grow the predicate a case per
+     * invocation shape, the census asks the question one level up.
      *
-     * ⛔ AND THE QUESTION IT ASKS IS "DOES THIS FILE SPELL THE NAME", NOT "DOES IT HOLD A NAME
-     * TOKEN" — a distinction this leg's first cut got wrong, and the correction is the useful
-     * part. It read {@see namesClass} alone, so a new file calling
-     * `call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingAgent', $args['agent'], …)`
-     * — a `T_CONSTANT_ENCAPSED_STRING`, the plainest spelling of an indirect call, and the very
-     * shape this leg's own failure message claimed to close — was invisible to every leg
-     * and left the class green. The predicate now also reads STRING TEXT
-     * ({@see stringSpellsIdentityClass}), and what is left after that is MEASURED rather than
-     * asserted: see § STATED BOUNDS.
+     * ⛔ The question is "does this file SPELL the name", not "does it hold a name TOKEN":
+     * `call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingSeat', 'tool')` holds only a
+     * string, so the predicate reads string text too ({@see stringSpellsIdentityClass}). What is
+     * left after that is in § STATED BOUNDS.
      */
     public function test_only_the_dispositioned_files_name_the_identity_class(): void
     {
@@ -550,22 +477,15 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             'a file in this repository NAMES `'.self::IDENTITY_CLASS.'` in code and is not dispositioned. '
             .'Naming it is not the defect; what the naming says is that this file could INVOKE the resolver in '
             .'a shape the call-site census cannot read — a `::class` callable, a string class name, an alias — '
-            .'and the self-only '
-            .'property card#9170 was approved on is the call graph\'s alone. Establish what this file does '
+            .'and so consume a seat\'s kanban user id without a review. Establish what this file does '
             .'with the class and disposition it here, or delete the reference. (A `{@see}` in a docblock is '
             .'NOT a member: prose is dropped by the tokenizer before this census sees it.)',
         );
     }
 
     /**
-     * ⭐ THE PROPERTY ITSELF, ASSERTED DIRECTLY — AND THIS IS THE INVERSION OF WHAT THIS CLASS
-     * USED TO ASSERT HERE.
-     *
-     * The retired test was `test_the_identity_resolver_answers_about_whatever_name_it_is_handed`,
-     * and it was TRUE of the old signature: handed `other` on a three-agent roster it returned
-     * 222. That was a confession, not a feature — it was why the self-only property had to be
-     * the call graph's. There is no name to hand any more, so the assertion turns over: the
-     * resolver answers about the ESTABLISHED SEAT and about nothing else.
+     * ⭐ THE PROPERTY ITSELF, ASSERTED DIRECTLY: the resolver answers about the ESTABLISHED SEAT
+     * and about nothing else.
      *
      * ⚠ BOTH LEGS ARE NEEDED AND NEITHER IS THE OTHER'S CONTROL. The BEHAVIOURAL leg (same
      * roster, two different established seats, two different answers) says the seat is what
@@ -576,58 +496,46 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      */
     public function test_the_identity_resolver_answers_only_about_the_established_seat(): void
     {
-        $dir = sys_get_temp_dir().'/seat-identity-'.uniqid();
-        mkdir($dir, 0o700, true);
-        foreach (['me', 'other', 'pm'] as $name) {
-            file_put_contents($dir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
-        }
-        config(['bridge.config_dir' => $dir]);
-        CoordRosterFixture::configure($dir, ['me' => 111, 'other' => 222, 'pm' => 333]);
+        $this->configureSeats(['me' => 111, 'other' => 222, 'pm' => 333]);
 
-        try {
-            CallingSeatSeal::establishedAs('other');
-            $this->assertSame(
-                222,
-                SeatKanbanUser::forCallingSeat('board_take_card'),
-                'the resolver did not answer about the seat the door established.'
-            );
-            $this->assertSame(
-                222,
-                SeatKanbanUser::forCallingSeat('board_my_cards'),
-                'the answer moved between two calls in one process — the seat is WRITE-ONCE, so it must not.'
-            );
+        CallingSeatSeal::establishedAs('other');
+        $this->assertSame(
+            222,
+            SeatKanbanUser::forCallingSeat('board_take_card'),
+            'the resolver did not answer about the seat the door established.'
+        );
+        $this->assertSame(
+            222,
+            SeatKanbanUser::forCallingSeat('board_my_cards'),
+            'the answer moved between two calls in one process — the seat is WRITE-ONCE, so it must not.'
+        );
 
-            // The discriminator: the SAME roster, a different established seat, a different
-            // answer. Without this a resolver that always returned one fixed entry would pass
-            // the assertions above.
-            CallingSeatSeal::establishedAs('pm');
-            $this->assertSame(333, SeatKanbanUser::forCallingSeat('board_take_card'));
+        // The discriminator: the SAME roster, a different established seat, a different
+        // answer. Without this a resolver that always returned one fixed entry would pass
+        // the assertions above.
+        CallingSeatSeal::establishedAs('pm');
+        $this->assertSame(333, SeatKanbanUser::forCallingSeat('board_take_card'));
 
-            $this->assertSame(
-                ['tool'],
-                array_map(
-                    static fn (\ReflectionParameter $p): string => $p->getName(),
-                    (new \ReflectionMethod(SeatKanbanUser::class, 'forCallingSeat'))->getParameters(),
-                ),
-                'the resolver has grown a parameter beside `$tool`. The whole of card#9170\'s self-only '
-                .'property now rests on there being NO channel by which a caller supplies a seat — a name '
-                .'parameter, whatever it is called and however it is validated, restores the twelve poisoning '
-                .'shapes DL-372 Decision 7 was reversed over. That is an operator decision, not a refactor.'
-            );
-        } finally {
-            File::deleteDirectory($dir);
-        }
+        $this->assertSame(
+            ['tool'],
+            array_map(
+                static fn (\ReflectionParameter $p): string => $p->getName(),
+                (new \ReflectionMethod(SeatKanbanUser::class, 'forCallingSeat'))->getParameters(),
+            ),
+            'the resolver has grown a parameter beside `$tool`. The self-only property rests on there '
+            .'being NO channel by which a caller supplies a seat, and a name parameter is one, whatever it '
+            .'is called and however it is validated (DL-372 Decision 7b). That is an operator decision, '
+            .'not a refactor.'
+        );
     }
 
     /**
      * ⛔ AN ID THAT NAMES TWO SEATS DOES NOT IDENTIFY THE CALLER, so it is an INSTALL-fault
-     * REFUSAL rather than an answer (PR #706 review). `assigned_user_id` is a kanban USER and
-     * not a seat, and nothing downstream can tell two seats sharing one apart: without this,
-     * seat `a` calling `board_take_card` on a card seat `b` holds is answered `taken: true,
-     * already_held: true` — it believes it holds work another seat is on, which is precisely
-     * the state the tool was filed to make visible. The install state is REACHABLE: the
-     * registry WARNS on a shared id and `bridge:check` reports it at exit 0. Since DL-450 the
-     * id is the coord roster's, and the two SEATS here are two roster entries given one id.
+     * REFUSAL rather than an answer. `assigned_user_id` is a kanban USER and not a seat, and
+     * nothing downstream can tell two seats sharing one apart: without this, seat `a` calling
+     * `board_take_card` on a card seat `b` holds is answered `taken: true, already_held: true` —
+     * it believes it holds work another seat is on. The install state is REACHABLE: the registry
+     * WARNS on a shared id and `bridge:check` reports it at exit 0.
      *
      * ⚠ THE FIRST ASSERTION IS THE CONTROL. A roster of three whose third seat still resolves
      * is what says the refusal is about the COLLISION and not about the roster having grown —
@@ -635,48 +543,23 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      */
     public function test_the_identity_resolver_refuses_a_kanban_user_id_two_seats_share(): void
     {
-        $dir = sys_get_temp_dir().'/seat-identity-'.uniqid();
-        mkdir($dir, 0o700, true);
-        foreach (['a', 'b', 'solo'] as $name) {
-            file_put_contents($dir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
-        }
-        config(['bridge.config_dir' => $dir]);
-        CoordRosterFixture::configure($dir, ['a' => 500, 'b' => 500, 'solo' => 777]);
+        $this->configureSeats(['a' => 500, 'b' => 500, 'solo' => 777]);
 
-        try {
-            CallingSeatSeal::establishedAs('solo');
-            $this->assertSame(777, SeatKanbanUser::forCallingSeat('board_take_card'));
+        CallingSeatSeal::establishedAs('solo');
+        $this->assertSame(777, SeatKanbanUser::forCallingSeat('board_take_card'));
 
-            CallingSeatSeal::establishedAs('a');
-            $this->expectException(ToolRefusalException::class);
-            $this->expectExceptionMessageMatches("/gives kanban user 500 to seat 'a' \\(yours\\) AND to seat 'b'.*NOTHING WAS WRITTEN.*INSTALL fault/s");
-            SeatKanbanUser::forCallingSeat('board_take_card');
-        } finally {
-            File::deleteDirectory($dir);
-        }
+        CallingSeatSeal::establishedAs('a');
+        $this->expectException(ToolRefusalException::class);
+        $this->expectExceptionMessageMatches("/gives kanban user 500 to seat 'a' \\(yours\\) AND to seat 'b'.*NOTHING WAS WRITTEN.*INSTALL fault/s");
+        SeatKanbanUser::forCallingSeat('board_take_card');
     }
 
     /**
-     * The tool that owns the one dispositioned site still exists and still names the door's
-     * parameter — so a rename that moved the site out of the population reds here rather than
-     * emptying the census quietly.
-     */
-    public function test_the_only_caller_is_the_take_tool(): void
-    {
-        $this->assertTrue(
-            method_exists(BoardTakeCardTool::class, 'call'),
-            'the dispositioned call site names BoardTakeCardTool::call; if that method has gone, the '
-            .'disposition is describing code that does not exist.'
-        );
-    }
-
-    /**
-     * ⭐ LEG 4'S OWN CONTROL FOR THE SPELLING IT WAS BLIND TO — both directions on one fixture
-     * whose answer is known. Every MEMBER here is a shape that left the whole class green
-     * before this leg read string text; every NON-MEMBER is a way the widening would cry wolf
-     * or would answer about a different class.
+     * ⭐ LEG 4'S OWN CONTROL FOR A NAME SPELLED AS A STRING — both directions on one fixture
+     * whose answer is known. Every NON-MEMBER is a way the string read would cry wolf or would
+     * answer about a different class.
      *
-     * ⛔ The two absent keys are the BOUND, and they are absent on purpose: `fragments`
+     * ⛔ Two absent keys are the BOUND, and they are absent on purpose: `fragments`
      * assembles the name from two literals neither of which contains it, and `escaped` spells
      * one character of it as `\x55`. Neither is a plain call; both are in § STATED BOUNDS.
      */
@@ -689,7 +572,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             /** A docblock naming 'SeatKanbanUser' inside quotes. */
             public function plainCallable(): void
             {
-                call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingAgent', $args['agent'], 'tool');
+                call_user_func('App\Bridge\Tools\SeatKanbanUser::forCallingSeat', 'tool');
             }
 
             public function doubleQuoted(): void
@@ -716,7 +599,7 @@ class SeatIdentityCallSiteGuardTest extends TestCase
 
             public function reflected(): void
             {
-                new \ReflectionMethod('App\Bridge\Tools\SeatKanbanUser', 'forCallingAgent');
+                new \ReflectionMethod('App\Bridge\Tools\SeatKanbanUser', 'forCallingSeat');
             }
 
             public function longerNameIsADifferentClass(): void
@@ -750,9 +633,8 @@ class SeatIdentityCallSiteGuardTest extends TestCase
 
         $this->assertSame(
             [
-                // The plainest indirect call there is — and the shape leg 4's own failure
-                // message already claimed to close while the predicate could not see it.
-                'Fixture.php::plainCallable#1' => "'App\\Bridge\\Tools\\SeatKanbanUser::forCallingAgent'",
+                // The plainest indirect call there is.
+                'Fixture.php::plainCallable#1' => "'App\\Bridge\\Tools\\SeatKanbanUser::forCallingSeat'",
                 'Fixture.php::doubleQuoted#1' => '"App\\\\Bridge\\\\Tools\\\\SeatKanbanUser"',
                 // An interpolated string is T_ENCAPSED_AND_WHITESPACE, a different token type.
                 'Fixture.php::interpolated#1' => 'App\\\\Bridge\\\\Tools\\\\SeatKanbanUser::',
@@ -761,25 +643,22 @@ class SeatIdentityCallSiteGuardTest extends TestCase
                 'Fixture.php::heredoc#1' => "        App\\Bridge\\Tools\\SeatKanbanUser\n",
                 'Fixture.php::aliasedAtRuntime#1' => "'App\\Bridge\\Tools\\SeatKanbanUser'",
                 'Fixture.php::reflected#1' => "'App\\Bridge\\Tools\\SeatKanbanUser'",
-                // ⭐ CASE-INSENSITIVE, matching PHP's own class-name resolution — measured to
-                // execute (warm) rather than reasoned about; § STATED BOUNDS now names it.
+                // CASE-INSENSITIVE, matching PHP's own class-name resolution.
                 'Fixture.php::caseVariant#1' => "'app\\bridge\\tools\\seatkanbanuser'",
                 // ⛔ NO KEY for longerNameIsADifferentClass, caseFoldedLongerNameIsStillADifferentClass,
-                // fragments or escaped. The first two are the widening kept honest even under
-                // casefolding (final-segment EQUALITY, not str_contains); the last two are the
-                // measured residual, stated in § STATED BOUNDS.
+                // fragments or escaped. The first two are different classes (the match is on a
+                // whole identifier, not str_contains); the last two are in § STATED BOUNDS.
             ],
             SourceScan::sites($source, 'Fixture.php', self::classMentionAt(...)),
             'leg 4 no longer reads a class name spelled as a STRING the way this fixture states. '
             .'A file can invoke this resolver through a string class name with no name token in it '
-            .'at all, which is how a new caller went green through every leg once already — '
-            .'and the absent arms are the bound that replaced the false one, unmoved by casefolding.',
+            .'at all, and only this leg sees that. The arms with no key are the stated bound.',
         );
     }
 
     /**
-     * THE POPULATION'S OWN CONTROL. A derivation that quietly went back to `app/` would leave
-     * every leg green while `routes/` was open again, which is the state this round found.
+     * THE POPULATION'S OWN CONTROL. A derivation narrowed to `app/` would leave every leg green
+     * while `routes/` was open.
      */
     public function test_the_population_is_every_tracked_php_file_outside_tests_and_vendor(): void
     {
@@ -795,10 +674,8 @@ class SeatIdentityCallSiteGuardTest extends TestCase
         $outsideApp = array_values(array_filter($files, fn (string $p) => ! str_starts_with($p, 'app/')));
         $this->assertNotEmpty(
             $outsideApp,
-            'the population holds nothing outside `app/`, so it has silently narrowed back to the root '
-            .'this round widened it from. A fully-qualified call appended to a `routes/` file was '
-            .'MEASURED green against the `app/`-only population: every leg of this class would report a '
-            .'clean call graph while a second caller sat one directory away.',
+            'the population holds nothing outside `app/`. Every leg of this class would then report a clean '
+            .'call graph while a second caller sat in `routes/`.',
         );
 
         $this->assertSame(
@@ -807,6 +684,22 @@ class SeatIdentityCallSiteGuardTest extends TestCase
             'this file\'s own fixtures spell the class in strings; a population that included `tests/` '
             .'would red on its own controls.',
         );
+    }
+
+    /**
+     * An install whose agents and coord roster hold exactly $seats (seat name => kanban user id).
+     *
+     * @param  array<string, int>  $seats
+     */
+    private function configureSeats(array $seats): void
+    {
+        $this->seatDir = TempPath::unique('seat-identity');
+        mkdir($this->seatDir, 0o700);
+        foreach (array_keys($seats) as $name) {
+            file_put_contents($this->seatDir."/{$name}.yml", "identity: {}\nsubscriptions: []\n");
+        }
+        config(['bridge.config_dir' => $this->seatDir]);
+        CoordRosterFixture::configure($this->seatDir, $seats);
     }
 
     /**
@@ -827,13 +720,10 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * THE POPULATION EVERY LEG WALKS: every `*.php` file this repository TRACKS, except
      * `tests/` and `vendor/`, repo-relative and sorted.
      *
-     * ⛔ DERIVED FROM `git ls-files`, NOT FROM A LIST OF ROOTS, and that is the point rather
-     * than a convenience. `app/` alone was the first cut and it left `routes/` open (measured:
-     * a fully-qualified call appended to a `routes/` file left this whole class green); a
-     * hand-listed set of roots would have the same shape one root further out, and its next
-     * member is always the one nobody wrote down. `git ls-files` IS the exclusion of `vendor/`
-     * and of every generated tree (`bootstrap/cache`, compiled views), so the population does
-     * not move with the state of the working directory.
+     * ⛔ DERIVED FROM `git ls-files`, NOT FROM A LIST OF ROOTS: the next member of a hand-listed
+     * set is always the one nobody wrote down. `git ls-files` also excludes every generated tree
+     * (`bootstrap/cache`, compiled views), so the population does not move with the state of the
+     * working directory.
      *
      * @return list<string>
      */
@@ -898,12 +788,8 @@ class SeatIdentityCallSiteGuardTest extends TestCase
 
     /**
      * THE ONE CALL-SITE PREDICATE BOTH CENSUSES USE: is the token at $index a static call on
-     * $class, and if so, which METHOD does it call?
-     *
-     * ⛔ ONE PRIMITIVE AND NOT TWO (canon #5). Two censuses over two classes differing only in
-     * a class name is exactly the shape where one of them silently learns a spelling the other
-     * does not — which is the defect the FOUR-token enumeration below exists to close, so
-     * minting a second copy of it would be re-minting the bug inside the fix.
+     * $class, and if so, which METHOD does it call? One primitive and not two, so that neither
+     * census can learn a spelling the other does not.
      *
      * ⛔ The class is matched on its FINAL `\`-SEGMENT ({@see namesClass}), so
      * `SomeOtherClass::forCallingSeat(` is not a site — the subject is the class, not a method
@@ -933,30 +819,17 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * Does $token NAME $class, under any of the FOUR spellings PHP 8 tokenises a class
      * reference as — bare (`T_STRING`), namespace-qualified (`T_NAME_QUALIFIED`),
      * fully-qualified (`T_NAME_FULLY_QUALIFIED`), or namespace-relative (`T_NAME_RELATIVE`,
-     * `namespace\Foo`) — each ONE token since PHP 8?
-     *
-     * ⛔ THIS SET IS CLOSED BY THE LANGUAGE. PHP 8 defines exactly these four class-name-
-     * reference token constants — there is no fifth — so completing this `in_array` is a
-     * finite, terminating fix rather than another instance of an open-ended spelling chase.
-     * A `T_NAME_RELATIVE` call (`namespace\SeatKanbanUser::forCallingSeat(...)`) executes
-     * COLD — no autoload trick, no warm class table — and was invisible to every leg
-     * before this arm was added, including a plant INSIDE the one file the call-site census
-     * watches most closely ({@see BoardTakeCardTool}), where it did not move.
+     * `namespace\Foo`) — each ONE token since PHP 8? There is no fifth, so the list is complete.
      *
      * ⛔ The FINAL `\`-segment must EQUAL the class name. `str_ends_with` on the token text
      * would make `MySeatKanbanUser` this class, which is a guard reporting a defect in code
      * that has nothing to do with it — and a guard that cries wolf is one somebody widens.
      *
-     * ⭐ THE COMPARISON IS CASE-INSENSITIVE, matching PHP's own class-name resolution rather
-     * than a stricter rule this guard invents. Measured: `seatkanbanuser::forCallingSeat(…)`
-     * — a name token, not a string — was invisible to a strict `===` and DOES execute when
-     * something else in the same process already loaded the real class (PSR-4 autoloading is
-     * case-SENSITIVE on a case-sensitive filesystem, so it throws cold; nothing about that
-     * makes the call unreachable, only conditional). `strcasecmp` keeps the identifier-
-     * BOUNDARY property that makes this safe: it compares the WHOLE final segment, so
-     * `myseatkanbanuser` folds to a match while `seatkanbanuserfactory` and
-     * `myseatkanbanuser2` do not — casefolding widens WHICH BYTES match, never WHERE the
-     * segment boundary falls (pinned in the fixtures below).
+     * ⭐ THE COMPARISON IS CASE-INSENSITIVE, matching PHP's own class-name resolution:
+     * `seatkanbanuser::forCallingSeat(…)` executes when something else in the same process already
+     * loaded the real class, although PSR-4 autoloading is case-sensitive on a case-sensitive
+     * filesystem. `strcasecmp` compares the WHOLE final segment, so `myseatkanbanuser` and
+     * `seatkanbanuserfactory` still do not match (pinned in the fixtures).
      *
      * @param  array{0: int|string, 1: string}|null  $token
      */
@@ -1015,18 +888,13 @@ class SeatIdentityCallSiteGuardTest extends TestCase
      * nothing and would make their fixture controls answer about a shape they cannot reach.
      *
      * ⛔ IT MATCHES THE RAW TOKEN TEXT, ESCAPES UNRESOLVED, and that is a bound rather than an
-     * oversight: `"SeatKanban\x55ser"` spells the class to PHP and not to this predicate. It
-     * sits with the other assembled-at-runtime spellings in § STATED BOUNDS, each of which was
-     * planted and measured rather than reasoned about.
+     * oversight: `"SeatKanban\x55ser"` spells the class to PHP and not to this predicate
+     * (§ STATED BOUNDS).
      *
      * ⭐ WHOLE IDENTIFIER, not `str_contains`: `'App\Other\MySeatKanbanUser'` and
-     * `'SeatKanbanUserFactory'` are DIFFERENT classes, and the call-site census already refuses to treat them
-     * as this one. A leg that cried wolf on them is a leg somebody widens. ⭐ **CASE-
-     * INSENSITIVE for the same reason {@see namesClass} is**: PHP resolves a class
-     * name case-insensitively, so `'app\bridge\tools\seatkanbanuser::forcallingagent'`
-     * spells this class to PHP and must spell it to this predicate too. The `i` modifier
-     * folds ONLY the byte comparison — it does not touch the identifier-boundary lookaround,
-     * so `seatkanbanuserfactory` still fails the match (pinned in the fixture below).
+     * `'SeatKanbanUserFactory'` are DIFFERENT classes. CASE-INSENSITIVE for the same reason
+     * {@see namesClass} is; the `i` modifier does not touch the identifier-boundary lookaround, so
+     * `seatkanbanuserfactory` still fails the match (pinned in the fixture).
      *
      * @param  array{0: int|string, 1: string}|null  $token
      */
