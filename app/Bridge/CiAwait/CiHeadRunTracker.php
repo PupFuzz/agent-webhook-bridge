@@ -9,7 +9,7 @@ use Throwable;
 
 /**
  * Records every `workflow_run` delivery — `requested`, `in_progress`, `completed` — as the run's
- * row in `ci_head_runs` (card#11667), so whether a head is settled is decided from what GitHub
+ * row in `ci_head_runs`, so whether a head is settled is decided from what GitHub
  * already TOLD the bridge, with no GitHub read.
  *
  * ⭐ RUN BEFORE DISPATCH, IN THE REQUEST. The aggregate is decided by a handler inside the dispatch

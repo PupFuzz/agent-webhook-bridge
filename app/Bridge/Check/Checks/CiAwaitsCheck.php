@@ -8,6 +8,7 @@ use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Check\Silence;
 use App\Bridge\CiAwait\CiAwaitConfig;
 use App\Bridge\CiAwait\CiAwaitService;
+use App\Bridge\CiAwait\CiRunsReader;
 use App\Bridge\Exceptions\CiRunsReadException;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
@@ -174,7 +175,7 @@ final class CiAwaitsCheck implements Check
     /**
      * Can each repo `ci_await` accepts be read for workflow runs and their jobs (card#11600,
      * card#12968)? One runs read per repo this install receives GitHub events for — and one jobs read
-     * of the run it lists, where it lists one — made by {@see CiAwaitService::probeReads()} —
+     * of the run it lists, where it lists one — made by {@see CiRunsReader::probeReads()} —
      * the token resolution and failure classes an await's own read uses — and only while some agent
      * is served the CI tools: with none, no seat can call `ci_await`, and the leg asks GitHub nothing.
      * A repo declared to have no CI is not read ({@see declaredNoCi()}).
@@ -220,15 +221,15 @@ final class CiAwaitsCheck implements Check
 
                 continue;
             }
-            $probe = CiAwaitService::probeReads($repo);
+            $probe = CiRunsReader::probeReads($repo);
             $failure = $probe->runsFailure;
             $jobs = $probe->jobsFailure;
             if ($failure !== null) {
                 yield from $this->runsReadFailed($repo, $failure);
             } elseif ($jobs !== null && $jobs->needsConfirmation) {
                 yield Finding::unvalidated("ci_await: GitHub answered HTTP {$jobs->status} to the jobs read of run {$probe->runId} on {$repo}, after the workflow-runs read answered, so an await there may not be able to settle")
-                    ->withRemedy('re-run bridge:check in '.CiAwaitService::CONFIRM_AFTER_SECONDS." s or more; if it answers the same, give the token {$repo}'s Actions READ (".self::tokenRemedy($repo).')')
-                    ->withDetail(RedactedErrorText::of($jobs).'. One such answer is not final, and an await reads the jobs of every run it waits on: ci_await reads them again at least '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s later, and if that answers the same, the await ends with ci_await_unreadable');
+                    ->withRemedy('re-run bridge:check in '.CiRunsReader::CONFIRM_AFTER_SECONDS." s or more; if it answers the same, give the token {$repo}'s Actions READ (".self::tokenRemedy($repo).')')
+                    ->withDetail(RedactedErrorText::of($jobs).'. One such answer is not final, and an await reads the jobs of every run it waits on: ci_await reads them again at least '.CiRunsReader::CONFIRM_AFTER_SECONDS.' s later, and if that answers the same, the await ends with ci_await_unreadable');
             } elseif ($jobs !== null) {
                 yield Finding::unvalidated("ci_await: whether this install can read the jobs of {$repo}'s workflow runs was NOT measured — ".RedactedErrorText::of($jobs))
                     ->withRemedy('re-run bridge:check')
@@ -242,11 +243,11 @@ final class CiAwaitsCheck implements Check
     }
 
     /**
-     * {@see CiAwaitService::unreadableRemedy()}, plus what a token for reading runs alone would break.
+     * {@see CiRunsReader::unreadableRemedy()}, plus what a token for reading runs alone would break.
      */
     private static function tokenRemedy(string $repo): string
     {
-        return CiAwaitService::unreadableRemedy($repo).'. '.GitHubTokenResolver::givenTokenNote($repo, 'Actions READ');
+        return CiRunsReader::unreadableRemedy($repo).'. '.GitHubTokenResolver::givenTokenNote($repo, 'Actions READ');
     }
 
     /**
@@ -258,8 +259,8 @@ final class CiAwaitsCheck implements Check
     {
         if ($failure->needsConfirmation) {
             yield Finding::unvalidated("ci_await: GitHub answered HTTP {$failure->status} to one read of {$repo}'s workflow runs, so whether a ci_await there can be answered is not known yet")
-                ->withRemedy('re-run bridge:check in '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s or more; if it answers the same, '.self::tokenRemedy($repo))
-                ->withDetail(RedactedErrorText::of($failure).'. One such answer is not final: a secondary rate limit can answer 403 naming no reset, and a token being rotated can answer 401 briefly, so ci_await needs a confirming read at least '.CiAwaitService::CONFIRM_AFTER_SECONDS.' s later before it treats the repo as unreadable');
+                ->withRemedy('re-run bridge:check in '.CiRunsReader::CONFIRM_AFTER_SECONDS.' s or more; if it answers the same, '.self::tokenRemedy($repo))
+                ->withDetail(RedactedErrorText::of($failure).'. One such answer is not final: a secondary rate limit can answer 403 naming no reset, and a token being rotated can answer 401 briefly, so ci_await needs a confirming read at least '.CiRunsReader::CONFIRM_AFTER_SECONDS.' s later before it treats the repo as unreadable');
         } elseif ($failure->repoUnreadable) {
             yield Finding::fail("ci_await: this install cannot read {$repo}'s workflow runs, so every ci_await on {$repo} is refused as repo_unreadable")
                 ->withRemedy(self::tokenRemedy($repo).'; then re-run bridge:check')

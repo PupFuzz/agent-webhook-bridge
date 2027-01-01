@@ -27,7 +27,7 @@ class PathSettingDisplayCensusTest extends TestCase
      * treated as a path-valued setting ({@see self::derivedKeys()}). A key read any other way is not
      * found.
      */
-    private const KEY_READERS = ['Bridge/Support/AgentConfig.php', 'Bridge/Support/BoardToolsConfig.php', 'Bridge/Writeback/WritebackConfig.php'];
+    private const KEY_READERS = ['Bridge/Support/AgentConfig.php', 'Bridge/Support/BoardToolsConfig.php', 'Bridge/Writeback/WritebackConfig.php', 'Bridge/Writeback/WritebackMappingParser.php'];
 
     /** @var list<string>|null */
     private static ?array $globalProperties = null;
