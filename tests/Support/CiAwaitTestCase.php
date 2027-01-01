@@ -26,23 +26,13 @@ abstract class CiAwaitTestCase extends TestCase
 
     protected const JOBS_URL = 'api.github.com/repos/octo/widgets/actions/runs/*/jobs*';
 
-    /**
-     * What a run's jobs read answers: `run id => [job status, …]`. A run not named here answers one
-     * completed job, so a test that is not about jobs reads every job as finished.
-     *
-     * @var array<int, list<string>>
-     */
+    /** @var array<int, list<string>> run id => the status of each of its jobs; a run not named here has one job, completed */
     protected array $jobs = [];
 
     /** @var array<int, int> run id => the HTTP status its jobs read is refused with; 0: no answer at all */
     protected array $jobsRefused = [];
 
-    /**
-     * What a one-run read (`GET …/actions/runs/{id}`) answers: `run id => HTTP status`.
-     * A run not named here answers 200 on {@see SHA} — it still exists.
-     *
-     * @var array<int, int>
-     */
+    /** @var array<int, int> run id => the HTTP status its own read (`GET …/actions/runs/{id}`) answers; a run not named here answers 200 on {@see SHA}: it still exists */
     protected array $runReads = [];
 
     protected function setUp(): void
