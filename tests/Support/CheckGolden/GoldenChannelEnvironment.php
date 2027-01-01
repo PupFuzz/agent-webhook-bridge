@@ -16,7 +16,7 @@ use App\Bridge\Support\ChannelProbeEnvironment;
  * the class {@see PinnedHost} exists to eliminate, arriving silently as a green run.
  *
  * NOT CONFIGURABLE, unlike {@see GoldenSshEnvironment}. That one is parameterised
- * because ssh fixtures pin four different round trips; here every fixture wants the same
+ * because the ssh fixtures differ in their host facts; here every fixture wants the same
  * answer, and a live-endpoint fixture would need to justify itself by naming which
  * predicate it newly observes. The error text is deliberately not a plausible transport
  * message — if it ever surfaces in a golden file, it should read as a pin rather than as
