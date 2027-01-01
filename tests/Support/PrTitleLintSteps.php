@@ -22,7 +22,7 @@ trait PrTitleLintSteps
 
     private const CLOSURE_STEP = 'Require a closure claim';
 
-    /** One whole step of the workflow, by name prefix. */
+    /** @return array<string,mixed> */
     private function step(string $namePrefix): array
     {
         $wf = Yaml::parseFile(base_path('.github/workflows/pr-title-lint.yml'));
@@ -48,9 +48,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * The declared `env:` literals a step runs under: the job's block, then the step's own on
-     * top, as GitHub Actions composes them. The `${{ … }}` entries are the gate's inputs, which
-     * {@see runScriptText()} supplies; kept here, an unexpanded one would become the title.
+     * The `env:` literals a step runs under: the job's block, then the step's own on top, as
+     * Actions composes them. The `${{ … }}` entries are inputs, which {@see runScriptText()} sets.
      *
      * @param  array<string,mixed>  $step
      * @return array<string,string>
@@ -65,10 +64,7 @@ trait PrTitleLintSteps
         );
     }
 
-    /**
-     * One `<name>='<regex>'` assignment of a step's script. A missing one fails: a tie that
-     * quietly stopped comparing would look like health.
-     */
+    /** A missing assignment fails: a tie that quietly stopped comparing would look like health. */
     private function stepRegex(string $stepNamePrefix, string $name): string
     {
         $script = $this->stepScript($stepNamePrefix);
@@ -80,11 +76,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * A step's SCRIPT for one title and branch. `$locale` pins `LC_ALL`, because bash resolves a
-     * bracket range by collation; null inherits it.
-     *
-     * ⚠ The declared `env:` is NOT applied, so the job's `LC_ALL` pin does not bind here.
-     * {@see runStepAsCi()} answers what CI does.
+     * The step's SCRIPT. bash resolves a bracket range by collation, which `$locale` pins; null
+     * inherits it. ⚠ The declared `env:` is NOT applied: {@see runStepAsCi()} answers what CI does.
      *
      * @return array{0:int,1:string}
      */
@@ -94,9 +87,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * The step under its declared `env:` on top of `$ambientLocale`. {@see runStep()} measures
-     * whether a bracket range is still collation-sensitive; this measures whether the runner's
-     * locale can decide a verdict.
+     * The step under its declared `env:` on top of `$ambientLocale`: what the runner's locale can
+     * still decide.
      *
      * @return array{0:int,1:string}
      */
@@ -148,9 +140,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * What the require step did with a branch, read from its own output: the id it extracted, or
-     * which skip arm it took. The title holds no token, so an enforced branch reds and prints
-     * the id; on a passing title a wrong id could match a token that happens to be there.
+     * The id the require step extracted from a branch, or the skip arm it took, read from its own
+     * output. The title holds no token: on a passing one a wrong id could match by chance.
      */
     private function requireStepVerdict(string $branch, ?string $script = null): string
     {
@@ -174,9 +165,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * The subjects a pattern matches, in corpus order, folded as the steps fold, under real bash
-     * and `grep` (`$matcher`: `E` for a regex, `F` for a fixed string). One process for all of
-     * them: a process per subject takes seconds. `$locale` pins `LC_ALL`, null inherits it.
+     * The subjects a pattern matches, folded as the steps fold, under real `grep` (`$matcher`: `E`
+     * for a regex, `F` for a fixed string). One process for all, because one for each takes seconds.
      *
      * @param  list<string>  $subjects
      * @return list<string>
@@ -209,9 +199,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * `<stem><c><digits>` and its plural for every printable-ASCII `c`: a superset of any
-     * single-character separator class the YAML can spell, so a tie covers the domain of both
-     * sides without parsing the YAML's bracket class.
+     * Every printable-ASCII `c`, singular and plural: a superset of any single-character separator
+     * class the YAML can spell, so a tie covers both sides without parsing that class.
      *
      * @return list<string>
      */
@@ -226,12 +215,7 @@ trait PrTitleLintSteps
         return $vectors;
     }
 
-    /**
-     * The locales the collation tests measure, one per data set, so that a box without one
-     * leaves only its own rows unmeasured.
-     *
-     * @return array<string,array{string}>
-     */
+    /** @return array<string,array{string}> one data set each, so a missing locale leaves only its own rows out */
     public static function collationLocales(): array
     {
         return ['C.UTF-8' => ['C.UTF-8'], 'en_US.UTF-8' => ['en_US.UTF-8']];
@@ -255,7 +239,7 @@ trait PrTitleLintSteps
         return in_array($normalize($locale), array_map($normalize, $installed), true);
     }
 
-    /** A writeback mapping for `owner/repo`, enough for the classifier to emit a move target. */
+    /** Enough of a writeback mapping for the classifier to emit a move target. */
     private function bootClassifierMapping(): void
     {
         $dir = sys_get_temp_dir().'/prtitle-'.uniqid();
@@ -278,9 +262,8 @@ trait PrTitleLintSteps
     }
 
     /**
-     * The card the REAL classifier emits a move target for on an `opened` event, or null. Its
-     * output and not `CardTokenGrammar::parse()`, because what is tied is the RESOLUTION ORDER
-     * (head ref, then title). Give it titles without a DL: one with a DL can yield several moves.
+     * The card the REAL classifier moves on an `opened` event, or null. Not `CardTokenGrammar::parse()`,
+     * because what is tied is the RESOLUTION ORDER: head ref, then title. Give it titles without a DL.
      */
     private function classifierSelects(string $title, string $head): ?int
     {
