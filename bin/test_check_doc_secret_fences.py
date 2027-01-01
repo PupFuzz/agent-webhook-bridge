@@ -228,7 +228,9 @@ class TheFixtureIsTheRealArtifact(unittest.TestCase):
         fixture = _fixture_text()
         for path, first, last in self.BLOCKS:
             with self.subTest(path=path, first=first):
-                self.assertIn(self._block(self._git_show(path), first, last), fixture)
+                block = self._block(self._git_show(path), first, last)
+                # With its fences, so that a line added at either end is a drift too.
+                self.assertIn(f'```bash\n{block}\n```\n', fixture)
 
 
 def _tracked_markdown() -> list[str]:
@@ -1067,7 +1069,7 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
     the next author will spell.
     """
 
-    #: Each is green for a tool that lists the LEAKING tails.
+    #: Each would be green if its tail were missing from a list of leaking tails.
     SILENCED_BY_ONE_PIPE = [
         'cat "$TOKEN_FILE" | base64\n',
         'cat "$BRIDGE_DIR/kanban/writeback-token" | grep .\n',
