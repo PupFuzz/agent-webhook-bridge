@@ -27,7 +27,7 @@ use Tests\TestCase;
  *
  * A green run says nothing about an install shape that no fixture has, nor about a branch whose two
  * sides print the same bytes. `docs/check-golden-coverage.md` lists such branches of
- * `CheckCommand::handle()` only, so absence from it is not protection.
+ * `CheckCommand` only, so absence from it is not protection.
  */
 class CheckGoldenTest extends TestCase
 {

@@ -55,7 +55,7 @@ final class EventFixtures
     {
         return [
             // The list of hooks is empty and was read, which is not the same as one that could not be
-            // read. Everything else about the subscription is healthy, so the next step counts too.
+            // read. The subscription has no webhook secret either.
             new GoldenFixture(
                 'github-webhook-missing',
                 function (GoldenInstall $i): void {
