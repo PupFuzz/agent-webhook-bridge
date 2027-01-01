@@ -48,8 +48,8 @@ final class StageRegressionGuard
                 'webhook_event_id' => BoardMoverScope::webhookEventId(),
                 'op' => 'move',
                 'board' => $move->mapping->boardId,
-                // `stage_order_empty`: the board has no stages, or KanbanClient could not read them and logged why.
-                // `stage_not_on_board`: writeback.json names a stage this board does not have.
+                // `catalog_id` names this arm, `reason` the cause within it. Do not merge the two.
+                // Empty: the board has no stages, or KanbanClient could not read them and logged why.
                 'reason' => $order === [] ? 'stage_order_empty' : 'stage_not_on_board',
                 'outcome' => $move->request->outcome,
                 'current_stage' => $currentStage,
