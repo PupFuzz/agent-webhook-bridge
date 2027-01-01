@@ -313,19 +313,12 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             return new ClassifyResult(targets: $overlayTargets);
         }
 
-        // Won't-Do-revival (DL-195): a `reopened` action normally collapses to the `opened`
-        // outcome (above). When the mapping opts in, emit a DISTINCT `reopened` MOVE outcome
-        // so the durable handler applies the revival carve-out (revive a card sitting in the
-        // `closed_unmerged` abandon stage back to the `opened` stage — the backward move the
-        // DL-163 guard otherwise refuses; since DL-436 the writeback no longer parks a card
-        // there, so what it revives was put there by a person or before DL-436). Computed
-        // HERE, after the dependabot branch, so the dependabot path — cards that ARCHIVE on close (DL-161), never park in
-        // `closed_unmerged` — keeps `opened` and never enters revival; and after $mapping is
-        // resolved (it isn't in scope in outcome()). Absent revive_on_reopen ⇒ $moveOutcome ===
-        // $outcome ⇒ byte-identical. `reopened` is a handler-internal outcome with no config
-        // stage of its own (it reuses `stages.opened`), so it is NOT in WritebackConfig::OUTCOMES.
+        // A `reopened` action reads as the `opened` outcome unless the mapping opts in to revival:
+        // then the handler may also bring a card back from the abandon stage, a backward move it
+        // refuses for `opened`. Decided after the dependabot branch, whose cards are archived on
+        // close and are never in that stage.
         $moveOutcome = ($eventType === 'pull_request.reopened' && $mapping->reviveOnReopen)
-            ? 'reopened'
+            ? PrOutcome::REOPENED
             : $outcome;
 
         $dl = $this->dlToken($payload);
@@ -335,7 +328,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             $nearMiss = $this->warnTokenNearMiss($this->titleAndHead($payload), 'PR title/head');
 
             // no card-first token in the PR → move no-op (overlay may also be empty); an UNREADABLE
-            // one on a merge or close is a correlation failure and says so on the PR (DL-390)
+            // one on a merge is a correlation failure and says so on the PR (DL-390)
             return new ClassifyResult(targets: array_merge(
                 $nearMiss && $this->claimsClosureOfUnreadableToken($payload, $moveOutcome, null)
                     ? $this->correlationCommentTargets($payload, $repo, $moveOutcome, PrCorrelationComment::TOKEN_UNREADABLE, null, false)
@@ -483,9 +476,8 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
                 $nearMiss = $this->warnTokenNearMiss($this->titleAndHead($payload), 'PR title/head');
 
                 // DL-390: reported when either token carries the closure evidence the gate would need
-                // had it resolved, or on a close, which needs none. The cause is `dl_unresolved` when
-                // the title closes the DL; otherwise `token_unreadable` when the unreadable card token
-                // is claimed; otherwise, on a close, `dl_unresolved`. The DL and whether the title
+                // had it resolved. The cause is `dl_unresolved` when the title closes the DL; otherwise
+                // `token_unreadable` when the unreadable card token is claimed. The DL and whether the title
                 // closes it ride the target, so the comment offers `--dl` only for a DL the title closes.
                 $titleClosesDl = ClosureGrammar::closesDl($this->prTitle($payload), $dl);
                 $cause = match (true) {
@@ -555,7 +547,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
     }
 
     /**
-     * The DL-390 evidence a merge or close carries to whichever handler reports its correlation
+     * The DL-390 evidence a merge carries to whichever handler reports its correlation
      * failure — `[]` on every other outcome, so those payloads are byte-identical to before.
      *
      * @param  array<mixed>  $payload

@@ -234,7 +234,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // Won't-Do-revival (DL-195): the `reopened` move outcome has NO config stage of its
         // own — it reuses the `opened` (In-Review) stage. Resolve it explicitly so
         // stageFor('reopened')===null doesn't no-op the revival at the guard below.
-        $stageOutcome = $outcome === 'reopened' ? 'opened' : $outcome;
+        $stageOutcome = $outcome === PrOutcome::REOPENED ? 'opened' : $outcome;
         // The CHEAP necessary condition, asked before a client exists so a repo that maps no
         // stage for this outcome still no-ops with no request and no token resolution — which
         // is what it has always done. On a single-board mapping this IS `stageFor() !== null`;
@@ -473,7 +473,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // when the mapping opted in (the classifier emits `opened` otherwise), so revive-off
         // is byte-identical. Anywhere else, a `reopened` move behaves exactly like `opened`.
         $isRevive = false;
-        if ($outcome === 'reopened') {
+        if ($outcome === PrOutcome::REOPENED) {
             $abandon = $mapping->stageFor(PrOutcome::CLOSED_UNMERGED);
             $isRevive = is_int($current) && $abandon !== null && $current === $abandon;
         }
@@ -561,7 +561,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // Fail-open: when the order can't be read (preload down, or a stage not on the
         // board) the move proceeds as it did pre-guard — except on a rate limit, which
         // requeues the move (card#10849; isRegressiveMove says why).
-        if (in_array($outcome, ['opened', 'merged', 'merged_to_main', PrOutcome::CLOSED_UNMERGED, 'reopened'], true)) {
+        if (in_array($outcome, ['opened', 'merged', 'merged_to_main', PrOutcome::CLOSED_UNMERGED, PrOutcome::REOPENED], true)) {
             if (is_int($current) && $this->isRegressiveMove($outcome, $current, $stageId, $mapping, $client)) {
                 Log::info('kanban_move_card: move skipped — would regress the card to an earlier stage (no regression)', [
                     'catalog_id' => 'move_card.would_regress',
@@ -643,7 +643,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // alerts via the fail-safe unless hold_marker_tags quiets it), same placement between
         // move and stamp, same no-dedup redelivery bound (a redelivered reopen short-circuits
         // at the already-in-stage guard above before reaching here, so no double-alert).
-        if ($outcome === 'reopened' && $isRevive) {
+        if ($outcome === PrOutcome::REOPENED && $isRevive) {
             $signal = $this->shouldAlertUnpark($card, $mapping);
             if ($signal !== null) {
                 $fromStage = $card['workflow_stage_id'] ?? null;
@@ -1181,7 +1181,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
             return $terminalFloor !== null && $currentPos >= $terminalFloor;
         }
 
-        if ($outcome === 'reopened') {
+        if ($outcome === PrOutcome::REOPENED) {
             // Won't-Do-revival (DL-195): ALLOW the otherwise-refused backward move ONLY
             // from the mapped `closed_unmerged` (abandon) stage — the revival. Anywhere
             // else a `reopened` is forward-only, identical to `opened` (so a reopen of a
