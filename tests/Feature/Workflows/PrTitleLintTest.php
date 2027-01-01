@@ -14,6 +14,7 @@ use App\Bridge\Support\RevertGrammar;
 use App\Bridge\Writeback\PrOutcome;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
@@ -77,21 +78,6 @@ class PrTitleLintTest extends TestCase
      * needle that drifts turns an absence assertion into a vacuous pass.
      */
     private const DL_DIAGNOSTIC = "The title's 'DL-<number>' token is NOT a substitute";
-
-    /**
-     * FIXED (card#5300, user-approved): the DL arm's digit class was the RANGE
-     * `[0-9]`, which bash resolves by COLLATION inside `[[ =~ ]]`, so under
-     * `en_US.UTF-8` a Unicode-digit DL satisfied the gate while the classifier
-     * (ASCII `\d`, no `/u` — DL-231) correlates it to nothing. The arm now
-     * enumerates its digits and the vector reds in every locale.
-     *
-     * The vector stays named here because it is no longer an exemption but a
-     * REGRESSION anchor: it is driven through the agreement loop like any other
-     * vector, AND through the locale characterization below, which measures both
-     * locales and mutates the real workflow back to the range to prove the
-     * enumeration is what carries the answer.
-     */
-    private const REQUIRE_STEP_DL_UNICODE_DIGIT = ["DL-\u{0663}"];
 
     /**
      * WHICH BRANCHES THE REQUIRE STEP INSPECTS AT ALL — the population card#6822
@@ -566,13 +552,33 @@ class PrTitleLintTest extends TestCase
         return $moves === [] ? null : (int) $moves[0]->payload['card_id'];
     }
 
-    /** @return list<string> the locales installed on this box, as `locale -a` names them. */
-    private static function availableLocales(): array
+    /**
+     * The locales the collation tests measure, one per data set, so that a box without one
+     * leaves only its own rows unmeasured.
+     *
+     * @return array<string,array{string}>
+     */
+    public static function collationLocales(): array
     {
-        $out = [];
-        exec('locale -a 2>/dev/null', $out);
+        return ['C.UTF-8' => ['C.UTF-8'], 'en_US.UTF-8' => ['en_US.UTF-8']];
+    }
 
-        return array_values(array_map('trim', $out));
+    /** Without this a missing locale falls back to `C`, and its row would measure `C` again and pass. */
+    private function requireLocale(string $locale): void
+    {
+        if (! $this->localeIsInstalled($locale)) {
+            $this->markTestIncomplete("no {$locale} on this box — this row was NOT measured");
+        }
+    }
+
+    /** `locale -a` spells the codeset `utf8` on one system and `UTF-8` on another. */
+    private function localeIsInstalled(string $locale): bool
+    {
+        $normalize = fn (string $name) => strtolower(str_replace('-', '', trim($name)));
+        $installed = [];
+        exec('locale -a 2>/dev/null', $installed);
+
+        return in_array($normalize($locale), array_map($normalize, $installed), true);
     }
 
     /**
@@ -1464,57 +1470,49 @@ class PrTitleLintTest extends TestCase
      * (and the mutation asserts it applied — a no-op `str_replace` would leave a
      * control that cannot fail).
      */
-    public function test_the_require_steps_dl_diagnostic_matches_ascii_digits_only_in_every_locale(): void
+    #[DataProvider('collationLocales')]
+    public function test_the_require_steps_dl_diagnostic_matches_ascii_digits_only_in_every_locale(string $locale): void
     {
-        $utf8Collation = 'en_US.UTF-8';
-        $available = in_array('en_US.utf8', self::availableLocales(), true);
-        $script = $this->stepScript(self::REQUIRE_STEP);
+        $this->requireLocale($locale);
+        $title = "fix a thing DL-\u{0663}";
+        $this->assertNull(DlTokenGrammar::parse($title), 'the classifier correlates a Unicode-digit DL to nothing');
 
-        // The mutation: the shipped enumeration reverted to the pre-fix range. Its
-        // application is asserted, so this control can never silently become a
-        // second run of the unmutated script.
-        $reverted = str_replace('dl-[0123456789]+', 'dl-[0-9]+', $script, $applied);
-        $this->assertSame(1, $applied,
-            'the DL pattern no longer spells its digits as an enumerated set — the collation fix this leg guards is gone or renamed');
+        $this->assertStringNotContainsString(self::DL_DIAGNOSTIC,
+            $this->runStep(self::REQUIRE_STEP, $title, 'fix/999-slug', $locale)[1],
+            "under {$locale} the step must not claim it saw a DL the grammar correlates to nothing");
 
-        foreach (self::REQUIRE_STEP_DL_UNICODE_DIGIT as $vector) {
-            $title = "fix a thing {$vector}";
-            $this->assertNull(DlTokenGrammar::parse($title),
-                'the classifier correlates a Unicode-digit DL to NOTHING (DL-231) — that is what would make the sentence false');
+        // The same step with a RANGE for its digits: it matches under en_US.UTF-8 only, so
+        // the enumeration is what keeps the sentence away and the locale is the variable.
+        $ranged = $this->mutatedRequireStep('dl-[0123456789]+', 'dl-[0-9]+');
+        $this->assertSame($locale === 'en_US.UTF-8',
+            str_contains($this->runScriptText($ranged, $title, 'fix/999-slug', $locale)[1], self::DL_DIAGNOSTIC),
+            "under {$locale} a digit RANGE no longer answers by collation — the enumeration is not what is measured here");
 
-            // ⚠ THE SUBJECT MOVED WITH card#10031 and the leg had to move with it. The
-            // exit code cannot carry this measurement any more: no DL greens this gate
-            // in ANY locale now, so an rc assertion would pass under every mutation and
-            // measure nothing. What the collation can still corrupt is the DIAGNOSTIC —
-            // telling an author a DL was seen when the classifier reads none — so that
-            // sentence is what is asserted here.
-            foreach (['C.UTF-8', $utf8Collation] as $locale) {
-                if ($locale === $utf8Collation && ! $available) {
-                    $this->markTestIncomplete("no {$utf8Collation} on this box — the collation half was NOT measured");
-                }
-                $this->assertStringNotContainsString(self::DL_DIAGNOSTIC,
-                    $this->runStep(self::REQUIRE_STEP, $title, 'fix/999-slug', $locale)[1],
-                    "under {$locale} the step must not claim it saw a DL the grammar correlates to nothing");
-            }
+        // GNU grep reads the same range as ASCII, so bash's engine is the cause.
+        $this->assertFalse($this->grepMatches('(^|[^0-9a-z_])dl-[0-9]+', $title),
+            'control: the same bracket range under grep -E must not match');
+    }
 
-            // THE DISCRIMINATOR: same locale, same vector, only the digit class
-            // differs. A run where the sentence DOES appear is what makes the two
-            // absences above evidence rather than a locale that was never going to match.
-            $this->assertStringContainsString(self::DL_DIAGNOSTIC,
-                $this->runScriptText($reverted, $title, 'fix/999-slug', $utf8Collation)[1],
-                "the pre-fix range MATCHES under {$utf8Collation} — if it does not, the collation behaviour is gone and the "
-                .'enumeration is no longer the thing being measured');
-            $this->assertStringNotContainsString(self::DL_DIAGNOSTIC,
-                $this->runScriptText($reverted, $title, 'fix/999-slug', 'C.UTF-8')[1],
-                'and does not under C.UTF-8 — which is what makes the locale, not the pattern, the variable');
-
-            // The warn step is the second control: same pattern class, different
-            // engine. GNU grep's `[0-9]` is ASCII in every locale measured, so the
-            // near-miss leg never had the defect — which is what identified bash's
-            // engine as the cause rather than the bracket expression.
-            $this->assertFalse($this->grepMatches('(^|[^0-9a-z_])dl-[0-9]+', $title),
-                'control: the same bracket range under grep -E does NOT match — the divergence was bash\'s engine');
+    /**
+     * Every step of the job, those a later change adds included. This reads the workflow
+     * only, so it holds on a box without the locales the rows below need.
+     */
+    public function test_every_step_runs_under_the_collation_pin(): void
+    {
+        $steps = Yaml::parseFile(base_path('.github/workflows/pr-title-lint.yml'))['jobs']['lint-title']['steps'];
+        $this->assertNotEmpty($steps);
+        foreach ($steps as $step) {
+            $this->assertSame('C.UTF-8', $this->declaredEnvOf($step)['LC_ALL'] ?? null,
+                "'".($step['name'] ?? '')."' does not run under the C.UTF-8 pin — its bracket ranges are the runner's to resolve");
         }
+
+        // No step of the workflow sets its own LC_ALL, so only a synthetic one can show that
+        // the composition reads the step's block, and that the loop above would see it.
+        $this->assertSame('en_US.UTF-8',
+            $this->declaredEnvOf(['name' => 'synthetic', 'env' => ['LC_ALL' => 'en_US.UTF-8']])['LC_ALL'] ?? null,
+            "a step's own LC_ALL must WIN over the job's — that is the order Actions composes them in");
+        $this->assertSame('C.UTF-8', $this->declaredEnvOf(['name' => 'synthetic'])['LC_ALL'] ?? null,
+            'a step declaring no env: must inherit the job pin');
     }
 
     /**
@@ -1547,133 +1545,84 @@ class PrTitleLintTest extends TestCase
      * makes the second half attributable to the pin rather than to a box that happens
      * to answer alike.
      */
-    public function test_the_collation_pin_is_what_stops_the_runners_locale_deciding_a_verdict(): void
+    #[DataProvider('collationLocales')]
+    public function test_the_collation_pin_is_what_stops_the_runners_locale_deciding_a_verdict(string $ambient): void
     {
-        if (! in_array('en_US.utf8', self::availableLocales(), true)) {
-            $this->markTestIncomplete('no en_US.UTF-8 on this box — the collation half of these rows was NOT measured');
-        }
+        $this->requireLocale($ambient);
 
-        // The authority is ASSERTED, not assumed, on every row: "false red" and "false
-        // green" are both claims about BOTH engines, not about this one.
-        $this->assertSame(4, CardTokenGrammar::parse('card-4'."\u{0663}"));
-        $this->assertSame(44, CardTokenGrammar::parse("\u{e9}".'card-44'));
-        $this->assertSame(1234, CardTokenGrammar::parse('docs: port '."\u{e9}".'card-1234 guidance (card#9996)'),
-            'the authority selects the FOREIGN leftmost token — that is what row 3 says the gate must red');
+        foreach (self::collationRows() as [$step, $title, $branch, $authority, $verdicts]) {
+            $this->assertSame($authority, CardTokenGrammar::parse($title), "'{$title}': the card the writeback selects");
 
-        // [step, title, branch, the SCRIPT's rc under C.UTF-8, and under en_US.UTF-8]
-        $rows = [
-            // trailing ([^0-9]|$), card arm — a Unicode digit after the id is not a
-            // boundary under a collation locale, so the token stops being bounded.
-            [self::REQUIRE_STEP, 'card-4'."\u{0663}", 'fix/4-slug', 0, 1],
-            // leading (^|[^0-9a-z_]) — here the collation-wide range is `a-z`, not
-            // the digits, which is why narrowing the digit class did not move it.
-            [self::REQUIRE_STEP, "\u{e9}".'card-44', 'fix/44-slug', 0, 1],
-            // ⛔ THE FALSE GREEN, and the row every earlier one structurally could not
-            // be: each of those carries the branch's OWN card, so presence and
-            // selection agree whatever the collation does. Here the swallowed letter
-            // hides a FOREIGN leftmost token, the selection scan skips to the branch's
-            // own, and the gate certifies a merge that moves card 1234.
-            [self::REQUIRE_STEP, 'docs: port '."\u{e9}".'card-1234 guidance (card#9996)', 'fix/9996-slug', 1, 0],
-            // ⛔ THE SAME DEFECT IN THE CLOSURE STEP, and the worse half of it: that
-            // step reads the title's leftmost card to decide WHICH card the PR is
-            // about, so the swallowed letter makes it answer about card 9996 — with a
-            // closing form naming 9996 present — while the writeback would close 1234.
-            // It greens a PR that closes a card nobody claimed.
-            [self::CLOSURE_STEP, 'docs: port '."\u{e9}".'card-1234 guidance (closes card#9996)', 'fix/9996-slug', 1, 0],
-        ];
+            $this->assertSame($verdicts[$ambient], $this->runStep($step, $title, $branch, $ambient)[0],
+                "'{$title}': the SCRIPT's own answer under {$ambient} moved — its ranges are pinned, not narrowed");
+            $this->assertSame($verdicts['C.UTF-8'], $this->runStepAsCi($step, $title, $branch, $ambient)[0],
+                "'{$title}': under ambient {$ambient} the STEP must answer what C.UTF-8 answers");
 
-        foreach ($rows as [$step, $title, $branch, $cRc, $enRc]) {
-            $this->assertSame($cRc, $this->runStep($step, $title, $branch, 'C.UTF-8')[0],
-                "'{$title}': the script's C.UTF-8 answer, which is the one that agrees with the authority");
-            $this->assertSame($enRc, $this->runStep($step, $title, $branch, 'en_US.UTF-8')[0],
-                "'{$title}': the script is still collation-sensitive — the ranges were pinned, not narrowed");
-
-            // THE SHIPPED ANSWER: the same script under the same ambient locale, with
-            // the declared env applied. The pin decides, so both locales give the
-            // C.UTF-8 answer.
-            foreach (['C.UTF-8', 'en_US.UTF-8'] as $ambient) {
-                $this->assertSame($cRc, $this->runStepAsCi($step, $title, $branch, $ambient)[0],
-                    "'{$title}': under ambient {$ambient} the STEP must answer what C.UTF-8 answers — the pin is the whole point");
-            }
-        }
-
-        // EVERY STEP OF THE JOB, derived rather than the two with rows above: a step
-        // added later inherits the pin from the job, and one that declares its own
-        // `LC_ALL` on top takes it away again. Both are caught here rather than by a
-        // reviewer noticing.
-        $steps = Yaml::parseFile(base_path('.github/workflows/pr-title-lint.yml'))['jobs']['lint-title']['steps'];
-        $this->assertNotEmpty($steps);
-        foreach ($steps as $s) {
-            $name = (string) ($s['name'] ?? '');
-            $this->assertSame('C.UTF-8', $this->stepDeclaredEnv($name)['LC_ALL'] ?? null,
-                "'{$name}' does not run under the C.UTF-8 pin — its bracket ranges are the runner's to resolve");
-        }
-
-        // ⛔ THE CONTROL FOR THE SECOND DIRECTION, which the loop above CANNOT supply.
-        // Every step in the workflow inherits the pin and none overrides it, so the
-        // loop passes identically whether the composition reads the step's own `env:`
-        // or ignores it: a composition that silently dropped the step block would be
-        // reported as health. The synthetic step is the only way to see that half, and
-        // this is the assertion the loop would make about such a step if one shipped.
-        $override = $this->declaredEnvOf(['name' => 'synthetic', 'env' => ['LC_ALL' => 'en_US.UTF-8']]);
-        $this->assertSame('en_US.UTF-8', $override['LC_ALL'] ?? null,
-            "a step's own LC_ALL must WIN over the job's — that is the order Actions composes them in, "
-            .'and a leg that could not see it would certify a step that takes the pin away');
-        $this->assertNotSame('C.UTF-8', $override['LC_ALL'] ?? null,
-            'and it must differ from the pin the loop above demands, or that loop reds nothing on such a step');
-
-        // The other half of the same control: a synthetic step with NO `env:` must
-        // still come back pinned, so the assertion above is attributable to the
-        // override and not to the job block having gone missing.
-        $this->assertSame('C.UTF-8', $this->declaredEnvOf(['name' => 'synthetic'])['LC_ALL'] ?? null,
-            'a step declaring no env: must inherit the job pin — without this the override row could pass on an empty job block');
-
-        // ⛔ THE DL ROW CLOSED rather than moving a third time. It was pinned here
-        // because the diagnostic's TRAILING boundary stopped bounding under a collation
-        // locale, so the author lost the sentence explaining why their DL did not
-        // count. The pattern is the authority's shape now — no trailing boundary at all
-        // — so the sentence appears in every locale. Measured at SCRIPT level, where
-        // the pin is not the thing doing the work.
-        $dlTitle = 'fix dl-1234'."\u{0663}";
-        $this->assertSame('DL-1234', DlTokenGrammar::parse($dlTitle),
-            'the authority parses it — that is what made the missing sentence a divergence');
-        foreach (['C.UTF-8', 'en_US.UTF-8'] as $locale) {
-            $this->assertStringContainsString(self::DL_DIAGNOSTIC,
-                $this->runStep(self::REQUIRE_STEP, $dlTitle, 'fix/999-slug', $locale)[1],
-                "'{$dlTitle}' must be named to the author under {$locale} — the collation-suppressed diagnostic is closed, not pinned");
-        }
-
-        // The branch-shape test is the fourth site and differs in KIND: it decides
-        // whether the step enforces at all, so under a collation locale a
-        // Unicode-digit branch is enforced against (and reds) where a C-family
-        // locale skips it entirely. card#6822 widened that test's SPELLING and this
-        // row is unmoved, which is the point — the widening deliberately kept the
-        // `[0-9]` RANGE, because enumerating it here would skip the branch under
-        // every locale and make the gate more permissive (card#5300, still pinned).
-        // The regex is not quoted here: a copy of it is the restatement this file
-        // exists to catch, and it would have gone stale on exactly that widening.
-        $unicodeBranch = 'fix/'."\u{0663}".'-slug';
-        $this->assertSame(0, $this->runRequireStep('a title with no token at all', $unicodeBranch, 'C.UTF-8'),
-            'under C.UTF-8 the branch carries no card id and the step skips');
-        $this->assertSame(1, $this->runRequireStep('a title with no token at all', $unicodeBranch, 'en_US.UTF-8'),
-            'under en_US.UTF-8 the same branch reads as a card branch and is enforced — the SCRIPT\'s scope is locale-dependent');
-        $this->assertSame(0, $this->runStepAsCi(self::REQUIRE_STEP, 'a title with no token at all', $unicodeBranch, 'en_US.UTF-8')[0],
-            'and the STEP\'s scope is not — the pin decides this site too');
-
-        // ⛔ THE MUTATION, which is what makes every `runStepAsCi` row above evidence
-        // about the PIN rather than about this box. The declared env is taken from the
-        // workflow and the pin removed from it; nothing else changes. A pin nothing can
-        // falsify is a decoration, and the FALSE GREEN is the row it must come back on.
-        foreach ($rows as [$step, $title, $branch, , $enRc]) {
             $env = $this->stepDeclaredEnv($step);
-            $this->assertSame('C.UTF-8', $env['LC_ALL'] ?? null,
-                'the pin must be a C-family collation, or it pins the defect in place');
             unset($env['LC_ALL']);
-
-            $this->assertSame($enRc,
-                $this->runScriptText($this->stepScript($step), $title, $branch, 'en_US.UTF-8', 'dev', $env)[0],
-                "'{$title}': with the pin gone the runner's locale decides again — this is what the pin is holding shut");
+            $this->assertSame($verdicts[$ambient],
+                $this->runScriptText($this->stepScript($step), $title, $branch, $ambient, 'dev', $env)[0],
+                "'{$title}': with the pin gone the runner's locale must decide again, or the pin is not what holds it");
         }
+    }
+
+    /**
+     * [step, title, branch, the card the grammar selects, the SCRIPT's exit code per locale].
+     *
+     * @return list<array{string,string,string,int,array<string,int>}>
+     */
+    private static function collationRows(): array
+    {
+        return [
+            // Trailing `([^0-9]|$)`: under a collation locale a Unicode digit after the id is
+            // no boundary.
+            [self::REQUIRE_STEP, 'card-4'."\u{0663}", 'fix/4-slug', 4, ['C.UTF-8' => 0, 'en_US.UTF-8' => 1]],
+            // Leading `(^|[^0-9a-z_])`: here the range that widens is `a-z`, not the digits.
+            [self::REQUIRE_STEP, "\u{e9}".'card-44', 'fix/44-slug', 44, ['C.UTF-8' => 0, 'en_US.UTF-8' => 1]],
+            // A FALSE GREEN: the swallowed letter hides a foreign leftmost token, so the gate
+            // certifies a merge that moves card 1234. The rows above cannot show it, because
+            // each carries the branch's own card only.
+            [self::REQUIRE_STEP, 'docs: port '."\u{e9}".'card-1234 guidance (card#9996)', 'fix/9996-slug', 1234,
+                ['C.UTF-8' => 1, 'en_US.UTF-8' => 0]],
+            // The same in the closure step: it answers about card 9996 while the writeback
+            // would close 1234.
+            [self::CLOSURE_STEP, 'docs: port '."\u{e9}".'card-1234 guidance (closes card#9996)', 'fix/9996-slug', 1234,
+                ['C.UTF-8' => 1, 'en_US.UTF-8' => 0]],
+        ];
+    }
+
+    /**
+     * The DL sentence has no trailing boundary, so a Unicode digit after the number cannot
+     * take it away. Measured on the script, where the pin is not what does the work.
+     */
+    #[DataProvider('collationLocales')]
+    public function test_the_require_step_names_a_dl_that_a_unicode_digit_follows(string $locale): void
+    {
+        $this->requireLocale($locale);
+        $title = 'fix dl-1234'."\u{0663}";
+
+        $this->assertSame('DL-1234', DlTokenGrammar::parse($title), 'the premise: the authority parses it');
+        $this->assertStringContainsString(self::DL_DIAGNOSTIC,
+            $this->runStep(self::REQUIRE_STEP, $title, 'fix/999-slug', $locale)[1],
+            "'{$title}' must be named to the author under {$locale}");
+    }
+
+    /**
+     * The branch test decides whether the step enforces at all. Its `[0-9]` stays a RANGE:
+     * enumerating it would skip a Unicode-digit branch in every locale, which makes the gate
+     * more permissive.
+     */
+    #[DataProvider('collationLocales')]
+    public function test_the_collation_pin_decides_whether_a_unicode_digit_branch_is_enforced(string $ambient): void
+    {
+        $this->requireLocale($ambient);
+        $title = 'a title with no token at all';
+        $branch = 'fix/'."\u{0663}".'-slug';
+
+        $this->assertSame($ambient === 'en_US.UTF-8' ? 1 : 0, $this->runRequireStep($title, $branch, $ambient),
+            "the SCRIPT's own scope under {$ambient} moved");
+        $this->assertSame(0, $this->runStepAsCi(self::REQUIRE_STEP, $title, $branch, $ambient)[0],
+            "under ambient {$ambient} the STEP must skip the branch — the pin decides its scope");
     }
 
     /**
@@ -1703,10 +1652,6 @@ class PrTitleLintTest extends TestCase
      */
     public function test_the_empty_id_conjunct_is_what_reds_a_unicode_digit_branch_at_the_verdict(): void
     {
-        if (! in_array('en_US.utf8', self::availableLocales(), true)) {
-            $this->markTestIncomplete('no en_US.UTF-8 on this box — this leg measures nothing without it');
-        }
-
         $title = 'fix: a thing (card#'."\u{0663}".')';
         $branch = 'fix/'."\u{0663}".'-slug';
 
@@ -1720,6 +1665,7 @@ class PrTitleLintTest extends TestCase
         $this->assertSame(0, $this->runRequireStep($title, $branch, 'C.UTF-8'),
             'under C.UTF-8 the branch carries no card id and the step skips before any of this');
 
+        $this->requireLocale('en_US.UTF-8');
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, $title, $branch, 'en_US.UTF-8');
         $this->assertSame(1, $rc, "under en_US.UTF-8 the step must REFUSE — it is being asked to certify a merge that moves nothing:\n".$out);
         $this->assertStringContainsString('selects no card from either surface', $out);
@@ -2832,10 +2778,10 @@ class PrTitleLintTest extends TestCase
         // locales rather than against the grammar, because it is deliberately NARROWER
         // than the grammar (the price, pinned below).
         $answers = [];
-        foreach (['C', 'C.UTF-8', 'en_US.UTF-8'] as $locale) {
+        foreach (array_filter(['C', 'C.UTF-8', 'en_US.UTF-8'], $this->localeIsInstalled(...)) as $locale) {
             $answers[$locale] = $this->grepMatchesAll($closure, $vectors, $locale);
         }
-        $this->assertSame(array_fill_keys(['C', 'C.UTF-8', 'en_US.UTF-8'], $answers['C']), $answers,
+        $this->assertSame(array_fill_keys(array_keys($answers), $answers['C']), $answers,
             'the step closes a different set of separators depending on the runner locale');
 
         // AND IT NEVER OVER-CLOSES: every separator the step accepts is one the bridge
@@ -2854,6 +2800,8 @@ class PrTitleLintTest extends TestCase
             'the pinned false-RED set moved — the step comment now misstates the price');
         $this->assertSame(1, $this->runClosureStep("ci: gate closes\tcard#123", 'ci/123-x'),
             'end to end, a tab-separated closing form reds — the accepted false-RED direction');
+
+        $this->requireLocale('en_US.UTF-8');
     }
 
     /**
