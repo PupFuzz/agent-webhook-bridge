@@ -4,24 +4,17 @@ namespace Tests\Feature\CiAwait;
 
 use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\Classifiers\CoordinationClassifier;
-use App\Bridge\ClientUpdate\CallerReport;
-use App\Bridge\Support\BoardToolsConfig;
-use App\Bridge\Tools\BoardToolDispatcher;
-use App\Bridge\Tools\BoardToolsRegistry;
-use App\Bridge\Tools\CallProvenance;
-use App\Bridge\Tools\DispatchOutcome;
 use App\Models\AgentDispatch;
 use App\Models\CiAwait;
 use App\Models\CiHeadRun;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
+use Tests\Support\CiAwaitFixture;
 use Tests\TestCase;
 
 /**
@@ -32,11 +25,8 @@ use Tests\TestCase;
  */
 class CiHeadAggregateTest extends TestCase
 {
+    use CiAwaitFixture;
     use RefreshDatabase;
-
-    private const REPO = 'octo/widgets';
-
-    private const SHA = '0123456789abcdef0123456789abcdef01234567';
 
     private const NEW_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
 
@@ -44,11 +34,7 @@ class CiHeadAggregateTest extends TestCase
 
     private const FORK_REPO_ID = 7999;
 
-    private const HOOK_SECRET = 'ci-head-hook-secret'; // gitleaks:allow — test fixture
-
     private const PORT = 8711;
-
-    private string $dir;
 
     /** What the faked GitHub runs read answers: a run list, or a status code to fail with. */
     private array|int|null $github = null;
@@ -65,32 +51,9 @@ class CiHeadAggregateTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/ci-head-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/state');
-        File::ensureDirectoryExists($this->dir.'/github');
-        foreach (['github/token' => 'gh-read-token', 'github/webhook-secret-scope-octo%2Fwidgets' => self::HOOK_SECRET] as $file => $value) {
-            File::put($this->dir.'/'.$file, $value);   // gitleaks:allow — test fixture
-            chmod($this->dir.'/'.$file, 0o600);
-        }
+        $this->useCiAwaitInstall('2026-10-10T10:00:00.000Z');
         $this->writeSeat();
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.state_dir' => $this->dir.'/state',
-            'bridge.inbox_layout' => 'shared',
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-            'bridge.jobs.enabled' => false,
-            'bridge.ci_await.ttl' => 21600,
-        ]);
         Http::fake(['127.0.0.1:*' => Http::response('ok', 200)]);
-        Carbon::setTestNow('2026-10-10T10:00:00.000Z');
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
     }
 
     public function test_a_head_with_every_run_green_gets_exactly_one_aggregate_and_no_per_run_success(): void
@@ -366,7 +329,7 @@ class CiHeadAggregateTest extends TestCase
         $this->complete(1, 'CI', 'success');
         $this->githubLists([[1, 'CI', 'completed', 'success']]);
 
-        $out = $this->callTool('ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
 
         $this->assertTrue($out->ok, json_encode($out->body()) ?: '');
         $this->assertSame('settled', $out->body()['result']['state']);
@@ -381,7 +344,7 @@ class CiHeadAggregateTest extends TestCase
         $this->requestAll([1 => 'CI']);
         $this->complete(1, 'CI', 'success');
         $this->githubFails();
-        $out = $this->callTool('ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
         $this->assertNotSame('settled', $out->body()['result']['state']);
         $this->assertSame(1, CiAwait::query()->count());
 
@@ -399,7 +362,7 @@ class CiHeadAggregateTest extends TestCase
         $this->complete(1, 'CI', 'success');
         // The list is ahead of the webhook: it already shows run 2 finished.
         $this->githubLists([[1, 'CI', 'completed', 'success'], [2, 'Lint', 'completed', 'success']]);
-        $out = $this->callTool('ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
         $this->assertSame('settled', $out->body()['result']['state']);
         $this->assertSame(['ci_settled'], $this->kinds());
 
@@ -428,7 +391,7 @@ class CiHeadAggregateTest extends TestCase
     {
         $this->writeSeat(name: 'seat-b');
         $this->awaitHead();
-        $cancel = $this->callTool('ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $cancel = $this->callTool('seat-a', 'ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA]);
         $this->assertTrue($cancel->ok, json_encode($cancel->body()) ?: '');
         $this->assertTrue($cancel->body()['result']['cancelled']);
 
@@ -448,7 +411,7 @@ class CiHeadAggregateTest extends TestCase
 
     public function test_a_cancel_that_removed_nothing_does_not_silence_the_aggregate(): void
     {
-        $cancel = $this->callTool('ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $cancel = $this->callTool('seat-a', 'ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA]);
         $this->assertFalse($cancel->body()['result']['cancelled']);
 
         $this->requestAll([1 => 'CI']);
@@ -461,9 +424,9 @@ class CiHeadAggregateTest extends TestCase
     public function test_a_new_ci_await_after_a_cancel_gets_events_again_from_both_senders(): void
     {
         $this->awaitHead();
-        $this->assertTrue($this->callTool('ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA])->body()['result']['cancelled']);
+        $this->assertTrue($this->callTool('seat-a', 'ci_await_cancel', ['repo' => self::REPO, 'head_sha' => self::SHA])->body()['result']['cancelled']);
         $this->githubLists([[1, 'CI', 'queued', null]]);
-        $out = $this->callTool('ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
+        $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA]);
         $this->assertSame('waiting', $out->body()['result']['state'], json_encode($out->body()) ?: '');
 
         $this->githubLists([[1, 'CI', 'completed', 'success']]);
@@ -741,7 +704,7 @@ class CiHeadAggregateTest extends TestCase
 
     private function awaitHead(): void
     {
-        CiAwait::query()->create(['agent' => 'seat-a', 'repo' => self::REPO, 'repo_name' => self::REPO, 'head_sha' => self::SHA, 'pr' => 17, 'expires_at' => Carbon::now()->addHour()]);
+        $this->seedAwait(pr: 17);
     }
 
     /** @param  list<array{0: int, 1: string, 2: string, 3: ?string}>  $runs  [id, name, status, conclusion] */
@@ -788,11 +751,10 @@ class CiHeadAggregateTest extends TestCase
 
     private function writeSeat(?string $disposition = 'inbox_stage', bool $routeIntents = true, ?string $delivery = null, string $name = 'seat-a'): void
     {
-        File::put($this->dir."/{$name}.yml", "subscriptions:\n  - provider: github\n    scopes: [".self::REPO."]\n"
-            ."classifier:\n  class: '".CoordinationClassifier::class."'\n  config:\n    families: ['impl-ci-wake']\n"
+        $this->writeAgentFile($name, self::PORT, '  route_intents: '.($routeIntents ? 'true' : 'false')."\n",
+            "classifier:\n  class: '".CoordinationClassifier::class."'\n  config:\n    families: ['impl-ci-wake']\n"
             .($disposition === null ? '' : "    impl_non_wake_disposition: {$disposition}\n")
-            .($delivery === null ? '' : "    impl_ci_delivery: {$delivery}\n")
-            ."channel:\n  url: http://127.0.0.1:".self::PORT."/\n  route_intents: ".($routeIntents ? 'true' : 'false')."\n");
+            .($delivery === null ? '' : "    impl_ci_delivery: {$delivery}\n"));
     }
 
     /** @param  array<int, string>  $runs  run id => workflow name */
@@ -821,7 +783,7 @@ class CiHeadAggregateTest extends TestCase
      */
     private function deliver(string $action, int $runId, string $name, ?string $conclusion, ?int $runNumber = null, ?int $workflowId = null, int $attempt = 1, string $headSha = self::SHA, array $prs = [17], string $event = 'pull_request', string $branch = 'pr-17', int $headRepoId = self::REPO_ID): TestResponse
     {
-        $body = (string) json_encode([
+        return $this->postGitHubWebhook('workflow_run', [
             'action' => $action,
             'workflow_run' => [
                 'id' => $runId, 'name' => $name, 'workflow_id' => $workflowId ?? crc32($name), 'run_number' => $runNumber ?? $runId,
@@ -835,16 +797,7 @@ class CiHeadAggregateTest extends TestCase
                     'repo' => $this->omit === 'repo' ? null : ['id' => self::REPO_ID],
                 ]], $prs),
             ],
-            'repository' => ['full_name' => self::REPO],
-            'sender' => ['id' => 4242],
-        ]);
-
-        return $this->call('POST', '/webhooks/github?b='.self::REPO, [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, self::HOOK_SECRET),
-            'HTTP_X_GITHUB_DELIVERY' => uniqid('d', true),
-            'HTTP_X_GITHUB_EVENT' => 'workflow_run',
-        ], $body)->assertOk();
+        ])->assertOk();
     }
 
     /**
@@ -861,25 +814,6 @@ class CiHeadAggregateTest extends TestCase
         return ['total_count' => count($list), 'workflow_runs' => $list];
     }
 
-    private function callTool(string $tool, array $args): DispatchOutcome
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $cfg = new BoardToolsConfig(
-            enabled: true, tokenPath: null, boardId: 10, swimlaneId: 4, createStageId: 55,
-            sharedSwimlaneId: null, coordBoardId: null, addressTags: [], transport: 'ssh',
-        );
-
-        return (new BoardToolDispatcher(new BoardToolsRegistry))->dispatch($tool, $args, $cfg, 'seat-a', CallProvenance::NotSshd, null, CallerReport::unreported());
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function inbox(): array
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-
-        return is_file($path) ? array_map(fn (string $l): array => (array) json_decode($l, true), file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [];
-    }
-
     /** @return list<string> every staged kind, or only `$agent`'s */
     private function kinds(?string $agent = null): array
     {
@@ -893,15 +827,6 @@ class CiHeadAggregateTest extends TestCase
         $this->assertNotSame([], $settled, 'no ci_settled was staged');
 
         return $settled[count($settled) - 1];
-    }
-
-    /** @return list<string> */
-    private function pushedKinds(): array
-    {
-        return array_values(array_map(
-            static fn (array $pair): string => json_decode($pair[0]->body(), true)['intent']['kind'],
-            Http::recorded(fn (Request $r): bool => str_starts_with($r->url(), 'http://127.0.0.1:'.self::PORT))->all(),
-        ));
     }
 
     private function assertNoGitHubRead(): void
