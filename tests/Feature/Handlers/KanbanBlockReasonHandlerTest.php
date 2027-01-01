@@ -79,7 +79,7 @@ class KanbanBlockReasonHandlerTest extends TestCase
      * ⛔ ONCE PER TEST, and the flag is what makes that true: `Http::fake()` also RESETS the
      * recorded-request log (G-020), so registering it on a SECOND `handle()` call would erase
      * the first delivery's requests. No leg here drives two deliveries today; the guard is the
-     * same idiom as `KanbanMoveCardHandlerTest`'s, where legs do — and the failure it prevents
+     * same idiom as `KanbanMoveCardTestCase`'s, where legs do — and the failure it prevents
      * is the silent one, since an `assertNotSent` over an erased log passes vacuously.
      */
     private bool $scopeLookupStubbed = false;

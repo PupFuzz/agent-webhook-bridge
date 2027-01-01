@@ -9,7 +9,7 @@ use Tests\Feature\AgentTools\BoardTakeCardStartTest;
 use Tests\Feature\Handlers\KanbanBlockReasonHandlerTest;
 use Tests\Feature\Handlers\KanbanCoordCardHandlerTest;
 use Tests\Feature\Handlers\KanbanDependabotCardHandlerTest;
-use Tests\Feature\Handlers\KanbanMoveCardHandlerTest;
+use Tests\Feature\Handlers\KanbanMoveCardPinTest;
 use Tests\Support\SourceScan;
 use Tests\TestCase;
 
@@ -174,13 +174,13 @@ class PinnedFieldWriteCoverageTest extends TestCase
         // The witness pins both facts in one delivery: no stage PATCH, and the payload PATCH
         // beside it lands.
         'Bridge/Writeback/KanbanClient.php::moveCard#1' => [
-            KanbanMoveCardHandlerTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
+            KanbanMoveCardPinTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
         ],
         // UNGOVERNED — the correlation stamp, and the reason a blanket freeze was rejected:
         // dropping it would strand a held card OUTSIDE `bridge:reconcile`'s population, so
         // the backstop could never complete the move once the pin was lifted.
         'Bridge/Writeback/KanbanClient.php::stampCorrelationRefs#1' => [
-            KanbanMoveCardHandlerTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
+            KanbanMoveCardPinTest::class.'::test_pinned_merge_still_stamps_the_correlation_refs_it_refuses_to_move_on',
         ],
         // UNGOVERNED — the draft overlay, by ruling (DL-342): its add-if-missing guard reads
         // `block_reason` only, so a TAG-only pin still takes the write. The witness carries the

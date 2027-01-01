@@ -28,7 +28,7 @@ use Tests\TestCase;
  *
  * Every row offers all three refs to a card that has none, so a path that stamps shows a
  * `PATCH card payload` and a path that does not shows none. What each request and row CARRIES is
- * {@see KanbanMoveCardHandlerTest}'s to pin.
+ * {@see KanbanMoveCardHandlerTest}'s and the classes' beside it to pin.
  */
 class KanbanMoveCardStepOrderTest extends TestCase
 {
