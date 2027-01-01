@@ -163,10 +163,12 @@ class ForeignRelayAdoptionTest extends TestCase
                 .'kanban search and a count the body did not carry.',
         ],
         'Bridge/ProvisionCommand.php' => [
-            'relays' => 6, 'escaped' => 3,
-            'ruling' => '⛔ FOREIGN ×1 — the `API error` arm, relaying the kanban response body from '
+            'relays' => 7, 'escaped' => 4,
+            'ruling' => '⛔ FOREIGN ×1 — `apiErrorText()`, relaying the kanban response body from '
                 .'`WebhookProvisioner::ensure()`\'s live calls, credential-redacted in full before it is bounded '
-                .'(`ProvisionCommand::apiErrorText()`, DL-377). ✔ NOT FOREIGN ×5 — local secret-file permission '
+                .'(DL-377). Two arms print it, `API error` and `SECRET STILL MISSING`, and each escapes it. '
+                .'✔ NOT FOREIGN ×6 — the fixed sentence of a `WebhookSecretRepairException`, whose cause goes '
+                .'through `apiErrorText()`; local secret-file permission '
                 .'and read faults on paths this install configured; the receiver-base refusal, a `ConfigException` '
                 .'`UrlValidator::configDoorHttpUrl()` composes from this install\'s own `BRIDGE_RECEIVER_BASE_URL` before any '
                 .'request is made, quoting it through `SecretScrubber::url()`; the per-subscription API-base refusal '

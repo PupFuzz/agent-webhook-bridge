@@ -85,7 +85,7 @@ Adding a new provider means one new `WebhookAdapter` implementation and registra
 ```bash
 php artisan bridge:init         # create one agent's YAML, directories and GitHub webhook secrets, then check — docs/install.md
 php artisan bridge:check        # validate install: dirs, DB, agent YAMLs
-php artisan bridge:provision    # idempotent webhook subscription setup (--reconcile fixes drift, and replaces a webhook whose secret file is missing here; exits 1 when it finds either and --reconcile is not given; refuses a receiver URL this app would not route, --allow-unreachable-receiver overrides; refuses outright a receiver base bridge:check rejects as a URL)
+php artisan bridge:provision    # idempotent webhook subscription setup (--reconcile fixes drift, and gives a webhook whose secret file is missing here a new secret; exits 1 when it finds either and --reconcile is not given; refuses a receiver URL this app would not route, --allow-unreachable-receiver overrides; refuses outright a receiver base bridge:check rejects as a URL)
 php artisan bridge:provision-tools  # per-agent board-tools enablement (skeleton / bearer / ssh legs) — docs/board-tools.md
 php artisan bridge:inbox        # surface staged intents (Claude Code hook-aware)
 php artisan bridge:replay       # re-dispatch a stored event (recovery for errored/missed dispatches)

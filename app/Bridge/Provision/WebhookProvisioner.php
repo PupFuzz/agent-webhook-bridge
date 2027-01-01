@@ -3,7 +3,7 @@
 namespace App\Bridge\Provision;
 
 use App\Bridge\Exceptions\UnreadableSecretException;
-use App\Bridge\Exceptions\WebhookNotRecreatedException;
+use App\Bridge\Exceptions\WebhookSecretRepairException;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\ReceiverUrl;
@@ -11,7 +11,6 @@ use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Support\TokenFile;
-use Closure;
 use Throwable;
 
 /**
@@ -94,7 +93,8 @@ final class WebhookProvisioner
      * rotation window: the receiver keeps verifying the same key).
      *
      * With no secret at all (absent or blank) there is nothing to reuse, and kanban never shows
-     * one again, so --reconcile replaces the webhook with one that has a new secret.
+     * one again, so --reconcile gives the same webhook a new secret, switched on and with the
+     * configured filter.
      *
      * @param  ?list<string>  $eventFilter
      * @param  array<string, mixed>  $match
@@ -122,14 +122,11 @@ final class WebhookProvisioner
                 return $unwritable;
             }
             if ($dryRun) {
-                return ProvisionResult::wouldReplace($id);
+                return ProvisionResult::wouldRenewSecret($id);
             }
-            BridgePaths::ensureDir(dirname($secretPath));
+            $this->renewSecret($client, $match['id'] ?? $id, $secretPath, $eventFilter);
 
-            return ProvisionResult::replaced($this->recreate(
-                $client, $match['id'] ?? $id,
-                fn (): array => $this->createWithSecret($client, $provider, $scopeId, $receiverUrl, $eventFilter),
-            ));
+            return ProvisionResult::secretRenewed($id);
         }
 
         $active = (bool) ($match['active'] ?? true);
@@ -148,47 +145,54 @@ final class WebhookProvisioner
             return ProvisionResult::wouldReconcile($kind);
         }
 
-        return ProvisionResult::reconciled($kind, $this->recreate(
-            $client, $match['id'] ?? $id,
-            fn (): array => $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter),
-        ));
+        $client->deleteWebhook($match['id'] ?? $id);
+        $created = $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter);
+
+        return ProvisionResult::reconciled($kind, (string) ($created['id'] ?? '?'));
     }
 
     /**
-     * Delete the old webhook, then create its replacement, and answer the new id.
+     * Give the live webhook a new secret, then write that secret here. The webhook stays, so
+     * kanban still sends the events it holds for it, signed with the new secret.
      *
-     * The delete comes before a new secret is written, never after. A run that is stopped between
-     * the two leaves no webhook, which the next run creates; in the other order it would leave the
-     * old webhook beside a secret it was not registered with, which every later run takes for a
-     * subscription in order.
+     * The file is written last. A run that stops before that leaves it absent or blank, which the
+     * next run reports and can repair; written first, it could stay beside a webhook that never
+     * took the secret, which every later run takes for a subscription in order.
      *
-     * @param  Closure(): array<string, mixed>  $create
+     * @param  ?list<string>  $eventFilter
      *
-     * @throws WebhookNotRecreatedException when the old webhook is gone and the create failed
+     * @throws WebhookSecretRepairException when either step fails
      */
-    private function recreate(KanbanProvisionClient $client, int|string $oldId, Closure $create): string
+    private function renewSecret(KanbanProvisionClient $client, int|string $webhookId, string $secretPath, ?array $eventFilter): void
     {
-        $client->deleteWebhook($oldId);
+        BridgePaths::ensureDir(dirname($secretPath));
+        $secret = self::newSecret();
 
         try {
-            return (string) ($create()['id'] ?? '?');
+            $client->renewWebhookSecret($webhookId, $secret, $eventFilter);
         } catch (Throwable $e) {
-            throw new WebhookNotRecreatedException($e);
+            throw WebhookSecretRepairException::notConfirmed($e);
+        }
+
+        try {
+            $this->writeSecret($secretPath, $secret);
+        } catch (Throwable $e) {
+            throw WebhookSecretRepairException::notWritten($e);
         }
     }
 
     /**
-     * Asked before the old webhook is deleted: a user who cannot write the new secret file is
-     * refused with the webhook still there.
+     * Asked before kanban is given a new secret: a user who cannot write the file is refused with
+     * nothing changed.
      */
     private function unwritableSecret(string $path, string $webhookId): ?ProvisionResult
     {
-        $target = is_file($path) ? $path : dirname($path);
-        if (! file_exists($target) || is_writable($target)) {
+        $dir = dirname($path);
+        if (! is_dir($dir) || is_writable($dir)) {
             return null;
         }
 
-        return ProvisionResult::secretUnusable($webhookId, 'this user cannot write '.PastedSecretShape::displayPathSetting($target).', so it cannot make a new secret file — run this command as the user the receiver runs as');
+        return ProvisionResult::secretUnusable($webhookId, 'this user cannot write in '.PastedSecretShape::displayPathSetting($dir).', so it cannot make a new secret file — run this command as the user the receiver runs as');
     }
 
     /**
@@ -234,7 +238,7 @@ final class WebhookProvisioner
         ?array $eventFilter,
     ): array {
         $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
-        $secret = bin2hex(random_bytes(32));
+        $secret = self::newSecret();
         $this->writeSecret($secretPath, $secret);
 
         try {
@@ -262,10 +266,17 @@ final class WebhookProvisioner
         return $liveSet === $expectedSet;
     }
 
+    private static function newSecret(): string
+    {
+        return bin2hex(random_bytes(32));
+    }
+
+    /** The file is mode 0600 from its first byte on. */
     private function writeSecret(string $path, string $secret): void
     {
-        BridgePaths::ensureDir(dirname($path));
-        BridgePaths::writeFile($path, $secret, LOCK_EX);
-        chmod($path, 0600);
+        $dir = dirname($path);
+        BridgePaths::ensureDir($dir);
+        // The atomic write refuses a directory that is named through a link.
+        BridgePaths::writeFileAtomic(realpath($dir).'/'.basename($path), $secret);
     }
 }

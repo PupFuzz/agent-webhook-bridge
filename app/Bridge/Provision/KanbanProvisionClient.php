@@ -7,7 +7,7 @@ use Illuminate\Http\Client\PendingRequest;
 
 /**
  * Thin client for kanban-board's webhook API, scoped to what provisioning
- * needs: board-scoped list/create plus the
+ * needs: board-scoped list/create, delete and secret renewal, plus the
  * Laravel-style {"data": ...} envelope. Throws on non-2xx (the command
  * surfaces it).
  */
@@ -47,6 +47,21 @@ final class KanbanProvisionClient
         $created = $this->http()->post("/boards/{$scopeId}/webhooks.json", $body)->throw()->json('data');
 
         return is_array($created) ? $created : [];
+    }
+
+    /**
+     * Give an existing webhook a new secret, switched on and with exactly this filter. Its id and
+     * the deliveries kanban holds for it stay.
+     *
+     * @param  ?list<string>  $eventFilter  null = all events
+     */
+    public function renewWebhookSecret(int|string $webhookId, string $secret, ?array $eventFilter): void
+    {
+        $this->http()->patch("/webhooks/{$webhookId}.json", [
+            'secret' => $secret,
+            'active' => true,
+            'event_filter' => $eventFilter,
+        ])->throw();
     }
 
     public function deleteWebhook(int|string $webhookId): void
