@@ -400,16 +400,6 @@ class PinnedFieldWriteCoverageTest extends TestCase
                 $client->patchCard($id, ['description' => $d] ? $fields : []);
             }
 
-            public function assembledKey(): void
-            {
-                $client->patchCard($id, ['description' => $d, 'na'.'me' => $n]);
-            }
-
-            public function escapedKey(): void
-            {
-                $client->patchCard($id, ['description' => $d, "\x6eame" => $n]);
-            }
-
             public function onlyTheTopLevelIsTheFieldSet(): void
             {
                 $client->patchCard($this->id($a, $b), [
@@ -429,8 +419,6 @@ class PinnedFieldWriteCoverageTest extends TestCase
                 'Fixture.php::unionWithATernaryHoldingAVariable#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::unionWithASpreadInABranch#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::literalAsACondition#1' => self::UNREADABLE_FIELD_SET,
-                'Fixture.php::assembledKey#1' => self::UNREADABLE_FIELD_SET,
-                'Fixture.php::escapedKey#1' => self::UNREADABLE_FIELD_SET,
                 'Fixture.php::onlyTheTopLevelIsTheFieldSet#1' => 'description, payload',
             ],
             array_map(
@@ -439,6 +427,39 @@ class PinnedFieldWriteCoverageTest extends TestCase
             ),
             'the scanner reads a field set as complete although a part of it is unreadable, or no longer '
             .'reads one that is made of array literals only.',
+        );
+    }
+
+    /** The same control for the KEY: one the scanner would have to evaluate makes the set unreadable. */
+    public function test_a_field_set_with_a_key_that_must_be_evaluated_is_unreadable(): void
+    {
+        $source = <<<'PHP'
+        <?php
+        class Fixture
+        {
+            public function assembledKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, 'na'.'me' => $n]);
+            }
+
+            public function escapedKey(): void
+            {
+                $client->patchCard($id, ['description' => $d, "\x6eame" => $n]);
+            }
+        }
+        PHP;
+
+        $this->assertSame(
+            [
+                'Fixture.php::assembledKey#1' => self::UNREADABLE_FIELD_SET,
+                'Fixture.php::escapedKey#1' => self::UNREADABLE_FIELD_SET,
+            ],
+            array_map(
+                static fn (array $site): string => $site['fields'],
+                SourceScan::sites($source, 'Fixture.php', self::writeSiteAt(...)),
+            ),
+            'the scanner reads a key it cannot resolve as a field name, so a write of a governed field '
+            .'under that key would pass the rule.',
         );
     }
 
