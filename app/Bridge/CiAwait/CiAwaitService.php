@@ -26,35 +26,25 @@ use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 /**
- * The `ci_settled` wake (card#11200 / DL-452): a seat declares that it is waiting for CI on one
- * head SHA, and the bridge tells it when every workflow run GitHub lists for that head that a commit
- * started (`push`, `pull_request` — {@see HeadRuns::COMMIT_EVENTS}, card#11958) is terminal, and
- * every job of each deciding run with it (card#12072) — so the seat stops polling GitHub for it.
+ * The life of a `ci_await`: a seat declares that it waits for CI on one head SHA, and the bridge tells
+ * it when CI there has finished, so the seat stops polling GitHub.
  *
  * ⭐ THE GUARANTEE. One terminal event per await (`ci_settled`, `ci_await_unreadable` or
- * `ci_await_expired`), written to the
- * seat's inbox at least once and idempotent by its line id, then pushed live once — the push carries no
- * line id and is unconfirmed (DL-370). The id's form and why are defined once, in `docs/board-tools.md`
- * § `ci_await` and `ci_await_cancel`.
+ * `ci_await_expired`), written to the seat's inbox at least once and idempotent by its line id, then
+ * pushed live once — the push carries no line id and is unconfirmed, so the inbox line is what
+ * reaches a seat whose channel was down. `docs/board-tools.md` § `ci_await` and `ci_await_cancel`
+ * defines the id. ⚠ One exception: an await whose inbox still cannot be written
+ * {@see EMIT_GIVE_UP_AFTER_SECONDS} past its expiry is deleted UNDELIVERED and logged as an error.
  * `ci_settled` follows CI finishing by at most the time until the sweep next reads the head
- * ({@see sweepUnsettled()}: a head none of whose awaits was read, or whose oldest read is one sweep interval old, up to
- * the per-pass cap), PROVIDED THE SWEEP RUNS — a pass needs a webhook or `bridge:tick`.
+ * ({@see sweepUnsettled()}), PROVIDED THE SWEEP RUNS — a pass needs a webhook or `bridge:tick`.
  *
- * ⭐ SETTLED, AND HOW IT ENDED, ARE {@see HeadRuns}' ANSWERS — the same predicate the per-head
- * aggregate applies to tracked runs (card#11667): the latest run per workflow decides, and every
- * deciding run must be `completed` — over the runs a commit started only ({@see HeadRuns::ofCommit()}):
- * a scheduled or dispatched run on the head neither holds it open nor turns it red, and is not in
- * the payload.
- *
- * ⛔ AND EVERY JOB OF EVERY DECIDING RUN MUST BE `completed` TOO (card#12072, {@see CiRunsReader::openJobs()}).
- * The run list can say a run is `completed` while that run's own jobs read still lists a job
- * `in_progress` (reported on rt#638 from the Actions API: a `semgrep` job open two and a half minutes past its run). A `ci_settled` sent
- * then is the await's ONE event, so it would never be followed by the real finish. Only once the
- * run list says settled is each deciding run's jobs list read; a job still open keeps the await,
- * recorded as `open_jobs` (card#12089) for the overdue and expired events to name, and the next
- * read — a delivery or the sweep — settles it. The payload carries a RUN-LEVEL `runs_verdict`; the
- * authoritative verdict stays `ci-read`'s (jobs and the base branch's required contexts), which
- * the summary names.
+ * ⭐ SETTLED is {@see HeadRuns}' answer over the runs a commit started ({@see HeadRuns::ofCommit()}),
+ * ⛔ AND EVERY JOB OF EVERY DECIDING RUN MUST BE `completed` TOO ({@see CiRunsReader::openJobs()}): the
+ * run list can say a run is `completed` while its jobs read still lists one `in_progress`, and a
+ * `ci_settled` sent then is the await's ONE event, never followed by the real finish. Jobs are read
+ * only once the run list says settled; one still open keeps the await, recorded as `open_jobs` for
+ * the overdue and expired events to name. The payload's verdict is run-level; the authoritative one
+ * is `ci-read`'s, which the summary names.
  *
  * ⭐ LEVEL-TRIGGERED: THE SWEEP CARRIES CORRECTNESS, DELIVERIES ARE ACCELERATORS. A delivery's read
  * settles only the awaits it loaded, a registration's read can see a list that lags, and a final
@@ -69,58 +59,20 @@ use Throwable;
  * sweep's reads.
  *
  * ⭐ ONE EVENT PER AWAIT, BY CLAIM. Two `workflow_run.completed` deliveries for the last two runs of
- * one head can both read "all terminal". Each emit first DELETES its await row inside a transaction
- * and emits only when that delete removed it, so exactly one of them emits ({@see claimAndEmit()}).
- * The same claim serves the registration-time read and the sweep, so an await is settled, ended as
- * unreadable, or expired — exactly one. An inbox line that cannot be written rolls the claim back and marks THAT row
- * only; the other awaits on the head are still claimed, and the failed one is emitted on a later pass.
+ * one head can both read "all terminal", so each emit first DELETES its await row, and emits only
+ * when that delete removed it ({@see claimAndEmit()}). `ci_await_overdue` and `ci_red`
+ * ({@see CiRedNotice}) are not terminal: they are claimed on a stamp, and the await stays
+ * ({@see claimOnce()}).
  *
- * ⚠ A READ THAT FAILS EMITS NOTHING — unless it says the repo cannot be read. The await is kept
- * with the error recorded and logged by name; the sweep reads the head again like any other stale
- * head, and if no read ever answers the seat gets `ci_await_expired` carrying the last error at
- * expiry. ⛔ A failure that reading again cannot get past (card#11600: no read token for any reader,
- * or GitHub answered 404 — {@see CiRunsReadException}) ends every await on the head at once with
- * `ci_await_unreadable`; a 401 or a non-rate-limited 403 does the same only when a read at least
- * {@see CiRunsReader::CONFIRM_AFTER_SECONDS} later answers the same status ({@see evaluate()}). A registration
- * whose own read ends them is refused as `repo_unreadable`: a seat must not wait six hours on a repo this install's token cannot see.
- *
- * ⭐ THE DELIVERED RUN IS OVERLAID. The list API can lag the webhook: the run whose completion was
- * just delivered may still read `in_progress` in the list read for that delivery, so the read for a
- * delivery treats the listed row of the delivered run, keyed by id, as completed with the
- * delivery's conclusion — unless the list already shows a LATER attempt of it (`run_attempt`): a
- * re-run keeps the run's id, and a delivery for an earlier attempt (a late one, or one an operator
- * redelivered by hand) must not finish the new one.
- *
- * ⛔ A LIST MISSING A RUN ALREADY KNOWN ON THE HEAD IS A FAILED READ (card#12197). GitHub has
- * answered a head with eight runs with one run, or none ({@see partialList()}). A run a commit
- * started that an earlier complete read of the head counted (`known_run_ids`), that a
- * `workflow_run` delivery reported (`requested` and `in_progress` included), or that this read's
- * own delivery names, and that the list does not carry, makes the read partial: nothing is
- * settled, the error is recorded, and the sweep reads the head again — unless GitHub answers 404
- * for that run, which is then gone ({@see goneRuns()}, at most {@see MISSING_RUNS_LOOKED_UP} looked
- * up per read). `known_run_ids` is merged under a lock on the head's await rows, and a read is
- * judged against the merged set, so overlapping reads cannot shrink it or pass on a stale snapshot
- * ({@see recordKnownRuns()}). The delivered run is never
- * ADDED to a list that lacks it — that is how an empty list settled GREEN on the one run just
- * delivered (rt#590). ⚠ What the bridge was never told of it cannot miss: a run no read listed and
- * no delivery reported is outside this guard.
- *
- * ⚠ A RATE-LIMITED HEAD IS NOT READ BEFORE ITS RESET. A read that GitHub refused as rate limited and
- * that named when the quota returns records it as `retry_not_before`; until then no read of that
- * head is made — not by a delivery, a registration or the sweep — and nothing is settled.
+ * ⚠ A READ THAT FAILS EMITS NOTHING, unless it says the repo cannot be read ({@see readFailed()}).
+ * The await is kept with the error, the sweep reads the head again, and if no read ever answers the
+ * seat gets `ci_await_expired` carrying the last error. A list that omits a run already known on the
+ * head is a failed read ({@see KnownRuns}). A head with a `retry_not_before` still in the future is
+ * not read by anything: not by a delivery, a registration or the sweep.
  *
  * ⚠ `repo` IS STORED LOWER-CASE and every lookup lower-cases its input, so SQLite (case-sensitive
  * `=`) and MariaDB (case-insensitive collation) find the same rows; `repo_name` keeps the configured
  * subscription spelling, which is what the token resolver, the API and the events use.
- *
- * Emitted intents are STAGED to the inbox and then pushed live: the await is gone once claimed, so
- * the inbox line is what carries the wake to a seat whose channel was down at the moment.
- *
- * ⭐ OVERDUE IS NOT TERMINAL (card#11674). Each await carries a deadline — the repo's normal CI
- * time ({@see OverdueDeadline}) or the seat's own — and an await still stored past it gets ONE
- * `ci_await_overdue` ({@see emitOverdue()}), claimed on `overdue_sent_at` rather than by deleting
- * the row: the await stays, and its terminal event still follows. `ci_red`, the early notice of a
- * failed job, is claimed the same way on `red_sent_at` and decided by {@see CiRedNotice}.
  */
 final class CiAwaitService
 {
@@ -129,19 +81,19 @@ final class CiAwaitService
     public const EXPIRED = 'ci_await_expired';
 
     /**
-     * Sent ONCE per await when it passes its overdue deadline still unsettled (card#11674). NOT
+     * Sent ONCE per await when it passes its overdue deadline still unsettled. NOT
      * terminal: the await stays stored, and `ci_settled`, `ci_await_unreadable` or
      * `ci_await_expired` still follows. {@see emitOverdue()}.
      */
     public const OVERDUE = 'ci_await_overdue';
 
-    /** Sent instead of waiting out the expiry when GitHub will not let this install read the repo (card#11600). */
+    /** Sent instead of waiting out the expiry when GitHub will not let this install read the repo. */
     public const UNREADABLE = 'ci_await_unreadable';
 
-    /** `read_skipped` when the head is waiting for the read that confirms a 401 or 403 (card#11600). */
+    /** `read_skipped` when the head is waiting for the read that confirms a 401 or 403. */
     public const UNREADABLE_UNCONFIRMED = 'unreadable_unconfirmed';
 
-    /** `read_skipped` when the calling seat's registration read budget is spent (card#11283). */
+    /** `read_skipped` when the calling seat's registration read budget is spent. */
     public const SEAT_READ_LIMITED = 'seat_read_limited';
 
     /** The rate-limiter key prefix of a seat's registration reads; `bridge:check` probes the same store. */
@@ -237,7 +189,7 @@ final class CiAwaitService
      * Store (or refresh) `$agent`'s await on the head and make sure the sweep exists. A database
      * failure propagates: until this returns, nothing is stored and the caller may say so.
      *
-     * The overdue deadline (card#11674) is `$overdue` from now on a NEW await. A refresh keeps the
+     * The overdue deadline is `$overdue` from now on a NEW await. A refresh keeps the
      * deadline it has unless `$overdue` is the caller's own ({@see OverdueDeadline::override()}) or
      * it has none (a row stored before the column), and never moves it once its
      * `ci_await_overdue` was sent: one per await.
@@ -306,7 +258,7 @@ final class CiAwaitService
 
     /**
      * Whether `$agent`'s registration may read GitHub now, under its per-agent budget of
-     * `$perHour` reads (card#11283), counting this read when it may. When it may not,
+     * `$perHour` reads, counting this read when it may. When it may not,
      * `$retryAt` is when the budget frees — or stays null when the limiter itself failed, which
      * is logged and also skips the read: an unmeasured budget is not read as an unbounded one.
      */
@@ -334,7 +286,7 @@ final class CiAwaitService
     /**
      * Remove `$agent`'s own await on the head. Returns whether there was one. When there was, the
      * cancel is recorded in the same transaction ({@see CiAwaitCancellations}), so the per-head
-     * aggregate sends this agent no `ci_settled` for the head either (card#12430).
+     * aggregate sends this agent no `ci_settled` for the head either.
      */
     public function cancel(string $agent, string $repo, string $headSha): bool
     {
@@ -417,7 +369,7 @@ final class CiAwaitService
     }
 
     /**
-     * Send ONE `ci_await_overdue` (card#11674) to each of up to `$limit` unexpired awaits past their
+     * Send ONE `ci_await_overdue` to each of up to `$limit` unexpired awaits past their
      * overdue deadline that were not sent one yet, deadline first. The await is KEPT: it still ends
      * in `ci_settled`, `ci_await_unreadable` or `ci_await_expired`.
      *
@@ -744,17 +696,15 @@ final class CiAwaitService
     }
 
     /**
-     * The list as it stands once the delivered run is known to be completed: its row is marked
-     * completed (taking the delivery's conclusion where the list has none). A listed row whose
-     * `run_attempt` is LATER than the delivered one, or where either attempt is unknown, is left as
+     * The list as it stands once the delivered run is known to be completed, which the list API can
+     * lag the webhook in showing: its row is marked completed (taking the delivery's conclusion where
+     * the list has none). A listed row whose `run_attempt` is LATER than the delivered one, or where either attempt is unknown, is left as
      * listed: the delivery may be for an earlier attempt of a run that has since been re-run.
      *
-     * ⛔ A DELIVERED RUN THE LIST DOES NOT CARRY IS NOT ADDED (card#12197). A run a commit started is
-     * refused before this as a partial list unless GitHub says it is gone ({@see partialList()},
-     * {@see goneRuns()}); one no commit started is
-     * not counted by the settle either way. Appending it is how an EMPTY list read for a delivery
-     * became a one-run list — the delivered run, completed — and settled GREEN with the head's
-     * other runs still queued (rt#590).
+     * ⛔ A DELIVERED RUN THE LIST DOES NOT CARRY IS NOT ADDED. A run a commit started is refused before
+     * this as a partial list unless GitHub says it is gone ({@see KnownRuns}); one no commit started is
+     * not counted by the settle either way. Appending it would turn an EMPTY list read for a delivery
+     * into a one-run list, completed, and settle the head GREEN with its other runs still queued.
      *
      * @param  list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>  $runs
      * @param  array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $delivered
@@ -790,8 +740,8 @@ final class CiAwaitService
      *
      * `$settledState` is a `ci_settled`'s {@see HeadRuns::fingerprint()}: it is recorded in
      * {@see CiHeadSettlementLedger} in the same transaction, so the per-head aggregate does not send
-     * this seat the same settled state again once the await is gone (card#11667). ⛔ The ledger is
-     * written here, never consulted (card#11938): the await promises a push, and a row already there
+     * this seat the same settled state again once the await is gone. ⛔ The ledger is
+     * written here, never consulted: the await promises a push, and a row already there
      * — the aggregate's, from before the await existed, or an earlier settled await's on the same
      * head — may have reached the seat only as an inbox line (a `route_intents: false` channel), so
      * the await sends its own `ci_settled` from its GitHub read. Cost: a `route_intents: true` seat
@@ -844,7 +794,7 @@ final class CiAwaitService
 
     private function upsertRow(string $agent, string $repoName, string $headSha, ?int $pr, Carbon $expiresAt, OverdueDeadline $overdue): bool
     {
-        // Registering again on a head this seat cancelled on means it wants events for it again (card#12430).
+        // Registering again on a head this seat cancelled on means it wants events for it again.
         CiAwaitCancellations::clear($agent, $repoName, $headSha);
         $mine = CiAwait::query()->where('agent', $agent)->where('repo', self::key($repoName))->where('head_sha', $headSha);
         // A re-registration WITHOUT a pr keeps the one already recorded; one with a pr replaces it.

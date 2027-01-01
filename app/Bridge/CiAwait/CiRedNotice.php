@@ -13,7 +13,7 @@ use Throwable;
 
 /**
  * `ci_red`: tells each seat awaiting a head, once, that a job of a run on it has failed, without
- * waiting for the other jobs (DL-523). Not terminal: the await stays, and nothing here changes when
+ * waiting for the other jobs. Not terminal: the await stays, and nothing here changes when
  * or how its other events are sent.
  *
  * Nothing retries it. A notice that could not be decided or written is not sent for that job;

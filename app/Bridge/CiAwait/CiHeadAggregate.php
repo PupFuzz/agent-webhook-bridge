@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The per-head aggregate `ci_settled` (card#11667): ONE event per settled state of a head to each
+ * The per-head aggregate `ci_settled`: ONE event per settled state of a head to each
  * agent that would otherwise have been sent a per-run `impl_ci` for every finished workflow run.
  *
  * ⭐ WHO GETS IT IS DECIDED BY DISPATCH, NOT HERE. The `impl-ci-wake` family attaches a
@@ -28,8 +28,8 @@ use Throwable;
  * ⭐ DECIDED FROM TRACKED STATE — NO GITHUB READ. The head's runs are what `workflow_run`
  * deliveries reported ({@see CiHeadRunTracker}), judged by {@see HeadRuns} — the same predicate
  * `ci_await` applies to the list it reads, though over EVERY delivered run, where `ci_await` judges
- * only the runs a commit started (card#11958). ⛔ So it can settle on a PARTIAL view: a workflow GitHub
- * has queued that no delivery has reported yet is not in the list (card#11938). The event says so —
+ * only the runs a commit started. ⛔ So it can settle on a PARTIAL view: a workflow GitHub
+ * has queued that no delivery has reported yet is not in the list. The event says so —
  * `basis: delivered_runs`, `all_terminal: null`, and a summary that says the runs delivered so far
  * are complete, not that the head is.
  *
@@ -39,18 +39,17 @@ use Throwable;
  * `on: workflow_run` follow-on, a re-run) changes the fingerprint once it completes, so the head
  * settles again and the agent gets a second event — never silence, never the same state twice.
  *
- * ⛔ AN AGENT WITH A `ci_await` ON THE HEAD GETS NOTHING FROM HERE (card#11938). Its await promises
- * a `ci_settled` when every run GITHUB lists that a commit started is terminal (and every job of each — card#12072),
- * and the partial view above broke that
- * promise: a seat was woken green over one workflow of two. So the aggregate neither stages, pushes
+ * ⛔ AN AGENT WITH A `ci_await` ON THE HEAD GETS NOTHING FROM HERE. Its await promises a `ci_settled`
+ * when every run GITHUB lists that a commit started is terminal, and every job of each; the partial
+ * view above would break that promise. So the aggregate neither stages, pushes
  * nor records a state for an awaited agent, and the await's own settle on its GitHub read is the one
  * it gets — never silenced by the ledger, which the await writes but does not consult. ⚠ The check
  * runs inside the transaction but is not ordered against a concurrent registration: an await stored
- * while a delivery is settling the head can still be sent this event (DL-482 bound 1). Once the
+ * while a delivery is settling the head can still be sent this event. Once the
  * await is answered and gone, the agent is like any other: a state the await already sent is not
  * sent again, and a new one (a re-run, a late run) is, with `basis: delivered_runs`.
  *
- * ⛔ NOR DOES AN AGENT THAT CANCELLED ITS `ci_await` ON THE HEAD (card#12430). `cancelled: true`
+ * ⛔ NOR DOES AN AGENT THAT CANCELLED ITS `ci_await` ON THE HEAD. `cancelled: true`
  * promises no further `ci_settled` for the head from either sender, so a cancel recorded in
  * {@see CiAwaitCancellations} is checked in the same transaction as the await, and nothing is
  * staged, pushed or recorded for that agent until it registers a new `ci_await` on the head.
