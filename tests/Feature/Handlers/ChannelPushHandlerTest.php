@@ -6,11 +6,13 @@ use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Exceptions\HandlerException;
 use App\Bridge\Handlers\ChannelPushHandler;
 use App\Bridge\Support\AgentConfig;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use ReflectionClassConstant;
 use Tests\Support\BundledChannelServer;
 use Tests\Support\PastedTokenFixture;
+use Tests\Support\TempPath;
 use Tests\TestCase;
 
 class ChannelPushHandlerTest extends TestCase
@@ -34,6 +36,43 @@ class ChannelPushHandlerTest extends TestCase
             ReactionTarget::make('channel_push', 'card-1', payload: $payload),
             $this->agent($channelSocket),
         );
+    }
+
+    /**
+     * Calls $test with a directory and a real listening socket in it. Every send is answered by
+     * a fake, so a refusal that is missing shows as a push that succeeds, not as another error.
+     *
+     * @param  callable(string $dir, string $socket): void  $test
+     */
+    private function withListeningSocket(callable $test): void
+    {
+        Http::fake(['*' => Http::response('ok', 200)]);
+        $dir = TempPath::unique('chan');
+        File::makeDirectory($dir, 0o700);
+        $socket = $dir.'/real.sock';
+        $server = null;
+        try {
+            $server = stream_socket_server('unix://'.$socket, $errno, $errstr);
+            $this->assertNotFalse($server, "failed to bind UDS: {$errstr}");
+            $test($dir, $socket);
+        } finally {
+            if (is_resource($server)) {
+                fclose($server);
+            }
+            File::deleteDirectory($dir);
+        }
+    }
+
+    private function assertSocketRefused(string $message, string $socket, array $payload = []): void
+    {
+        try {
+            $this->push(['socket' => $socket] + $payload);
+        } catch (HandlerException $e) {
+            $this->assertStringContainsString($message, $e->getMessage());
+
+            return;
+        }
+        $this->fail("the handler pushed to {$socket} instead of refusing it");
     }
 
     public function test_reports_the_receipt_status_the_endpoint_declares(): void
@@ -62,12 +101,7 @@ class ChannelPushHandlerTest extends TestCase
         // docblock states the invariant: every surface putting text the bridge did not
         // compose into an operator-facing stream passes through it first. A raw header
         // reaching Log::info() breaks it, and an unbounded one turns each push into
-        // whatever length the far end chose.
-        //
-        // ⚠ Sibling unscrubbed sites exist and are NOT fixed here — they are recorded on
-        // card#8433, the item that owns `SecretScrubber` itself; this asserts THIS call
-        // site only. (The first cut said "filed separately" without a pointer, and no such
-        // filing existed — checked before the sentence shipped.)
+        // whatever length the far end chose. This asserts the handler's call site only.
         Log::spy();
         $declared = 'Bearer sk-live-abcdefghijklmnopqrstuvwxyz0123456789 '.str_repeat('A', 500);
         Http::fake(['*' => Http::response('forwarded', 202, ['X-Channel-Delivery-Receipt' => $declared])]);
@@ -107,15 +141,9 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_the_bundled_channel_server_sends_the_header_this_handler_parses(): void
     {
-        // ⭐ THE JOIN THE SEAM HAD NO CHECK ON (card#9172, canon #7 CHECK). DL-370 Decision 4
-        // says the bridge READS the far end's declaration rather than restating a belief —
-        // but the HEADER NAME is itself a restatement on this side, and the two ends had
-        // nothing joining them. Measured before this leg existed: renaming the header on the
-        // server alone left `ChannelPushUnconfirmedTest`, `ChannelPushHandlerTest`,
-        // `ClientVersionTest` and `ChannelServerToolSurfaceRestatementTest` all green while
-        // production would report the shipped server as having "declared nothing" — the wire
-        // half of the card inert, with nothing red anywhere. The node suite reds at the
-        // DECLARING end; this is the leg at the end that PARSES it.
+        // The bridge reads the far end's declaration (DL-370 Decision 4), but both ends write
+        // the header NAME. Renamed on the server alone, the push still succeeds and the bridge
+        // reports the shipped server as having "declared nothing".
         //
         // The name is taken by reflection, not retyped: a literal here would be a third copy
         // of the same string, and the assertion is that the name THIS HANDLER PARSES is the
@@ -134,8 +162,10 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_both_socket_and_url_throws(): void
     {
-        $this->expectException(HandlerException::class);
-        $this->push(['socket' => '/run/x.sock', 'url' => 'http://localhost:8788']);
+        $this->withListeningSocket(function (string $dir, string $socket): void {
+            config(['bridge.channel.allowed_socket_dir' => $dir]);
+            $this->assertSocketRefused("exactly one of 'socket' or 'url', not both", $socket, ['url' => 'http://localhost:8788']);
+        });
     }
 
     public function test_neither_and_no_default_throws(): void
@@ -219,14 +249,15 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_relative_socket_rejected(): void
     {
-        $this->expectException(HandlerException::class);
-        $this->push(['socket' => 'relative/x.sock']);
+        $this->assertSocketRefused('is not a valid absolute path', 'relative/x.sock');
     }
 
     public function test_nonexistent_socket_rejected(): void
     {
-        $this->expectException(HandlerException::class);
-        $this->push(['socket' => '/nonexistent/'.uniqid().'.sock']);
+        $this->withListeningSocket(function (string $dir): void {
+            config(['bridge.channel.allowed_socket_dir' => $dir]);
+            $this->assertSocketRefused('does not exist (start the channel server first)', $dir.'/absent.sock');
+        });
     }
 
     public function test_classifier_socket_rejected_when_no_allowed_dir(): void
@@ -264,10 +295,13 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_classifier_socket_traversal_rejected(): void
     {
-        // `..` can't escape the prefix — refused before the prefix compare.
-        config(['bridge.channel.allowed_socket_dir' => '/run/agent-bridge']);
-        $this->expectException(HandlerException::class);
-        $this->push(['socket' => '/run/agent-bridge/../other/x.sock']);
+        // The path starts with the allowed dir and `..` leads out of it to a socket that exists,
+        // so nothing after the `..` check refuses it.
+        $this->withListeningSocket(function (string $dir): void {
+            File::makeDirectory($dir.'/allowed');
+            config(['bridge.channel.allowed_socket_dir' => $dir.'/allowed']);
+            $this->assertSocketRefused("(no '..')", $dir.'/allowed/../real.sock');
+        });
     }
 
     public function test_agent_config_socket_is_exempt_from_allowed_dir(): void
@@ -287,27 +321,21 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_regular_file_socket_rejected(): void
     {
-        $file = tempnam(sys_get_temp_dir(), 'notsock');
-        try {
-            $this->expectException(HandlerException::class);
-            $this->push(['socket' => $file]);
-        } finally {
-            @unlink($file);
-        }
+        $this->withListeningSocket(function (string $dir): void {
+            config(['bridge.channel.allowed_socket_dir' => $dir]);
+            File::put($dir.'/file.sock', '');
+            $this->assertSocketRefused('is not a Unix domain socket', $dir.'/file.sock');
+        });
     }
 
     public function test_symlink_socket_rejected_toctou(): void
     {
-        $target = tempnam(sys_get_temp_dir(), 'realtarget');
-        $link = sys_get_temp_dir().'/sym-'.uniqid().'.sock';
-        symlink($target, $link);
-        try {
-            $this->expectException(HandlerException::class);
-            $this->push(['socket' => $link]);
-        } finally {
-            @unlink($link);
-            @unlink($target);
-        }
+        // The link leads to a real socket: its target could be swapped between check and connect.
+        $this->withListeningSocket(function (string $dir, string $socket): void {
+            config(['bridge.channel.allowed_socket_dir' => $dir]);
+            symlink($socket, $dir.'/link.sock');
+            $this->assertSocketRefused('must not be a symlink', $dir.'/link.sock');
+        });
     }
 
     public function test_localhost_url_dispatch_sends_default_intent_envelope(): void
@@ -476,19 +504,9 @@ class ChannelPushHandlerTest extends TestCase
 
     public function test_channel_socket_fallback_used_when_neither_key_present(): void
     {
-        // Bind a real UDS so validateSocketPath passes; Http::fake intercepts
-        // the actual send, so we only assert the fallback routed to the socket.
-        $socketPath = sys_get_temp_dir().'/fallback-'.uniqid().'.sock';
-        $server = stream_socket_server('unix://'.$socketPath, $errno, $errstr);
-        $this->assertNotFalse($server, "failed to bind UDS: {$errstr}");
-
-        Http::fake(['*' => Http::response('ok', 200)]);
-        try {
-            $this->push(['kind' => 'new_card', 'subject_id' => '42'], channelSocket: $socketPath);
+        $this->withListeningSocket(function (string $dir, string $socket): void {
+            $this->push(['kind' => 'new_card', 'subject_id' => '42'], channelSocket: $socket);
             Http::assertSent(fn ($request) => $request->data() === ['intent' => ['kind' => 'new_card', 'subject_id' => '42']]);
-        } finally {
-            fclose($server);
-            @unlink($socketPath);
-        }
+        });
     }
 }
