@@ -36,7 +36,6 @@ final class WritebackMappingParser
         if (! is_numeric($boardId)) {
             throw new ConfigException("writeback.json: {$this->where} needs a numeric board_id");
         }
-        $boardId = (int) $boardId;
         $rawStages = $this->settings['stages'] ?? [];
         if (! is_array($rawStages)) {
             throw new ConfigException("writeback.json: {$this->where} stages must be an object keyed by outcome");
@@ -57,7 +56,8 @@ final class WritebackMappingParser
         [$writeTokenPath, $writeTokenPathRefusal] = $this->parseWriteTokenPath();
 
         return new WritebackMapping(
-            boardId: $boardId,
+            // Converted late: an oversized number raises an ErrorException here, and would hide the other faults.
+            boardId: (int) $boardId,
             stages: $stages,
             createDependabotCards: $this->isOn('create_dependabot_cards'),
             swimlaneId: $swimlaneId,
@@ -305,7 +305,7 @@ final class WritebackMappingParser
      *
      * @return ?array<int, array{stages: array<string, int>, started_from_stages: ?list<int>, unpark_from_stages: ?list<int>}>
      */
-    private function parseBoards(int $mappedBoardId): ?array
+    private function parseBoards(int|float|string $mappedBoardId): ?array
     {
         $raw = $this->settings['boards'] ?? null;
         if ($raw === null) {
@@ -321,8 +321,8 @@ final class WritebackMappingParser
                 throw new ConfigException("writeback.json: {$this->where} boards has a non-numeric board key '".(is_string($board) ? $board : gettype($board))."' — each key is a kanban board id");
             }
             // It would give the mapped board two stage maps, and nothing says which one holds.
-            if ((int) $board === $mappedBoardId) {
-                throw new ConfigException("writeback.json: {$this->where} boards re-declares board_id {$mappedBoardId} — the mapped board is already the first declared board and `stages` is its stage map; list only the OTHER boards this repo cites cards on");
+            if ((int) $board === (int) $mappedBoardId) {
+                throw new ConfigException("writeback.json: {$this->where} boards re-declares board_id ".(int) $mappedBoardId.' — the mapped board is already the first declared board and `stages` is its stage map; list only the OTHER boards this repo cites cards on');
             }
             // An entry that is not an object is refused like an empty one.
             $entryParser = new self(is_array($entry) ? $entry : [], "{$this->where} boards board {$board}");

@@ -1520,6 +1520,26 @@ class WritebackConfigTest extends TestCase
         $this->assertSame([8, 13], WritebackConfig::load($this->dir)?->mappingFor('owner/repo')?->declaredBoardIds());
     }
 
+    /** Converting such a board_id to an integer raises an ErrorException, which callers do not expect. */
+    #[DataProvider('faultsBesideAnOversizedBoardId')]
+    public function test_another_fault_is_reported_before_an_oversized_board_id_is_converted(string $fault, string $message): void
+    {
+        $this->write('{"mappings":{"owner/repo":{"board_id":1e20,'.$fault.'}}}');
+
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        WritebackConfig::load($this->dir);
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function faultsBesideAnOversizedBoardId(): array
+    {
+        return [
+            'in stages' => ['"stages":{"bogus":1}', "writeback.json: mapping for owner/repo has an unknown stage outcome 'bogus'"],
+            'in the key of a board' => ['"boards":{"x":{"opened":96}}', "writeback.json: mapping for owner/repo boards has a non-numeric board key 'x'"],
+        ];
+    }
+
     public function test_a_fault_inside_a_mapping_is_reported_before_two_keys_naming_one_repo(): void
     {
         $this->write('{"mappings":{"owner/repo":{"board_id":8},"Owner/Repo":{"board_id":"x"}}}');
