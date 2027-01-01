@@ -5,20 +5,24 @@ namespace App\Bridge\Provision;
 /**
  * Outcome of ensuring one subscription. status is one of:
  *  - exists          a live webhook already points at our receiver URL, active,
- *                    with a matching filter (no-op)
+ *                    with a matching filter, and its secret file is usable (no-op)
  *  - created         a new webhook was registered
  *  - would_create    dry-run: a webhook is missing and would be created
  *  - drift           a live webhook at our URL is inactive or filter-drifted,
  *                    and --reconcile was NOT passed (reported, not fixed)
  *  - reconciled      --reconcile fixed the drift (delete + recreate, secret reused)
  *  - would_reconcile dry-run + --reconcile: the drift that would be fixed
- *  - cannot_reconcile drift, but the on-disk secret is unusable so a
- *                    no-rotation-window fix is impossible (operator intervenes) —
- *                    missing, group/world-readable, or present-but-unreadable by this
- *                    process; `detail` names WHICH
+ *  - secret_missing  a live webhook is at our URL, but its secret file here is absent or
+ *                    blank, so the receiver refuses what it sends, and --reconcile was NOT
+ *                    passed (reported, not fixed)
+ *  - secret_renewed  --reconcile fixed the missing secret (same webhook, new secret)
+ *  - would_renew_secret dry-run + --reconcile: the missing secret that would be fixed
+ *  - secret_unusable a live webhook is at our URL, and its secret file here is
+ *                    group/world-readable, or this process cannot see, read or (to renew a
+ *                    missing one) write it
  *
  * `detail` carries the drift kind (inactive / filter_drifted) for the drift /
- * reconcile statuses.
+ * reconcile statuses, and the whole reason for the secret statuses.
  */
 final class ProvisionResult
 {
@@ -58,17 +62,23 @@ final class ProvisionResult
         return new self('would_reconcile', '', $kind);
     }
 
-    /**
-     * $reason is the CALLER'S, rendered verbatim. It used to be a path the template wrapped
-     * in "secret missing at …", which was true for exactly one of the callers: the
-     * insecure-perms refusal was already passing a full message, so a present 0644 secret
-     * was being reported as a missing one, and card#5789 added a third cause (present but
-     * unreadable by this process). A template that asserts absence for all three is a
-     * wrong-but-specific cause — it sends the operator to re-provision a secret that is
-     * sitting right there.
-     */
-    public static function cannotReconcile(string $kind, string $reason): self
+    public static function secretMissing(string $webhookId, string $reason): self
     {
-        return new self('cannot_reconcile', '', "{$kind} ({$reason})");
+        return new self('secret_missing', $webhookId, $reason);
+    }
+
+    public static function secretRenewed(string $webhookId): self
+    {
+        return new self('secret_renewed', $webhookId, '');
+    }
+
+    public static function wouldRenewSecret(string $webhookId): self
+    {
+        return new self('would_renew_secret', $webhookId, '');
+    }
+
+    public static function secretUnusable(string $webhookId, string $reason): self
+    {
+        return new self('secret_unusable', $webhookId, $reason);
     }
 }

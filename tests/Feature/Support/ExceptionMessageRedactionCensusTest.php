@@ -78,6 +78,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'App\Bridge\Exceptions\ToolRefusalException' => 'composed by a board tool from its own refusal vocabulary',
         'App\Bridge\Exceptions\UnreadableFileException' => 'a local file read fault: the subject and path plus a fixed sentence — `permissionsFault()`\'s, or one of `UntrustedPathContents`\'s own refusals (file type, size, inode); both reads are `@`-suppressed, so no PHP warning text reaches it',
         'App\Bridge\Exceptions\UnreadableSecretException' => 'a local secret-file read fault: an UnreadableFileException\'s text over the path this install configured, re-typed by TokenFile',
+        'App\Bridge\Exceptions\WebhookSecretRepairException' => 'one of two fixed sentences; what failed is its `cause`, which its message never repeats',
         'App\Bridge\Scheduling\JobSpecException' => 'composed by JobSpec from options the operator typed',
         'App\Bridge\Validation\EndpointValidationException' => 'composed by this app\'s own endpoint validators from a configured URL or socket path',
         'Error' => 'a PHP engine error (ArgumentCountError from `new $class`) about a classifier class this install configured',
@@ -120,7 +121,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Handlers/ChannelPushHandler.php::validateSocketPath#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/IdleNudge/IdleNudgeConfig.php::fromConfig#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/Provision/WebhookProvisioner.php::ensureMatchedSubscription#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/Provision/WebhookProvisioner.php::usableSecret#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::compareOtherTokens#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::prepare#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Provision/WritebackIdentityOffer.php::prepare#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
@@ -164,6 +165,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         // card#9528: the per-subscription api_base_url validation, which used to throw out of
         // `handle()` and kill `--list` with a stack trace. It catches `ConfigException` only.
         'Console/Commands/Bridge/ProvisionCommand.php::handle#3' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Console/Commands/Bridge/ProvisionCommand.php::handle#4' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ProvisionCommand.php::receiverBaseRefusal#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ProvisionToolsCommand.php::handle#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Console/Commands/Bridge/ReconcileCommand.php::reconcile#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
