@@ -522,6 +522,8 @@ php artisan bridge:replay {id} [--agent=] [--force]   # re-run dispatch for an e
 php artisan bridge:inbox [--hook-format=auto|claude-code|plain]              # surface unseen inbox intents, and the webhook 5xx record (DL-409)
 php artisan bridge:provision [--dry-run] [--list] [--agent=] [--reconcile] [--allow-unreachable-receiver]
                                                                             # ensure kanban subscriptions (--reconcile fixes drift);
+                                                                            #   exits 1 and says what to do when a board has the webhook
+                                                                            #   but its secret file is missing or unusable here;
                                                                             #   offers a missing writeback identity_id (DL-369);
                                                                             #   refuses a receiver URL this app would not route unless
                                                                             #   --allow-unreachable-receiver (DL-377); refuses outright a

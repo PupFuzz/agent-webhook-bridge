@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Bridge;
 
+use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\InsecureSecretPermsException;
 use App\Bridge\Exceptions\UnreadableSecretException;
@@ -33,7 +34,9 @@ use Throwable;
  * GitHub, whose webhooks are configured in repo settings) are skipped with a
  * non-zero exit. `--reconcile` fixes inactive / filter-drifted subscriptions
  * (delete + recreate reusing the secret); without it, drift is reported with a
- * non-zero exit. URL-drift orphan cleanup is manual (no local registry — the
+ * non-zero exit. A live subscription whose secret file is missing or unusable here
+ * is reported with a non-zero exit in every mode but `--list`, and is not changed.
+ * URL-drift orphan cleanup is manual (no local registry — the
  * live API is the source of truth).
  *
  * A receiver base `bridge:check` rejects as a URL is REFUSED for the whole run, in every mode
@@ -167,7 +170,7 @@ class ProvisionCommand extends BridgeCommand
                         $sub->eventFilter ?: null, (bool) $this->option('dry-run'), (bool) $this->option('reconcile'),
                     );
                     $this->reportResult($label, $result, $shown);
-                    if (in_array($result->status, ['drift', 'cannot_reconcile'], true)) {
+                    if (in_array($result->status, ['drift', 'secret_missing', 'secret_unusable'], true)) {
                         $rc = self::FAILURE;   // operator must act (re-run with --reconcile, or fix the secret)
                     }
                 } catch (Throwable $e) {
@@ -451,7 +454,12 @@ class ProvisionCommand extends BridgeCommand
             'would_create' => $this->line("{$label} DRY-RUN — would create → {$url}"),
             'reconciled' => $this->info("{$label} RECONCILED ({$result->detail}) — webhook id={$result->webhookId} → {$url}"),
             'would_reconcile' => $this->line("{$label} DRY-RUN — would reconcile ({$result->detail}) → {$url}"),
-            'cannot_reconcile' => $this->error("{$label} CANNOT RECONCILE — {$result->detail}; delete the live webhook and re-run to create fresh"),
+            'secret_missing' => $this->error(OutputFormatter::escape(
+                "{$label} SECRET MISSING — webhook id={$result->webhookId} exists on the board, but {$result->detail}, so this bridge refuses every event the board sends. Nothing was changed. "
+                .'If you still have the file (a backup, or the host this install came from), put it back there with mode 600 and re-run. '
+                ."Otherwise delete the webhook with DELETE <BRIDGE_KANBAN_API_BASE_URL>/webhooks/{$result->webhookId}.json and a token that may manage the webhooks of that board, then re-run as ".EnvRemedy::RECEIVER_USER.': it creates a new webhook and a new secret file'
+            )),
+            'secret_unusable' => $this->error(OutputFormatter::escape("{$label} SECRET NOT USABLE — webhook id={$result->webhookId} exists on the board, but {$result->detail}. Nothing was changed")),
             default => $this->warn("{$label} DRIFT ({$result->detail}) — webhook id={$result->webhookId}; re-run with --reconcile to fix"),
         };
     }

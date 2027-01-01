@@ -83,6 +83,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Fixed
 
+- **card#16176** — **`bridge:provision` no longer says that all is well when a kanban board has the webhook but its secret file is missing on this install.** The bridge refuses every event of such a board. `bridge:check` sent you to `bridge:provision`, which then printed `EXISTS` and repaired nothing.
+  - It now prints `SECRET MISSING` with the path of the file and how to repair it, and exits 1. An empty secret file counts as missing. The other boards in the same run are handled as before.
+  - It prints `SECRET NOT USABLE` and exits 1 when other users can read the file, or when the user who runs the command cannot see or read it. If you run it as another user than the receiver, this can appear on a board that works: run it again as the receiver's user.
+  - Both lines also replace `DRIFT` and `CANNOT RECONCILE` where the webhook is switched off or its filter differs and the secret file has one of these faults. `--dry-run --reconcile` no longer promises a repair in that case.
+  - If a script runs `bridge:provision` and reads its exit status, it can now fail on a board that was already broken.
 - **card#16109** (#1291) — **`bridge:check` no longer stops with a stack trace when `BRIDGE_DIR`, `BRIDGE_CONFIG_DIR` and `BRIDGE_STATE_DIR` are all missing from `.env`.** It now shows the missing setting as a `FAIL` line with its fix, and runs the other checks, so on a new install you see everything that is wrong in one run.
   - A check that reads the bridge's state files is shown as `UNVALIDATED` from the point where it needs them. What it found before that point stays in the report.
   - The exit status is still 1. An install that has one of these settings gets the same report as before.
