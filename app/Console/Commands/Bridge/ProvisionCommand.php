@@ -6,6 +6,7 @@ use App\Bridge\Check\EnvRemedy;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\InsecureSecretPermsException;
 use App\Bridge\Exceptions\UnreadableSecretException;
+use App\Bridge\Exceptions\WebhookNotRecreatedException;
 use App\Bridge\Provision\KanbanProvisionClient;
 use App\Bridge\Provision\ProvisionResult;
 use App\Bridge\Provision\WebhookProvisioner;
@@ -34,10 +35,11 @@ use Throwable;
  * GitHub, whose webhooks are configured in repo settings) are skipped with a
  * non-zero exit. `--reconcile` fixes inactive / filter-drifted subscriptions
  * (delete + recreate reusing the secret); without it, drift is reported with a
- * non-zero exit. A live subscription whose secret file is missing or unusable here
- * is reported with a non-zero exit in every mode but `--list`, and is not changed.
- * URL-drift orphan cleanup is manual (no local registry — the
- * live API is the source of truth).
+ * non-zero exit. A live subscription whose secret file is missing or blank here is
+ * reported the same way, and `--reconcile` replaces it with a new webhook and a new
+ * secret. One whose secret file this run cannot see, read or trust is reported with a
+ * non-zero exit in every mode but `--list`, and never changed. URL-drift orphan cleanup
+ * is manual (no local registry — the live API is the source of truth).
  *
  * A receiver base `bridge:check` rejects as a URL is REFUSED for the whole run, in every mode
  * but `--list`, before anything is sent upstream or written locally — see
@@ -50,7 +52,7 @@ class ProvisionCommand extends BridgeCommand
 {
     private const ALLOW_UNREACHABLE_RECEIVER = 'allow-unreachable-receiver';
 
-    protected $signature = 'bridge:provision {--agent= : limit to one agent} {--dry-run : preview, change nothing} {--list : show live subscriptions and exit} {--reconcile : fix inactive/filter-drifted subscriptions (delete + recreate, reusing the secret)} {--'.self::ALLOW_UNREACHABLE_RECEIVER.' : register a receiver URL even though it reaches no receiver route in this app (e.g. an install behind a proxy that rewrites the request path)}';
+    protected $signature = 'bridge:provision {--agent= : limit to one agent} {--dry-run : preview, change nothing} {--list : show live subscriptions and exit} {--reconcile : fix inactive/filter-drifted subscriptions (delete + recreate, reusing the secret), and replace a webhook whose secret file is missing or empty (delete + recreate, new secret)} {--'.self::ALLOW_UNREACHABLE_RECEIVER.' : register a receiver URL even though it reaches no receiver route in this app (e.g. an install behind a proxy that rewrites the request path)}';
 
     protected $description = 'Register webhook subscriptions on kanban-board for each agent config';
 
@@ -179,7 +181,11 @@ class ProvisionCommand extends BridgeCommand
                     // `RequestException` carrying the kanban RESPONSE BODY, there is no
                     // `Finding` and no renderer in the path, and Guzzle's body-summary gate
                     // passes `\r` (card#9121, DL-366).
-                    $this->error("{$label} API error: ".UntrustedText::forOperator($this->apiErrorText($e, $receiverUrl, $shown)));
+                    $cause = $e instanceof WebhookNotRecreatedException ? $e->cause : $e;
+                    $this->error("{$label} API error: ".UntrustedText::forOperator($this->apiErrorText($cause, $receiverUrl, $shown)));
+                    if ($cause !== $e) {
+                        $this->error("{$label} NO WEBHOOK — the old webhook was deleted and the new one was not confirmed, so the board may have none for this install; run the same command again to create it");
+                    }
                     $rc = self::FAILURE;
                 }
             }
@@ -457,8 +463,10 @@ class ProvisionCommand extends BridgeCommand
             'secret_missing' => $this->error(OutputFormatter::escape(
                 "{$label} SECRET MISSING — webhook id={$result->webhookId} exists on the board, but {$result->detail}, so this bridge refuses every event the board sends. Nothing was changed. "
                 .'If you still have the file (a backup, or the host this install came from), put it back there with mode 600 and re-run. '
-                ."Otherwise delete the webhook with DELETE <BRIDGE_KANBAN_API_BASE_URL>/webhooks/{$result->webhookId}.json and a token that may manage the webhooks of that board, then re-run as ".EnvRemedy::RECEIVER_USER.': it creates a new webhook and a new secret file'
+                .'Otherwise re-run with --reconcile as '.EnvRemedy::RECEIVER_USER.': it replaces the webhook and writes a new secret file, and a copy of the old file then no longer works'
             )),
+            'replaced' => $this->info("{$label} REPLACED (secret was missing) — webhook id={$result->webhookId}, new secret file written → {$url}"),
+            'would_replace' => $this->line("{$label} DRY-RUN — would replace webhook id={$result->webhookId} and write a new secret file (secret is missing) → {$url}"),
             'secret_unusable' => $this->error(OutputFormatter::escape("{$label} SECRET NOT USABLE — webhook id={$result->webhookId} exists on the board, but {$result->detail}. Nothing was changed")),
             default => $this->warn("{$label} DRIFT ({$result->detail}) — webhook id={$result->webhookId}; re-run with --reconcile to fix"),
         };

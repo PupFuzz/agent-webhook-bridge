@@ -13,9 +13,13 @@ namespace App\Bridge\Provision;
  *  - reconciled      --reconcile fixed the drift (delete + recreate, secret reused)
  *  - would_reconcile dry-run + --reconcile: the drift that would be fixed
  *  - secret_missing  a live webhook is at our URL, but its secret file here is absent or
- *                    blank, so the receiver refuses what it sends
+ *                    blank, so the receiver refuses what it sends, and --reconcile was NOT
+ *                    passed (reported, not fixed)
+ *  - replaced        --reconcile fixed the missing secret (delete + recreate, new secret)
+ *  - would_replace   dry-run + --reconcile: the missing secret that would be fixed
  *  - secret_unusable a live webhook is at our URL, and its secret file here is
- *                    group/world-readable, or this process cannot see or read it
+ *                    group/world-readable, or this process cannot see, read or (to replace a
+ *                    missing one) write it
  *
  * `detail` carries the drift kind (inactive / filter_drifted) for the drift /
  * reconcile statuses, and the whole reason for the secret statuses.
@@ -61,6 +65,16 @@ final class ProvisionResult
     public static function secretMissing(string $webhookId, string $reason): self
     {
         return new self('secret_missing', $webhookId, $reason);
+    }
+
+    public static function replaced(string $webhookId): self
+    {
+        return new self('replaced', $webhookId, '');
+    }
+
+    public static function wouldReplace(string $webhookId): self
+    {
+        return new self('would_replace', $webhookId, '');
     }
 
     public static function secretUnusable(string $webhookId, string $reason): self

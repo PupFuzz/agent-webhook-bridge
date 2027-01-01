@@ -3,6 +3,7 @@
 namespace App\Bridge\Provision;
 
 use App\Bridge\Exceptions\UnreadableSecretException;
+use App\Bridge\Exceptions\WebhookNotRecreatedException;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\ReceiverUrl;
@@ -10,6 +11,7 @@ use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Support\TokenFile;
+use Closure;
 use Throwable;
 
 /**
@@ -91,6 +93,9 @@ final class WebhookProvisioner
      * unless --reconcile, which fixes it by delete + recreate REUSING the on-disk secret (no
      * rotation window: the receiver keeps verifying the same key).
      *
+     * With no secret at all (absent or blank) there is nothing to reuse, and kanban never shows
+     * one again, so --reconcile replaces the webhook with one that has a new secret.
+     *
      * @param  ?list<string>  $eventFilter
      * @param  array<string, mixed>  $match
      */
@@ -105,10 +110,26 @@ final class WebhookProvisioner
         array $match,
     ): ProvisionResult {
         $id = (string) ($match['id'] ?? '?');
+        $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
 
-        $secret = $this->usableSecret(SecretPath::for($this->secretDir, $provider, $scopeId), $id);
+        $secret = $this->usableSecret($secretPath, $id);
         if ($secret instanceof ProvisionResult) {
-            return $secret;
+            if (! $reconcile || $secret->status !== 'secret_missing') {
+                return $secret;
+            }
+            $unwritable = $this->unwritableSecret($secretPath, $id);
+            if ($unwritable !== null) {
+                return $unwritable;
+            }
+            if ($dryRun) {
+                return ProvisionResult::wouldReplace($id);
+            }
+            BridgePaths::ensureDir(dirname($secretPath));
+
+            return ProvisionResult::replaced($this->recreate(
+                $client, $match['id'] ?? $id,
+                fn (): array => $this->createWithSecret($client, $provider, $scopeId, $receiverUrl, $eventFilter),
+            ));
         }
 
         $active = (bool) ($match['active'] ?? true);
@@ -127,10 +148,47 @@ final class WebhookProvisioner
             return ProvisionResult::wouldReconcile($kind);
         }
 
-        $client->deleteWebhook($match['id'] ?? $id);
-        $created = $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter);
+        return ProvisionResult::reconciled($kind, $this->recreate(
+            $client, $match['id'] ?? $id,
+            fn (): array => $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter),
+        ));
+    }
 
-        return ProvisionResult::reconciled($kind, (string) ($created['id'] ?? '?'));
+    /**
+     * Delete the old webhook, then create its replacement, and answer the new id.
+     *
+     * The delete comes before a new secret is written, never after. A run that is stopped between
+     * the two leaves no webhook, which the next run creates; in the other order it would leave the
+     * old webhook beside a secret it was not registered with, which every later run takes for a
+     * subscription in order.
+     *
+     * @param  Closure(): array<string, mixed>  $create
+     *
+     * @throws WebhookNotRecreatedException when the old webhook is gone and the create failed
+     */
+    private function recreate(KanbanProvisionClient $client, int|string $oldId, Closure $create): string
+    {
+        $client->deleteWebhook($oldId);
+
+        try {
+            return (string) ($create()['id'] ?? '?');
+        } catch (Throwable $e) {
+            throw new WebhookNotRecreatedException($e);
+        }
+    }
+
+    /**
+     * Asked before the old webhook is deleted: a user who cannot write the new secret file is
+     * refused with the webhook still there.
+     */
+    private function unwritableSecret(string $path, string $webhookId): ?ProvisionResult
+    {
+        $target = is_file($path) ? $path : dirname($path);
+        if (! file_exists($target) || is_writable($target)) {
+            return null;
+        }
+
+        return ProvisionResult::secretUnusable($webhookId, 'this user cannot write '.PastedSecretShape::displayPathSetting($target).', so it cannot make a new secret file — run this command as the user the receiver runs as');
     }
 
     /**
