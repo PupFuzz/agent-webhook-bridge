@@ -75,8 +75,10 @@ class SpawnDetachedHandlerTest extends TestCase
 
     public function test_non_string_cmd_entry_throws(): void
     {
+        // The program is on the allowlist, so only the check of the arguments can refuse.
         $this->expectException(HandlerException::class);
-        $this->spawn(['cmd' => ['echo', 123]]);
+        $this->expectExceptionMessage('entries must all be strings');
+        $this->spawn(['cmd' => [$this->touch, 123], 'cwd' => $this->dir]);
     }
 
     public function test_program_not_in_allowlist_throws(): void

@@ -4,6 +4,7 @@ namespace Tests\Feature\Support;
 
 use App\Bridge\Support\BridgePaths;
 use Illuminate\Support\Facades\File;
+use Tests\Support\LockProbe;
 use Tests\TestCase;
 
 /**
@@ -44,14 +45,7 @@ class BridgePathsSeenLockedTest extends TestCase
         $lockWasFreeMidTransform = null;
 
         BridgePaths::updateSeenLocked($this->path, function (array $ids) use (&$lockWasFreeMidTransform) {
-            // A separate open file description contends for flock exactly as another
-            // process (a concurrent prune sweep) would — a real probe, not a mock.
-            $other = fopen($this->path, 'c+');
-            $lockWasFreeMidTransform = flock($other, LOCK_EX | LOCK_NB);
-            if ($lockWasFreeMidTransform) {
-                flock($other, LOCK_UN);
-            }
-            fclose($other);
+            $lockWasFreeMidTransform = LockProbe::isFree($this->path);
 
             return [...$ids, 'c'];
         });
