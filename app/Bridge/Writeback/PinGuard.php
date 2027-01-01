@@ -74,7 +74,7 @@ use Illuminate\Support\Facades\Log;
  * lifecycle act and not a field, and card#8557 widened it again by the NAME. Everything
  * outside that const still lands on a pinned card BY DESIGN, not by omission — which is
  * what keeps the correlation-ref stamp
- * (`KanbanMoveCardHandler::stampCorrelationRefs()`) running on a refused move, the
+ * ({@see CorrelationRefStamper}) running on a refused move, the
  * property DL-178's own annotation depends on. ⛔ WHICH PRODUCERS those are is NOT restated
  * here. An earlier draft of this clause named a subset of them and called ITSELF the roster,
  * which is what an auditor reads as a complete list — and the prose roster the card#8557

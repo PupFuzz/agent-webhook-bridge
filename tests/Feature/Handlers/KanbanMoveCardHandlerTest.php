@@ -1565,9 +1565,7 @@ class KanbanMoveCardHandlerTest extends TestCase
         // ⚑ The 403 slug is the NARROWED one (card#8375): the board-scoped check has already
         // read this id back off the mapped board, so a foreign card id is excluded here and
         // the slug names the one cause left. Since card#8415 the `kanban_block_reason`
-        // overlay makes the same check and narrows the same way; the two-cause slug now
-        // belongs to no shipped arm and is pinned in `RefusalContextTest` as the honest
-        // answer for an arm that makes no such check.
+        // overlay makes the same check and narrows the same way.
         $this->writeWritebackWithAlert();
         $this->writeToken();
         Http::fake([
@@ -1667,8 +1665,7 @@ class KanbanMoveCardHandlerTest extends TestCase
         // this id on the mapped board, so the foreign half is ruled out by a measurement and
         // the message must say so: a text still offering both would send the operator hunting
         // a cause this arm can no longer have. card#8415 wired the same check into the
-        // `kanban_block_reason` overlay, so its text was reversed the same way; what still
-        // pins the two-cause slug's existence is `RefusalContextTest`, not a shipped arm.
+        // `kanban_block_reason` overlay, so its text was reversed the same way.
         $this->writeWriteback();
         $this->writeToken();
         Log::spy();
@@ -3908,7 +3905,7 @@ pull request it already names', $notes[0]);
      * ⛔ THE POPULATION IS EVERY OUTCOME THE HANDLER CAN RECEIVE, NOT THE PR-DRIVEN ONES ALONE,
      * and it is read off the code rather than chosen: `WritebackConfig::OUTCOMES` plus the
      * handler-internal `reopened` (DL-195), which has no config stage of its own and resolves
-     * to `opened`'s at `KanbanMoveCardHandler::handle()`. The docs claim the refusal is taken
+     * to `opened`'s in `CardMoveRequest::stageOutcome()`. The docs claim the refusal is taken
      * on every one of them; a provider missing two of them made that claim an assertion rather
      * than a control, and
      * unlike the pin — whose `started` / `reopened` behaviour is governed by the DL-194 and
