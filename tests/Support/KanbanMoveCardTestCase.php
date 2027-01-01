@@ -43,14 +43,19 @@ abstract class KanbanMoveCardTestCase extends TestCase
             'bridge.secret_dir' => $this->dir,
             'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
         ]);
-        File::put($this->dir.'/kanban/writeback-token', 'wb-token');
-        chmod($this->dir.'/kanban/writeback-token', 0o600);
+        $this->writeToken();
     }
 
     protected function tearDown(): void
     {
         File::deleteDirectory($this->dir);
         parent::tearDown();
+    }
+
+    private function writeToken(): void
+    {
+        File::put($this->dir.'/kanban/writeback-token', 'wb-token');
+        chmod($this->dir.'/kanban/writeback-token', 0o600);
     }
 
     protected function writeWriteback(array $stages = ['merged' => 52], array $extra = []): void

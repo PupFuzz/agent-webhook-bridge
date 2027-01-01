@@ -87,16 +87,16 @@ class KanbanMoveCardNoRegressionTest extends KanbanMoveCardTestCase
     }
 
     /**
-     * This test and the three below are ONE measurement. Each drives the same backward move and they differ
-     * only in what the preload read answered: three fail open and must SAY so, each with its own cause, and
-     * the fourth refuses in silence. The `reason` is asserted by VALUE, because the causes need different
-     * operator actions.
+     * An `opened` event on a card at Released (53), with the log spied on. The move to In Review (50) is the
+     * one the guard refuses when it can read the order.
+     *
+     * @param  array<string, mixed>  $preloadData
      */
-    public function test_an_unreadable_preload_body_says_the_guard_failed_open_and_still_moves(): void
+    private function assertReleasedCardMovesBackWhenPreloadAnswers(array $preloadData): void
     {
         $this->writeAllOutcomes();
         Http::fake([
-            '*/boards/8/preload.json' => Http::response(['data' => []]),
+            '*/boards/8/preload.json' => Http::response(['data' => $preloadData]),
             '*/tasks/5.json' => Http::response(['data' => ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 53, 'block_reason' => null, 'tags' => []]]),
         ]);
         Log::spy();
@@ -104,6 +104,18 @@ class KanbanMoveCardNoRegressionTest extends KanbanMoveCardTestCase
         $this->handle($this->payload(['outcome' => 'opened']));
 
         Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && $r->data() === ['workflow_stage_id' => 50]);
+    }
+
+    /**
+     * This test and the three below are ONE measurement. Each drives the same backward move and they differ
+     * only in what the preload read answered: three fail open and must SAY so, each with its own cause, and
+     * the fourth refuses in silence. The `reason` is asserted by VALUE, because the causes need different
+     * operator actions.
+     */
+    public function test_an_unreadable_preload_body_says_the_guard_failed_open_and_still_moves(): void
+    {
+        $this->assertReleasedCardMovesBackWhenPreloadAnswers([]);
+
         Log::shouldHaveReceived('warning')->withArgs(
             fn (string $m, array $c) => str_contains($m, 'for the no-regression guard — allowing the move')
                 && $c['board'] === 8
@@ -122,16 +134,8 @@ class KanbanMoveCardNoRegressionTest extends KanbanMoveCardTestCase
     {
         // `workflows: []` is a readable answer: the guard still cannot order the move and says so, but
         // there is no degraded read to chase, so the client stays quiet.
-        $this->writeAllOutcomes();
-        Http::fake([
-            '*/boards/8/preload.json' => Http::response(['data' => ['workflows' => []]]),
-            '*/tasks/5.json' => Http::response(['data' => ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 53, 'block_reason' => null, 'tags' => []]]),
-        ]);
-        Log::spy();
+        $this->assertReleasedCardMovesBackWhenPreloadAnswers(['workflows' => []]);
 
-        $this->handle($this->payload(['outcome' => 'opened']));
-
-        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && $r->data() === ['workflow_stage_id' => 50]);
         Log::shouldHaveReceived('warning')->withArgs(
             fn (string $m, array $c) => str_contains($m, 'for the no-regression guard — allowing the move')
                 && $c['reason'] === 'stage_order_empty'
@@ -146,19 +150,11 @@ class KanbanMoveCardNoRegressionTest extends KanbanMoveCardTestCase
     {
         // The order read fine, and `writeback.json` names a stage this board does not carry: the mapping is
         // stale.
-        $this->writeAllOutcomes();
-        Http::fake([
-            '*/boards/8/preload.json' => Http::response(['data' => ['workflows' => [['id' => 11, 'stages' => [
-                ['id' => 49, 'position' => 3072.0],
-                ['id' => 50, 'position' => 4096.0],
-            ]]]]]),
-            '*/tasks/5.json' => Http::response(['data' => ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 53, 'block_reason' => null, 'tags' => []]]),
-        ]);
-        Log::spy();
+        $this->assertReleasedCardMovesBackWhenPreloadAnswers(['workflows' => [['id' => 11, 'stages' => [
+            ['id' => 49, 'position' => 3072.0],
+            ['id' => 50, 'position' => 4096.0],
+        ]]]]);
 
-        $this->handle($this->payload(['outcome' => 'opened']));
-
-        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && $r->data() === ['workflow_stage_id' => 50]);
         Log::shouldHaveReceived('warning')->withArgs(
             fn (string $m, array $c) => str_contains($m, 'for the no-regression guard — allowing the move')
                 && $c['reason'] === 'stage_not_on_board'
