@@ -27,7 +27,7 @@ use Tests\Support\CiAwaitFixture;
 use Tests\TestCase;
 
 /**
- * The `ci_settled` wake end to end (card#11200 / DL-452): registration through the board-tools
+ * The `ci_settled` wake end to end: registration through the board-tools
  * dispatcher, detection through the real webhook route, and expiry through the sweep job — with
  * GitHub and both seats' channels faked and every other request refused (`Tests\TestCase` runs
  * `Http::preventStrayRequests()`).
@@ -56,7 +56,7 @@ class CiAwaitTest extends TestCase
     private array $jobsRefused = [];
 
     /**
-     * What a one-run read (`GET …/actions/runs/{id}`, card#12197) answers: `run id => HTTP status`.
+     * What a one-run read (`GET …/actions/runs/{id}`) answers: `run id => HTTP status`.
      * A run not named here answers 200 on {@see SHA} — it still exists.
      *
      * @var array<int, int>
@@ -128,7 +128,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * card#11283 / DL-461: a seat that loops register/cancel spends no GitHub quota past its
+     * A seat that loops register/cancel spends no GitHub quota past its
      * budget. The cooldown cannot stop it — it keys on stored rows, and cancel deletes the row —
      * so the per-seat bound does, and it STORES the await rather than refusing it.
      */
@@ -475,7 +475,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame($before->created_at->toIso8601String(), $after->created_at->toIso8601String());
     }
 
-    // ---- a consistent run list (round 1, MAJOR) -------------------------------------------
+    // ---- a consistent run list ------------------------------------------------------------
 
     public function test_a_run_created_between_pages_is_a_failed_read_not_a_settle(): void
     {
@@ -519,7 +519,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * Round 2, MAJOR. One run created AND one deleted between pages keep `total_count` (101) and
+     * One run created AND one deleted between pages keep `total_count` (101) and
      * the distinct-id total (101) intact, so only reading page 1 again sees the new run.
      */
     public function test_a_run_created_and_another_deleted_between_pages_is_a_failed_read_not_a_settle(): void
@@ -541,7 +541,7 @@ class CiAwaitTest extends TestCase
         $this->assertSentRunsReads(3);
     }
 
-    // ---- the delivered run (round 1, MINOR 2) --------------------------------------------
+    // ---- the delivered run --------------------------------------------------------------
 
     public function test_the_delivered_run_counts_as_completed_where_the_list_still_says_in_progress(): void
     {
@@ -556,7 +556,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * card#12197: a list that does not carry the run just delivered is partial — it is not added to
+     * A list that does not carry the run just delivered is partial — it is not added to
      * the list and settled on. The sweep's read, once the list carries it, settles the head.
      */
     public function test_a_list_that_does_not_carry_the_delivered_run_is_a_failed_read_and_the_sweep_settles_it(): void
@@ -576,7 +576,7 @@ class CiAwaitTest extends TestCase
         $this->assertCount(2, $lines[0]['payload']['runs']);
     }
 
-    /** Round 2, item 1: a delivery for attempt 1 must not finish attempt 2 of the same run. */
+    /** A delivery for attempt 1 must not finish attempt 2 of the same run. */
     public function test_a_delivery_for_an_earlier_attempt_does_not_complete_a_re_run(): void
     {
         $this->seedAwait('seat-a');
@@ -598,7 +598,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame(['ci_settled'], array_column($this->inbox(), 'kind'));
     }
 
-    // ---- only runs a commit started (card#11958) ------------------------------------------
+    // ---- only runs a commit started -------------------------------------------------------
 
     /** A nightly run still going on the awaited head is not this commit's CI and holds nothing open. */
     public function test_a_scheduled_run_still_in_progress_does_not_hold_the_settle(): void
@@ -614,7 +614,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame(['CI'], array_column($lines[0]['payload']['runs'], 'workflow'), 'a run no commit started is not listed');
     }
 
-    /** A CVE published overnight reds the scheduled audit; the awaited commit changed nothing, so its wait is not red. */
+    /** A scheduled audit can fail for a reason the awaited commit did not cause, so its wait is not red. */
     public function test_scheduled_and_dispatched_failures_do_not_turn_the_verdict_red(): void
     {
         $this->seedAwait('seat-a');
@@ -650,7 +650,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * One workflow on `push` AND `schedule` (this repo's security.yml): the nightly run is the newer
+     * One workflow on `push` AND `schedule`: the nightly run is the newer
      * run of the workflow on main's tip. It must not supersede the push run that judged the commit —
      * the commit's own failure still turns the wait red.
      */
@@ -684,17 +684,16 @@ class CiAwaitTest extends TestCase
         $this->assertCount(1, $lines[0]['payload']['runs']);
     }
 
-    // ---- a run list missing runs already known on the head (card#12197) ---------------------
+    // ---- a run list missing runs already known on the head --------------------------------
 
-    /** Eight runs: run 1 completed, runs 2-8 still going — what the first read of sola-backend#950 saw. */
+    /** Eight runs: run 1 completed, runs 2-8 still going. */
     private function eightRunsMostlyOpen(): array
     {
         return $this->runs(array_map(static fn (int $i): array => ["W{$i}", $i === 1 ? 'completed' : 'in_progress', $i === 1 ? 'success' : null], range(1, 8)));
     }
 
     /**
-     * rt#590 (sola-backend#950): a read saw eight runs, a later read of the same head listed only one
-     * of them, completed. That one-run list is not the head's CI finishing, so nothing is sent; the
+     * A read saw eight runs, a later read of the same head lists only one of them, completed. That one-run list is not the head's CI finishing, so nothing is sent; the
      * await is kept, recorded as a failed read, and read again.
      */
     public function test_a_later_read_listing_fewer_runs_than_an_earlier_one_is_a_failed_read_not_a_settle(): void
@@ -727,9 +726,8 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * The delivered run was appended to a list that did not carry it, so an EMPTY list read for a
-     * delivery became a one-run list holding just the delivered run — completed, and so settled.
-     * All eight runs known on the head, the delivered one included, make it a failed read instead.
+     * The delivered run is never added to a list that does not carry it: an empty list omits all
+     * eight runs known on the head, the delivered one included, so it is a failed read.
      */
     public function test_an_empty_list_read_for_a_delivery_does_not_settle_on_the_delivered_run_alone(): void
     {
@@ -774,10 +772,8 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * rt#590 c-6344280919: every early ci_settled carried ONE run, the one whose completion had just
-     * been delivered, and the list read for it was empty. No earlier read saw any run here — the
-     * registration read an empty list too — yet the delivered run itself is known, so an empty list
-     * is partial.
+     * No earlier read saw any run — the registration read an empty list too — yet the delivered run
+     * itself is known, so an empty list is partial.
      */
     public function test_an_empty_list_read_for_a_delivery_with_no_earlier_read_of_any_run_does_not_settle(): void
     {
@@ -813,9 +809,8 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * The toolkit reproduction: the registration read four runs, none completed; the read for the
-     * first run's completion listed only that run. The registration's own read made the other three
-     * known.
+     * The registration read four runs, none completed; the read for the first run's completion lists
+     * only that run. The registration's own read made the other three known.
      */
     public function test_runs_the_registration_read_are_known_to_the_read_a_later_delivery_makes(): void
     {
@@ -840,7 +835,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * Review of PR #969: two reads of one head overlap. The inner one answers eight runs and records
+     * Two reads of one head overlap. The inner one answers eight runs and records
      * them; the outer one, which loaded the await before that, answers one open run. Its write must
      * not replace the eight with its one — or a third read listing that one run completed settles
      * with seven still open — and its own read must be judged against the eight, read under the
@@ -998,12 +993,11 @@ class CiAwaitTest extends TestCase
         $this->assertSame(0, CiAwait::query()->count());
     }
 
-    // ---- a completed run whose job is still running (card#12072) --------------------------
+    // ---- a completed run whose job is still running ---------------------------------------
 
     /**
-     * rt#638, as reported from the Actions API: the run list said `completed` / `success` while the run's own jobs read
-     * still had a job `in_progress` — the read `ci-read` makes. A registration then must wait, not
-     * send a GREEN ci_settled and forget the await.
+     * The run list can say `completed` / `success` while the run's own jobs read still has a job
+     * `in_progress`. A registration then must wait, not send a GREEN ci_settled and forget the await.
      */
     public function test_a_registration_whose_run_is_completed_but_a_job_still_runs_waits_and_sends_nothing(): void
     {
@@ -1053,7 +1047,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * The follow-up the report lost: nothing more is delivered once the run has said `completed`,
+     * Nothing more is delivered once the run has said `completed`,
      * so the sweep's read after the job finishes is what settles it — exactly once, and a later
      * pass and a re-delivery send nothing more.
      */
@@ -1082,7 +1076,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * card#12089: a job that holds the wait is recorded on the await, and the expiry names it — it
+     * A job that holds the wait is recorded on the await, and the expiry names it — it
      * does not say a run was unfinished, nor that a read failed.
      */
     public function test_an_await_held_by_an_open_job_records_it_and_its_expiry_names_the_job(): void
@@ -1204,7 +1198,7 @@ class CiAwaitTest extends TestCase
         $this->assertStringContainsString('404', (string) CiAwait::query()->sole()->last_error);
     }
 
-    // ---- the level-triggered sweep (round 4) ---------------------------------------------
+    // ---- the level-triggered sweep --------------------------------------------------------
 
     /** A lost final delivery: the read answered `waiting`, nothing else arrives, and the sweep settles it once S has passed. */
     public function test_an_await_whose_final_delivery_is_lost_is_settled_by_the_next_eligible_sweep(): void
@@ -1225,7 +1219,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * H1 (round 4 design read): seat B registers while the final delivery's read is in flight, reads
+     * Seat B registers while the final delivery's read is in flight, reads
      * for itself while the list still lags (`in_progress`), and the delivery claims only the await it
      * loaded. Nothing marks B; the sweep reads its head once the read is S old.
      */
@@ -1279,7 +1273,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame([$heads['never'][0], $heads['older'][0], $heads['old'][0]], $this->readHeads(), 'a head read within S is not read again');
     }
 
-    /** Round 4 NIT: a head the HAVING leaves out is not read, and the pass does not count it as read. */
+    /** A rate-limited head is left out of the pass's query, so the pass does not count it as read. */
     public function test_a_head_any_of_whose_awaits_is_rate_limited_is_neither_read_nor_counted_by_the_sweep(): void
     {
         $this->seedAwait('seat-a');
@@ -1522,7 +1516,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame('2026-10-03T10:02:00.000Z', $result['retry_not_before'] ?? null);
     }
 
-    // ---- what the tool may say after the store (round 1, MINOR 3) ------------------------
+    // ---- what the tool may say after the store --------------------------------------------
 
     public function test_a_failure_after_the_await_is_stored_answers_unmeasured_and_keeps_the_await(): void
     {
@@ -1703,7 +1697,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame($expected, $answer);
     }
 
-    // ---- quota (round 1, MINOR 4) --------------------------------------------------------
+    // ---- quota ----------------------------------------------------------------------------
 
     public function test_a_new_await_past_the_per_seat_cap_is_refused_and_a_refresh_is_not(): void
     {
@@ -1775,7 +1769,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame(['ci_settled'], array_column($this->inbox(), 'kind'));
     }
 
-    /** Round 2, item 5: a secondary limit is a 403 whose Remaining is not 0 but which says Retry-After. */
+    /** A secondary limit is a 403 whose Remaining is not 0 but which says Retry-After. */
     public function test_a_403_carrying_retry_after_is_a_rate_limit_with_its_reset(): void
     {
         $this->seedAwait('seat-a');
@@ -1829,7 +1823,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame(0, CiAwait::query()->count(), 'a registration skipped by a rate limit is read by the sweep after the reset');
     }
 
-    /** MINOR: a secondary-limit 403 carries Retry-After AND a primary reset an hour out; the short one is the wait. */
+    /** A secondary-limit 403 carries Retry-After AND a primary reset an hour out; the short one is the wait. */
     public function test_retry_after_wins_over_a_far_primary_reset_on_a_secondary_limit(): void
     {
         $this->seedAwait('seat-a');
@@ -1869,7 +1863,7 @@ class CiAwaitTest extends TestCase
         $this->assertSame('2026-10-03T10:01:30+00:00', CiAwait::query()->sole()->retry_not_before?->toIso8601String());
     }
 
-    // ---- case (round 1, MINOR 5) and pr bound (MINOR 6) ----------------------------------
+    // ---- case and pr bound ----------------------------------------------------------------
 
     public function test_repo_spellings_that_differ_only_in_case_name_one_await(): void
     {
@@ -1974,28 +1968,18 @@ class CiAwaitTest extends TestCase
         $this->assertSame([], $this->inbox());
     }
 
-    // ---- a repo this install's token cannot read (card#11600) ----------------------------
+    // ---- a repo this install's token cannot read ------------------------------------------
 
-    /** @return array<string, array{0: int, 1: array<string, string>}> */
-    public static function unreadableStatuses(): array
+    public function test_a_registration_whose_read_says_the_repo_cannot_be_read_is_refused_and_stores_nothing(): void
     {
-        return [
-            '404 (a private repo the token cannot see)' => [404, []],
-        ];
-    }
-
-    /** @param  array<string, string>  $headers */
-    #[DataProvider('unreadableStatuses')]
-    public function test_a_registration_whose_read_says_the_repo_cannot_be_read_is_refused_and_stores_nothing(int $status, array $headers): void
-    {
-        Http::fake([self::RUNS_URL => Http::response(['message' => 'Not Found'], $status, $headers), '127.0.0.1:*' => Http::response('ok', 200)]);
+        Http::fake([self::RUNS_URL => Http::response(['message' => 'Not Found'], 404), '127.0.0.1:*' => Http::response('ok', 200)]);
 
         $out = $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA, 'pr' => 7]);
 
         $this->assertFalse($out->ok, json_encode($out->body()) ?: '');
         $this->assertSame('repo_unreadable', $out->body()['reason']);
         $error = (string) $out->body()['error'];
-        $this->assertStringContainsString("GitHub answered HTTP {$status} to the workflow-run read", $error);
+        $this->assertStringContainsString('GitHub answered HTTP 404 to the workflow-run read', $error);
         $this->assertStringContainsString('token source: single token file, file '.$this->dir.'/github/token', $error);
         $this->assertStringContainsString('[git-credential-map]', $error);
         $this->assertStringContainsString('write_token_path', $error);
@@ -2009,7 +1993,7 @@ class CiAwaitTest extends TestCase
     /**
      * GitHub's secondary rate limit can answer 403 with neither Retry-After nor
      * X-RateLimit-Remaining: 0, and a token rotated outside the bridge can answer 401 briefly. Neither
-     * is final on one read (card#11600 review).
+     * is final on one read.
      *
      * @return array<string, array{0: int, 1: string}>
      */
@@ -2052,7 +2036,8 @@ class CiAwaitTest extends TestCase
 
         $this->runSweep();
 
-        $this->assertSame(1, CiAwait::query()->count());
+        $this->assertSentRunsReads(1);
+        $this->assertStringContainsString("HTTP {$status}", (string) CiAwait::query()->sole()->last_error);
         $this->assertSame([], $this->inbox());
         $this->assertNoChannelPush();
     }
@@ -2394,7 +2379,7 @@ class CiAwaitTest extends TestCase
     }
 
     /**
-     * One GitHub fake for the whole test (G-020): each element is one runs read, answered page by page.
+     * One GitHub fake for the whole test: each element is one runs read, answered page by page.
      *
      * @param  list<list<array<string, mixed>>>  $reads
      */
