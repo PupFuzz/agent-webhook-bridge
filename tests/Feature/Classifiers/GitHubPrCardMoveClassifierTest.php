@@ -2853,7 +2853,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
         //    the handler — where `PinGuard` lives — is never reached and the card's pin
         //    state cannot matter. That is what this leg measures.
         //  - The pin is read at WRITE time off the card, on every outcome (card#8289), and
-        //    `KanbanMoveCardHandlerTest::test_pinned_merge_refusal_alerts()` owns that half.
+        //    `KanbanMoveCardPinTest::test_pinned_merge_refusal_alerts()` owns that half.
         //    It is deliberately NOT re-asserted here: a second copy of that witness would be
         //    the duplication this repo keeps paying for.
         //
