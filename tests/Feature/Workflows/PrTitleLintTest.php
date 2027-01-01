@@ -19,130 +19,65 @@ use Symfony\Component\Yaml\Yaml;
 use Tests\TestCase;
 
 /**
- * Executes the REAL bash out of `.github/workflows/pr-title-lint.yml` — each step's
- * `run:` block is extracted from the YAML and driven under `bash`, so this cannot
- * drift from what CI actually runs the way a re-implementation of the predicate would.
+ * Runs the real bash of `.github/workflows/pr-title-lint.yml`: each step's `run:` block is
+ * read from the YAML and driven under `bash`, so nothing here can drift from what CI runs.
  *
- * WHAT THIS FILE HOLDS, stated at the strength it actually has (card#5267). The lint
- * is a SECOND implementation of the card-token grammar, in a second language. Two
- * kinds of assertion live here and they are not equally strong:
- *
- *  - TIED (the warn step's `good=` and `good_dl=` regexes — one arm per correlation
- *    token since card#5961). Each arm's accepted/rejected ANSWER SET is compared over
- *    the SAME vectors against its own authority — {@see CardTokenGrammar}'s and
- *    {@see DlTokenGrammar}'s respectively — both computed at run time. Neither side
- *    carries a copy of the other's verdicts, so a change to either — a PHP pattern or
- *    a YAML regex — reds this file.
- *    Before card#5267 the lockstep was a comment in the YAML and a claim in this
- *    docblock; the tests were a hand-written snapshot that stayed green when the
- *    grammar moved, which is exactly how the near-miss WARN string spent two
- *    releases naming a narrower accept-set than the code enforced.
- *  - PINNED (the require step's card arm and its DL diagnostic — the
- *    spellings are not quoted here, because a quoted pattern is the restatement
- *    this file exists to catch, and two copies of it had already gone stale by
- *    DL-272). It DISAGREES with the grammars on MEASURED shapes and is deliberately
- *    not fixed by default — changing what a CI gate accepts or rejects is a hard
- *    gate. ONE row has been approved and fixed (DL-272: the DL arm now enumerates
- *    its digits, so bash's collation cannot admit non-ASCII ones); the rest stay
- *    pinned. Each divergence is characterized below so it cannot drift unobserved;
- *    all are tracked as card#5300.
- *    The count deliberately lives in the tests rather than in this docblock, because
- *    a number here is one more copy nothing holds — and it has already been wrong
- *    once (see below).
- *
- * The DL half of all this arrived late: until card#5308 the DL token had no public
- * owner, so this file reached it by REFLECTION and compared exactly three shapes by
- * hand. {@see DlTokenGrammar} is that owner, and driving BOTH arms over their
- * authority's whole vector set — which is what having an owner made possible —
- * surfaced a further divergence on its first run. Hand-picked shapes are why it
- * took three grammar edits to find.
- *
- * WHY THIS FILE EXISTS AT ALL. The lint's grammar has been edited three times (DL-201
- * widened `card[-#]`, DL-233 made the separator optional, DL-234 added the near-miss
- * warn) and each round's matrix was driven ad-hoc during review and then thrown away —
- * so every later edit re-derived correctness by reading.
+ * The workflow holds second implementations of the token grammars, because the job has no
+ * checkout and cannot call PHP. So most tests are ties: both sides answer over the same
+ * vectors at run time, and neither holds a copy of the other's verdicts. Where the gate
+ * differs from the grammar on purpose, the difference is pinned by name.
  */
 class PrTitleLintTest extends TestCase
 {
-    /**
-     * The require step's name, held once. It was spelled out at seven call sites and
-     * renaming the step meant finding all seven — the restatement shape this file
-     * already removes for the token grammars (card#10031).
-     */
     private const REQUIRE_STEP = 'Require the card# token the writeback SELECTS';
 
     /**
-     * The opening of the require step's DL sentence — the one surface the DL pattern
-     * still reaches since card#10031 demoted it from an accept arm to a diagnostic.
-     * Held once: several legs assert its presence and its ABSENCE, and a hand-copied
-     * needle that drifts turns an absence assertion into a vacuous pass.
+     * Held once: a hand-copied needle that drifts would turn an absence assertion into a pass
+     * that measured nothing.
      */
     private const DL_DIAGNOSTIC = "The title's 'DL-<number>' token is NOT a substitute";
 
     /**
-     * WHICH BRANCHES THE REQUIRE STEP INSPECTS AT ALL — the population card#6822
-     * measured, plus the shapes that bound it. Every row carries the id the step
-     * must EXTRACT, not merely the fact that it fired: a predicate widened without
-     * its extraction reds the PR and then names an id that exists nowhere
-     * (`card6371`, or the whole branch name), which is a worse gate than the skip
-     * it replaced, and a row asserting only "it fired" cannot see that.
+     * [branch, the card id the step must EXTRACT or the arm that skips it, why].
      *
-     * The enforced and evade rows below are real head branches of MERGED PRs of this
-     * repo, not invented spellings — which is the property that makes them evidence,
-     * and it is the only claim about the population made HERE. The measured split
-     * (how many PRs each shape covered) lives in the card#6822 CHANGELOG entry: a
-     * figure restated in a comment no assertion re-derives is the copy nothing
-     * holds, and this file already says exactly that about the token grammar.
+     * The id is part of each row because a predicate widened without its extraction reds the PR
+     * and then names an id that exists nowhere. The rows of the first three groups are head
+     * branches of merged PRs of this repo.
      *
-     * The `skip:no-id` rows split into two kinds, and the difference is stated
-     * because it was MEASURED rather than assumed. `fix/2fa-enrollment`,
-     * `feat/oauth2-login` and `fix/cards-123-thing` carry ASCII digits, so a widening
-     * of the predicate reaches them and they are genuine negative controls — the
-     * axis leg below drives each against the mutation that actually flips it.
-     * `chore/docs`, `wip/no-id`, `fix/decouple-check-name-from-runtime`,
-     * `fix/card-token-grammar` and `docs-changelog-card-token-relocation-upgrading`
-     * carry no digits at all and therefore cannot flip under any of those mutations:
-     * they are population coverage here and are NOT claimed as controls anywhere.
-     * `docs/orientation-v0.35.0` is the near-miss of that split — it has digits, but
-     * none followed by a hyphen, so neither axis reaches it either.
+     * Only `fix/2fa-enrollment`, `feat/oauth2-login` and `fix/cards-123-thing` are negative
+     * controls for the width of the predicate: a wider one reaches them. The other `skip:no-id`
+     * rows hold no digits followed by a hyphen, so they only cover the population.
      *
-     * The `skip:exempt` rows are SYNTHETIC on purpose. Every real exempt branch in
-     * the corpus (`dependabot/composer/dev/...`, `release/v0.74.0`,
-     * `sync/main-to-dev-post-v0.74.0`) fails the card-id predicate anyway, so it
-     * would pass this leg with the `case` block deleted and prove nothing about the
-     * exemption. These three are built to satisfy the predicate, so only the `case`
-     * block can skip them.
+     * The `skip:exempt` rows are synthetic: real exempt branches fail the card-id predicate
+     * anyway and would pass without the exemption.
      *
      * @var list<array{0:string,1:string,2:string}>
      */
     private const BRANCH_VERDICTS = [
-        // ENFORCED BEFORE AND AFTER — card#6822's stated control that the arm fires.
+        // A type segment and a bare id.
         ['fix/6100-changelog-gate-scope', '6100', 'the type-segment shape the gate always reached'],
         ['fix/6101-changelog-gate-quotepath', '6101', 'ditto'],
         ['fix/6056-changelog-gate-workflows-scope', '6056', 'ditto'],
         ['ci/5910-release-artifacts-gate', '5910', 'a two-letter type segment'],
         ['docsync/5952-audit-rewords', '5952', 'a type segment carrying no hyphen'],
 
-        // EVADE-A — no type segment. Skipped green before card#6822.
+        // No type segment.
         ['card-5538-drop-redundant-is-link', '5538', 'separated `card-` prefix, no type segment'],
         ['card6027-nearmiss-card-token-guard', '6027', 'glued `card` prefix, no type segment'],
         ['card5698-channel-token-fault', '5698', 'glued, and the slug repeats no id'],
         ['card-5721-bodyless-actor-attribution', '5721', 'separated'],
 
-        // EVADE-B — a type segment IS present; only the literal `card` before the
-        // digits put these outside the old regex. The surprising half: they read as
-        // compliant, which is why the drift went unnoticed for as long as it did.
+        // A type segment and a `card` prefix.
         ['fix/card6371-stage-aware-coord-card-create', '6371', 'type segment + glued prefix'],
         ['chore/card-5913-hard-gate-de-enumeration', '5913', 'type segment + separated prefix'],
         ['docs/card5584-http-fake-stacking-gotcha', '5584', 'type segment + glued prefix'],
         ['fix/card-6034-commonmark-bump', '6034', 'type segment + separated prefix'],
 
-        // CASE. The step folds its inputs (#4384) and the pattern is lowercase, so a
-        // shouted branch must extract the same id. Without the fold this row skips.
+        // The step folds its inputs and its pattern is lowercase.
         ['FIX/CARD6371-Stage-Aware-Coord-Card-Create', '6371', 'the fold is what makes an upper-case branch reachable'],
         ['Card-5538-Drop-Redundant-Is-Link', '5538', 'and on the segment-less shape too'],
 
-        // GENUINELY CARD-LESS — must still skip. Negative controls; see the docblock.
+        // No card id.
         ['chore/docs', 'skip:no-id', 'a type segment and no digits anywhere'],
         ['wip/no-id', 'skip:no-id', 'ditto'],
         ['fix/decouple-check-name-from-runtime', 'skip:no-id', 'a real card-less merged branch'],
@@ -153,20 +88,16 @@ class PrTitleLintTest extends TestCase
         ['fix/2fa-enrollment', 'skip:no-id', 'a segment OPENING with digits, no hyphen after'],
         ['docs/orientation-v0.35.0', 'skip:no-id', 'a version, and the digits do not open the segment'],
 
-        // DISCLOSED FALSE RED, characterized so it is observed rather than found.
-        // With both prefixes absent the accepted shape is a bare leading `<digits>-`,
-        // which a date-named branch satisfies. Loud, never silent; no such branch
-        // exists in the measured corpus, and neither does the bare `5538-slug` the
-        // same cell admits, so this is a deliberate lean toward the loud failure.
+        // A FALSE RED, accepted: without both prefixes the shape is a bare leading `<digits>-`,
+        // which a date-named branch has too. Loud rather than silent.
         ['2026-08-18-release-notes', '2026', 'DISCLOSED: a date-named branch reads as card 2026'],
         ['5538-bare-id-slug', '5538', 'the other side of the same cell — a bare id IS enforced'],
 
-        // EXEMPT — synthetic, and built to satisfy the predicate. See the docblock.
+        // Exempt.
         ['release/6822-hotfix-slug', 'skip:exempt', 'release PRs consume the log, they do not name a card'],
         ['sync/6822-backport-slug', 'skip:exempt', 'ditto'],
         ['dependabot/6822-bump-slug', 'skip:exempt', 'automation carries no card'],
-        // The exemption is matched on the FOLDED branch, like the classifier after it
-        // (card#10364). Matched raw, these three were ENFORCED against card 6822.
+        // The exemption reads the folded branch, as the classifier does.
         ['RELEASE/6822-hotfix-slug', 'skip:exempt', 'an upper-case exempt segment is exempt too'],
         ['Sync/6822-backport-slug', 'skip:exempt', 'ditto, mixed case'],
         ['DEPENDABOT/6822-bump-slug', 'skip:exempt', 'ditto'],
@@ -193,15 +124,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The declared `env:` LITERALS a step actually runs under — the JOB's block, then
-     * the step's own on top, which is the order GitHub Actions composes them in. Read
-     * as a composition and not off one level, because that is exactly what a pin moved
-     * from a step to the job (or back) changes, and a leg reading only the step's block
-     * would report the job-level pin as absent.
-     *
-     * The `${{ … }}` entries are this gate's INPUTS (title, head ref) and are supplied
-     * by {@see runScriptText()} instead, so filtering them out is not a convenience: an
-     * unexpanded expression exported as a literal would silently become the title.
+     * The declared `env:` literals a step runs under: the job's block, then the step's own on
+     * top, as GitHub Actions composes them. The `${{ … }}` entries are the gate's inputs, which
+     * {@see runScriptText()} supplies; kept here, an unexpanded one would become the title.
      *
      * @return array<string,string>
      */
@@ -211,13 +136,7 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The composition itself, over one PARSED step — split out so a SYNTHETIC step can
-     * prove it discriminates, in the shape {@see cardTokenRegexesIn()} already uses.
-     * The claim {@see stepDeclaredEnv()} makes is two-directional (a step inherits the
-     * job's pin; a step declaring its own `LC_ALL` takes it away again) and the
-     * workflow contains no step of the second kind, so the second direction is not
-     * observable through the name-keyed entry point at all: every real step would
-     * report the pin whether or not this function read the step's block.
+     * The composition over one parsed step, so that a synthetic step can show it discriminates.
      *
      * @param  array<string,mixed>  $step
      * @return array<string,string>
@@ -233,10 +152,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * Pull one `<name>='<regex>'` assignment out of a step's real script. Absence is
-     * a LOUD failure, not a skip: if the assignment is gone or renamed, the tie to
-     * the grammar is broken, and a test that quietly stopped comparing would report
-     * that as health.
+     * One `<name>='<regex>'` assignment of a step's script. A missing one fails: a tie that
+     * quietly stopped comparing would look like health.
      */
     private function stepRegex(string $stepNamePrefix, string $name): string
     {
@@ -249,12 +166,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * EVERY card-token regex assignment in the workflow, derived — every `good='…'` /
-     * `token='…'` in every step's `run:` script, in file order.
-     *
-     * The predicate is the ASSIGNED NAME, so a copy added to a new step joins without
-     * anyone remembering to add it: the failure this replaces was a leg that named two
-     * of them while a third shipped tied to nothing.
+     * Every `good='…'` / `token='…'` in every step, in file order. Found by the assigned NAME,
+     * so a copy in a new step joins without an edit here.
      *
      * @return list<array{step:string,name:string,regex:string}>
      */
@@ -272,8 +185,7 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The scan itself, over one script's text — separate so a synthetic script can
-     * prove it discriminates.
+     * The scan over one script's text, so that a synthetic script can show it discriminates.
      *
      * @return list<array{step:string,name:string,regex:string}>
      */
@@ -285,12 +197,7 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The steps that MATCH a card token — the population the scan above has to cover,
-     * derived the same way it is. The predicate is the card stem against a BRACKETED
-     * separator, which is the shape of a matcher and not of the prose that prints one
-     * (`card-$card_id` in an `echo` is not a member), and comment lines are stripped:
-     * this workflow discusses the grammar at length and it is the CODE that has to
-     * join the tie.
+     * The steps that MATCH a card token: the population the scan above has to cover.
      *
      * @return list<string>
      */
@@ -305,21 +212,19 @@ class PrTitleLintTest extends TestCase
         ));
     }
 
-    /** The predicate itself, over one script's text — separate so a synthetic can prove it discriminates. */
+    /**
+     * The card stem against a BRACKETED separator, which is a matcher and not the prose that
+     * prints a token; comment lines do not count.
+     */
     private function scriptMatchesCardTokens(string $script): bool
     {
         return preg_match('/card[(\[]\[?[-#]/', (string) preg_replace('/^\s*#.*$/m', '', $script)) === 1;
     }
 
     /**
-     * Run one pattern, folded as the steps fold, under real bash + `grep` (`$matcher`:
-     * `E` for a regex, `F` for a fixed string) over MANY subjects in ONE
-     * process, returning the subjects it matched, in corpus order. Batched because
-     * the second tie below asks about ~200 of them: a process per subject measured
-     * 3.0s against 0.02s batched. `grep` is line-oriented and so is the step — its
-     * subject is `printf '%s\n%s' "$TITLE" "$BRANCH"` — so one line per subject is
-     * exactly what CI evaluates. A subject carrying a newline would silently become
-     * two and shift every later line number, so that is asserted, not assumed.
+     * The subjects a pattern matches, in corpus order, folded as the steps fold, under real bash
+     * and `grep` (`$matcher`: `E` for a regex, `F` for a fixed string). One process for all of
+     * them: a process per subject takes seconds. `$locale` pins `LC_ALL`, null inherits it.
      *
      * @param  list<string>  $subjects
      * @return list<string>
@@ -335,11 +240,6 @@ class PrTitleLintTest extends TestCase
             ." | tr '[:upper:]' '[:lower:]' | grep -n{$matcher} ".escapeshellarg($pattern);
         $rc = 0;
         $out = [];
-        // `$locale` pins LC_ALL for the same reason {@see runStep()} takes one, and on
-        // a second class: grep resolves a `[[:space:]]` bracket expression from locale
-        // data, so a leg asking whether the lint and the grammar agree on separators
-        // is asking a question with a different answer per locale. Null inherits, which
-        // is what every leg over an ASCII corpus wants.
         exec(($locale === null ? '' : 'LC_ALL='.escapeshellarg($locale).' ')
             .'bash -c '.escapeshellarg($pipeline).' 2>/dev/null', $out, $rc);
 
@@ -351,19 +251,15 @@ class PrTitleLintTest extends TestCase
         return $matched;
     }
 
-    /** Run one extracted regex under real bash + `grep -E`, folded as the step folds. */
     private function grepMatches(string $regex, string $subject): bool
     {
         return $this->grepMatchesAll($regex, [$subject]) !== [];
     }
 
     /**
-     * `<stem><c><digits>` and its plural for every printable-ASCII `c` — a SUPERSET of
-     * any single-character separator class the YAML's `looks` regex can spell, which
-     * is what lets the tie below compare over both sides' domains without parsing
-     * the YAML's bracket class. Parsing it was the alternative and is the wrong
-     * failure mode for a behavioural tie: it reds on a cosmetic regex edit and says
-     * nothing about what either engine answers.
+     * `<stem><c><digits>` and its plural for every printable-ASCII `c`: a superset of any
+     * single-character separator class the YAML can spell, so a tie covers the domain of both
+     * sides without parsing the YAML's bracket class.
      *
      * @return list<string>
      */
@@ -379,18 +275,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * Run a step's SCRIPT with a given title/branch; return [exit code, combined
-     * output]. `$locale` pins `LC_ALL` for the run — needed because bash resolves a
-     * `[0-9]` bracket expression by COLLATION, so the script's answer on a
-     * Unicode-digit token depends on the ambient locale (card#5308; characterized
-     * below). Null inherits, which is what every other leg wants: measured across `C`,
-     * `C.UTF-8` and `en_US.UTF-8`, they return identical answers, so only the legs
-     * that pass a locale are sensitive to it.
+     * A step's SCRIPT for one title and branch. `$locale` pins `LC_ALL`, because bash resolves a
+     * bracket range by collation; null inherits it.
      *
-     * ⚠ The declared `env:` — the JOB's block composed with the step's own — is NOT
-     * applied here, so the job's `LC_ALL` pin does not bind and `$locale` is the
-     * collation in force. {@see runStepAsCi()} is the surface that answers what CI
-     * does.
+     * ⚠ The declared `env:` is NOT applied, so the job's `LC_ALL` pin does not bind here.
+     * {@see runStepAsCi()} answers what CI does.
+     *
+     * @return array{0:int,1:string}
      */
     private function runStep(string $namePrefix, string $title, string $branch, ?string $locale = null, string $base = 'dev'): array
     {
@@ -398,32 +289,25 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The exec half of {@see runStep}, split out so a leg can run a MUTATED copy of
-     * a real step script (the locale characterization reverts the fix and re-runs
-     * it) without the mutation having to be re-implemented as a hand-copied regex.
+     * Also runs a MUTATED copy of a real script, for a test that has to show what carries an answer.
      *
-     * @return array{0:int,1:string}
+     * @param  array<string,string>  $declaredEnv
+     * @return array{0:int,1:string} [exit code, combined output]
      */
     private function runScriptText(string $script, string $title, string $branch, ?string $locale = null, string $base = 'dev', array $declaredEnv = []): array
     {
-        // No `.sh` suffix: appending one would name a DIFFERENT path than tempnam()
-        // created, leaking the original empty file on every one of the ~150 runs a
-        // full pass of this class makes. `bash <file>` does not care about the name.
+        // No `.sh` suffix: it would name a different path than tempnam() created and leave that
+        // file behind on every run.
         $tmp = tempnam(sys_get_temp_dir(), 'lint');
         file_put_contents($tmp, $script);
         $rc = 0;
         $out = [];
         exec(($locale === null ? '' : 'LC_ALL='.escapeshellarg($locale).' ')
             .'TITLE='.escapeshellarg($title).' BRANCH='.escapeshellarg($branch)
-            // Every step is run with a BASE in the environment although, since
-            // card#10850 / DL-436 retired the structural route, no step reads one: a
-            // step that starts to will still run under `set -u` rather than hard-error
-            // on an absent variable. The default is the INTEGRATION base.
+            // No step reads a BASE. It is set so that one that starts to answers under `set -u`.
             .' BASE='.escapeshellarg($base)
-            // LAST WINS in bash's `VAR=v cmd` prefix, which is the ORDER Actions
-            // applies a step's `env:` in: after the runner's own environment. So a
-            // declared entry overrides the ambient `$locale` here exactly as the
-            // step's `LC_ALL` pin overrides the runner's locale there.
+            // Last wins in bash's `VAR=v cmd` prefix, as a step's `env:` wins over the runner's
+            // own environment.
             .array_reduce(array_keys($declaredEnv),
                 fn (string $c, string $k) => $c.' '.$k.'='.escapeshellarg($declaredEnv[$k]), '')
             .' bash '.escapeshellarg($tmp).' 2>&1', $out, $rc);
@@ -433,13 +317,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE STEP AS CI RUNS IT — the `run:` script under the declared `env:`, the JOB's
-     * block composed with the step's own, applied on top of `$ambientLocale`. {@see runStep()} deliberately does NOT apply
-     * that env: it measures the SCRIPT, which is what the collation characterizations
-     * need, and a harness that always applied the pin could not see what the pin is
-     * for. Both surfaces exist because the two questions are different — "is this
-     * bracket range still collation-sensitive" and "can the runner's locale decide a
-     * verdict" — and only the second is what ships.
+     * The step under its declared `env:` on top of `$ambientLocale`. {@see runStep()} measures
+     * whether a bracket range is still collation-sensitive; this measures whether the runner's
+     * locale can decide a verdict.
      *
      * @return array{0:int,1:string}
      */
@@ -459,19 +339,12 @@ class PrTitleLintTest extends TestCase
         return str_contains($this->runWarnStep($title, $branch), '::warning::');
     }
 
-    /** The require step's exit code: 0 = the title carries a correlation token. */
     private function runRequireStep(string $title, string $branch, ?string $locale = null): int
     {
         return $this->runStep(self::REQUIRE_STEP, $title, $branch, $locale)[0];
     }
 
-    /**
-     * The require step with its SELECTION conjunct removed — PRESENCE alone, which is
-     * what this step was before card#10031. The pre-fix behaviour is RE-CREATED from
-     * the real shipped script rather than described in prose or hand-copied, so the
-     * control cannot quietly become a second run of the unmutated step: the
-     * replacement asserts it applied exactly once.
-     */
+    /** The require step without its SELECTION conjunct: PRESENCE alone. */
     private function presenceOnlyRequireStep(): string
     {
         $script = str_replace(
@@ -484,11 +357,7 @@ class PrTitleLintTest extends TestCase
         return $script;
     }
 
-    /**
-     * The step's one selection line, truncated before the id's source clause. Read
-     * from the step's real output: the selection is only assertable at all because the
-     * step PRINTS it, which is also why it prints on the passing path.
-     */
+    /** The step's selection line, cut before the clause that names the surface it read. */
     private function selectionLine(string $out): string
     {
         if (preg_match('/^(The writeback selects (?:card \d+ from|no card))/m', $out, $m) !== 1) {
@@ -498,11 +367,7 @@ class PrTitleLintTest extends TestCase
         return $m[1];
     }
 
-    /**
-     * A writeback mapping for `owner/repo`, enough for the classifier to emit a move
-     * target — the same shape `GitHubPrCardMoveClassifierTest` boots. Torn down with
-     * the test.
-     */
+    /** A writeback mapping for `owner/repo`, enough for the classifier to emit a move target. */
     private function bootClassifierMapping(): void
     {
         $dir = sys_get_temp_dir().'/prtitle-'.uniqid();
@@ -525,15 +390,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The card the REAL classifier emits a move target for, on an `opened` event — or
-     * null. This is the authority the step's selection line is compared against; it is
-     * deliberately the classifier's OUTPUT and not a re-reading of
-     * `CardTokenGrammar::parse()`, because the rule being tied is the RESOLUTION ORDER
-     * (head ref, then title) and not the token grammar alone.
-     *
-     * The titles driven through it carry no DL, so at most one move target can result;
-     * that is asserted rather than assumed, since a DL-bearing title can legitimately
-     * yield several (DL-148) and would make "the selected card" meaningless.
+     * The card the REAL classifier emits a move target for on an `opened` event, or null. Its
+     * output and not `CardTokenGrammar::parse()`, because what is tied is the RESOLUTION ORDER
+     * (head ref, then title). Give it titles without a DL: one with a DL can yield several moves.
      */
     private function classifierSelects(string $title, string $head): ?int
     {
@@ -582,9 +441,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The branch card-id a vector would be filed under: its own ASCII digits, or an
-     * arbitrary id when it has none (`card#٣`) — the branch only has to reach the
-     * step's card-id gate, it is not part of the grammar under test.
+     * The vector's own ASCII digits, or an arbitrary id when it has none: the branch only has to
+     * reach the step's card-id test.
      */
     private static function branchIdFor(string $vector): int
     {
@@ -592,11 +450,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * Every `DL-<alnum>` spelling in a piece of operator-facing text. A letter-run
-     * standing in for the digits (`DL-NNNN`) necessarily ENCODES a digit count —
-     * which is how this step spent three grammar edits telling operators the token
-     * was four digits against an unbounded `\d+`. A DELIMITED placeholder
-     * (`DL-<number>`) is not collected, because it asserts nothing about width.
+     * Every `DL-<alnum>` spelling in a text. A delimited placeholder (`DL-<number>`) is not
+     * collected, because it says nothing about the number of digits.
      *
      * @return list<string>
      */
@@ -608,16 +463,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * WHAT THE REQUIRE STEP DID WITH A BRANCH, read out of the step's OWN output:
-     * the id it extracted, or which of its two skip arms it took. The id is never
-     * re-derived here — a second parse in the test is the same duplication that
-     * produced card#6822's trap, where the predicate and the extraction agreed on
-     * exactly one shape and a widening of one silently desynchronized them.
-     *
-     * The title is deliberately token-free, so an enforced branch REDS and prints
-     * the id it targeted. That is what makes the extracted value observable at all:
-     * on a passing title the step prints the id too, but a wrong id could still
-     * pass by matching a token that happens to be there.
+     * What the require step did with a branch, read from its own output: the id it extracted, or
+     * which skip arm it took. The title holds no token, so an enforced branch reds and prints
+     * the id; on a passing title a wrong id could match a token that happens to be there.
      */
     private function requireStepVerdict(string $branch, ?string $script = null): string
     {
@@ -640,11 +488,7 @@ class PrTitleLintTest extends TestCase
         return $m[1];
     }
 
-    /**
-     * Apply one mutation to the REAL require-step script and assert it landed. A
-     * no-op `str_replace` would leave a control that cannot fail, which is the
-     * shape this file already guards against on the DL-272 locale leg.
-     */
+    /** One mutation of the real require step. It must land, or the control measures nothing. */
     private function mutatedRequireStep(string $from, string $to): string
     {
         $script = str_replace($from, $to, $this->stepScript(self::REQUIRE_STEP), $applied);
@@ -654,37 +498,18 @@ class PrTitleLintTest extends TestCase
         return $script;
     }
 
-    /** The corpus rows whose expectation is the literal string `$verdict`. */
     private function branchRowsExpecting(string $verdict): array
     {
         return array_values(array_filter(self::BRANCH_VERDICTS, fn (array $r) => $r[1] === $verdict));
     }
 
-    // ---------------------------------------------------------------------
-    // THE TRIGGER LIST — whether the gate RUNS AT ALL
-    // ---------------------------------------------------------------------
-
     /**
-     * A RECOVERY property, which is a different question from every other leg in
-     * this file. Those ask what the gate ANSWERS once it has run; this asks whether
-     * it gets to run at all.
+     * Whether the gate RUNS at all. `synchronize` is not an input event, since a push changes
+     * neither the title nor the branch name. It stays because GitHub creates no run for a PR
+     * whose merge ref it cannot compute, and the push that clears the conflict is then the only
+     * event that is not a human act. Removing it as redundant reopens that hole.
      *
-     * `opened`/`reopened`/`edited` are the gate's INPUT events: the title and the
-     * head branch name are all it reads, and `edited` is the only event a title fix
-     * fires. `synchronize` is NOT an input event — a push provably cannot change
-     * either input — and it is asserted here anyway, because GitHub creates NO
-     * workflow runs at all for a PR whose merge ref it cannot compute, and the push
-     * that clears the conflict IS the `synchronize`. Without it a PR opened while
-     * conflicting never gets a first run and every recovery left is a human act —
-     * fire `edited` or `reopened` by hand, with nothing prompting anyone to
-     * (card#7597; measured on kanban-board PR #651, whose copy of this workflow
-     * carried the identical trigger list). Deleting `synchronize` as a redundant run
-     * is therefore a correct-in-isolation edit that reopens the hole, which is what
-     * this leg exists to red.
-     *
-     * NOT CLAIMED: this reads the COMMITTED trigger list. It does not measure
-     * GitHub's dispatch, and nothing in this suite can — see the workflow header for
-     * the residual (a check that never ran still looks like one that passed).
+     * This reads the committed trigger list. It does not measure GitHub's dispatch.
      */
     public function test_the_trigger_list_keeps_both_the_input_events_and_the_recovery_event(): void
     {
@@ -706,16 +531,9 @@ class PrTitleLintTest extends TestCase
         }
     }
 
-    // ---------------------------------------------------------------------
-    // TIED — the warn step vs the authority
-    // ---------------------------------------------------------------------
-
     /**
-     * The composition `warn iff looks && ! good` is only coherent while `looks` is a
-     * SUPERSET of the shapes the grammar classifies: a vector `looks` misses can
-     * never warn, whatever the grammar says about it. Asserted over both halves —
-     * the rejected half is the near-miss coverage, the accepted half proves `!good`
-     * is the only thing suppressing the warning there.
+     * The step warns iff `looks && ! good`, so a shape `looks` misses can never warn. The
+     * accepted half shows that `! good` is the only thing that keeps the step quiet there.
      */
     public function test_the_looks_probe_recognises_every_shape_the_grammar_classifies(): void
     {
@@ -728,32 +546,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE SECOND TIE (DL-250). `looks` is a THIRD implementation of "does this text
-     * appear to name a card", in a second language, and nothing compared it to the
-     * RUNTIME probe — only to the vector set they both happen to cover, which says
-     * nothing about a shape absent from that set. So `looks` could be widened to
-     * catch `cards #123` and miss `cards#123` — the one-character shape of the
-     * defect that started this — and every other leg here would stay green.
+     * `looks` answers "does this text appear to name a card" in a second language. It is
+     * compared over the UNION of both sides' separators: with the runtime's `probeVectors()`
+     * alone, a separator removed from the runtime would leave the corpus too and go unseen.
      *
-     * Answer set to answer set, over the UNION of both sides' separator domains —
-     * and the union is what makes the tie BIDIRECTIONAL. Driven off `probeVectors()`
-     * alone it catches only a WIDENING: the corpus shrinks with the data, so a
-     * separator REMOVED from `NEAR_MISS_SEPARATORS` is simply never asked of the bash
-     * side and the tie stays green (measured). That is one corpus leaving every guard
-     * blind together — the defect DL-250 exists to close, reproduced inside DL-250's
-     * own guard. So the PHP side contributes `probeVectors()`, multi-character
-     * members included, and the YAML side contributes every single-character
-     * separator it could spell; a narrowing on either side now leaves the other
-     * side's separator in the corpus and the answer sets diverge.
-     *
-     * BOUND. Single-character separators are exhaustive on both sides by
-     * construction; multi-character ones are covered only as `NEAR_MISS_SEPARATORS`
-     * declares them, so one added to the YAML class alone sits outside the corpus. A
-     * two-character cross-product cannot close that: `cards-x123` would red on
-     * correct code, because `looks` is legitimately LOOSER than the runtime probe (it
-     * needs no digit after the separator, so `card-layout-rework` warns in CI and
-     * stays out of the bridge log). Equality holds where a digit follows the
-     * separator and nothing is non-ASCII, which is what this corpus is.
+     * Bound: a multi-character separator added to the YAML alone is not seen. A two-character
+     * cross product cannot close that, because `looks` needs no digit after the separator and is
+     * looser than the runtime probe on purpose (`card-layout-rework` warns in CI only).
      */
     public function test_the_looks_predicate_and_the_runtime_probe_return_the_same_answer_set(): void
     {
@@ -776,13 +575,7 @@ class PrTitleLintTest extends TestCase
             "the lint's `looks` predicate and the runtime near-miss probe disagree about which shapes appear to name a card");
     }
 
-    /**
-     * The whole step, end to end, on every vector: it warns on exactly the shapes
-     * the grammar rejects. Derived from the vector set rather than listed, so a
-     * shape added to the grammar is covered here the moment it lands — the ASCII
-     * near-misses, the single-digit glued `card4` DL-233 created, and the Unicode
-     * digit DL-231 made silent are all rows of this one loop now.
-     */
+    /** The whole step on every vector, so a shape added to the grammar is covered at once. */
     public function test_the_step_warns_on_exactly_the_shapes_the_grammar_rejects(): void
     {
         foreach (CardTokenGrammar::VECTORS as $vector) {
@@ -795,13 +588,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The operator-facing WARNING TEXT names the near-misses, and that list is a
-     * restatement living in YAML where no PHP function can render it. Tie what can
-     * be tied: every ASCII shape the grammar rejects must be NAMED in the message,
-     * so a new near-miss cannot enter the grammar and leave the text behind. The
-     * Unicode vector is excluded by construction — the message describes that class
-     * ("non-ASCII digits") rather than printing a codepoint, which is the right call
-     * for a human-facing string and is why this leg is scoped to the ASCII half.
+     * The warning lists the near-misses in YAML, where PHP cannot render it, so every ASCII
+     * shape the grammar rejects must be named there. The text describes the non-ASCII digits as
+     * a class instead of printing one.
      */
     public function test_the_warning_text_names_every_ascii_near_miss_the_grammar_rejects(): void
     {
@@ -818,11 +607,7 @@ class PrTitleLintTest extends TestCase
         }
     }
 
-    /**
-     * Neither side may go case-sensitive alone: the grammar is `/i` and the step
-     * folds its inputs with `tr`. Driven off the vector set so this holds for
-     * spellings added later, not just the ones someone thought to type in caps.
-     */
+    /** The grammar is `/i` and the step folds its inputs with `tr`: neither may change alone. */
     public function test_case_is_folded_on_both_sides(): void
     {
         foreach (CardTokenGrammar::VECTORS as $vector) {
@@ -841,11 +626,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The deliberate SILENCES, which are facts about the boundary rather than
-     * members of the accept-set — DL-201 ruled prose ("supports card 2") stays
-     * silent, and discard/wildcard are what the leading boundary class protects.
-     * Tied to the grammar the same way: warn iff it does not parse... except these
-     * must not warn AT ALL, which is the stronger claim, so it is asserted directly.
+     * Silences on purpose: prose stays silent, and the leading boundary protects `discard` and
+     * `wildcard`.
      */
     public function test_does_not_warn_on_prose_or_embedded_words(): void
     {
@@ -858,16 +640,14 @@ class PrTitleLintTest extends TestCase
 
     public function test_the_branch_is_examined_not_only_the_title(): void
     {
-        // The classifier correlates on title OR head branch, so the lint must read both
-        // or it goes blind on exactly the branch-carried tokens it was built for.
+        // The classifier reads the title or the head branch, so the lint must read both.
         $this->assertTrue($this->warned('a clean title', 'feat/card_3054-fix'));
         $this->assertFalse($this->warned('a clean title', 'card-5150-slug'));
     }
 
     public function test_the_warn_leg_never_fails_the_job(): void
     {
-        // Severity is the decision: warning, not error. If this ever exits non-zero it
-        // has silently become a merge gate.
+        // A non-zero exit would turn the warning into a merge gate.
         $three = "\u{0663}";
         [$rc] = $this->runStep('Warn on a card or DL token', "card#{$three}", 'f');
         $this->assertSame(0, $rc, 'the near-miss leg must warn, never fail');
@@ -875,41 +655,23 @@ class PrTitleLintTest extends TestCase
 
     public function test_the_leg_is_unconditional_not_behind_the_branch_gate(): void
     {
-        // The branch gate is WHY the residue exists — it skips every branch it can read
-        // no card id out of. A branch the gated step skips must still warn here.
-        // `chore/docs` and `wip/no-id` are both branches that step exits early on.
-        // (`card-5150-...` used to be named here as a third; card#6822 made that
-        // spelling ENFORCED, so it is no longer an example of what the gate skips.)
+        // The require step skips both branches, and the warning must still appear.
         $this->assertTrue($this->warned('Fix a thing card_3054', 'chore/docs'));
         $this->assertTrue($this->warned('Fix a thing card_3054', 'wip/no-id'));
     }
 
     /**
-     * THE LIMIT, asserted rather than discovered later: each arm's predicate is
-     * whole-subject WITHIN ITS OWN STEM, not per-token. An accepted card token
-     * anywhere across title+branch keeps the CARD arm quiet even when a second,
-     * malformed card token sits beside it — and only the same stem suppresses:
-     * an accepted card token does not quiet the DL arm, nor an accepted DL the
-     * card arm (both directions asserted below).
-     *
-     * The same-stem half is the deliberate no-cry-wolf choice for a WARNING leg:
-     * a correlating token means that stem's channel works, so the PR is not in
-     * the silent-failure class this exists to catch. The cost is real and
-     * bounded — an author who writes `card-5150` in the branch and `card_3054`
-     * in the title gets no nudge that the second one is inert, and card 3054
-     * stays put. Making that warn needs per-token analysis (tokenize, then test
-     * each), which is a bigger change than a warning leg justifies; the
-     * co-present-token case that actually MOVES the wrong card is DL-218's
-     * conflict path, not this.
+     * The limit: each arm reads the whole subject within its own stem, not token by token. An
+     * accepted card token keeps the card arm quiet beside a malformed one, because that stem's
+     * channel works; it does not quiet the DL arm, nor the reverse. The price: `card-5150` in
+     * the branch hides that `card_3054` in the title moves nothing.
      */
     public function test_suppression_is_whole_subject_within_a_stem_not_across_stems(): void
     {
-        // Same stem suppresses, whole-subject:
         $this->assertFalse($this->warned('Fix a thing card_3054', 'card-5150-some-slug'));
         $this->assertFalse($this->warned('card-5150 and also card_3054'));
 
-        // Cross-stem does not — asserted on each arm's own text, so the warning
-        // is attributed structurally rather than by argument:
+        // Asserted on each arm's own text, so the warning is attributed to its arm.
         $this->assertStringContainsString('names a DL',
             $this->runWarnStep('Fix card-3410 handling of DL_272', 'f'),
             'an accepted card token must not quiet the DL arm');
@@ -918,15 +680,9 @@ class PrTitleLintTest extends TestCase
             'an accepted DL token must not quiet the card arm');
     }
 
-    // ---------------------------------------------------------------------
-    // TIED — the warn step's DL arm vs the authority (card#5961)
-    // ---------------------------------------------------------------------
-
     /**
-     * No DL vector may carry card-ish text, or `warned()` — which asks only whether
-     * SOME `::warning::` was printed — could be answered by the card arm and every
-     * DL leg below would be measuring the wrong regex. Derived rather than eyeballed,
-     * because the corpus is allowed to grow.
+     * `warned()` only asks whether SOME warning was printed, so a DL vector with card-ish text
+     * could be answered by the card arm.
      */
     private function assertDlVectorsCannotTripTheCardArm(): void
     {
@@ -937,17 +693,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE DL TIE — the card arm's first tie, on the other stem. Two independent
-     * implementations, two answer sets, compared; never a hand-written expectation
-     * on either side, and the same three renderings, because the lint's leading
-     * `(^|[^0-9a-z_])` and the grammar's `\b` must agree at the start of the
-     * subject, mid-prose, and inside a branch ref.
-     *
-     * The arm exists because the DL stem was WORSE off than the card stem, not
-     * merely uncovered (DL-273's stated bound): the runtime probe is ASCII by
-     * ratification, so a Unicode-digit DL warns nowhere in the bridge log, and the
-     * card stem survives that only because the CI arm names the class by name. With
-     * no DL arm, `DL-<U+0663>239` was silent on BOTH surfaces.
+     * The lint's leading `(^|[^0-9a-z_])` and the grammar's `\b` must agree at the start of the
+     * subject, mid-prose and inside a branch ref. The runtime probe is ASCII only, so for a
+     * Unicode-digit DL this arm is the only surface that says anything.
      */
     public function test_the_warn_steps_accepted_dl_grammar_and_the_authority_return_the_same_answer_set(): void
     {
@@ -974,24 +722,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE SECOND DL TIE (DL-250(4) applied to the DL stem). `looks_dl` is a second
-     * implementation of "does this text appear to name a DL", in a second language,
-     * and the vector set alone would say nothing about a shape absent from it — so
-     * it is compared to the RUNTIME probe, answer set to answer set, over the UNION
-     * of both engines' separator domains.
-     *
-     * The union is what makes it BIDIRECTIONAL, and the reason is measured, not
-     * reasoned (DL-250): driven off `probeVectors()` alone the corpus SHRINKS with
-     * the data, so a separator removed from `NearMissProbe::SEPARATORS` is simply
-     * never asked of the bash side. The PHP side therefore contributes
-     * `probeVectors()` (multi-character members included) and the YAML side every
-     * single-character separator it could spell.
-     *
-     * BOUND, inherited unchanged: `looks_dl` is legitimately LOOSER than the runtime
-     * probe — it requires no digit after the separator, so `DL-` and `feat/dl-only`
-     * warn in CI and stay out of the bridge log. Equality holds where a digit
-     * follows the separator and nothing is non-ASCII, which is what this corpus is;
-     * a two-character cross-product would red on correct code.
+     * The `looks` tie on the DL stem, over the union of both sides' separators for the same
+     * reason, and with the same bound: `looks_dl` needs no digit after the separator, so
+     * `feat/dl-only` warns in CI only.
      */
     public function test_the_looks_dl_predicate_and_the_runtime_probe_return_the_same_answer_set(): void
     {
@@ -1015,16 +748,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The whole step, end to end, on every DL vector — which is what proves the arm
-     * is WIRED at all: both ties above read regexes out of the YAML and would stay
-     * green if the `if`/`echo` that consumes them were never added.
-     *
-     * `warn iff looks_dl && ! parses`, with each half taken from the side that owns
-     * it: the recognition half from the extracted predicate, the accept half from
-     * the grammar. Not `iff the grammar rejects it` — the card arm's form — because
-     * `IDL-239` is a leading-boundary row the DL vector set carries and `looks_dl`
-     * correctly cannot see, so that stronger claim is false here and asserting it
-     * would be asserting the wrong thing rather than finding a defect.
+     * The ties above read regexes and stay green if the `if`/`echo` that uses them is gone;
+     * this runs the step. Not "iff the grammar rejects it": `looks_dl` rightly cannot see
+     * `IDL-239`, which the vectors hold.
      */
     public function test_the_step_warns_on_exactly_the_dl_shapes_it_sees_and_the_grammar_rejects(): void
     {
@@ -1044,11 +770,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The DL arm's operator-facing text names the Unicode-digit class BY NAME, which
-     * is the whole reason this arm exists: the runtime probe's digit class is ASCII
-     * by ratification (DL-231), so `DL-<U+0663>239` can be caught nowhere else. A
-     * codepoint printed at a human would be the wrong call for a human-facing string
-     * — the CLASS is what is named, exactly as the card arm names it.
+     * This text is the only place that tells an author about a Unicode-digit DL, and it names
+     * the class instead of printing a codepoint.
      */
     public function test_the_dl_warning_text_names_the_non_ascii_digit_class(): void
     {
@@ -1067,15 +790,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * SEVERITY, for the DL arm specifically. The card arm has had this leg since
-     * DL-234, but it drives `card#<U+0663>` — which trips only the CARD arm, so it
-     * says nothing about the one added here: an `exit 1` inside the DL `if` would
-     * have left it green while silently making this a merge gate.
-     *
-     * The subject is chosen to fire the DL arm and ONLY the DL arm (it carries no
-     * card-ish text), and the warning is asserted present in the same run — an exit
-     * code of 0 from a step that printed nothing would pass this while measuring
-     * nothing.
+     * The card arm's severity test fires the card arm only. This subject fires the DL arm only,
+     * and the warning is asserted in the same run: an exit code of 0 from a step that printed
+     * nothing would measure nothing.
      */
     public function test_the_dl_arm_never_fails_the_job(): void
     {
@@ -1087,17 +804,7 @@ class PrTitleLintTest extends TestCase
         $this->assertSame(0, $rc, 'the DL near-miss arm must warn, never fail — DL-234(c)');
     }
 
-    // ---------------------------------------------------------------------
-    // PINNED — the require step, which diverges (card#5300, hard gate)
-    // ---------------------------------------------------------------------
-
-    /**
-     * The require step is a THIRD implementation of the token (`card[-#]?<id>`,
-     * bounded on both sides) and it is the one with teeth — it reds the PR. Where it
-     * agrees with the grammar, that agreement is asserted per vector: the gate must
-     * pass exactly the titles that will actually move the card. Any vector it
-     * disagreed on would red here.
-     */
+    /** The require step reds the PR, so it must pass exactly the titles that move the card. */
     public function test_the_require_step_and_the_authority_agree_on_every_vector(): void
     {
         foreach (CardTokenGrammar::VECTORS as $vector) {
@@ -1114,63 +821,28 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE CHARACTERIZATION. Of the three divergences card#5300 pinned,
-     * card#10031 closed two — not by repairing them, which is why they could close
-     * without their own gate:
-     *
-     *  - (1) the `card4` FALSE GREEN is closed BY CONSTRUCTION. The step now selects
-     *    with the grammar's own token shape, and the shape that rejects `card4` is the
-     *    same one that now has to produce the selected id, so there is nothing left to
-     *    disagree with. Asserted in the agreement loop above like any other vector.
-     *  - (3) the 5-digit-DL FALSE RED is closed BY REMOVAL. The DL was an ACCEPT arm,
-     *    so its four-digit bound could red a title the classifier correlates; it is a
-     *    diagnostic now, and a diagnostic's bound reds nothing. Its remaining
-     *    divergence is a MESSAGE that fails to appear, pinned with the diagnostic.
-     *
-     * (2) SURVIVES and is still deliberately NOT fixed: repairing it changes what the
-     * gate accepts, which is a hard gate the user has not answered. Reachability here
-     * is ~nil (nothing emits leading zeros), which is why shipping the pin is honest.
-     *
-     * If this goes RED the divergence has MOVED, and the pin — not the gate — is what
-     * must be revisited first.
+     * A divergence from the grammar that is pinned on purpose: repairing it changes what the
+     * gate accepts, which needs its own approval. Nothing writes ids with a leading zero. If
+     * this reds, the divergence has moved; revisit the pin first, not the gate.
      */
     public function test_the_require_step_diverges_from_the_authority_on_a_leading_zero_id_pending_a_gate(): void
     {
-        // FALSE RED — a leading-zero id in the TITLE. The grammar parses `card#0123` as
-        // card 123 and would move it; the PRESENCE conjunct's literal `${card_id}`
-        // compare does not match `card#0123` for card_id `123`.
+        // A FALSE RED: the presence conjunct compares the literal `${card_id}`.
         $this->assertSame(123, CardTokenGrammar::parse('card#0123 fix'));
         $this->assertSame(1, $this->runRequireStep('card#0123 fix', 'fix/123-slug'));
 
-        // It is PRESENCE that reds it, not selection — without this the row would still
-        // pass after a change that broke selection instead, and the pin would be
-        // measuring the wrong conjunct. The selection half AGREES with the grammar here.
+        // Selection folds the zero as the grammar does, so PRESENCE alone is what reds.
         $this->assertStringContainsString('The writeback selects card 123 from',
             $this->runStep(self::REQUIRE_STEP, 'card#0123 fix', 'fix/123-slug')[1],
             'selection folds the leading zero as the grammar does — the divergence is presence-only');
 
-        // The control that makes the leading zero the demonstrated cause: the same
-        // title without it passes.
         $this->assertSame(0, $this->runRequireStep('card#123 fix', 'fix/123-slug'),
             'control: no leading zero passes, so the literal compare is the cause');
     }
 
-    // ---------------------------------------------------------------------
-    // SELECTION — the conjunct card#10031 added, tied to the REAL classifier
-    // ---------------------------------------------------------------------
-
     /**
-     * ⛔ THE TIE THAT MAKES THIS A CONTRACT AND NOT A COMMENT. The step re-implements
-     * the writeback's selection rule in bash because the job has no checkout, so the
-     * question is not "does the bash look right" but "does it answer what the
-     * classifier ANSWERS". This drives the REAL {@see GitHubPrCardMoveClassifier} on a
-     * real `pull_request.opened` event and compares the card it emits a move target
-     * for against the card the step says it selects.
-     *
-     * Every row is a (title, head) pair chosen to exercise ONE limb of
-     * `cardTokenResolution()`, and the rows are asserted to cover both limbs — a
-     * corpus that drifted to title-only rows would leave the head-ref precedence
-     * untested while still passing.
+     * The step re-implements the writeback's selection rule in bash, so its answer is compared
+     * with the REAL {@see GitHubPrCardMoveClassifier}'s on an `opened` event.
      */
     public function test_the_require_steps_selection_is_the_classifiers(): void
     {
@@ -1178,12 +850,11 @@ class PrTitleLintTest extends TestCase
 
         // [title, head ref, which surface the rule must select from]
         $rows = [
-            // The head ref carries a token — it OUTRANKS the title, even a
-            // disagreeing one. This is the limb a title-only corpus never reaches.
+            // The head ref outranks the title, also one that names another card.
             ['docs: port card#1234 guidance (card#8286)', 'card-8286-slug', 'head'],
             ['docs: port card#1234 guidance (card#8286)', 'card8286-slug', 'head'],
             ['a title naming nothing', 'fix/card8286-slug', 'head'],
-            // No token in the ref — the title's LEFTMOST token selects.
+            // Without a token in the ref the title's LEFTMOST one selects.
             ['docs: port card#1234 guidance (card#8286)', 'fix/8286-slug', 'title'],
             ['ci: gate a thing (card#8286)', 'fix/8286-slug', 'title'],
             ['ci: gate (closes card#1234) (card#8286)', 'fix/8286-slug', 'title'],
@@ -1196,13 +867,8 @@ class PrTitleLintTest extends TestCase
         foreach ($rows as [$title, $head, $surface]) {
             $surfaces[$surface] = true;
             $expected = $this->classifierSelects($title, $head);
-            // Coverage of both limbs is not enough to measure their ORDER: a corpus
-            // whose every head-ref row carried an agreeing title would satisfy the
-            // assertion below while a classifier that read the title FIRST still
-            // passed. So the row the order DECIDES is asserted to exist — a title
-            // carrying a token of its own that the classifier did not select. A title
-            // parsing to NOTHING is not that row: the flip returns the head's card
-            // through the title limb too, and the tie stays green under it.
+            // Rows for both surfaces do not measure their ORDER. That takes a title with a token
+            // of its own that the classifier did not select.
             $titleToken = CardTokenGrammar::parse($title);
             $orderIsObservable = $orderIsObservable || ($titleToken !== null && $titleToken !== $expected);
             $this->assertNotNull($expected,
@@ -1218,73 +884,48 @@ class PrTitleLintTest extends TestCase
         $this->assertTrue($orderIsObservable,
             'no row carries a title token of its own that the classifier did NOT select — the corpus covers both limbs but measures nothing about their ORDER');
 
-        // The both-null arm: nothing correlates, and the step must say so rather than
-        // print a card id it invented.
         $this->assertNull($this->classifierSelects('a title naming nothing', 'fix/8286-slug'));
         $this->assertSame('The writeback selects no card',
             $this->selectionLine($this->runStep(self::REQUIRE_STEP, 'a title naming nothing', 'fix/8286-slug')[1]));
     }
 
     /**
-     * ⛔ THE REVERSE ARM — the one a DECLARE+CHECK fix routinely omits. The leg above
-     * shows the step AGREES with the classifier; it cannot show that the SELECTION
-     * CONJUNCT is what carries any verdict, because a step that ignored selection
-     * entirely would still print an agreeing line and still pass every row there.
-     *
-     * So this drives the defect case literally: a title carrying TWO card tokens where
-     * the LEFTMOST is not the one the branch names — the shape that greened before
-     * card#10031 and moved the wrong card. It must RED, the error must NAME the card
-     * that would have been correlated instead, and the SAME fixture under a mutated
-     * step with the conjunct removed must GREEN. Without that last arm the red is not
-     * attributable to this change.
+     * The tie above only shows that the step PRINTS the classifier's card. This shows that the
+     * selection conjunct carries the verdict: a title with two card tokens, the leftmost of
+     * which is not the branch's, must red and name the card that would move.
      */
     public function test_the_selection_conjunct_and_its_order_are_what_carry_the_verdict(): void
     {
         $this->bootClassifierMapping();
 
-        // THE DEFECT, exactly as kanban card#10062 states it: the branch names 8286,
-        // the title cites 1234 first, and presence alone cannot tell them apart.
         $title = 'docs: port card#1234 guidance into the gate header (card#8286)';
         $branch = 'fix/8286-slug';
 
-        // The premise, asserted rather than assumed — the runtime really would move
-        // the OTHER card. If this ever stops being true the defect is gone and this
-        // whole leg is measuring nothing.
         $this->assertSame(1234, $this->classifierSelects($title, $branch),
             'the premise: the writeback correlates the LEFTMOST token, which is not this branch\'s card');
 
-        // ARM 1 — the shipped step REDS, and names the card that would have moved.
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, $title, $branch);
         $this->assertSame(1, $rc, 'a title whose leftmost card token is not this branch\'s card must RED');
         $this->assertStringContainsString('card 1234', $out,
             'the error must NAME the card that would have been correlated instead — an unactionable red is worse than the green it replaced');
         $this->assertStringContainsString('card#8286', $out, 'and the card the author meant');
 
-        // ARM 2 — the SAME fixture under the presence-only step GREENS. This is the
-        // pre-card#10031 behaviour, re-created from the real script rather than
-        // described, and it is what makes ARM 1 attributable to the new conjunct.
+        // The same title with PRESENCE alone greens, so the red is the selection conjunct's.
         $this->assertSame(0, $this->runScriptText($this->presenceOnlyRequireStep(), $title, $branch)[0],
             'presence alone GREENS this title — that is the defect, and it is what the selection conjunct closes');
 
-        // AND THE ORDER, not merely the presence of a selection: move the same two
-        // tokens so the branch's own is leftmost and the shipped step must GREEN. A
-        // conjunct that redded both orderings would pass ARM 1 while breaking every
-        // correct title.
+        // The branch's own token leftmost must green: the conjunct is about order, not about
+        // citing a second card.
         $this->assertSame(0, $this->runRequireStep('docs: gate header (card#8286) porting card#1234 guidance', $branch),
             'with the branch\'s own token leftmost the same two cards must PASS — the conjunct is about ORDER, not about citing a second card');
     }
 
     /**
-     * THE CARD'S HEADLINE CASE AT THE VERDICT (card#10031) — a title whose ONLY
-     * correlation token is a `DL-<number>` belonging to some other, already-merged
-     * card. The agreement loops below hold the DL pattern's ANSWER SET to the
-     * grammar and the diagnostic's TEXT to the failure path; neither of them asserts
-     * the thing the card is actually about, which is that such a title no longer
-     * GREENS. A behaviour change nothing exercises at the verdict is a decoration.
+     * A DL alone selects no card in the writeback, so a title whose only token is a DL must red
+     * and say why the DL did not count.
      */
     public function test_a_dl_token_is_not_a_correlation_token_for_this_branchs_card(): void
     {
-        // RED — the exact shape the card names: a foreign DL, no card token at all.
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, 'refactor: one declaration for the stage attribute set (DL-273)', 'feat/9996-stage-attrs');
         $this->assertSame(1, $rc, 'a title whose ONLY token is a DL greened the gate: '.$out);
         $this->assertStringContainsString("neither 'card-9996' nor 'card#9996'", $out,
@@ -1292,40 +933,29 @@ class PrTitleLintTest extends TestCase
         $this->assertStringContainsString(self::DL_DIAGNOSTIC, $out,
             'a title that carries a DL and reds anyway must be told WHY the DL did not count');
 
-        // GREEN — the presence witness. Without it the red above is consistent with a
-        // step that reds everything, which is not a gate.
         $this->assertSame(0, $this->runRequireStep('refactor: one declaration for the stage attribute set (card#9996)', 'feat/9996-stage-attrs'),
             'the same branch with card#9996 in the title must GREEN');
 
-        // GREEN — a FOREIGN DL co-present with the correct card token still passes. The
-        // change removes the DL as a SUBSTITUTE, and takes nothing away from a title
-        // that cites one beside its own card.
+        // A DL beside the right card token takes nothing away.
         $this->assertSame(0, $this->runRequireStep('fix: one origin per v3 GET query parameter (card#6469) (DL-258)', 'fix/6469-body-origin'),
             'a foreign DL beside the correct card token must still GREEN');
 
-        // CONTROL — the diagnostic is SILENT on a title carrying no DL. Without this the
-        // assertion above cannot attribute the sentence to the DL rather than to the red.
+        // The sentence must be silent without a DL, or it is not attributable to one.
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, 'fix a thing', 'fix/6469-body-origin');
         $this->assertSame(1, $rc);
         $this->assertStringNotContainsString(self::DL_DIAGNOSTIC, $out,
             'control: the DL diagnostic must be silent on a title that carries no DL, or it is not attributable');
 
-        // THE DISCLOSED PRICE, asserted rather than left to be discovered: on a
-        // `card`-stem branch the head ref alone would have correlated the card, so this
-        // red is a FALSE one. It is the cost the accept-set change is bought with and
-        // it belongs in a test, not only in a changelog sentence.
+        // The price: on a `card` branch the head ref alone would have moved the card, so this red
+        // is a false one.
         $this->assertSame(1, $this->runRequireStep('refactor: a thing (DL-273)', 'card-9996-stage-attrs'),
             'the disclosed price: a DL-only title on a card-stem branch reds too');
     }
 
     /**
-     * THE SELECTION LINE NAMES THE TOKEN IT READ, AT ANY LENGTH (card#10031, round 2).
-     * The id used to be folded through `$((10#…))`, which WRAPS at 2^63 — so a
-     * 20-digit token made the step announce a card neither engine ever selects, while
-     * the grammar's own `(int)` saturates instead. The verdict never moved, which is
-     * why this is asserted on the MESSAGE; the control is the arithmetic the step no
-     * longer does, because "it prints the digits" is only interesting if the
-     * alternative printed something else.
+     * The grammar saturates on a token too long for an integer and bash arithmetic wraps, so the
+     * step must print the digits it read and not compute them. Asserted on the message, because
+     * the verdict does not depend on it.
      */
     public function test_the_selection_line_names_the_token_it_read_at_any_length(): void
     {
@@ -1340,36 +970,20 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⛔ EVERY FAILURE ARM STATES ONLY WHAT IS TRUE OF ITS OWN FAULT, AND GIVES ADVICE
-     * THAT CAN BE FOLLOWED (card#10031, round 2). A red gate an author cannot act on
-     * is the defect this step's split messages exist to close, and three of the four
-     * arms had inherited a sentence from another:
-     *
-     *  - a `card`-stem branch was told its card "silently never moves" three lines
-     *    after the step printed that the head ref selects it — refuted by the step's
-     *    own output. Row 2 is REAL historical input (#702);
-     *  - a title whose token is present but unparseable (`card4`) was told to make it
-     *    the FIRST card token, when the token IS first and the spelling is the fault;
-     *  - a HEAD-REF selection was told to retitle, which cannot change a head-ref
-     *    selection at all, so the author loops on a red gate.
-     *
-     * Every row asserts the sentence its arm owes AND the absence of the one it must
-     * not inherit — an arm asserted only by presence passes just as well when a fourth
-     * sentence is printed beside it.
+     * Each failure arm says only what is true of its own fault and gives advice that can be
+     * followed. So each later arm also asserts that a sentence of another arm is absent.
      */
     public function test_each_failure_arm_states_only_what_is_true_of_its_own_fault(): void
     {
         $this->bootClassifierMapping();
 
-        // ARM 1 — nothing selects this card. The sentences the OTHER arms must not
-        // carry are owed HERE, so their absence elsewhere is attributable.
+        // Nothing selects this card.
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, 'refactor: a thing (DL-273)', 'feat/9996-stage-attrs');
         $this->assertSame(1, $rc);
         $this->assertStringContainsString('silently never moves', $out);
         $this->assertStringContainsString(self::DL_DIAGNOSTIC, $out);
 
-        // ARM 2 — the head ref ALREADY correlates the card (#702, merged). Both
-        // sentences above are FALSE here: the merge does move card 9121.
+        // The head ref already moves the card, so both sentences above would be false.
         $title = 'fix(check): escape foreign text at its producer, and make a value the bridge still matches on unprintable by type (closes card#9200, DL-366)';
         $branch = 'fix/card-9121-marker-trust';
         $this->assertSame(9121, $this->classifierSelects($title, $branch),
@@ -1382,8 +996,7 @@ class PrTitleLintTest extends TestCase
         $this->assertStringNotContainsString(self::DL_DIAGNOSTIC, $out,
             'the DL sentence says the writeback may move a DIFFERENT card — it will not, it moves this one');
 
-        // ARM 3 — present, and nothing selects: the spelling is the fault, not the
-        // ORDER, so "make it first" is advice about a property the title already has.
+        // The token is present and first; its spelling is the fault.
         $this->assertNull(CardTokenGrammar::parse('fix a thing card4'),
             'the premise: a single-digit glued token parses to nothing');
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, 'fix a thing card4', 'fix/4-slug');
@@ -1392,8 +1005,7 @@ class PrTitleLintTest extends TestCase
         $this->assertStringNotContainsString('FIRST card token', $out,
             'the token IS first — the spelling is the fault, and this is the arm the reconciliation dropped');
 
-        // ARM 4 — the selection is the HEAD REF's. No retitling can clear it, so the
-        // remedy is the branch name.
+        // The head ref selects another card, which no retitling can clear.
         $title = 'fix a thing (card#9996)';
         $branch = 'fix/9996-slug-card-1234';
         $this->assertSame(1234, $this->classifierSelects($title, $branch),
@@ -1404,9 +1016,7 @@ class PrTitleLintTest extends TestCase
         $this->assertStringNotContainsString('FIRST card token', $out,
             'retitling cannot clear a head-ref selection — an author following this loops on a red gate');
 
-        // ARM 4b — the same fault with the selection coming from the TITLE, which is
-        // what makes the branch-rename advice above attributable to the SURFACE and
-        // not merely to this step redding.
+        // The same fault from the title, so the advice above depends on the surface.
         [$rc, $out] = $this->runStep(self::REQUIRE_STEP, 'docs: port card#1234 guidance (card#9996)', 'fix/9996-slug');
         $this->assertSame(1, $rc);
         $this->assertStringContainsString('FIRST card token', $out);
@@ -1414,14 +1024,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⛔ NO DL TOKEN SATISFIES THIS GATE ANY MORE (card#10031) — the first thing this
-     * leg asserts, because it is the whole behaviour change and an agreement loop
-     * alone would not state it. A DL matched the DL SHAPE, and a DL alone selects no
-     * card in the writeback (DL-511), so the gate greened a merge that moved nothing.
-     *
-     * The DL pattern SURVIVES as a diagnostic, so it is still a second implementation
-     * of the DL token in bash and still needs its answer set tied to the authority —
-     * the same treatment, moved from the verdict to the message.
+     * No DL satisfies this gate, but the step still matches one to explain the red, so that
+     * pattern is tied to the authority too.
      */
     public function test_the_require_steps_dl_diagnostic_agrees_with_the_authority(): void
     {
@@ -1438,9 +1042,7 @@ class PrTitleLintTest extends TestCase
                 "the step must name the DL in its failure text for '{$title}' iff the DL grammar parses it");
         }
 
-        // THE CLOSURE, asserted at the vector that was pinned: a DL wider than the old
-        // four-digit bound now gets its sentence. Without this the empty list above is
-        // consistent with a loop that stopped reaching the shape.
+        // Named shapes on both sides of four digits, so the width does not hang on the vectors.
         $this->assertStringContainsString(self::DL_DIAGNOSTIC,
             $this->runStep(self::REQUIRE_STEP, 'fix a thing DL-12345', 'fix/999-slug')[1],
             'the widened bound is what closed the pinned divergence — 5 digits get the diagnostic');
@@ -1450,25 +1052,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE FOURTH DIVERGENCE — found by the vector loop above the day it was written
-     * (card#5308), three grammar edits of hand-picked shapes having never reached
-     * it — and now FIXED (card#5300, the one row the user approved).
-     *
-     * A bracket RANGE inside bash's `[[ =~ ]]` is resolved by COLLATION, not by
-     * codepoint, so under a UTF-8 collation locale U+0663 fell inside `[0-9]` and
-     * the gate GREENED a title carrying a DL the classifier correlates to nothing —
-     * the same FALSE GREEN shape as `card4`, and a breach of the fleet-wide
-     * invariant DL-231 ratified ("any other engine implementing this grammar
-     * matches ASCII digits only"). The gate is a second engine, and it did not.
-     *
-     * WHAT THIS LEG HAS TO PROVE is not "the vector reds" — it red under a C-family
-     * locale before the fix too, so a same-locale assertion would have passed
-     * throughout and measured nothing. It has to prove the ENUMERATION is what
-     * carries the answer. So the real script is mutated back to the range and re-run:
-     * the old spelling must GREEN where the shipped one REDS, under the same locale,
-     * in the same process. That is the control pinned to the exact failure it guards
-     * (and the mutation asserts it applied — a no-op `str_replace` would leave a
-     * control that cannot fail).
+     * bash resolves a bracket RANGE inside `[[ =~ ]]` by collation: under a UTF-8 collation
+     * locale U+0663 falls inside `[0-9]`, and the step would claim a DL the classifier does not
+     * read. The exit code cannot show this, because no DL greens the gate.
      */
     #[DataProvider('collationLocales')]
     public function test_the_require_steps_dl_diagnostic_matches_ascii_digits_only_in_every_locale(string $locale): void
@@ -1516,34 +1102,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE SIBLINGS THE DL FIX ABOVE DELIBERATELY DID NOT TOUCH (canon #7, measured
-     * during card#5300's build, appended to that card) — and the reason they are no
-     * longer a shipped divergence.
-     *
-     * The require step's REMAINING bracket expressions are locale-collation sensitive
-     * too. card#5300 left them on the reasoning that a NEGATED class only ever REDS a
-     * title the authority correlates, which is annoying and never silent, while
-     * narrowing them would make the gate MORE permissive. ⛔ THAT REASONING DIED WITH
-     * card#10031's `token=`: the leading class now decides SELECTION, and there the
-     * same collation GREENS a title whose leftmost token is a FOREIGN card — the exact
-     * hijack this step exists to red. Row 3 is that false green, and it is why the
-     * JOB's `env:` pins `LC_ALL` instead of leaving the runner to decide.
-     *
-     * ⛔ AND IT IS NOT ONE STEP'S DEFECT. The sibling audit found the CLOSURE step
-     * answering `OK: the title carries a closing form naming card 9996` about a title
-     * that correlates card 1234 — worse than the require step's, because that one at
-     * least greened a card the title NAMED. So the pin is declared once at
-     * `jobs.lint-title.env`, not per step — that block's own comment owns why. This leg
-     * drives EVERY step of the job through the composed env for that reason — a new
-     * step arrives already covered, and one that overrides the pin reds here.
-     *
-     * So it measures two different things and says which is which: the SCRIPTS are
-     * still collation-sensitive (rows, both locales, pin bypassed — the ranges were
-     * not narrowed), and the STEPS are not (the same rows through
-     * {@see runStepAsCi()}, which applies the declared `env:` as Actions does). The
-     * mutation at the end — the pin stripped, everything else identical — is what
-     * makes the second half attributable to the pin rather than to a box that happens
-     * to answer alike.
+     * The scripts are still collation-sensitive, and the job's `LC_ALL` is what keeps the
+     * runner's locale out of the verdict. So each row is measured on the script, on the step as
+     * CI runs it, and on the step with the pin taken out of its declared `env:`.
      */
     #[DataProvider('collationLocales')]
     public function test_the_collation_pin_is_what_stops_the_runners_locale_deciding_a_verdict(string $ambient): void
@@ -1626,42 +1187,21 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE `-n "$card_id_n"` CONJUNCT'S FALSE GREEN, OBSERVED AT THE VERDICT (card#10031
-     * review round 9) — the conjunct was true, reproducible and measured by NOTHING.
-     *
-     * ⛔ WHY THE EXISTING COVERAGE IS NOT THIS. Every other leg that reds on this
-     * conjunct's removal does so through {@see presenceOnlyRequireStep()} /
-     * {@see mutatedRequireStep()}, whose `str_replace` needle happens to SPAN the
-     * conjunct. That reds because a NEEDLE stopped matching, not because a false green
-     * was seen: the next author to reshape that line — card#5300's leading-zero repair
-     * is named as future work ON IT — updates the needles, every leg stays green, and
-     * the guard leaves with nothing red. This one observes the VERDICT.
-     *
-     * THE FIXTURE. The branch predicate keeps `[0-9]` as a collation-sensitive RANGE by
-     * ratification (card#5300), so under `en_US.UTF-8` a Unicode-digit branch reads as a
-     * card branch and `card_id` is `٣`. The selection scan ENUMERATES its digits, so it
-     * parses no token and `selected` is empty; the normalisation guard leaves
-     * `card_id_n` empty for the same reason; and `[ "" = "" ]` is TRUE. Without the
-     * conjunct the step therefore announces `OK: title carries card#٣ AND that is the
-     * card the writeback selects` directly beneath `selects no card from either surface`.
-     *
-     * The mutation is the CONTROL and is derived rather than needled: only the `-n`
-     * clause is removed, and the selection compare is asserted to SURVIVE it, so a
-     * future edit that deletes the whole accept-check reds here instead of passing as
-     * a successful control.
+     * Under `en_US.UTF-8` a Unicode-digit branch reads as a card branch, and the selection scan,
+     * which enumerates its digits, parses nothing. Both ids are then empty, and `[ "" = "" ]` is
+     * true: without the `-n` clause the step would certify a merge that moves no card. The other
+     * mutations of this line span the whole conjunct, so this is the only test that sees it.
      */
     public function test_the_empty_id_conjunct_is_what_reds_a_unicode_digit_branch_at_the_verdict(): void
     {
         $title = 'fix: a thing (card#'."\u{0663}".')';
         $branch = 'fix/'."\u{0663}".'-slug';
 
-        // The authority is ASSERTED, not assumed: the writeback selects NOTHING here,
-        // which is what makes a green a certification of a merge that moves no card.
+        // The premise: the writeback selects nothing.
         $this->assertNull(CardTokenGrammar::parse($title), 'the grammar must parse no token, or this is not the shape');
         $this->assertNull($this->classifierSelects($title, $branch), 'and the real classifier must emit no move target');
 
-        // C.UTF-8 cannot reach the state at all — the branch predicate skips. Asserted
-        // so the en_US row below is attributable to the COLLATION and not to the title.
+        // The branch test skips under C.UTF-8, so the collation is the cause below.
         $this->assertSame(0, $this->runRequireStep($title, $branch, 'C.UTF-8'),
             'under C.UTF-8 the branch carries no card id and the step skips before any of this');
 
@@ -1672,8 +1212,8 @@ class PrTitleLintTest extends TestCase
         $this->assertStringNotContainsString('AND that is the card the writeback selects', $out,
             'the step claimed the writeback selects the branch\'s card while its own selection line said otherwise');
 
-        // ⛔ THE CONTROL — the same script with ONLY the `-n` clause removed. It must
-        // GREEN, or the assertions above are about something other than this conjunct.
+        // Only the `-n` clause is removed, and the compare must survive, or the script would green
+        // for another reason.
         $script = preg_replace('/ && \[ -n "\$card_id_n" \]/', '', $this->stepScript(self::REQUIRE_STEP), 1, $applied);
         $this->assertSame(1, $applied,
             'the `-n "$card_id_n"` conjunct is gone or reshaped — this control measures nothing, and its absence is the defect');
@@ -1687,18 +1227,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE PROSE TIE, at the only strength available across the language boundary:
-     * no PHP function can render into a YAML string, so what is tied is that the
-     * step's operator-facing text never RESTATES the digit grammar. `DL-NNNN` —
-     * the spelling this step carried for three grammar edits — encodes "four
-     * digits" against an unbounded `\d+`; a delimited `DL-<number>` encodes
-     * nothing and a real `DL-1234` is checkable, so both pass.
+     * PHP cannot render into the YAML, so what is tied is that the step's text never restates
+     * the digit grammar. `DL-NNNN` says "four digits"; `DL-<number>` says nothing about width,
+     * and a real `DL-1234` can be checked.
      */
     public function test_the_require_steps_operator_text_never_restates_the_dl_digit_grammar(): void
     {
-        // Positive control FIRST: the collector must actually catch the historical
-        // defect, or "no bad spellings in the real script" would be a measurement
-        // that never happened.
+        // The collector must catch a bad spelling, or finding none would mean nothing.
         $historical = self::dlSpellings("Fix: add the relevant 'DL-NNNN' to the PR title.");
         $this->assertSame(['DL-NNNN'], $historical, 'the collector must see the spelling this leg exists to forbid');
         $this->assertNull(DlTokenGrammar::parse($historical[0]), 'and the grammar must reject it');
@@ -1712,36 +1247,18 @@ class PrTitleLintTest extends TestCase
 
     public function test_the_require_step_skips_branches_with_no_card_id(): void
     {
-        // The gate is why the warn leg exists: it exits 0 on every shape it cannot
-        // read a card id out of, so a token that correlates to nothing sails through.
         foreach (['dependabot/composer/x-2.0', 'release/v0.71.0', 'chore/docs'] as $branch) {
             $this->assertSame(0, $this->runRequireStep('a title with no token at all', $branch),
                 "branch '{$branch}' must be skipped, not failed");
         }
 
-        // `card-5150-slug` was a fourth row of that list until card#6822, and is
-        // asserted here rather than deleted: the row did not become uninteresting,
-        // it CHANGED SIDES. That spelling sits on 7 merged PRs of this repo and the
-        // gate skipped every one of them green. Deleting the row would have left
-        // the accept/reject change recorded nowhere in the file that owns this step.
         $this->assertSame(1, $this->runRequireStep('a title with no token at all', 'card-5150-slug'),
             'the segment-less `card-<id>-slug` spelling is ENFORCED now, not skipped');
     }
 
-    // ---------------------------------------------------------------------
-    // WHICH BRANCHES ARE INSPECTED AT ALL (card#6822)
-    // ---------------------------------------------------------------------
-
-    /**
-     * The whole classifier, over the whole corpus, asserting the EXTRACTED VALUE.
-     * One leg rather than five, because the rows are one population: a shape moved
-     * between buckets is a row edit here, and a bucket that quietly emptied is
-     * visible as an absent expectation rather than as a leg nobody ran.
-     */
     public function test_the_require_step_classifies_and_extracts_over_the_branch_corpus(): void
     {
-        // Each bucket must be non-empty, or a corpus edit could silently reduce this
-        // leg to asserting only the half that still had rows.
+        // An emptied bucket would reduce this test to the other half without a word.
         foreach (['skip:no-id', 'skip:exempt'] as $verdict) {
             $this->assertNotEmpty($this->branchRowsExpecting($verdict),
                 "the corpus has no {$verdict} rows left — the leg would assert only the enforced half");
@@ -1756,23 +1273,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE FIX, pinned to the failure it guards: the pre-card#6822 predicate reverted
-     * into the real script must SKIP every shape the widening exists to reach, under
-     * the same runner in the same process. Without this, the corpus leg above would
-     * pass on a predicate that had been wide all along and prove nothing about the
-     * change — the two evade groups are only evidence if the old spelling misses them.
-     *
-     * The enforced rows are asserted UNCHANGED under the same mutation, which is what
-     * makes the widening additive rather than a re-partition.
+     * A predicate without the `card` prefix must skip every shape that has one, or the corpus
+     * above is no evidence for the prefix. The rows without it are the same under both.
      */
     public function test_the_pre_fix_predicate_skips_the_two_measured_evasion_shapes(): void
     {
-        // The pre-fix state is the PAIR, and it has to be reverted as one: the old
-        // predicate captures nothing, so leaving the shipped `${BASH_REMATCH[3]}`
-        // extraction beside it kills the step on `set -u` instead of skipping, and
-        // this leg would then be measuring an unbound-variable abort rather than the
-        // silence card#6822 measured. That coupling is the card's whole point,
-        // reproduced here by having to honour it.
+        // Predicate and extraction change as a PAIR: the narrow predicate captures nothing, so the
+        // shipped `${BASH_REMATCH[3]}` beside it would die on `set -u` instead of skipping.
         $reverted = str_replace(
             ['^([a-z-]+/)?(card-?)?([0-9]+)-', 'card_id="${BASH_REMATCH[3]}"'],
             ['^[a-z-]+/[0-9]+-', 'card_id="${branch_lc#*/}"'."\n".'card_id="${card_id%%-*}"'],
@@ -1798,16 +1305,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE TRAP THE CARD NAMES, pinned: a predicate widened while the extraction stays
-     * the old two-step string chop fires and then compares the title against an id
-     * that names nothing — `card6371` for the prefixed shape, and the WHOLE BRANCH
-     * NAME for the segment-less one, because the old first step stripped up to the
-     * first slash and a segment-less branch has none. That gate is strictly worse
-     * than the skip it replaced: it reds
-     * the PR and tells the author to add a token spelled after a non-existent id.
-     *
-     * Asserted by mutation rather than by argument, so it stays true if either half
-     * is edited again.
+     * An extraction that chops the string beside the wide predicate reds the PR and tells the
+     * author to add a token for an id that does not exist.
      */
     public function test_extraction_is_tied_to_the_predicate_not_re_derived(): void
     {
@@ -1816,46 +1315,28 @@ class PrTitleLintTest extends TestCase
             'card_id="${branch_lc#*/}"'."\n".'          card_id="${card_id%%-*}"',
         );
 
-        // The malformed ids the old extraction yields, named exactly — "it differs"
-        // would pass on any garbage and would not show the failure is UNACTIONABLE.
+        // Named exactly: "it differs" would pass on any garbage.
         $this->assertSame('card6371', $this->requireStepVerdict('fix/card6371-stage-aware-coord-card-create', $desynced));
         $this->assertSame('card', $this->requireStepVerdict('chore/card-5913-hard-gate-de-enumeration', $desynced));
         $this->assertSame('card6027', $this->requireStepVerdict('card6027-nearmiss-card-token-guard', $desynced));
         $this->assertSame('card', $this->requireStepVerdict('card-5538-drop-redundant-is-link', $desynced));
 
-        // And the shipped extraction answers the digits on the same four.
         $this->assertSame('6371', $this->requireStepVerdict('fix/card6371-stage-aware-coord-card-create'));
         $this->assertSame('5913', $this->requireStepVerdict('chore/card-5913-hard-gate-de-enumeration'));
         $this->assertSame('6027', $this->requireStepVerdict('card6027-nearmiss-card-token-guard'));
         $this->assertSame('5538', $this->requireStepVerdict('card-5538-drop-redundant-is-link'));
     }
 
-    /**
-     * THE NEGATIVE CONTROLS DISCRIMINATE — one mutation per axis that could widen
-     * the predicate, each paired with the rows it ACTUALLY flips. The pairing is
-     * measured, not reasoned: the first draft of this leg claimed the trailing `-`
-     * was what kept `feat/oauth2-login` out, and driving it proved that wrong — the
-     * `^` anchor is. Both axes are now separated, which is the only reason either
-     * row is evidence of anything.
-     *
-     * DISPOSED EXPLICITLY: the corpus's other card-less rows — `chore/docs`,
-     * `wip/no-id`, `fix/decouple-check-name-from-runtime`, `fix/card-token-grammar`
-     * and `docs-changelog-card-token-relocation-upgrading` — carry NO ASCII digits
-     * at all, so no widening along either axis can reach them. They are population
-     * coverage in the corpus leg above, and they are deliberately NOT claimed here
-     * as controls: a row that cannot flip proves nothing about the predicate's width.
-     */
+    /** One mutation for each axis that could widen the predicate, each with the rows it flips. */
     public function test_each_predicate_axis_is_what_keeps_a_card_less_branch_out(): void
     {
-        // AXIS 1 — the trailing `-`, which separates "an id then a slug" from
-        // "digits opening a segment and running into a word".
+        // The trailing `-` separates an id before a slug from digits that run into a word.
         $noHyphen = $this->mutatedRequireStep('^([a-z-]+/)?(card-?)?([0-9]+)-', '^([a-z-]+/)?(card-?)?([0-9]+)');
         $this->assertSame('skip:no-id', $this->requireStepVerdict('fix/2fa-enrollment'));
         $this->assertSame('2', $this->requireStepVerdict('fix/2fa-enrollment', $noHyphen),
             'without the trailing hyphen `2fa` reads as card 2 — that is what the hyphen excludes');
 
-        // AXIS 2 — the `^`. Unanchored, any digits-then-hyphen ANYWHERE in the name
-        // qualifies, which is what actually swallows a digit-bearing slug.
+        // Without the `^`, digits and a hyphen anywhere in the name qualify.
         $noAnchor = $this->mutatedRequireStep('^([a-z-]+/)?(card-?)?([0-9]+)-', '([a-z-]+/)?(card-?)?([0-9]+)-');
         foreach (['feat/oauth2-login' => '2', 'fix/cards-123-thing' => '123'] as $branch => $wrongId) {
             $this->assertSame('skip:no-id', $this->requireStepVerdict($branch));
@@ -1863,8 +1344,7 @@ class PrTitleLintTest extends TestCase
                 "unanchored, '{$branch}' reads as card {$wrongId} — the anchor is what excludes it");
         }
 
-        // And the enforced rows must be indifferent to both mutations, or the axes
-        // are re-partitioning the population rather than bounding it.
+        // The enforced rows must not depend on either axis.
         foreach (['fix/6100-changelog-gate-scope', 'card-5538-drop-redundant-is-link',
             'fix/card6371-stage-aware-coord-card-create'] as $branch) {
             $expected = $this->requireStepVerdict($branch);
@@ -1874,16 +1354,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE EXEMPTION ARM is load-bearing only for a branch the predicate WOULD accept,
-     * which no real exempt branch in this repo is. Deleting the `case` block must
-     * therefore flip the three synthetic rows and nothing else — that is what makes
-     * them controls rather than decoration.
+     * The exemption matters only for a branch the predicate would accept, so without its `case`
+     * block the synthetic rows must be enforced.
      */
     public function test_the_automation_exemption_is_what_skips_a_card_id_shaped_exempt_branch(): void
     {
         $script = $this->stepScript(self::REQUIRE_STEP);
-        // Column 0: `stepScript()` returns the YAML literal block AFTER parsing, which
-        // has already stripped the 10-space block indentation the file shows.
+        // Column 0: the YAML parser has removed the block's indentation.
         $noExemption = preg_replace('/^case "\$branch_lc" in\n.*?\nesac\n/ms', '', $script, 1, $count);
         $this->assertSame(1, $count, 'the exemption `case` block is gone or reshaped — this control measures nothing');
 
@@ -1895,11 +1372,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * CASE FOLDING (#4384) survives the widened predicate. The pattern is lowercase
-     * and the inputs are folded once with `tr`; removing the fold must make the
-     * shouted rows unreachable, on BOTH the type-segment and the segment-less shape.
-     * The kanban-board copy of this workflow does not fold — this leg is why the two
-     * must not be "converged" by dropping it.
+     * The pattern is lowercase, so without the `tr` fold an upper-case branch goes unreachable,
+     * with a type segment and without one.
      */
     public function test_the_branch_fold_is_what_reaches_an_upper_case_card_branch(): void
     {
@@ -1917,20 +1391,13 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE EXEMPTION IS CASE-BLIND IN BOTH STEPS (card#10364), and the pre-change
-     * arm is the control. Both `case` blocks matched the RAW branch while everything
-     * after them reads it folded, so `RELEASE/6822-slug` missed the exemption and was
-     * ENFORCED where `release/6822-slug` was skipped — a false red with no title edit
-     * that clears it, because the branch is what selected the rule.
-     *
-     * The pre-change step is reconstructed by pointing the `case` back at `$BRANCH`,
-     * which is exactly what it read before. Per step, the upper-case spelling is
-     * exempt now and was NOT before (the control fails on it), and the lower-case
-     * spelling is exempt on both, so its verdict did not move.
+     * Both exemption blocks must match the FOLDED branch, like everything after them. Matched
+     * raw, `RELEASE/6822-slug` is a red that no title edit can clear. The control points the
+     * `case` back at `$BRANCH`; the lower-case spelling is exempt under both.
      */
     public function test_the_exemption_arms_match_the_folded_branch_and_the_prior_code_did_not(): void
     {
-        // REQUIRE STEP — a token-free title, so an enforced branch reds naming its id.
+        // A title without a token, so an enforced branch reds and names its id.
         $require = $this->stepScript(self::REQUIRE_STEP);
         $requireBefore = $this->withRawExemption($require);
         foreach (['release', 'sync', 'dependabot'] as $segment) {
@@ -1946,8 +1413,7 @@ class PrTitleLintTest extends TestCase
                 "'{$lower}' was exempt before the change too — its verdict must not move");
         }
 
-        // CLOSURE STEP — a title that correlates a card and closes nothing, so only the
-        // exemption can pass it.
+        // A title that correlates a card and closes nothing, so only the exemption can pass it.
         $closure = $this->stepScript(self::CLOSURE_STEP);
         $closureBefore = $this->withRawExemption($closure);
         $title = 'chore(release): v0.79.0 (card#8286)';
@@ -1966,7 +1432,7 @@ class PrTitleLintTest extends TestCase
         }
     }
 
-    /** The step as it was before card#10364: its exemption `case` reading the raw branch. */
+    /** The step with its exemption `case` reading the raw branch. */
     private function withRawExemption(string $script): string
     {
         $before = str_replace('case "$branch_lc" in', 'case "$BRANCH" in', $script, $applied);
@@ -1975,32 +1441,17 @@ class PrTitleLintTest extends TestCase
         return $before;
     }
 
-    // ---------------------------------------------------------------------
-    // THE CLOSURE STEP (card#8294) — a correlated card with no closure claim
-    // ---------------------------------------------------------------------
-
-    /**
-     * The step name prefix, once. Every leg below reaches the step through this, so
-     * a rename is one edit and cannot leave half the legs silently measuring nothing
-     * (`stepScript()` FAILS on an unknown prefix rather than skipping, which is what
-     * makes that true).
-     */
     private const CLOSURE_STEP = 'Require a closure claim';
 
-    /** The closure step's exit code: 0 = this merge will claim the card it names. */
     private function runClosureStep(string $title, string $branch): int
     {
         return $this->runStep(self::CLOSURE_STEP, $title, $branch)[0];
     }
 
     /**
-     * The corpus the whole-step tie below is driven over: (title, branch) pairs
-     * spanning the closing form, its misses, card-naming branches (which closed a card
-     * until DL-436 and close nothing since), and the shapes that carry no closure
-     * question at all. Real head branches and real titles from this repo's
-     * merged PRs wherever a row has one — the `<type>/<id>-slug` rows ARE the measured
-     * defect (card#8294 counted 8 in a row), and the `card-<id>-slug` rows are the
-     * convention that worked before it.
+     * (title, branch) pairs: closing forms, their misses, branches that name the card, and
+     * titles with no closure question. It holds NO row of a family that
+     * {@see disagreementRows()} declares to differ.
      *
      * @return list<array{0:string,1:string}>
      */
@@ -2015,7 +1466,7 @@ class PrTitleLintTest extends TestCase
             'fix/card8286-release-tag-check',
             'card-security-sleep',
             'fix/decouple-check-name-from-runtime',
-            // A branch naming a DIFFERENT card than the title correlates.
+            // Names another card than the title correlates.
             'card-1234-other-work',
         ] as $branch) {
             foreach ([
@@ -2027,11 +1478,8 @@ class PrTitleLintTest extends TestCase
                 'ci: closes the bug in card#8286',
                 'ci: gate (unfixes card#8286)',
                 'ci: gate (closes card#1234) (card#8286)',
-                // The mirror of the row above, and the only shape that distinguishes
-                // "some card is closed" from "THIS card is closed": the correlated
-                // card is 8286 (leftmost) and the closing form names 1234, so the
-                // bridge refuses. Without it, deleting the id comparison in the step
-                // leaves the whole suite green (measured).
+                // The only shape that separates "some card is closed" from "THIS card is closed": the
+                // correlated card is 8286 and the closing form names 1234.
                 'ci: gate (card#8286) (closes card#1234)',
                 'ci: gate (closes card#82860)',
                 'ci: bump both toolkit action pins to v0.31.0',
@@ -2046,57 +1494,14 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⭐ THE WHOLE-STEP TIE, and the only leg here that measures what the gate is FOR.
-     * Every other tie compares one regex to one grammar; this compares the STEP's
-     * verdict to the BRIDGE's — `ClosureGrammar::closesCard()`, the only closure route
-     * since card#10850 / DL-436, over the card the classifier would select
-     * ({@see CardTokenGrammar::parse()} on the title, leftmost-only). Neither side
-     * carries a copy of the other's answer. The corpus keeps its card-naming branches:
-     * they are the rows that red the gate if it ever re-grows a branch route.
+     * What the gate is for: the STEP's verdict against `ClosureGrammar::closesCard()` for the
+     * card the title correlates. The branches that name a card red this if the gate ever takes
+     * the branch as a closure claim.
      *
-     * That is the property the gate exists to hold. A leg comparing the bash to a
-     * hand-written expectation would have stayed green through the convention flip
-     * that caused card#8294, because the expectation would have been written from the
-     * same wrong mental model as the convention.
-     *
-     * ⚠ THE SCOPE OF THE TIE IS THE CLOSURE PREDICATE, NOT THE WRITEBACK. This does
-     * NOT establish that CI reds exactly the PRs whose merge the writeback refuses,
-     * and the wording that claimed so is corrected here: a merge is refused for
-     * several reasons no PR title can express — an unmapped repo, a card the token
-     * cannot read, the mapped-board guard, a near-miss hijack, and a PINNED card on
-     * every outcome (card#8289). All are downstream of this gate and invisible to it.
-     * What is established is the biconditional on THIS predicate, over the corpus below.
-     *
-     * ⛔ AND IT IS NOT UNIVERSAL OVER WHAT A TITLE CAN DECIDE — the wording that said
-     * *"the only one a title and a branch can decide"* is corrected here, and it was
-     * ALREADY false when it was written. THREE families of title-decidable input make the
-     * two sides answer DIFFERENTLY, all by design, and all were MEASURED rather than
-     * reasoned about: the REVERT family (card#8306 — the writeback subtracts the quoted
-     * span, while the gate reads that same quoted verb as a closing form and demands
-     * nothing of a `revert-*` branch), `[no-close]`
-     * (card#8344 / DL-327 — the gate short-circuits at its `optout=` test while the
-     * writeback reads the marker as the author's declaration and withholds the move), and
-     * the ENUMERATED SEPARATOR class (DL-272 — `closes<TAB>card#N`, which this step's
-     * separator class deliberately does not admit and the grammar does). The corpus below
-     * carries NO row of any of the three, and that is a CONDITION of this leg rather than
-     * an omission.
-     *
-     * ⭐ THE DIRECTION OF THE DISAGREEMENTS IS NOT ASSERTED HERE — IT IS MEASURED, at
-     * {@see test_the_enumerated_disagreement_families_point_the_direction_they_declare()},
-     * which drives the families through this same step and these same predicates and fails
-     * on any row that answers other than the direction its family declares. Two rounds of
-     * review found this docblock holding a universal that a sibling leg in this file
-     * falsified, so it holds a POINTER now (card#8344 / DL-327, review R3).
-     * What that leg measures, in one line: every disagreement created by a RULING one of the
-     * grammars owns — the `[no-close]` marker, the revert — points gate-PASSES /
-     * writeback-WITHHOLDS (under-promotion, which a human repairs by moving the card), and
-     * the one known reverse is a PRICE rather than a ruling: DL-272's enumerated separator
-     * class (TAB/VT/FF/CR) reds a merge the writeback would move, pinned by name at
-     * {@see test_the_enumerated_separator_answers_the_same_in_every_locale()}.
-     *
-     * The `merged` outcome is passed rather than `merged_to_main` because the step
-     * exempts `release/*` — the only head that reaches a `main` base — so the base
-     * ref it cannot see is pinned by the exemption, not assumed away.
+     * The tie covers the closure predicate, not the writeback, which refuses a merge for
+     * reasons no title can show: an unmapped repo, an unreadable card, a pinned card. Nor does
+     * it cover every title: the two sides differ on purpose on the families in
+     * {@see test_the_enumerated_disagreement_families_point_the_direction_they_declare()}.
      */
     public function test_the_closure_step_and_the_runtime_predicate_return_the_same_verdict(): void
     {
@@ -2111,47 +1516,24 @@ class PrTitleLintTest extends TestCase
             $reds += $runtime ? 1 : 0;
         }
 
-        // A corpus the gate never reds would make every row above pass by agreeing
-        // that nothing is wrong, which is the shape of a check that cannot fail.
         $this->assertGreaterThan(0, $reds, 'the corpus contains no PR the bridge would refuse — the tie measured nothing');
         $this->assertLessThan($agreed, $reds, 'the corpus contains no PR the bridge would move — the tie measured nothing');
     }
 
     /**
-     * ⭐ THE DISAGREEMENT SET, RENDERED RATHER THAN CLAIMED (card#8344 / DL-327, review R3).
-     * Two rounds of review each replaced one hand-written universal about gate/predicate
-     * disagreements with another, and a sibling leg in this same file falsified each in
-     * turn — the second time from a leg far below it in this same file
-     * ({@see test_the_enumerated_separator_answers_the_same_in_every_locale()}). A
-     * sentence cannot be audited against a set nobody enumerated, so the set is enumerated
-     * here and the direction is MEASURED per row: the docblocks above now point at this
-     * leg instead of restating its result.
+     * The titles on which the gate and the writeback differ, each row with the direction it is
+     * declared to have. They answer different questions: must this author write a closure claim,
+     * and does this merge claim the card is done. The verdict is derived from the two answers:
      *
-     * WHAT A ROW DECLARES is a FAMILY (which ruling is supposed to decide it) and a
-     * VERDICT, and the verdict is one of five, derived from the two answers and never
-     * from the row's own words:
+     *  - `no-correlation`: the title names no card.
+     *  - `agree-move`, `agree-red`: both sides answer alike.
+     *  - `withheld`: the gate passes and the writeback keeps the card. Only a ruling may do
+     *    this: the marker ({@see NoCloseGrammar}) or a revert ({@see RevertGrammar}).
+     *  - `false-red`: the gate reds a merge that would move the card. Only the separators the
+     *    step leaves out do this, and it costs the author a retitle.
      *
-     *  - `no-correlation` — the title names no card, so neither side has a question.
-     *  - `agree-move` / `agree-red` — the gate and the predicate answer the same way.
-     *  - `withheld` — the gate PASSES and the writeback WITHHOLDS the move (under-promotion,
-     *    which a human repairs by moving the card). Every row of this verdict is created by
-     *    a RULING one of the grammars owns: the marker ({@see NoCloseGrammar}) or the revert
-     *    ({@see RevertGrammar}).
-     *  - `false-red` — the gate REDS a merge the writeback WOULD move. This is the shape
-     *    that costs an author a retitle, and exactly one input family produces it: the
-     *    separator class DL-272 priced and enumerated deliberately (TAB/VT/FF/CR). Until
-     *    DL-436 a card-naming branch passed the gate before the separator was read, so
-     *    those rows agreed; since DL-436 they are false-reds too.
-     *
-     * ⛔ THE ASSERTION THAT MAKES THIS AUDITABLE is the last one: a row whose family
-     * declares agreement and which DISAGREES fails with the row printed. So a new
-     * disagreement family cannot be written away in prose — it has to be added here, with
-     * its direction, where the invariant below decides whether it is a ruling or a defect.
-     *
-     * EVERY FAMILY CARRIES ITS OWN CONTROL — the near-spellings the marker grammar does not
-     * catch, the unquoted and un-reverted forms, and the space-separated form — because a
-     * disagreement asserted without one
-     * is satisfied by any title the gate happens to pass.
+     * A new family goes here, with its direction, and each one that differs carries a control
+     * row that agrees: without it any title the gate passes would satisfy the family.
      */
     public function test_the_enumerated_disagreement_families_point_the_direction_they_declare(): void
     {
@@ -2180,8 +1562,6 @@ class PrTitleLintTest extends TestCase
             $families[$family][$measured] = ($families[$family][$measured] ?? 0) + 1;
         }
 
-        // THE DIRECTION CLAIM, as an invariant over the table rather than a sentence: the
-        // rulings under-promote, and the ONLY over-red is the priced separator class.
         foreach (['withheld' => ['marker', 'revert'], 'false-red' => ['separator']] as $verdict => $owners) {
             foreach ($families as $family => $counts) {
                 if (($counts[$verdict] ?? 0) > 0) {
@@ -2191,14 +1571,11 @@ class PrTitleLintTest extends TestCase
             }
         }
 
-        // A table missing a verdict measures a narrower claim than the docblock states.
         foreach (['no-correlation', 'agree-move', 'agree-red', 'withheld', 'false-red'] as $verdict) {
             $this->assertArrayHasKey($verdict, $seen,
                 "no row measured '{$verdict}' — the enumeration no longer covers it, so the direction claim is over an incomplete set");
         }
 
-        // Each disagreeing family must also AGREE somewhere, or its disagreement is
-        // asserted without the one-variable control that isolates it.
         foreach (['marker', 'revert', 'separator'] as $family) {
             $this->assertGreaterThan(0,
                 ($families[$family]['agree-move'] ?? 0) + ($families[$family]['agree-red'] ?? 0),
@@ -2212,11 +1589,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The rows the leg above is driven over: (title, branch, FAMILY, declared VERDICT).
-     * The marker spellings are DERIVED from `NoCloseGrammar::MARKER` and the near-misses
-     * from the same literal, so a spelling change moves the corpus with it instead of
-     * leaving a hand-copied `[no-close]` here to go stale — the defect this file was
-     * written to catch, in the file itself.
+     * [title, branch, family, declared verdict]. The marker spellings are derived from
+     * `NoCloseGrammar::MARKER`, so the corpus follows a change of the literal.
      *
      * @return list<array{0:string,1:string,2:string,3:string}>
      */
@@ -2228,8 +1602,7 @@ class PrTitleLintTest extends TestCase
         $mixed = implode('', array_map(fn (string $c, int $i) => $i % 2 === 0 ? $c : strtoupper($c), $chars, array_keys($chars)));
         $rows = [];
 
-        // FAMILY — THE MARKER. Positions, spellings, and both branch shapes, because the
-        // card's own branch closed a card until DL-436 and the verdict must not depend on it.
+        // MARKER: positions and spellings, on both branch shapes.
         foreach ([
             "feat: thing {$m} (closes card#8286)",
             "{$m} feat: thing (closes card#8286)",
@@ -2242,18 +1615,17 @@ class PrTitleLintTest extends TestCase
                 $rows[] = [$title, $branch, 'marker', 'withheld'];
             }
         }
-        // Its controls: near-spellings the grammar does not read as the marker, so the
-        // MARKER and not the bracket is what carries the disagreement above.
+        // Its controls: near-spellings the grammar does not read as the marker.
         foreach ([str_replace('-', '', $m), '('.trim($m, '[]').')', substr($m, 0, -1).'!]'] as $near) {
             $rows[] = ["feat: thing {$near} (closes card#8286)", 'docs/8286-context', 'marker', 'agree-move'];
         }
-        // The marker OUTRANKS the other two families: it short-circuits the gate before the
-        // separator class is reached, and vetoes the closing form the DL row carries.
+        // The marker outranks the other families: it stops the gate before the separator is read,
+        // and vetoes the closing form beside it.
         $rows[] = ["{$m} ci: gate closes\tcard#8286", 'fix/8286-x', 'marker', 'withheld'];
         $rows[] = ["feat: thing {$m} (closes DL-239) (card#8286)", 'docs/8286-context', 'marker', 'withheld'];
 
-        // FAMILY — THE REVERT (card#8306). The gate reads the quoted verb as a closing form;
-        // the writeback subtracts the quoted span.
+        // REVERT: the gate reads the quoted verb as a closing form; the writeback subtracts the
+        // quoted span.
         $revert = 'Revert "feat: widget rework (closes card#8286)"';
         foreach (['fix/streaming-timeout', 'revert-611-card-8286-widget'] as $branch) {
             $rows[] = [$revert, $branch, 'revert', 'withheld'];
@@ -2261,37 +1633,29 @@ class PrTitleLintTest extends TestCase
         $rows[] = [lcfirst($revert), 'revert-611-card-8286-widget', 'revert', 'withheld'];
         $rows[] = ["{$revert} {$m}", 'fix/streaming-timeout', 'revert', 'withheld'];
         $rows[] = ['Revert "'.$revert.'"', 'fix/streaming-timeout', 'revert', 'withheld'];
-        // Its controls. The second is the one that shows WHICH span the subtraction takes:
-        // a marker INSIDE the quotes is subtracted with them, so the closing form OUTSIDE
-        // stands and both sides move — the marker only rules where it is not reverted away.
+        // Its controls. A marker INSIDE the quotes is subtracted with them, so the closing form
+        // OUTSIDE stands.
         $rows[] = ['un'.lcfirst($revert), 'fix/streaming-timeout', 'revert', 'agree-move'];
         $rows[] = ["Revert \"feat: widget rework {$m}\" (closes card#8286)", 'fix/streaming-timeout', 'revert', 'agree-move'];
         $rows[] = ['feat: widget rework (closes card#8286)', 'fix/streaming-timeout', 'revert', 'agree-move'];
 
-        // FAMILY — THE DL TOKEN. Alone it correlates no card at all; beside one it is not a
-        // closure claim for that card, and both sides say so.
+        // DL: alone it correlates no card; beside one it is no closure claim for that card.
         $rows[] = ['docs: record the ruling (DL-239)', 'docs/dl-239', 'dl', 'no-correlation'];
         $rows[] = ["docs: record the ruling {$m} (DL-239)", 'docs/dl-239', 'dl', 'no-correlation'];
         $rows[] = ['feat: thing (closes DL-239) (card#8286)', 'docs/8286-context', 'dl', 'agree-red'];
         $rows[] = ['feat: thing (closes DL-239) (card#8286)', 'card-8286-context', 'dl', 'agree-red'];
 
-        // FAMILY — THE ENUMERATED SEPARATOR (DL-272's priced false-RED). `\s` admits these
-        // four and the step's enumerated class does not, so the gate reds a merge that
-        // moves — the ONE direction-2 family, pinned by name in
-        // {@see test_the_enumerated_separator_answers_the_same_in_every_locale()}.
+        // SEPARATOR: the grammar's `\s` admits these four and the step's enumerated class does not.
         foreach (["\t", "\v", "\f", "\r"] as $sep) {
             foreach (['fix/8286-x', 'fix/streaming-timeout'] as $branch) {
                 $rows[] = ["ci: gate closes{$sep}card#8286", $branch, 'separator', 'false-red'];
             }
-            // The scope of the price: until DL-436 a card-naming head passed the gate before
-            // the separator was read; it no longer does, so the price reaches it too.
             $rows[] = ["ci: gate closes{$sep}card#8286", 'card-8286-context', 'separator', 'false-red'];
         }
         $rows[] = ['ci: gate closes card#8286', 'fix/8286-x', 'separator', 'agree-move'];
 
-        // FAMILY — NO RULING AT ALL: the shapes the gate exists for, in both answers.
+        // No ruling: the shapes the gate exists for.
         $rows[] = ['feat: thing (card#8286)', 'docs/8286-context', 'agree', 'agree-red'];
-        // card#10850 / DL-436: the card's own branch no longer closes it, on either side.
         $rows[] = ['feat: thing (card#8286)', 'card-8286-context', 'agree', 'agree-red'];
         $rows[] = ['feat: thing (closes card#8286)', 'docs/8286-context', 'agree', 'agree-move'];
         $rows[] = ['feat: thing (closes card#8286)', 'card-8286-context', 'agree', 'agree-move'];
@@ -2302,12 +1666,7 @@ class PrTitleLintTest extends TestCase
         return $rows;
     }
 
-    /**
-     * SEEN TO FAIL (canon: a pass is evidence only if failure was possible). The four
-     * head branches here are real merged PRs of this repo whose cards did NOT move,
-     * and the titles are theirs: this leg is the check watching the exact incident
-     * card#8294 was filed for.
-     */
+    /** Titles and head branches of merged PRs whose cards did not move. */
     public function test_the_closure_step_reds_the_measured_defect(): void
     {
         foreach ([
@@ -2324,11 +1683,7 @@ class PrTitleLintTest extends TestCase
         }
     }
 
-    /**
-     * The passing shapes, watched to pass — one per verb the grammar accepts. Driven off
-     * {@see ClosureGrammar::accepted()} so a verb added to the grammar is exercised here
-     * without an edit.
-     */
+    /** One per verb, taken from the grammar, so a new verb is covered at once. */
     public function test_the_closure_step_passes_every_closing_form_the_grammar_accepts(): void
     {
         $forms = array_values(array_filter(ClosureGrammar::accepted(),
@@ -2343,10 +1698,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * card#10850 / DL-436 — a branch naming the card no longer passes the gate, in every
-     * spelling that used to (DL-308's structural route), because the writeback no longer
-     * moves the card on it. The control is the same branch with a closing form in the
-     * title, so the red turns on the missing claim and not on the branch.
+     * The branch selects the card and only the title closes it. The same branch with a closing
+     * form in the title passes, so the red is about the missing claim.
      */
     public function test_a_branch_naming_the_card_no_longer_passes_the_gate(): void
     {
@@ -2362,11 +1715,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE OPT-OUT, with its control. A PR that cites a card it deliberately does not
-     * finish must have a way to say so, or this gate builds the OVER-promotion defect
-     * it was designed to avoid. The control is the same title with the marker
-     * removed: without it the row reds, so the marker is what carries the answer and
-     * not some other property of the title.
+     * A PR that cites a card it does not finish needs a way to say so, or this gate would push
+     * authors into closing a card that is not done.
      */
     public function test_the_no_close_marker_is_what_passes_a_deliberate_non_closure(): void
     {
@@ -2382,15 +1732,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⭐ THE FAILURE MESSAGE IS A DOC SURFACE, and the highest-traffic copy of the marker's
-     * meaning there is: the author who has to act reads THIS, not `docs/writeback.md`. It is
-     * also the copy that went stale — it still said the marker *"suppresses THIS CHECK and
-     * nothing else — no part of the bridge reads it"* a full review round after card#8344
-     * made the writeback read it, and the reason it survived a sibling sweep is that nothing
-     * in this file read the string. This leg reads it.
-     *
-     * ⚠ A PRESENCE WITNESS BESIDE THE ABSENCE, deliberately: a leg asserting only that the
-     * superseded phrases are gone certifies whatever replaced them, silence included.
+     * The author who has to act reads THIS text, so it must say what the marker does at runtime.
+     * Presence is asserted beside absence: silence would pass an absence check.
      */
     public function test_the_remediation_message_states_what_the_marker_now_does(): void
     {
@@ -2410,21 +1753,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The exemption block, with the mutation that proves it carries the answer: an
-     * exempt branch whose title correlates a card and closes nothing must pass, and
-     * must RED once the `case` block is deleted. Without this leg the exemption is
-     * indistinguishable from every one of those branches simply carrying no token.
-     *
-     * The revert row is the one that matters: GitHub mints a revert title by quoting
-     * the original's, so it arrives correlating the card the reverted work closed.
-     *
-     * ⚠ The row deliberately quotes a BARE-MENTION title. A revert of a PR that
-     * closed its card quotes the CLOSING FORM too, and would pass this step on the
-     * lexical route with the exemption deleted — so it cannot serve as this control.
-     * That is not a defect in the gate; it is a disclosed property of the RUNTIME
-     * predicate, which reads the quoted verb the same way and would move the card on
-     * a merge that UNDOES its work. Changing that is a change to what the writeback
-     * acts on and belongs to its own decision, not to this one.
+     * An exempt branch whose title correlates a card and closes nothing must pass, and must red
+     * without the `case` block. The quoted title is a bare mention on purpose: the gate would
+     * read a quoted closing form and pass without the exemption.
      */
     public function test_the_exemption_block_is_what_passes_an_exempt_branch(): void
     {
@@ -2445,17 +1776,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * TIED — the step's `closure=` regex is a SECOND implementation of
-     * {@see ClosureGrammar}'s card arm, in a second language, and this compares the
-     * two answer sets over the grammar's own vectors. The authority is
-     * `closedCardIds() !== []` and NOT `hasClosure()`: the bash arm deliberately does
-     * not implement the DL half (the step's own comment discloses why), so tying it
-     * to `hasClosure()` would red on `Closes DL-239` and report a disclosed scope
-     * bound as a defect.
-     *
-     * Three renderings because the leading boundary differs — `(^|[^0-9a-z_])` here,
-     * `\b` there — so they must agree at the start of the subject, mid-prose, and
-     * inside the parenthetical this repo's titles actually use.
+     * The authority is `closedCardIds()` and not `hasClosure()`, because the step leaves out the
+     * DL half on purpose. Three renderings, because the leading boundary is `(^|[^0-9a-z_])`
+     * here and `\b` there.
      */
     public function test_the_closure_steps_grammar_and_the_authority_return_the_same_answer_set(): void
     {
@@ -2483,11 +1806,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The same tie over the SEPARATOR domain the verb bridge spans — `closes<c>card#123`
-     * for every printable ASCII `c`, plus the glued spelling. Built the way
-     * {@see singleCharacterSeparatorVectors()} is and for the same reason: the vector
-     * list above is curated and finite, so on its own it cannot see a bash character
-     * class that admits one separator the PHP `[\s:]+` does not (or the reverse).
+     * The curated vectors cannot show a character class that admits one separator the grammar
+     * does not, or the reverse. So this spans every printable ASCII one, and the glued spelling.
      */
     public function test_the_closure_steps_verb_bridge_and_the_authority_agree_over_every_separator(): void
     {
@@ -2505,12 +1825,7 @@ class PrTitleLintTest extends TestCase
             'the lint and the grammar admit different separators between the verb and the token');
     }
 
-    /**
-     * TIED — the step's `token=` regex vs {@see CardTokenGrammar}, the same shape as
-     * the warn step's `good=` tie. It exists as a second regex in this file because
-     * this step needs the id CAPTURED and `good=` does not; the leg below is what
-     * stops the two from disagreeing.
-     */
+    /** This step captures the id, so it needs a regex of its own beside `good=`. */
     public function test_the_closure_steps_token_and_the_authority_return_the_same_answer_set(): void
     {
         $token = $this->stepRegex(self::CLOSURE_STEP, 'token');
@@ -2530,27 +1845,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * EVERY card-token regex in this workflow WRITTEN AS A `good=`/`token=` ASSIGNMENT,
-     * over one domain, against one answer — an INLINE matcher (the require step's
-     * presence conjunct) is outside the scan and is pinned separately.
-     *
-     * ⚠ `_scanned_` is IN THE NAME, and load-bearing. A test name is a restatement
-     * surface, and this one previously asserted a universal — *every* card-token
-     * regex — that the predicate below cannot reach: it collects single-quoted
-     * `good=`/`token=` assignments, so the inline matcher is outside it BY
-     * CONSTRUCTION and no amount of green here says anything about that matcher.
-     *
-     * ⛔ THE POPULATION IS DERIVED, NOT ENUMERATED (card#10031). The enumerated version
-     * of this leg named the warn step's `good=` and the closure step's `token=`, and
-     * was true when it was written; the require step's own `token=` then landed as a
-     * THIRD copy and joined no tie at all, under a docblock saying there were two and
-     * a workflow comment saying every one was held. Adding a third named call would
-     * re-mint that at four. So the scan re-derives the set from the step scripts on
-     * every run and a fourth copy joins by construction.
-     *
-     * `good_dl=` is not a member and is not excluded by name: the scan collects the
-     * assignments NAMED `good` and `token`, and the DL stem has its own authority and
-     * its own tie. {@see cardTokenRegexAssignments()} owns the predicate.
+     * ⚠ `_scanned_` in the name is the bound: the scan collects single-quoted `good=` / `token=`
+     * assignments, so the require step's INLINE presence matcher is outside it and is pinned by
+     * its own tests. {@see cardTokenRegexAssignments()} owns the predicate.
      */
     public function test_every_scanned_card_token_regex_in_this_workflow_answers_identically(): void
     {
@@ -2558,10 +1855,7 @@ class PrTitleLintTest extends TestCase
         $this->assertNotEmpty(CardTokenGrammar::accepted(), 'the tie needs accepted vectors to compare');
         $this->assertNotEmpty(CardTokenGrammar::rejected(), 'the tie needs rejected vectors to compare');
 
-        // The derivation has to be capable of MISSING one, or "they all agree" is a
-        // statement about an empty set. Two conditions, both re-derived: more than one
-        // step contributes (a one-member set compares a regex with itself), and the
-        // scanner sees a planted assignment the workflow does not contain.
+        // One step alone would compare a regex with itself.
         $this->assertGreaterThan(1, count(array_unique(array_column($found, 'step'))),
             'the card-token regexes all live in ONE step — this tie is comparing a regex against itself');
         $this->assertSame(
@@ -2569,15 +1863,9 @@ class PrTitleLintTest extends TestCase
             $this->cardTokenRegexesIn('synthetic', "  good='A'\n  good_dl='X'\n  # token='commented'\n  token='B'\n  looks='Y'\n"),
             'control: the scan must collect both names, and neither the DL stem nor a commented-out line');
 
-        // ⛔ AND THE POPULATION HAS TO BE COVERED, not merely derived — the scan's
-        // stated scope is every step that matches card tokens, while its PREDICATE is
-        // an assignment NAMED `good` or `token`, single-quoted, on its own line. Every
-        // other assignment is also named at some `stepRegex()` call site; the require
-        // step's `token=` is tied through this scan ALONE, so renaming it to `sel=` or
-        // writing it double-quoted would drop this file's one SELECTION regex out of
-        // the tie with the `>1 step` leg still green on the remaining two. So the
-        // universal is asserted over the derived population: a step that MATCHES card
-        // tokens contributes at least one scanned assignment.
+        // A regex renamed or quoted another way would leave the scan unseen, so every step that
+        // matches card tokens must contribute an assignment. The require step's selection regex is
+        // tied through this scan alone.
         $contributing = array_unique(array_column($found, 'step'));
         $this->assertTrue($this->scriptMatchesCardTokens("  sel='(^|[^0-9a-z_])card([-#][0123456789]+)'\n"),
             'control: a card-token matcher RENAMED out of the scan is still a step that matches card tokens');
@@ -2594,11 +1882,9 @@ class PrTitleLintTest extends TestCase
             $where = "{$assignment['step']} `{$assignment['name']}=`";
             $answers[$where] = $this->grepMatchesAll($assignment['regex'], $vectors);
 
-            // AND TO THE AUTHORITY, not only to each other: N copies agreeing on a
-            // wrong answer set is still N copies of a wrong gate. Three renderings,
-            // because the lint's leading boundary is `(^|[^0-9a-z_])` where the
-            // grammar's is `\b` — they must agree at the start of the subject, in
-            // prose, and inside a branch ref.
+            // Copies that agree with each other can still all be wrong, so each one is compared with
+            // the grammar too. Three renderings, because the leading boundary is `(^|[^0-9a-z_])`
+            // here and `\b` there.
             foreach (['%s', 'fix a thing %s', 'feat/%s-slug'] as $shape) {
                 $accepts = [];
                 foreach (CardTokenGrammar::VECTORS as $vector) {
@@ -2616,11 +1902,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * EXTRACTION TIED TO THE PREDICATE — the card#6822 trap, on the new step. A
-     * predicate that fires and then names an id the grammar would not have selected
-     * sends the author to close the wrong card, which is worse than the skip it
-     * replaced. The id is observable through the error text, which is exactly what
-     * makes it assertable at all.
+     * A step that names another id than the grammar selects sends the author to close the wrong
+     * card.
      */
     public function test_the_closure_step_names_the_card_the_grammar_would_select(): void
     {
@@ -2640,22 +1923,11 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⚠ A PINNED FALSE RED THIS CHANGE DOES NOT CLOSE, asserted rather than left in
-     * prose (card#10031). The require step above now models the writeback's SELECTION
-     * — head ref first, then the title's leftmost token — and the closure step still
-     * does not: it reads the TITLE's leftmost card only. So on a `card`-stem branch
-     * whose title cites another card BEFORE its own, the two steps disagree about
-     * which card the PR is even about, and CI reds a merge whose title closes the head
-     * ref's card, which the writeback selects and moves.
-     *
-     * ⛔ The whole-step tie above cannot see this: it derives BOTH sides from
-     * `CardTokenGrammar::parse($title)`, so it compares the closure step against a
-     * runtime predicate asked about the same leftmost id and they agree by
-     * construction. This leg asks the REAL classifier instead, which is the only
-     * surface where the head-ref precedence exists at all.
-     *
-     * Pinned, NOT repaired: teaching the closure step head precedence changes what
-     * that step accepts, which is a separate gate decision from this card's.
+     * A FALSE RED that is pinned on purpose. The closure step reads the TITLE's leftmost card,
+     * and the writeback takes the head ref first, so on a `card` branch whose title cites another
+     * card before its own the gate reds a merge that would move the right card. Repairing it
+     * changes what the step accepts. The whole-step tie cannot see this, because it asks both
+     * sides about the same leftmost id.
      */
     public function test_the_closure_step_reads_the_title_where_the_classifier_reads_the_head(): void
     {
@@ -2663,35 +1935,23 @@ class PrTitleLintTest extends TestCase
         $title = 'docs: port card#1234 guidance (closes card#9996)';
         $branch = 'card-9996-stage-attrs';
 
-        // The premise, asserted rather than assumed: the runtime really does select the
-        // head ref's card and the title really does close it.
         $this->assertSame(9996, $this->classifierSelects($title, $branch),
             'the classifier selects the head ref\'s card');
         $this->assertTrue(ClosureGrammar::closesCard($title, 9996), 'and the title closes it');
 
-        // The divergence: CI reds it anyway, naming the title's leftmost card.
         [$rc, $out] = $this->runStep(self::CLOSURE_STEP, $title, $branch);
         $this->assertSame(1, $rc, 'the pinned FALSE RED moved — the closure step now agrees with the classifier, so this pin is stale');
         $this->assertStringContainsString('correlates card 1234', $out,
             'the step names the title\'s leftmost card, which is the whole divergence');
 
-        // CONTROL — with the branch's own card leftmost the two sides agree again, so
-        // the red above is attributable to ORDER and not to the fixture generally.
         [$rc] = $this->runStep(self::CLOSURE_STEP, 'docs: port the guidance (closes card#9996) from card#1234', $branch);
         $this->assertSame(0, $rc, 'control: with the branch\'s card leftmost the two sides agree again');
     }
 
     /**
-     * THE MESSAGE, tied in both directions — the failure this repo has paid for three
-     * times is operator-facing text naming a NARROWER or simply wrong accept-set than
-     * the code enforces (DL-239). The step cannot render {@see ClosureGrammar::describe()}
-     * (the job has no checkout, by design), so the quoted list is pinned instead:
-     *
-     *  - every form it quotes must be one the grammar ACCEPTS and the step's own
-     *    regex matches — so the message can never advertise a form that does nothing;
-     *  - every verb stem the grammar accepts must APPEAR in the list — derived from
-     *    {@see ClosureGrammar::accepted()}, never enumerated here — so a verb added to
-     *    the grammar reds this leg instead of going unmentioned for two releases.
+     * The step cannot render {@see ClosureGrammar::describe()}, so its quoted list is tied in
+     * both directions: every form it quotes is accepted by the grammar and by its own regex, and
+     * every verb the grammar accepts is in the list.
      */
     public function test_the_closure_steps_quoted_forms_agree_with_the_grammar(): void
     {
@@ -2718,10 +1978,7 @@ class PrTitleLintTest extends TestCase
         }
     }
 
-    /**
-     * card#10850 / DL-436 — the base ref decided only the retired structural route, so a
-     * verdict that still turned on it would mean the step kept a copy of that route.
-     */
+    /** No verdict turns on the base ref: the title alone closes a card. */
     public function test_the_closure_steps_verdict_does_not_turn_on_the_base(): void
     {
         foreach (['ci: gate release-promote (card#8286)' => 1, 'ci: gate (closes card#8286)' => 0] as $title => $rc) {
@@ -2733,24 +1990,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * ⛔ THE SEPARATOR CLASS, and why the step does not write `[[:space:]]` — DL-272's
-     * ruling re-derived on a second bracket expression, with the measurement rather
-     * than the analogy.
-     *
-     * grep resolves `[[:space:]]` from LOCALE DATA. Measured here with the runner's
-     * own tool (GNU grep, not this shell's Unicode-aware shim — the instrument is the
-     * finding): under `C.UTF-8` (the Actions default) and `en_US.UTF-8` it admits
-     * U+1680, U+2000, U+205F and U+3000, none of which {@see ClosureGrammar} accepts;
-     * under plain `C` it agrees. A title separated by one of those four would have
-     * PASSED this gate and been REFUSED by the writeback — the false green this whole
-     * step exists to delete.
-     *
-     * THREE LEGS, and the middle one is the control: the divergence is re-measured (so
-     * the day glibc or the default locale changes, this says so instead of quietly
-     * guarding nothing), the enumeration is shown to answer IDENTICALLY to the grammar
-     * in every locale, and the price is pinned — TAB closes at runtime and reds here,
-     * the false-RED direction, accepted rather than repaired with an invisible
-     * character in the YAML.
+     * Why the step does not write `[[:space:]]`: grep resolves it from locale data, and under
+     * `C.UTF-8` and `en_US.UTF-8` it admits U+1680, U+2000, U+205F and U+3000, which
+     * {@see ClosureGrammar} does not accept. Such a title would pass the gate and move no card.
      */
     public function test_the_enumerated_separator_answers_the_same_in_every_locale(): void
     {
@@ -2763,20 +2005,14 @@ class PrTitleLintTest extends TestCase
         $this->assertNotEmpty($authority, 'no separator closes — this leg would measure nothing');
         $this->assertNotSame($vectors, $authority, 'every separator closes — this leg would measure nothing');
 
-        // THE CONTROL: the class the step deliberately does NOT use, on the locale the
-        // runner actually sets. If this stops over-matching, the enumeration below is
-        // no longer protecting anything and the step's comment overstates its case.
+        // The control: if the class stops over-matching, the enumeration protects nothing.
         $overMatched = array_values(array_diff(
             $this->grepMatchesAll('(^|[^0-9a-z_])closes[[:space:]]card#123', $vectors, 'C.UTF-8'),
             $authority));
         $this->assertCount(4, $overMatched,
             'the locale-resolved [[:space:]] no longer admits separators the grammar rejects — re-measure before trusting the step comment');
 
-        // THE PROPERTY: the enumerated class reads no locale data, so it returns ONE
-        // answer set — the same one — whatever LC_ALL the runner sets. That is the
-        // whole reason it is written out, and it is asserted as an identity across
-        // locales rather than against the grammar, because it is deliberately NARROWER
-        // than the grammar (the price, pinned below).
+        // Compared across locales and not with the grammar, which it is narrower than on purpose.
         $answers = [];
         foreach (array_filter(['C', 'C.UTF-8', 'en_US.UTF-8'], $this->localeIsInstalled(...)) as $locale) {
             $answers[$locale] = $this->grepMatchesAll($closure, $vectors, $locale);
@@ -2784,15 +2020,12 @@ class PrTitleLintTest extends TestCase
         $this->assertSame(array_fill_keys(array_keys($answers), $answers['C']), $answers,
             'the step closes a different set of separators depending on the runner locale');
 
-        // AND IT NEVER OVER-CLOSES: every separator the step accepts is one the bridge
-        // accepts. This is the direction that matters — a subset can only red a PR the
-        // bridge would have moved; a superset greens one it will refuse.
+        // The direction that matters: a subset reds a PR that would move; a superset greens one
+        // that will not.
         $this->assertSame([], array_diff($answers['C'], $authority),
             'the step closes a separator the grammar rejects — a title that passes CI and moves no card');
 
-        // THE PRICE, pinned by name: `\s` admits TAB/VT/FF/CR and the enumeration does
-        // not, so those four red here and close at runtime. Only TAB can reach a
-        // one-line PR title at all.
+        // The price, by name. Only TAB can reach a one-line PR title.
         $this->assertSame(['closes card#123'], $answers['C'],
             'the accepted separator set moved — re-derive the price the step comment states');
         $this->assertSame(["closes\tcard#123", "closes\vcard#123", "closes\fcard#123", "closes\rcard#123"],
@@ -2805,19 +2038,9 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * The opt-out marker must be inert in the CORRELATION grammars: it names no card and
-     * no DL, so it can neither suppress nor trigger the near-miss warnings.
-     *
-     * ⚠ IT IS NO LONGER INERT AT RUNTIME, and the docblock that said so is superseded
-     * (card#8344 / DL-327): the writeback now reads it and withholds the merge move. What
-     * is asserted here is the narrower property that never changed — the marker does not
-     * SELECT or WARN about anything — plus the two directions the closure grammar now
-     * answers, which are for opposite reasons and must not be confused: `[no-close]`
-     * carries no closing form (it never did — `close]` is a character away from a verb
-     * bridge and does not reach one), AND it now vetoes any closing form beside it.
-     * `NoCloseGrammarTest` owns the second property; the un-vetoed near-spelling below is
-     * what keeps the FIRST one falsifiable, since under the veto the marker itself can no
-     * longer discriminate.
+     * The marker selects no card and warns about none. At runtime it does one thing, which
+     * `NoCloseGrammarTest` owns: it vetoes a closing form. The last row is a near-spelling the
+     * veto does not catch; the marker itself could not show that `close]` reaches no token.
      */
     public function test_the_opt_out_marker_is_inert_in_the_correlation_grammars(): void
     {
@@ -2832,15 +2055,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * THE MARKER IS ONE LITERAL READ BY TWO ENGINES (card#8344 / DL-327), and this is the
-     * guard that keeps them the same one. `NoCloseGrammar::MARKER` owns the spelling; bash
-     * cannot read a PHP constant, so the workflow's copy is GUARDED rather than deleted —
-     * the DL-239 discipline applied where a pointer is not executable.
-     *
-     * ⛔ THE STRING TIE ALONE WOULD BE THE WEAKER HALF, so the ANSWER SETS are compared
-     * too: the step folds with `tr` and tests `grep -qF`, and the runtime tests
-     * `stripos()`. Both are fixed ASCII-folded substring tests, and this asserts that over
-     * a corpus rather than by reading two implementations.
+     * bash cannot read a PHP constant, so the workflow's copy is tied to it. The answer sets are
+     * compared too: the step folds with `tr` and runs `grep -qF`, the runtime uses `stripos()`.
      */
     public function test_the_opt_out_literal_is_the_runtimes_and_both_engines_agree(): void
     {
@@ -2864,16 +2080,12 @@ class PrTitleLintTest extends TestCase
         $php = array_values(array_filter($corpus, fn (string $t) => NoCloseGrammar::marks($t)));
 
         $this->assertSame($bash, $php, 'the CI step and the writeback disagree about which titles carry the marker');
-        // The corpus must SPLIT, or the comparison above is two engines agreeing on nothing.
+        // The corpus must split, or the two engines agree on nothing.
         $this->assertNotEmpty($php);
         $this->assertNotSame(count($corpus), count($php));
 
-        // ⚠ ONE DISCLOSED DIVERGENCE, filed rather than repaired: `NoCloseGrammar` reads the
-        // title with GitHub's quoted revert wrapper subtracted (a quotation is not an
-        // assertion, DL-318) and this step does not. So a hand-made revert QUOTING a marked
-        // title is un-marked to the writeback and marked to CI — CI then DEMANDS nothing,
-        // which is the direction that cannot produce a wrong move, and is what the
-        // `revert-*` exemption already does for GitHub's own mint.
+        // One difference, pinned: the runtime subtracts a quoted revert wrapper before it looks for
+        // the marker and this step does not. CI then demands nothing, which cannot move a card.
         $quoted = 'Revert "docs: cite the ruling [no-close] (card#8286)" (closes card#456)';
         $this->assertSame([$quoted], $this->grepMatchesAll(NoCloseGrammar::MARKER, [$quoted], matcher: 'F'));
         $this->assertFalse(NoCloseGrammar::marks($quoted));
