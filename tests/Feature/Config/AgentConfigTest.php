@@ -13,10 +13,25 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\FixedHomeProcessIdentity;
+use Tests\Support\SetsProcessEnv;
 use Tests\TestCase;
 
 class AgentConfigTest extends TestCase
 {
+    use SetsProcessEnv;
+
+    protected function tearDown(): void
+    {
+        $this->restoreProcessEnv();
+        parent::tearDown();
+    }
+
+    private function removeEveryHome(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
+        $this->setProcessEnv('HOME', null);
+    }
+
     /**
      * v2 minimal config: the filename is the agent name (no identity.self), and
      * per-install endpoints (receiver / api base urls) are in config/bridge.php,
@@ -179,14 +194,9 @@ class AgentConfigTest extends TestCase
     {
         // DL-039: a uid-agnostic literal resolves to the concrete path the rest of
         // the pipeline stores, so the uid drops out of config (survives a restore).
-        $orig = getenv('XDG_RUNTIME_DIR');
-        putenv('XDG_RUNTIME_DIR=/run/user/4242');
-        try {
-            $cfg = AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '${XDG_RUNTIME_DIR}/agent-webhook-bridge-channel-x.sock']]));
-            $this->assertSame('/run/user/4242/agent-webhook-bridge-channel-x.sock', $cfg->channel->socket);
-        } finally {
-            $orig === false ? putenv('XDG_RUNTIME_DIR') : putenv('XDG_RUNTIME_DIR='.$orig);
-        }
+        $this->setProcessEnv('XDG_RUNTIME_DIR', '/run/user/4242');
+        $cfg = AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '${XDG_RUNTIME_DIR}/agent-webhook-bridge-channel-x.sock']]));
+        $this->assertSame('/run/user/4242/agent-webhook-bridge-channel-x.sock', $cfg->channel->socket);
     }
 
     public function test_channel_socket_xdg_token_falls_back_to_run_user_uid_when_env_unset(): void
@@ -196,14 +206,9 @@ class AgentConfigTest extends TestCase
         if (! function_exists('posix_getuid')) {
             $this->markTestSkipped('posix extension required');
         }
-        $orig = getenv('XDG_RUNTIME_DIR');
-        putenv('XDG_RUNTIME_DIR');   // unset
-        try {
-            $cfg = AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '${XDG_RUNTIME_DIR}/x.sock']]));
-            $this->assertSame('/run/user/'.posix_getuid().'/x.sock', $cfg->channel->socket);
-        } finally {
-            $orig === false ? putenv('XDG_RUNTIME_DIR') : putenv('XDG_RUNTIME_DIR='.$orig);
-        }
+        $this->setProcessEnv('XDG_RUNTIME_DIR', null);
+        $cfg = AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '${XDG_RUNTIME_DIR}/x.sock']]));
+        $this->assertSame('/run/user/'.posix_getuid().'/x.sock', $cfg->channel->socket);
     }
 
     public function test_channel_socket_expands_uid_token(): void
@@ -218,9 +223,11 @@ class AgentConfigTest extends TestCase
     public function test_channel_socket_unrecognized_placeholder_throws(): void
     {
         // A typo'd token (e.g. ${XDG_RUNTIME} missing _DIR) fails closed at load,
-        // not as a confusing literal-dir error at push time (DL-039).
+        // not as a confusing literal-dir error at push time (DL-039). The path around the token
+        // is absolute, so the absolute-path check does not refuse it.
         $this->expectException(ConfigException::class);
-        AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '${XDG_RUNTIME}/x.sock']]));
+        $this->expectExceptionMessage('unrecognized');
+        AgentConfig::fromArray('a', $this->raw(['channel' => ['socket' => '/run/${XDG_RUNTIME}/x.sock']]));
     }
 
     /**
@@ -306,17 +313,12 @@ class AgentConfigTest extends TestCase
 
     /**
      * The webhook receiver loads this YAML too, and a YAML that does not load fails every
-     * delivery, so a process with no HOME must still load it.
+     * delivery, so a process with no home must still load it.
      */
     public function test_idle_nudge_seat_record_tilde_loads_in_a_process_with_no_home(): void
     {
-        $home = getenv('HOME');
-        putenv('HOME');
-        try {
-            $cfg = AgentConfig::fromArray('a', $this->raw(['idle_nudge' => ['seat_record' => '~/.cache/coord/pm-lane-wake-offer.json']]));
-        } finally {
-            putenv($home === false ? 'HOME' : 'HOME='.$home);
-        }
+        $this->removeEveryHome();
+        $cfg = AgentConfig::fromArray('a', $this->raw(['idle_nudge' => ['seat_record' => '~/.cache/coord/pm-lane-wake-offer.json']]));
         $this->assertSame('~/.cache/coord/pm-lane-wake-offer.json', $cfg->idleNudgeSeatRecord);
     }
 
@@ -476,9 +478,7 @@ class AgentConfigTest extends TestCase
 
     public function test_channel_auth_token_path_tilde_with_no_home_throws_naming_the_setting(): void
     {
-        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
-        $home = getenv('HOME');
-        putenv('HOME');
+        $this->removeEveryHome();
         try {
             AgentConfig::fromArray('a', $this->raw(['channel' => [
                 'url' => 'http://127.0.0.1:8789/',
@@ -487,8 +487,6 @@ class AgentConfigTest extends TestCase
             $this->fail('expected a ConfigException');
         } catch (ConfigException $e) {
             $this->assertStringStartsWith('channel.auth.token_path starts with `~`', $e->getMessage());
-        } finally {
-            putenv($home === false ? 'HOME' : 'HOME='.$home);
         }
     }
 
@@ -544,16 +542,12 @@ class AgentConfigTest extends TestCase
 
     public function test_api_token_path_tilde_with_no_home_throws_naming_the_setting(): void
     {
-        $this->app->instance(ProcessIdentity::class, new FixedHomeProcessIdentity(null));
-        $home = getenv('HOME');
-        putenv('HOME');
+        $this->removeEveryHome();
         try {
             AgentConfig::fromArray('pm', $this->raw(['api' => ['kanban' => ['token_path' => '~/secrets/kanban-token']]]));
             $this->fail('expected a ConfigException');
         } catch (ConfigException $e) {
             $this->assertStringStartsWith('api.kanban.token_path starts with `~`', $e->getMessage());
-        } finally {
-            putenv($home === false ? 'HOME' : 'HOME='.$home);
         }
     }
 
