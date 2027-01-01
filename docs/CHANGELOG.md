@@ -8,6 +8,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+## [0.118.0] - 2027-01-01
+
+**Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:
+
+- **Security:** four published advisories in three libraries the bridge installs are fixed (two high, one medium, one low), once `composer install` has run.
+- **Changed exit status:** `bridge:provision` now exits 1 when a kanban board has the webhook but its secret file on this install is missing, empty or not usable. It exited 0 before.
+- **After the upgrade:** run `composer install`, then `php artisan bridge:client-pack:install` as the receiver's user. No migration and no new config key. The channel server does not change.
+
 ### Added
 
 - **card#15973 / DL-537** (#1278) — **One command now creates an agent's files on the bridge host: `php artisan bridge:init --agent=<name> --kanban-board=<id> --github-repo=<owner/name> --github-user-id=<n>`.** It creates the agent's YAML, the directories with mode 700 and one webhook secret per GitHub repo with mode 600, prints what to enter in the repo's webhook form, and then runs `bridge:check`. Until now you made these files by hand, and the install steps gave no command for the GitHub secret.
@@ -26,6 +34,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **Dependabot PRs #1258 · #1259 · #1260 · #1261** — dependency updates (`composer.lock` only). Runtime, all from #1259: `laravel/framework` v13.48.0 → v13.49.0, `guzzlehttp/guzzle` 8.8.1 → 8.9.1, `guzzlehttp/promises` 3.2.0 → 3.3.0, `guzzlehttp/psr7` 3.7.0 → 3.8.0 and `nette/utils` v4.1.6 → v4.1.7 (see *Security*). Dev only: `phpunit/phpunit` 13.5.4 → 13.5.5, `laravel/pao` v1.1.6 → v1.1.7, `nunomaduro/collision` v8.9.6 → v8.10.0 and the packages they bring.
 - **card#15974** (#1289) — **`bridge:check` now shows the fix on its own line for the checks of the install and of its background work.** This covers the config and secret directories, the endpoint URLs, the on/off settings, the database, the inbox settings, the PHP upload limit, retention, the standup digest, periodic jobs, the idle nudge, and the GitHub token of each repo. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.
   - When no job runs the idle nudge, the fix is now the whole `bridge:jobs add` command. The one shown before lacked four required options, so it was refused. If the job exists but is switched off, the fix is the command that switches it on.
@@ -126,6 +135,16 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 - **card#15985** (#1272) — **The email address library `egulias/email-validator` is updated to 4.0.7, which clears two security notices, both high: [GHSA-8fc8-4g95-gg3h](https://github.com/egulias/EmailValidator/security/advisories/GHSA-8fc8-4g95-gg3h) and [GHSA-gqww-hx7q-rvqm](https://github.com/egulias/EmailValidator/security/advisories/GHSA-gqww-hx7q-rvqm).** The bridge checks no email addresses and sends no mail; Laravel brings the package in.
 - **card#15949** (#1267) — **The Markdown library `league/commonmark` is updated to 2.12.0, which clears the security notice [GHSA-5gh6-chcf-gvwv](https://github.com/thephpleague/commonmark/security/advisories/GHSA-5gh6-chcf-gvwv) (medium).** The bridge does not use the part it is about, the Embed extension; Laravel brings the package in.
+- **GHSA-hccp-p4jh-xqp3** — **The library `nette/utils` is updated to 4.1.7, which clears a security notice, low: [GHSA-hccp-p4jh-xqp3](https://github.com/nette/utils/security/advisories/GHSA-hccp-p4jh-xqp3) (slow string conversion in `Strings::toAscii()` and `webalize()`).** The bridge calls neither; Laravel brings the package in. The update came with Dependabot PR #1259.
+
+### Upgrade warnings
+
+- Run `composer install --no-dev --optimize-autoloader` (card#15985, card#15949). The security updates take effect only once it has run.
+- Run `php artisan bridge:client-pack:install` as the receiver's user, as on every upgrade. The channel server is still 0.9.99, so no seat gets a new client and you do not need `npm ci` for this release. Until you run it, `bridge:check` warns on `client_pack_source`.
+- No migration, no new config key and no `.env` change. Rebuild the cached config and reload PHP as on every upgrade (`CLAUDE_DEPLOYMENT.md` § *Update an existing install*).
+- ⚠ **If a script reads the exit status of `bridge:provision`, check it** (card#16176 / DL-538). It now exits 1 for a board whose webhook secret file is missing, empty or not usable, and it can do so on a board that works if you run it as another user than the receiver. `bridge:provision --reconcile` now repairs a missing or empty secret: it gives the webhook a new secret and switches the webhook on. Use `--dry-run` first.
+- **If a script or log alert matches the text of `bridge:check`, `bridge:sign` or the receiver's log, check it** (card#15974, card#15973, card#15958). Many `bridge:check` messages are reworded, and the receiver now writes a warning for each webhook it refuses, up to a rate limit.
+- If you copied `bin/provision-board-tools.py` alone to a host, run it from a checkout instead (card#15972): it now needs `bin/board_tools_seat_programs.py` beside it.
 
 ## [0.117.0] - 2026-12-26
 
