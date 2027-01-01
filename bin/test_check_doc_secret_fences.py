@@ -99,7 +99,7 @@ def _rules(body: str) -> list[str]:
     ceasing to test. The copies were measured identical before they were collapsed,
     and `TheSuiteKeepsOneSPELLINGOfEachHelper` below reds if an eleventh appears; a
     sentence here asking for one copy is what nine copies grew beside."""
-    return sorted(f.rule for f in _scan(f'```bash\n{body}```\n'))
+    return sorted(f.rule for f in _scan(_fence(body)))
 
 
 class Payload(NamedTuple):
@@ -353,7 +353,7 @@ class TheSanctionedFormsStayGreen(unittest.TestCase):
     def test_none_of_the_prescribed_forms_reds(self) -> None:
         for name, body in self.CASES.items():
             with self.subTest(form=name):
-                findings = _scan(f'```bash\n{body}```\n')
+                findings = _scan(_fence(body))
                 self.assertEqual([], [f.render() for f in findings])
 
 
@@ -433,7 +433,7 @@ class ANameTakingPrinterResolvesTheValueFromABareNAME(unittest.TestCase):
         the printer leg would have produced an `argv` finding whose message — "…
         becomes a token in /proc/<pid>/cmdline" — is FALSE: what is in the argv is
         the name."""
-        findings = _scan('```bash\nprintenv BRIDGE_WEBHOOK_SECRET\n```\n')
+        findings = _scan(_fence('printenv BRIDGE_WEBHOOK_SECRET\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertNotIn('printenv', lint.SHELL_BUILTINS)
 
@@ -477,9 +477,9 @@ class ANameTakingPrinterResolvesTheValueFromABareNAME(unittest.TestCase):
     def test_the_message_says_it_prints_the_VALUE_not_the_name(self) -> None:
         """A remediation is read by a person: `printenv` writes the VALUE of the
         name it is handed, and the name itself is not the secret."""
-        findings = _scan('```bash\nprintenv BRIDGE_WEBHOOK_SECRET\n```\n')
+        findings = _scan(_fence('printenv BRIDGE_WEBHOOK_SECRET\n'))
         self.assertIn('the VALUE of BRIDGE_WEBHOOK_SECRET', findings[0].message)
-        expansion = _scan('```bash\necho "$BRIDGE_WEBHOOK_SECRET"\n```\n')
+        expansion = _scan(_fence('echo "$BRIDGE_WEBHOOK_SECRET"\n'))
         self.assertNotIn('the VALUE of', expansion[0].message)
 
 
@@ -522,8 +522,8 @@ class ASecretFileReachesStdoutHoweverItIsSPELLED(unittest.TestCase):
                 self.assertEqual(['stdout'], _rules(body))
 
     def test_the_finding_names_the_substitution_the_doc_actually_contains(self) -> None:
-        findings = _scan('```bash\ncurl -H "Authorization: Bearer $(<"$TOKEN_FILE")" '
-                         'http://x/\n```\n')
+        findings = _scan(_fence('curl -H "Authorization: Bearer $(<"$TOKEN_FILE")" '
+                                'http://x/\n'))
         self.assertEqual(['argv'], [f.rule for f in findings])
         self.assertIn('$(<"$TOKEN_FILE")', findings[0].message)
 
@@ -961,7 +961,7 @@ class ADotEnvFileIsASecretStore(unittest.TestCase):
         self.assertEqual([], _rules('printf \'%s\' "$DB_PASSWORD" > .env\n'))
 
     def test_the_finding_names_the_path_the_doc_actually_contains(self) -> None:
-        findings = _scan('```bash\ncat .env\n```\n')
+        findings = _scan(_fence('cat .env\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('.env', findings[0].message)
 
@@ -1041,7 +1041,7 @@ class ThePerAgentConfigStoreIsASecretStore(unittest.TestCase):
             f'printf \'%s\' "$KANBAN_API_TOKEN" > {self.STORE}\n'))
 
     def test_the_finding_names_the_path_the_doc_actually_contains(self) -> None:
-        findings = _scan(f'```bash\ncat {self.STORE}\n```\n')
+        findings = _scan(_fence(f'cat {self.STORE}\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('agent-webhook-bridge/kanban.yml', findings[0].message)
 
@@ -1100,25 +1100,19 @@ class TheWaiver(unittest.TestCase):
     """The escape hatch, and the one property that keeps it honest."""
 
     def test_a_waiver_with_a_reason_suppresses_the_next_command(self) -> None:
-        body = ('```bash\n'
-                '# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
-                'openssl dgst -sha256 -hmac "$SECRET" -hex\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
+                      'openssl dgst -sha256 -hmac "$SECRET" -hex\n')
         self.assertEqual([], _scan(body))
 
     def test_the_waiver_covers_one_command_and_not_the_rest_of_the_fence(self) -> None:
-        body = ('```bash\n'
-                '# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
-                'openssl dgst -sha256 -hmac "$SECRET" -hex\n'
-                'echo "$BRIDGE_CHANNEL_TOKEN"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
+                      'openssl dgst -sha256 -hmac "$SECRET" -hex\n'
+                      'echo "$BRIDGE_CHANNEL_TOKEN"\n')
         self.assertEqual(['stdout'], [f.rule for f in _scan(body)])
 
     def test_a_waiver_with_no_reason_is_itself_reported(self) -> None:
-        body = ('```bash\n'
-                '# doc-fence-lint: allow\n'
-                'echo "$SECRET"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow\n'
+                      'echo "$SECRET"\n')
         rules = sorted(f.rule for f in _scan(body))
         self.assertIn('waiver-no-reason', rules)
 
@@ -1127,30 +1121,24 @@ class TheWaiver(unittest.TestCase):
         survived any number of blank lines, so a waiver at the top of a fence
         covered the first command however far below it — an off-switch whose scope
         the reader cannot see from the line it is written on."""
-        body = ('```bash\n'
-                '# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
-                '\n'
-                'echo "$SECRET"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
+                      '\n'
+                      'echo "$SECRET"\n')
         self.assertEqual(['stdout'], [f.rule for f in _scan(body)])
 
     def test_the_waiver_still_covers_the_line_immediately_below_it(self) -> None:
         """The control for the line above: the drop must be caused by the BLANK
         line, not by the waiver having stopped working."""
-        body = ('```bash\n'
-                '# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
-                'echo "$SECRET"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow the pre-DL-322 form, shown to explain the fix\n'
+                      'echo "$SECRET"\n')
         self.assertEqual([], _scan(body))
 
     def test_a_reasonless_waiver_does_not_silently_suppress(self) -> None:
         """The property that matters: an off-switch nobody justified must not
         also WORK. Without this the reasonless case would report a nit and still
         hide the leak."""
-        body = ('```bash\n'
-                '# doc-fence-lint: allow\n'
-                'echo "$SECRET"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow\n'
+                      'echo "$SECRET"\n')
         self.assertIn('stdout', sorted(f.rule for f in _scan(body)))
 
 
@@ -1241,12 +1229,10 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         covered.
         """
         self.assertRegex('cmd &&', lint._CONTINUES_RE)
-        body = ('```bash\n'
-                '# doc-fence-lint: allow the pre-DL-321 form, shown to explain it\n'
-                'umask 077 &&\n'
-                '\n'
-                'echo "$SECRET"\n'
-                '```\n')
+        body = _fence('# doc-fence-lint: allow the pre-DL-321 form, shown to explain it\n'
+                      'umask 077 &&\n'
+                      '\n'
+                      'echo "$SECRET"\n')
         self.assertEqual([], _scan(body))
 
     def test_an_and_continuation_still_reds_at_the_line_that_leaked(self) -> None:
@@ -1254,7 +1240,7 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         logical line must not lose the finding, nor misreport WHERE it is — the
         per-character source map is what makes a joined buffer still name line 4.
         """
-        findings = _scan('```bash\numask 077 &&\n\necho "$SECRET"\n```\n')
+        findings = _scan(_fence('umask 077 &&\n\necho "$SECRET"\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertEqual(4, findings[0].line)
 
@@ -1298,8 +1284,8 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         """`-I{}` is not a command group. The splitter treated every `{` and `}` as
         a separator, so `xargs -I{} curl …` reported against a command called
         `-I` — a remediation naming text the doc does not contain."""
-        findings = _scan('```bash\nprintf \'%s\' "$SECRET" | '
-                         'xargs -I{} curl -H "Authorization: Bearer {}" http://x/\n```\n')
+        findings = _scan(_fence('printf \'%s\' "$SECRET" | '
+                                'xargs -I{} curl -H "Authorization: Bearer {}" http://x/\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('`xargs`', findings[0].message)
 
@@ -1323,7 +1309,7 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         """The control for the brace narrowing: a STANDALONE `{`/`}` is the shell's
         group-command syntax and must keep splitting, or `{ echo "$SECRET"; }`
         reports against a command called `{`."""
-        findings = _scan('```bash\n{ echo "$SECRET"; }\n```\n')
+        findings = _scan(_fence('{ echo "$SECRET"; }\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('`echo`', findings[0].message)
 
@@ -1351,8 +1337,8 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         WRITING on stdout, and told the operator to open that file themselves. This
         assertion pinned that sentence; a wrong test is fixed, not preserved. The
         line stays red, on the message that describes what actually leaks."""
-        findings = _scan('```bash\nprintf \'%s\' "$SECRET" | '
-                         'tee /etc/bridge/webhook-secret-scope\n```\n')
+        findings = _scan(_fence('printf \'%s\' "$SECRET" | '
+                                'tee /etc/bridge/webhook-secret-scope\n'))
         self.assertEqual(1, len(findings), [f.render() for f in findings])
         self.assertIn('ends at `tee`', findings[0].message)
         self.assertIn('not a known stdin SINK', findings[0].message)
@@ -1362,8 +1348,8 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
         """The other side of the same discriminator, so the narrowing cannot swing
         the whole way: a tail handed a secret file by REDIRECT does read it onto
         stdout, and that is still the specific diagnosis — still once."""
-        findings = _scan('```bash\nprintf \'%s\' "$SECRET" | '
-                         'cat < "$TOKEN_FILE"\n```\n')
+        findings = _scan(_fence('printf \'%s\' "$SECRET" | '
+                                'cat < "$TOKEN_FILE"\n'))
         self.assertEqual(1, len(findings), [f.render() for f in findings])
         self.assertIn('puts the contents of', findings[0].message)
 
@@ -1419,7 +1405,7 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
             [], _rules('echo "$SECRET" | zzunlisted-filter > /run/secrets/x\n'))
 
     def test_the_finding_names_the_tail_that_leaked(self) -> None:
-        findings = _scan('```bash\ncat "$TOKEN_FILE" | base64\n```\n')
+        findings = _scan(_fence('cat "$TOKEN_FILE" | base64\n'))
         self.assertEqual(1, len(findings), [f.render() for f in findings])
         self.assertIn('`base64`', findings[0].message)
         self.assertIn('SINK', findings[0].message)
@@ -1434,7 +1420,7 @@ class AddingAPipeStageMustNotSilenceALeak(unittest.TestCase):
     def test_the_control_disabling_stdout_removes_exactly_this_finding(self) -> None:
         """Proof the red comes from the stdout rule and not from somewhere else:
         a case that reds for an unrelated reason would survive this."""
-        body = '```bash\ncat "$TOKEN_FILE" | base64\n```\n'
+        body = _fence('cat "$TOKEN_FILE" | base64\n')
         self.assertEqual(['stdout'], [f.rule for f in _scan(body)])
         self.assertEqual([], _scan(body, set(lint.RULE_IDS) - {'stdout'}))
 
@@ -1473,7 +1459,7 @@ class AHereStringIsSTDINAndCarriesAValue(unittest.TestCase):
         self.assertEqual(['stdout'], _rules('cat <<<"$(cat "$TOKEN_FILE")"\n'))
 
     def test_a_here_string_marks_the_pipeline_for_the_tail_rule(self) -> None:
-        findings = _scan('```bash\ncat <<<"$SECRET" | base64\n```\n')
+        findings = _scan(_fence('cat <<<"$SECRET" | base64\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('`base64`', findings[0].message)
 
@@ -1857,7 +1843,7 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
         self.assertEqual([], _rules('echo "$SECRET" | { base64; }\n'))
         self.assertEqual([], _rules('echo "$SECRET" | (base64)\n'))
         self.assertEqual(['stdout'], _rules('echo "$SECRET" | base64\n'))
-        amp = _scan('```bash\necho "$SECRET" |& base64\n```\n')
+        amp = _scan(_fence('echo "$SECRET" |& base64\n'))
         self.assertEqual(['stdout'], [f.rule for f in amp])
         self.assertIn('ends at `&`', amp[0].message)
 
@@ -1868,7 +1854,7 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
         command the doc does not contain. The control is a prefix that takes NO
         operand (`sudo`), which is stripped correctly and stays green — so the red
         above is the operand's doing and not the stripping's."""
-        findings = _scan('```bash\nprintf \'%s\' "$SECRET" | timeout 5 sha256sum\n```\n')
+        findings = _scan(_fence('printf \'%s\' "$SECRET" | timeout 5 sha256sum\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('ends at `5`', findings[0].message)
         self.assertEqual([], _rules('printf \'%s\' "$SECRET" | sudo sha256sum\n'))
@@ -1877,11 +1863,11 @@ class TheDisclosedBoundsAreCHECKEDNotJustStated(unittest.TestCase):
         """A false positive whose MESSAGE is false: `tee <path>` on its own WRITES that
         path, and the reader message says it puts the file's contents on stdout. Inside
         a secret-carrying pipeline the tail message, the true one, fires instead."""
-        alone = _scan('```bash\ntee /etc/bridge/webhook-secret-scope-kanban\n```\n')
+        alone = _scan(_fence('tee /etc/bridge/webhook-secret-scope-kanban\n'))
         self.assertEqual(['stdout'], [f.rule for f in alone])
         self.assertIn('puts the contents of', alone[0].message)
-        piped = _scan('```bash\nprintf \'%s\' "$SECRET" | '
-                      'tee /etc/bridge/webhook-secret-scope-kanban\n```\n')
+        piped = _scan(_fence('printf \'%s\' "$SECRET" | '
+                             'tee /etc/bridge/webhook-secret-scope-kanban\n'))
         self.assertEqual(['stdout'], [f.rule for f in piped])
         self.assertIn('ends at `tee`', piped[0].message)
 
@@ -1969,14 +1955,14 @@ class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
     """
 
     def test_the_argv_message_shows_the_substitution_not_its_placeholder(self) -> None:
-        findings = _scan('```bash\ncurl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" '
-                         'http://x/\n```\n')
+        findings = _scan(_fence('curl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" '
+                                'http://x/\n'))
         self.assertEqual(['argv'], [f.rule for f in findings])
         self.assertIn('$(cat "$TOKEN_FILE")', findings[0].message)
 
     def test_the_reader_message_unmasks_too(self) -> None:
         """The sibling: the same raw token reached the `stdout` reader message."""
-        findings = _scan('```bash\ncat "$(dirname "$TOKEN_FILE")/writeback-token"\n```\n')
+        findings = _scan(_fence('cat "$(dirname "$TOKEN_FILE")/writeback-token"\n'))
         self.assertEqual(['stdout'], [f.rule for f in findings])
         self.assertIn('$(dirname "$TOKEN_FILE")', findings[0].message)
 
@@ -2003,10 +1989,10 @@ class AMessageMustNameTextTHEDOCACTUALLYCONTAINS(unittest.TestCase):
         """Over a population rather than over two messages: the fixture, the silenced
         pipes, every payload in `PINS` and one fence with a substitution per rule."""
         corpus = [_fixture_text()]
-        corpus += [f'```bash\n{b}```\n' for b in
+        corpus += [_fence(b) for b in
                    AddingAPipeStageMustNotSilenceALeak.SILENCED_BY_ONE_PIPE]
-        corpus.append('```bash\ncurl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" '
-                      'http://x/\ncat "$(dirname "$TOKEN_FILE")/token"\n```\n')
+        corpus.append(_fence('curl -H "Authorization: Bearer $(cat "$TOKEN_FILE")" '
+                             'http://x/\ncat "$(dirname "$TOKEN_FILE")/token"\n'))
         corpus += [payload.text
                    for payloads in TheDisclosedBoundsAreCHECKEDNotJustStated.PINS.values()
                    for payload in payloads]
