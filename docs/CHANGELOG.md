@@ -26,6 +26,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Changed
 
+- **card#16349** (#1298) — **Internal only: some tests of refusals now fail when the refusal they are named after is missing.** They cover the channel push, the detached spawn, the agent file and the card move. Before, another check refused the same input, so these tests stayed green. Only tests changed. There is nothing to do on an install.
 - **card#16335** (#1294) — **Internal only: the code that reads one repo's mapping in `writeback.json` now has its own file.** It was one long function of `WritebackConfig` and is now one short function per setting. The same files are accepted and refused, with the same messages, in the same order. Nothing changes for users, and there is nothing to do.
 - **card#15974** (#1289) — **`bridge:check` now shows the fix on its own line for the checks of the install and of its background work.** This covers the config and secret directories, the endpoint URLs, the on/off settings, the database, the inbox settings, the PHP upload limit, retention, the standup digest, periodic jobs, the idle nudge, and the GitHub token of each repo. The first line says what is wrong and what it breaks, `fix:` says what to do, and `detail:` holds the caveats.
   - The exit status, the severities and what passes or fails do not change. In `--format=json` the same parts are in `summary`, `remedy` and `detail`.

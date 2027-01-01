@@ -1034,11 +1034,12 @@ class KanbanMoveCardHandlerTest extends TestCase
     public function test_a_pinned_card_does_not_move_on_this_outcome(string $outcome, int $from, int $target): void
     {
         $this->writeAllOutcomes();
+        $this->clearReleaseGateFor($outcome);
         $this->fakeStageOrderAndCard($from, ['block_reason' => 'parked by hand']);
 
         $this->handle($this->payload(['outcome' => $outcome]));
 
-        Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH' && $r->data() === ['workflow_stage_id' => $target]);
+        Http::assertNotSent(fn (Request $r) => $r->method() === 'PATCH');
     }
 
     public function test_non_revival_reopened_refuses_a_pinned_card(): void
@@ -3977,9 +3978,14 @@ pull request it already names', $notes[0]);
         // ⚠ The `started` row is the operator-visible behaviour change this card ships: a
         // branch cut naming a parent no longer promotes it out of Backlog. This row is where
         // that is asserted — nothing else in the suite asserts it.
+        $this->clearReleaseGateFor($outcome);
         $stub = $this->stubProgramOutcomeCard(['workflow_stage_id' => $from, 'tags' => ['program']]);
 
-        $this->handle($this->payload(['outcome' => $outcome, 'stamp_pr' => 719]));
+        $this->handle($this->payload([
+            'outcome' => $outcome,
+            'stamp_pr' => 719,
+            'stamp_pr_url' => 'https://github.com/owner/repo/pull/719',
+        ]));
 
         $this->assertSame([], $stub->patchesTo(5));
         $this->assertSame($from, $stub->cards[5]['workflow_stage_id']);
