@@ -179,8 +179,7 @@ final class KanbanBlockReasonHandler implements DeclaresWriteOp, DurableReaction
                 // ⭐ THE FOREIGN-CARD-ID HYPOTHESIS IS RULED OUT ON THIS ARM (card#8415), by a
                 // measurement rather than by an assumption: the board-scoped check above has
                 // already read this id back off the mapped board, so a 403 here can no longer
-                // mean "somebody else's card" and the slug narrows with the code (the flag is
-                // a claim about the call site — see RefusalContext::readReason()'s docblock).
+                // mean "somebody else's card" — the precondition RefusalContext::readReason() states.
                 // The message stays ONE line rather than splitting by status the way the move
                 // handler's twin does: the shared thing is the reason vocabulary, which
                 // `readReason()` owns for both, and a second copy of that arm's prose here is
@@ -189,7 +188,7 @@ final class KanbanBlockReasonHandler implements DeclaresWriteOp, DurableReaction
                     'block_reason.getcard_4xx',
                     'kanban_block_reason: getCard refused by kanban (4xx) — ignoring (see `body` for the reason kanban gave); the board-scoped check above read this card id back off the mapped board moments earlier, so a foreign install\'s card id is EXCLUDED here and what `body`\'s status leaves is this token\'s own access to this card (403) or a card that went away between the two reads (404); the card id is in this log line only, never in the alert channel',
                     ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'write', 'card_id' => $cardId] + RefusalContext::from($e),
-                    $repo, self::ALERT_OUTCOME, RefusalContext::readReason('getcard', $e, foreignIdExcluded: true),
+                    $repo, self::ALERT_OUTCOME, RefusalContext::readReason('getcard', $e),
                 );
 
                 return;

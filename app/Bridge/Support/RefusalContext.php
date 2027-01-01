@@ -132,47 +132,23 @@ final class RefusalContext
     }
 
     /**
-     * The alert `reason` for a refused READ. 404 = no such card; 403 = the card exists
-     * and this token could not read it — TWO causes, and a 403 cannot choose between
-     * them; the ⛔ note below is where they are stated, and this sentence deliberately
-     * does not pick one. That is a different operator hypothesis from
-     * {@see writeReason}'s 403, which is why the two are separate helpers rather than
-     * one status map.
+     * The alert `reason` for a refused READ. 404 = no such card; 403 = the card is this
+     * install's and this token could not read it. That is a different operator hypothesis from
+     * {@see writeReason}'s 403, which is why the two are separate helpers rather than one
+     * status map.
      *
-     * ⛔ THE 403 SLUG NAMES TWO CAUSES BECAUSE THERE ARE TWO, AND A 403 CANNOT CHOOSE
-     * (DL-314, card#7846). It reads `_403_foreign_card_id_or_token_scope`: either (a) a
-     * FOREIGN install's card id was correlated onto this bridge — kanban's card id space
-     * is GLOBAL across every board on a shared instance and `card#NNNN` is parsed as a
-     * literal out of author-controlled text, so an id naming another install's card
-     * reaches the read intact — or (b) this token's scope is missing a board of its OWN
-     * (rotation, lost membership). The prior slug, `_403_not_visible_to_this_token`,
-     * stated only (b): it named the TOKEN as the thing at fault, and the operator who
-     * hit (a) live went looking at their own token's scope for a card that was never
-     * theirs. ⛔ Do NOT "improve" this into one hypothesis: nothing in a 403 response
-     * distinguishes them. A slug that picked one on the STATUS alone would be
-     * wrong-but-specific, which this file already rules worse than an honest generic
-     * (canon #10, and the same reasoning that keeps the GitHub reads flat).
-     *
-     * ⭐ $foreignIdExcluded IS THE OTHER EVIDENCE — and it is precisely the thing DL-314
-     * recorded as the deferred option: a BOARD-SCOPED read of the id against this install's
-     * own board. Since card#8375 `kanban_move_card` — and since card#8415 the
-     * `kanban_block_reason` draft overlay — makes exactly that read BEFORE it calls
-     * `getCard` ({@see MappedBoardGuard::refusesCardIdOutsideMappedBoard}).
-     * By the time either 403 arm fires, cause (a) has been ruled out BY A MEASUREMENT: the same
-     * token read this id back off the mapped board moments earlier. Those callers pass true and
-     * get `{verb}_403_token_scope`, naming the one cause left.
-     * ⛔ THE FLAG IS A CLAIM ABOUT THE CALL SITE, NEVER A PREFERENCE. Pass it only where a
-     * board-scoped establishment of THIS id precedes the failing read, or where the failing
-     * read is ITSELF board-scoped (a 403 on a query naming our own board says nothing about
-     * whose card the id is). No shipped arm passes the default today — the two-cause slug is
-     * kept, and pinned in `RefusalContextTest`, because it is the honest answer for an arm
-     * that makes no such check, not because one currently exists.
+     * ⛔ ONLY FOR A READ WHOSE CARD ID IS ALREADY ESTABLISHED ON THIS INSTALL'S OWN BOARD: one
+     * that runs after {@see MappedBoardGuard::refusesCardIdOutsideMappedBoard}, or one that is
+     * itself board-scoped. Anywhere else a 403 has a second cause the status cannot tell apart —
+     * a FOREIGN install's card id, since kanban's id space is global and `card#NNNN` is parsed
+     * out of author-controlled text — and `_403_token_scope` would send the operator to audit a
+     * token that is fine (DL-314).
      */
-    public static function readReason(string $verb, RequestException $e, bool $foreignIdExcluded = false): string
+    public static function readReason(string $verb, RequestException $e): string
     {
         return match ($e->response->status()) {
             404 => $verb.'_404_no_such_card',
-            403 => $foreignIdExcluded ? $verb.'_403_token_scope' : $verb.'_403_foreign_card_id_or_token_scope',
+            403 => $verb.'_403_token_scope',
             default => $verb.'_4xx',
         };
     }

@@ -328,8 +328,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         } catch (RequestException $e) {
             if (RefusalContext::isPermanent($e)) {
                 // 404 and 403 are DIFFERENT operator hypotheses. What each status does and
-                // does NOT establish — and what the $foreignIdExcluded argument below is a
-                // claim about — is owned by RefusalContext::readReason()'s docblock; read it
+                // does NOT establish is owned by RefusalContext::readReason()'s docblock; read it
                 // there rather than from a second copy that can drift out of step with the
                 // message below.
                 //
@@ -338,8 +337,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
                 // has already read this id back off the mapped board, so a 403 here can no
                 // longer mean "somebody else's card". That is what the deferred option in
                 // DL-314 was for. Since card#8415 the draft-overlay twin makes the same check
-                // and narrows the same way, so the two-cause slug names no shipped arm — read
-                // RefusalContext::readReason()'s docblock for what still keeps it.
+                // and narrows the same way.
                 //
                 // ⛔ THE CHANNEL COPY STILL CARRIES NO CARD ID (DL-314, card#7846). The
                 // withholding is keyed on THE READ FAILED, not on the foreign hypothesis:
@@ -356,7 +354,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
                     'move_card.getcard_4xx',
                     $message,
                     ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId] + $refusal,
-                    $repo, $outcome, RefusalContext::readReason('getcard', $e, foreignIdExcluded: true),
+                    $repo, $outcome, RefusalContext::readReason('getcard', $e),
                 );
 
                 return;
