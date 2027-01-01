@@ -107,8 +107,9 @@ class CiAwaitRunListTest extends CiAwaitTestCase
     }
 
     /**
-     * A read saw eight runs, a later read of the same head lists only one of them, completed. That one-run list is not the head's CI finishing, so nothing is sent; the
-     * await is kept, recorded as a failed read, and read again.
+     * A read saw eight runs, a later read of the same head lists only one of them, completed. That
+     * one-run list is not the head's CI finishing, so nothing is sent; the await is kept, recorded
+     * as a failed read, and read again.
      */
     public function test_a_later_read_listing_fewer_runs_than_an_earlier_one_is_a_failed_read_not_a_settle(): void
     {
