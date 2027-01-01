@@ -5,17 +5,8 @@ namespace Tests\Feature\CiAwait;
 use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\CiAwait\CiRunsReader;
 use App\Bridge\CiAwait\KnownRuns;
-use App\Bridge\ClientUpdate\CallerReport;
 use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
-use App\Bridge\Scheduling\JobContext;
-use App\Bridge\Scheduling\JobOutcome;
-use App\Bridge\Scheduling\JobPassSource;
-use App\Bridge\Support\BoardToolsConfig;
 use App\Bridge\Support\BridgePaths;
-use App\Bridge\Tools\BoardToolDispatcher;
-use App\Bridge\Tools\BoardToolsRegistry;
-use App\Bridge\Tools\CallProvenance;
-use App\Bridge\Tools\DispatchOutcome;
 use App\Models\CiAwait;
 use App\Models\ScheduledJob;
 use Illuminate\Database\Events\QueryExecuted;
@@ -32,7 +23,7 @@ use Illuminate\Testing\TestResponse;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
-use Tests\Support\CallingSeatSeal;
+use Tests\Support\CiAwaitFixture;
 use Tests\TestCase;
 
 /**
@@ -43,11 +34,8 @@ use Tests\TestCase;
  */
 class CiAwaitTest extends TestCase
 {
+    use CiAwaitFixture;
     use RefreshDatabase;
-
-    private const REPO = 'octo/widgets';
-
-    private const SHA = '0123456789abcdef0123456789abcdef01234567';
 
     private const OTHER_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
 
@@ -55,10 +43,6 @@ class CiAwaitTest extends TestCase
     private const RUNS_URL = 'api.github.com/repos/octo/widgets/actions/runs?*';
 
     private const JOBS_URL = 'api.github.com/repos/octo/widgets/actions/runs/*/jobs*';
-
-    private const HOOK_SECRET = 'ci-await-hook-secret'; // gitleaks:allow — test fixture
-
-    private string $dir;
 
     /**
      * What a run's jobs read answers: `run id => [job status, …]`. A run not named here answers one
@@ -82,29 +66,12 @@ class CiAwaitTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/ci-await-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/state');
-        File::ensureDirectoryExists($this->dir.'/github');
-        File::ensureDirectoryExists($this->dir.'/kanban');
-        foreach (['github/token' => 'gh-read-token', 'kanban/writeback-token' => 'wb', 'github/webhook-secret-scope-octo%2Fwidgets' => self::HOOK_SECRET, 'a-token' => 'tok-a', 'b-token' => 'tok-b'] as $file => $value) {
-            File::put($this->dir.'/'.$file, $value);   // gitleaks:allow — test fixture
-            chmod($this->dir.'/'.$file, 0o600);
+        $this->useCiAwaitInstall('2026-10-03T10:00:00.000Z');
+        $this->writeSecretFile('kanban/writeback-token', 'wb');
+        foreach (['seat-a' => 8701, 'seat-b' => 8702] as $agent => $port) {
+            $this->writeSecretFile("{$agent}-token", "tok-{$agent}");
+            $this->writeAgentFile($agent, $port, "  auth:\n    token_path: {$this->dir}/{$agent}-token\n");
         }
-        foreach (['seat-a' => [8701, 'a-token'], 'seat-b' => [8702, 'b-token']] as $agent => [$port, $token]) {
-            File::put($this->dir."/{$agent}.yml", "subscriptions:\n  - provider: github\n    scopes: [".self::REPO."]\n"
-                ."channel:\n  url: http://127.0.0.1:{$port}/\n  auth:\n    token_path: {$this->dir}/{$token}\n");
-        }
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.state_dir' => $this->dir.'/state',
-            'bridge.inbox_layout' => 'shared',
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-            // The registry's own after-response pass is not the subject here; the sweep is driven directly.
-            'bridge.jobs.enabled' => false,
-            'bridge.ci_await.ttl' => 21600,
-        ]);
-        Carbon::setTestNow('2026-10-03T10:00:00.000Z');
         // Registered first, so it answers every jobs read: a later fake's catch-all cannot take one.
         Http::fake([self::JOBS_URL => function (Request $r) {
             $runId = (int) explode('/', (string) parse_url($r->url(), PHP_URL_PATH))[6];
@@ -124,13 +91,6 @@ class CiAwaitTest extends TestCase
 
             return Http::response($status === 200 ? ['id' => $runId, 'head_sha' => self::SHA, 'status' => 'in_progress'] : ['message' => 'Not Found'], $status);
         }]);
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
     }
 
     // ---- registration -------------------------------------------------------------------
@@ -1360,7 +1320,7 @@ class CiAwaitTest extends TestCase
         $this->app->make(CiAwaitService::class)->onWorkflowRunCompleted(self::REPO, self::SHA);
 
         $this->assertSame(['seat-a'], CiAwait::query()->pluck('agent')->all(), "seat-a's unwritable inbox kept seat-b from settling");
-        $this->assertSame(['ci_settled'], array_column($this->agentInbox('seat-b'), 'kind'));
+        $this->assertSame(['ci_settled'], array_column($this->inbox('seat-b'), 'kind'));
         $this->assertChannelPushes(['seat-b' => ['ci_settled']]);
         $this->assertNotNull(CiAwait::query()->sole()->emit_failed_at);
 
@@ -1369,7 +1329,7 @@ class CiAwaitTest extends TestCase
         $this->runSweep();
 
         $this->assertSame(0, CiAwait::query()->count());
-        $this->assertSame(['ci_settled'], array_column($this->agentInbox('seat-a'), 'kind'));
+        $this->assertSame(['ci_settled'], array_column($this->inbox('seat-a'), 'kind'));
         $this->assertChannelPushes(['seat-a' => ['ci_settled'], 'seat-b' => ['ci_settled']]);
     }
 
@@ -1391,7 +1351,7 @@ class CiAwaitTest extends TestCase
         // A late pass, past the retry interval: the failed rows are due again and must not fill it.
         Carbon::setTestNow('2026-10-03T10:12:00.000Z');
         $this->runSweep();
-        $this->assertSame(['ci_await_expired'], array_column($this->agentInbox('seat-b'), 'kind'));
+        $this->assertSame(['ci_await_expired'], array_column($this->inbox('seat-b'), 'kind'));
 
         // Within the interval of their last failure the failed rows are not tried again.
         $recent = CiAwait::query()->where('emit_failed_at', Carbon::parse('2026-10-03T10:12:00.000Z'))->pluck('id')->all();
@@ -1466,7 +1426,7 @@ class CiAwaitTest extends TestCase
         $this->runSweep();
 
         $this->assertSame(0, CiAwait::query()->count());
-        $this->assertSame(['ci_await_expired'], array_column($this->agentInbox('seat-a'), 'kind'), 'dropped without a final attempt although the inbox is writable');
+        $this->assertSame(['ci_await_expired'], array_column($this->inbox('seat-a'), 'kind'), 'dropped without a final attempt although the inbox is writable');
     }
 
     public function test_one_head_whose_read_throws_does_not_starve_the_heads_behind_it(): void
@@ -2423,34 +2383,6 @@ class CiAwaitTest extends TestCase
 
     // ---- helpers -------------------------------------------------------------------------
 
-    private function callTool(string $agent, string $tool, array $args): DispatchOutcome
-    {
-        CallingSeatSeal::forANewServingProcess();
-        $cfg = new BoardToolsConfig(
-            enabled: true, tokenPath: null, boardId: 10, swimlaneId: 4, createStageId: 55,
-            sharedSwimlaneId: null, coordBoardId: null, addressTags: [], transport: 'ssh',
-        );
-
-        return (new BoardToolDispatcher(new BoardToolsRegistry))->dispatch($tool, $args, $cfg, $agent, CallProvenance::NotSshd, null, CallerReport::unreported());
-    }
-
-    private function seedAwait(string $agent, ?int $pr = null, string $sha = self::SHA, int $expiresIn = 21600): void
-    {
-        CiAwait::query()->create(['agent' => $agent, 'repo' => self::REPO, 'repo_name' => self::REPO, 'head_sha' => $sha, 'pr' => $pr, 'expires_at' => Carbon::now()->addSeconds($expiresIn)]);
-    }
-
-    private function sweepAt(string $at): JobOutcome
-    {
-        Carbon::setTestNow($at);
-
-        return $this->runSweep();
-    }
-
-    private function runSweep(): JobOutcome
-    {
-        return $this->app->make(CiAwaitSweepJob::class)->run(new JobContext(CiAwaitSweepJob::INSTANCE, [], null, 300, JobPassSource::Tick));
-    }
-
     /** @return list<string> the head SHAs the runs reads asked for, in order */
     private function readHeads(): array
     {
@@ -2520,41 +2452,10 @@ class CiAwaitTest extends TestCase
 
     private function postWorkflowRun(string $action, string $sha, int $runId = 1, string $conclusion = 'success', int $attempt = 1, string $event = 'pull_request'): TestResponse
     {
-        $body = (string) json_encode([
+        return $this->postGitHubWebhook('workflow_run', [
             'action' => $action,
             'workflow_run' => ['id' => $runId, 'name' => 'CI', 'head_sha' => $sha, 'event' => $event, 'status' => $action, 'conclusion' => $action === 'completed' ? $conclusion : null, 'run_attempt' => $attempt, 'html_url' => "https://github.com/octo/widgets/actions/runs/{$runId}"],
-            'repository' => ['full_name' => self::REPO],
-            'sender' => ['id' => 4242],
         ]);
-
-        return $this->call('POST', '/webhooks/github?b='.self::REPO, [], [], [], [
-            'CONTENT_TYPE' => 'application/json',
-            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, self::HOOK_SECRET),
-            'HTTP_X_GITHUB_DELIVERY' => uniqid('d', true),
-            'HTTP_X_GITHUB_EVENT' => 'workflow_run',
-        ], $body);
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function inbox(): array
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-        if (! is_file($path)) {
-            return [];
-        }
-
-        return array_values(array_filter(
-            array_map(fn (string $l): array => (array) json_decode($l, true), file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []),
-            fn (array $line): bool => str_starts_with((string) ($line['kind'] ?? ''), 'ci_'),
-        ));
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function agentInbox(string $agent): array
-    {
-        $path = $this->dir."/state/inbox-{$agent}.jsonl";
-
-        return is_file($path) ? array_map(fn (string $l): array => (array) json_decode($l, true), file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [];
     }
 
     private function assertSentRunsReads(int $n, string $message = ''): void
