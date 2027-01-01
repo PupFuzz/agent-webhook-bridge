@@ -2844,7 +2844,7 @@ the work distinguishes those.
   ⛔ card#10031 also makes this leg a **declared cross-repo seam**: the gate's SELECTION rule is
   `cardTokenResolution()` + `CardTokenGrammar`, and `kanban-board` carries a copy of it that no
   check in either repo can hold against this authority. This repo owns the CHECK (its
-  `PrTitleLintTest` drives the real classifier); ⛔ **the kanban end's declaration HAS SHIPPED on
+  `PrTitleLintRequireStepTest` drives the real classifier); ⛔ **the kanban end's declaration HAS SHIPPED on
   that repo's integration branch and the seam is STILL OPEN**, because a declaration at both ends is
   not a TIE at either — neither repo's CI can execute the other's authority, so a change to
   `CardTokenGrammar` or to the resolution order still reds nothing there. WHICH branch carries it,

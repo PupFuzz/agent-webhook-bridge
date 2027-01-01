@@ -7,15 +7,6 @@ use App\Bridge\CiAwait\CiHeadRunTracker;
 use App\Bridge\CiAwait\CiHeadSettlementLedger;
 use App\Bridge\CiAwait\HeadRuns;
 use App\Bridge\CiAwait\OverdueDeadline;
-use App\Bridge\ClientUpdate\CallerReport;
-use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
-use App\Bridge\Scheduling\JobContext;
-use App\Bridge\Scheduling\JobOutcome;
-use App\Bridge\Scheduling\JobPassSource;
-use App\Bridge\Support\BoardToolsConfig;
-use App\Bridge\Tools\BoardToolDispatcher;
-use App\Bridge\Tools\BoardToolsRegistry;
-use App\Bridge\Tools\CallProvenance;
 use App\Bridge\Tools\DispatchOutcome;
 use App\Models\CiAwait;
 use Illuminate\Database\Events\QueryExecuted;
@@ -29,7 +20,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
-use Tests\Support\CallingSeatSeal;
+use Tests\Support\CiAwaitFixture;
 use Tests\TestCase;
 
 /**
@@ -40,15 +31,8 @@ use Tests\TestCase;
  */
 class CiAwaitOverdueTest extends TestCase
 {
+    use CiAwaitFixture;
     use RefreshDatabase;
-
-    private const REPO = 'octo/widgets';
-
-    private const SHA = '0123456789abcdef0123456789abcdef01234567';
-
-    private const PORT = 8721;
-
-    private string $dir;
 
     /** What the faked runs read reports for the awaited head's one run. */
     private string $runStatus = 'in_progress';
@@ -59,22 +43,8 @@ class CiAwaitOverdueTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/ci-overdue-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/state');
-        File::ensureDirectoryExists($this->dir.'/github');
-        File::put($this->dir.'/github/token', 'gh-read-token');   // gitleaks:allow — test fixture
-        chmod($this->dir.'/github/token', 0o600);
-        File::put($this->dir.'/seat-a.yml', "subscriptions:\n  - provider: github\n    scopes: [".self::REPO."]\nchannel:\n  url: http://127.0.0.1:".self::PORT."/\n");
-        config([
-            'bridge.config_dir' => $this->dir,
-            'bridge.secret_dir' => $this->dir,
-            'bridge.state_dir' => $this->dir.'/state',
-            'bridge.inbox_layout' => 'shared',
-            'bridge.providers.kanban.api_base_url' => 'https://kanban.example.com/api/v3',
-            'bridge.jobs.enabled' => false,
-            'bridge.ci_await.ttl' => 21600,
-            'bridge.ci_await.read_cooldown' => 0,
-        ]);
+        $this->useCiAwaitInstall('2026-10-10T10:00:00.000Z', ['bridge.ci_await.read_cooldown' => 0]);
+        $this->writeAgentFile('seat-a', 8721);
         Http::fake([
             // The run's job is finished unless a test says otherwise (card#12072, card#12089).
             'api.github.com/repos/octo/widgets/actions/runs/*/jobs*' => fn () => Http::response(['total_count' => 1, 'jobs' => [[
@@ -87,14 +57,6 @@ class CiAwaitOverdueTest extends TestCase
             ]]]),
             '127.0.0.1:*' => Http::response('ok', 200),
         ]);
-        Carbon::setTestNow('2026-10-10T10:00:00.000Z');
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
     }
 
     // ---- the card's three controls ----------------------------------------------------------
@@ -506,20 +468,7 @@ class CiAwaitOverdueTest extends TestCase
     /** @param  array<string, mixed>  $extra */
     private function register(array $extra = []): DispatchOutcome
     {
-        CallingSeatSeal::forANewServingProcess();
-        $cfg = new BoardToolsConfig(
-            enabled: true, tokenPath: null, boardId: 10, swimlaneId: 4, createStageId: 55,
-            sharedSwimlaneId: null, coordBoardId: null, addressTags: [], transport: 'ssh',
-        );
-
-        return (new BoardToolDispatcher(new BoardToolsRegistry))->dispatch('ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA] + $extra, $cfg, 'seat-a', CallProvenance::NotSshd, null, CallerReport::unreported());
-    }
-
-    private function sweepAt(string $at): JobOutcome
-    {
-        Carbon::setTestNow($at);
-
-        return $this->app->make(CiAwaitSweepJob::class)->run(new JobContext(CiAwaitSweepJob::INSTANCE, [], null, 300, JobPassSource::Tick));
+        return $this->callTool('seat-a', 'ci_await', ['repo' => self::REPO, 'head_sha' => self::SHA] + $extra);
     }
 
     /**
@@ -545,13 +494,9 @@ class CiAwaitOverdueTest extends TestCase
     {
         static $runId = 1000;
         $runId++;
-        DB::table('ci_head_runs')->insert([
-            'run_id' => $runId, 'repo' => self::REPO, 'repo_name' => self::REPO,
-            'head_sha' => substr(sha1('head-'.rtrim($tag, 'ab')), 0, 40),
-            'workflow_id' => 77, 'workflow' => 'CI', 'run_number' => $runId, 'run_attempt' => $attempt, 'event' => $event,
-            'status' => $status, 'conclusion' => $status === 'completed' ? 'success' : null,
-            'html_url' => "https://github.com/octo/widgets/actions/runs/{$runId}", 'pr' => null,
-            'created_at' => $created, 'updated_at' => $updated,
+        $this->insertHeadRun($runId, [
+            'head_sha' => substr(sha1('head-'.rtrim($tag, 'ab')), 0, 40), 'workflow_id' => 77, 'run_number' => $runId, 'run_attempt' => $attempt,
+            'event' => $event, 'status' => $status, 'created_at' => $created, 'updated_at' => $updated,
         ]);
     }
 
@@ -562,38 +507,12 @@ class CiAwaitOverdueTest extends TestCase
      */
     private function trackSettledRun(int $runId): void
     {
-        DB::table('ci_head_runs')->insert([
-            'run_id' => $runId, 'repo' => self::REPO, 'repo_name' => self::REPO, 'head_sha' => self::SHA,
-            'workflow_id' => 70 + $runId, 'workflow' => "W{$runId}", 'run_number' => 1, 'run_attempt' => 1, 'event' => 'push',
-            'status' => 'completed', 'conclusion' => 'success',
-            'html_url' => "https://github.com/octo/widgets/actions/runs/{$runId}", 'pr' => null,
-            'created_at' => Carbon::now(), 'updated_at' => Carbon::now(),
-        ]);
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function inbox(): array
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-
-        return is_file($path) ? array_values(array_filter(
-            array_map(fn (string $l): array => (array) json_decode($l, true), file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []),
-            fn (array $line): bool => str_starts_with((string) ($line['kind'] ?? ''), 'ci_'),
-        )) : [];
+        $this->insertHeadRun($runId, ['workflow' => "W{$runId}"]);
     }
 
     /** @return list<string> */
     private function kinds(): array
     {
         return array_column($this->inbox(), 'kind');
-    }
-
-    /** @return list<string> */
-    private function pushedKinds(): array
-    {
-        return array_values(array_map(
-            static fn (array $pair): string => json_decode($pair[0]->body(), true)['intent']['kind'],
-            Http::recorded(fn (Request $r): bool => str_starts_with($r->url(), 'http://127.0.0.1:'.self::PORT))->all(),
-        ));
     }
 }

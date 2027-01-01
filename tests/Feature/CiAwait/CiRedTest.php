@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\CiAwaitFixture;
 use Tests\TestCase;
 
 /**
@@ -33,15 +34,8 @@ use Tests\TestCase;
  */
 class CiRedTest extends TestCase
 {
+    use CiAwaitFixture;
     use RefreshDatabase;
-
-    private const REPO = 'octo/widgets';
-
-    private const SHA = '0123456789abcdef0123456789abcdef01234567';
-
-    private const SECRET = 'ci-red-hook-secret'; // gitleaks:allow — test fixture
-
-    private string $dir;
 
     /** What GitHub answers to the read of one run: a body, an HTTP status to refuse with, or a callable. */
     private mixed $runRead = ['id' => 7, 'head_sha' => self::SHA, 'event' => 'pull_request'];
@@ -55,26 +49,14 @@ class CiRedTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Carbon::setTestNow('2026-12-26T10:00:00.000Z');
-        $this->dir = sys_get_temp_dir().'/ci-red-'.uniqid();
-        File::ensureDirectoryExists($this->dir.'/state');
-        $this->secretFile('token', 'gh-read-token');
-        $this->secretFile('webhook-secret-scope-octo%2Fwidgets', self::SECRET);
-        $this->seat('seat-a', 8731);
-        config(['bridge.config_dir' => $this->dir, 'bridge.secret_dir' => $this->dir, 'bridge.state_dir' => $this->dir.'/state', 'bridge.inbox_layout' => 'shared', 'bridge.jobs.enabled' => false]);
+        $this->useCiAwaitInstall('2026-12-26T10:00:00.000Z');
+        $this->writeAgentFile('seat-a', 8731, "  route_intents: false\n");
         Http::fake([
             'api.github.com/repos/octo/widgets/actions/runs/7/jobs*' => Http::response(['total_count' => 1, 'jobs' => [['id' => 70, 'name' => 'build', 'status' => 'completed']]]),
             'api.github.com/repos/octo/widgets/actions/runs/7' => fn () => $this->answerRunRead(),
             'api.github.com/repos/octo/widgets/actions/runs?*' => Http::response(['total_count' => 1, 'workflow_runs' => [$this->runRow('completed', 'failure')]]),
             '127.0.0.1:*' => Http::response('ok', 200),
         ]);
-    }
-
-    protected function tearDown(): void
-    {
-        Carbon::setTestNow();
-        File::deleteDirectory($this->dir);
-        parent::tearDown();
     }
 
     // ---- what sends it --------------------------------------------------------------------
@@ -88,7 +70,7 @@ class CiRedTest extends TestCase
     #[DataProvider('failedConclusions')]
     public function test_a_failed_job_on_an_awaited_head_sends_one_ci_red_and_keeps_the_await(string $conclusion): void
     {
-        $await = $this->await(pr: 12);
+        $await = $this->seedAwait(pr: 12);
         $this->deliverRun('requested');
 
         $this->deliverJob(['conclusion' => $conclusion])->assertOk();
@@ -111,9 +93,9 @@ class CiRedTest extends TestCase
 
     public function test_every_seat_awaiting_the_head_is_told_once(): void
     {
-        $this->seat('seat-b', 8732);
-        $this->await();
-        $this->await('seat-b');
+        $this->writeAgentFile('seat-b', 8732, "  route_intents: false\n");
+        $this->seedAwait();
+        $this->seedAwait('seat-b');
 
         $this->deliverJob();
 
@@ -130,7 +112,7 @@ class CiRedTest extends TestCase
     #[DataProvider('otherConclusions')]
     public function test_any_other_conclusion_sends_nothing_and_reads_nothing(?string $conclusion): void
     {
-        $this->await();
+        $this->seedAwait();
 
         $this->deliverJob(['conclusion' => $conclusion])->assertOk();
 
@@ -142,7 +124,7 @@ class CiRedTest extends TestCase
 
     public function test_a_second_failed_job_a_re_run_and_a_refresh_send_nothing_more(): void
     {
-        $this->await();
+        $this->seedAwait();
         $this->deliverJob();
 
         $this->deliverJob(['id' => 71, 'name' => 'lint']);
@@ -158,10 +140,10 @@ class CiRedTest extends TestCase
 
     public function test_a_new_await_after_a_cancel_can_be_told_again(): void
     {
-        $this->await();
+        $this->seedAwait();
         $this->deliverJob();
         app(CiAwaitService::class)->cancel('seat-a', self::REPO, self::SHA);
-        $this->await();
+        $this->seedAwait();
 
         $this->deliverJob(['id' => 71]);
 
@@ -172,7 +154,7 @@ class CiRedTest extends TestCase
     /** A second failed job is handled whole while the first one's run is being read: both loaded the untold await. */
     public function test_two_concurrent_deliveries_send_one(): void
     {
-        $this->await();
+        $this->seedAwait();
         $entered = 0;
         $this->runRead = function () use (&$entered): array {
             if ($entered++ === 0) {
@@ -191,7 +173,7 @@ class CiRedTest extends TestCase
 
     public function test_an_await_that_ends_while_the_run_is_read_gets_no_ci_red(): void
     {
-        $this->await();
+        $this->seedAwait();
         $this->runRead = function (): array {
             CiAwait::query()->delete();
 
@@ -207,7 +189,7 @@ class CiRedTest extends TestCase
 
     public function test_ci_settled_still_follows_ci_red(): void
     {
-        $this->await(pr: 12);
+        $this->seedAwait(pr: 12);
         $this->deliverRun('requested');
         $this->deliverJob();
 
@@ -221,7 +203,7 @@ class CiRedTest extends TestCase
 
     public function test_an_expired_await_gets_no_ci_red(): void
     {
-        $this->await(expiresIn: 0);
+        $this->seedAwait(expiresIn: 0);
 
         $this->deliverJob();
 
@@ -231,7 +213,7 @@ class CiRedTest extends TestCase
 
     public function test_an_inbox_that_cannot_be_written_leaves_the_await_as_it_was_and_the_next_failed_job_sends(): void
     {
-        $this->await();
+        $this->seedAwait();
         File::ensureDirectoryExists($this->dir.'/state/inbox.jsonl');
         $this->deliverJob()->assertOk();
         $before = CiAwait::query()->sole();
@@ -249,7 +231,7 @@ class CiRedTest extends TestCase
 
     public function test_a_failed_job_on_a_head_nobody_awaits_makes_no_request(): void
     {
-        $this->await(sha: str_repeat('f', 40));
+        $this->seedAwait(sha: str_repeat('f', 40));
 
         $this->deliverJob()->assertOk();
 
@@ -268,7 +250,7 @@ class CiRedTest extends TestCase
     #[DataProvider('startedByNoCommit')]
     public function test_a_run_no_commit_started_sends_nothing(string $event, bool $delivered): void
     {
-        $this->await();
+        $this->seedAwait();
         $this->runRead = ['id' => 7, 'head_sha' => self::SHA, 'event' => $event];
         if ($delivered) {
             $this->deliverRun('requested', event: $event);
@@ -297,7 +279,7 @@ class CiRedTest extends TestCase
     #[DataProvider('failedRunReads')]
     public function test_a_run_that_cannot_be_read_sends_nothing_is_logged_and_leaves_the_await_alone(mixed $answer, array $headers): void
     {
-        $this->await();
+        $this->seedAwait();
         $before = CiAwait::query()->sole()->getAttributes();
         $this->runRead = $answer;
         $this->refusalHeaders = $headers;
@@ -313,7 +295,7 @@ class CiRedTest extends TestCase
 
     public function test_a_rate_limited_head_is_not_read(): void
     {
-        $this->await()->update(['retry_not_before' => Carbon::now()->addMinutes(10)]);
+        $this->seedAwait()->update(['retry_not_before' => Carbon::now()->addMinutes(10)]);
 
         $this->deliverJob();
 
@@ -341,7 +323,7 @@ class CiRedTest extends TestCase
     #[DataProvider('malformedJobs')]
     public function test_a_malformed_job_is_answered_and_sends_nothing(mixed $job): void
     {
-        $this->await();
+        $this->seedAwait();
 
         $response = is_array($job) ? $this->deliverJob($job) : $this->deliver('workflow_job', ['action' => 'completed', 'workflow_job' => $job]);
 
@@ -352,7 +334,7 @@ class CiRedTest extends TestCase
 
     public function test_text_from_github_is_bounded_as_the_tracked_runs_is(): void
     {
-        $this->await();
+        $this->seedAwait();
 
         $this->deliverJob(['name' => str_repeat('é', 400), 'workflow_name' => null, 'html_url' => 'https://github.com/'.str_repeat('u', 600)]);
 
@@ -366,7 +348,7 @@ class CiRedTest extends TestCase
     public function test_job_deliveries_wake_and_stage_nothing_through_any_classifier_and_feed_no_aggregate(): void
     {
         foreach ([InboxOnlyClassifier::class, EventDrivenClassifier::class, GitHubPrCardMoveClassifier::class, KanbanTriageClassifier::class, CoordinationClassifier::class] as $i => $class) {
-            $this->seat('seat-'.$i, 8740 + $i, "classifier:\n  class: {$class}\n  config:\n    families: [coord-message, impl-ci-wake, coord-card-create, coord-card-move]\n    impl_non_wake_disposition: inbox_stage\n", 'route_intents: true');
+            $this->writeAgentFile('seat-'.$i, 8740 + $i, "  route_intents: true\n", "classifier:\n  class: {$class}\n  config:\n    families: [coord-message, impl-ci-wake, coord-card-create, coord-card-move]\n    impl_non_wake_disposition: inbox_stage\n");
         }
 
         foreach (['queued' => null, 'in_progress' => null, 'completed' => 'failure'] as $action => $conclusion) {
@@ -382,23 +364,6 @@ class CiRedTest extends TestCase
     }
 
     // ---- helpers ------------------------------------------------------------------------------
-
-    private function await(string $agent = 'seat-a', ?int $pr = null, string $sha = self::SHA, int $expiresIn = 3600): CiAwait
-    {
-        return CiAwait::query()->create(['agent' => $agent, 'repo' => self::REPO, 'repo_name' => self::REPO, 'head_sha' => $sha, 'pr' => $pr, 'expires_at' => Carbon::now()->addSeconds($expiresIn)])->refresh();
-    }
-
-    private function seat(string $agent, int $port, string $classifier = '', string $channel = 'route_intents: false'): void
-    {
-        File::put("{$this->dir}/{$agent}.yml", 'subscriptions: [{provider: github, scopes: ['.self::REPO."]}]\nchannel: {url: 'http://127.0.0.1:{$port}/', {$channel}}\n{$classifier}");
-    }
-
-    private function secretFile(string $name, string $value): void
-    {
-        File::ensureDirectoryExists($this->dir.'/github');
-        File::put("{$this->dir}/github/{$name}", $value);
-        chmod("{$this->dir}/github/{$name}", 0o600);
-    }
 
     private function answerRunRead(): mixed
     {
@@ -438,20 +403,8 @@ class CiRedTest extends TestCase
         (function (): void {
             $this->terminatingCallbacks = [];
         })->call($this->app);
-        $body = (string) json_encode($payload + ['repository' => ['full_name' => self::REPO], 'sender' => ['id' => 4242]]);
 
-        return $this->call('POST', '/webhooks/github?b='.self::REPO, server: [
-            'CONTENT_TYPE' => 'application/json', 'HTTP_X_GITHUB_EVENT' => $event, 'HTTP_X_GITHUB_DELIVERY' => uniqid('d', true),
-            'HTTP_X_HUB_SIGNATURE_256' => 'sha256='.hash_hmac('sha256', $body, self::SECRET),
-        ], content: $body);
-    }
-
-    /** @return list<array<string, mixed>> */
-    private function inbox(): array
-    {
-        $path = $this->dir.'/state/inbox.jsonl';
-
-        return is_file($path) ? array_map(static fn (string $l): array => (array) json_decode($l, true), file($path, FILE_IGNORE_NEW_LINES)) : [];
+        return $this->postGitHubWebhook($event, $payload);
     }
 
     /** @return array<string, mixed> */
@@ -460,13 +413,6 @@ class CiRedTest extends TestCase
         $this->assertCount(1, $this->inbox());
 
         return $this->inbox()[0];
-    }
-
-    /** @return list<string> */
-    private function pushedKinds(): array
-    {
-        return array_values(Http::recorded(static fn (Request $r): bool => str_starts_with($r->url(), 'http://127.0.0.1:'))
-            ->map(static fn (array $pair): string => json_decode($pair[0]->body(), true)['intent']['kind'])->all());
     }
 
     private function assertNothingSent(): void
