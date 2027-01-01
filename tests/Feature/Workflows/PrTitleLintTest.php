@@ -326,7 +326,8 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * Run one extracted regex under real bash + `grep -E` over MANY subjects in ONE
+     * Run one pattern, folded as the steps fold, under real bash + `grep` (`$matcher`:
+     * `E` for a regex, `F` for a fixed string) over MANY subjects in ONE
      * process, returning the subjects it matched, in corpus order. Batched because
      * the second tie below asks about ~200 of them: a process per subject measured
      * 3.0s against 0.02s batched. `grep` is line-oriented and so is the step — its
@@ -337,15 +338,15 @@ class PrTitleLintTest extends TestCase
      * @param  list<string>  $subjects
      * @return list<string>
      */
-    private function grepMatchesAll(string $regex, array $subjects, ?string $locale = null): array
+    private function grepMatchesAll(string $pattern, array $subjects, ?string $locale = null, string $matcher = 'E'): array
     {
-        $this->assertNotEmpty($subjects, 'a batched grep over nothing would report every regex as matching nothing');
+        $this->assertNotEmpty($subjects, 'a batched grep over nothing would report every pattern as matching nothing');
         $this->assertSame([], array_values(array_filter($subjects, fn (string $s) => str_contains($s, "\n"))),
             'a batched subject must be one line — a newline in one shifts every later line number');
 
         $pipeline = 'printf '.escapeshellarg('%s\n').' '
             .implode(' ', array_map('escapeshellarg', $subjects))
-            ." | tr '[:upper:]' '[:lower:]' | grep -nE ".escapeshellarg($regex);
+            ." | tr '[:upper:]' '[:lower:]' | grep -n{$matcher} ".escapeshellarg($pattern);
         $rc = 0;
         $out = [];
         // `$locale` pins LC_ALL for the same reason {@see runStep()} takes one, and on
@@ -371,7 +372,7 @@ class PrTitleLintTest extends TestCase
     }
 
     /**
-     * `card<c>123` and `cards<c>123` for every printable-ASCII `c` — a SUPERSET of
+     * `<stem><c><digits>` and its plural for every printable-ASCII `c` — a SUPERSET of
      * any single-character separator class the YAML's `looks` regex can spell, which
      * is what lets the tie below compare over both sides' domains without parsing
      * the YAML's bracket class. Parsing it was the alternative and is the wrong
@@ -380,31 +381,12 @@ class PrTitleLintTest extends TestCase
      *
      * @return list<string>
      */
-    private static function singleCharacterSeparatorVectors(): array
+    private static function singleCharacterSeparatorVectors(string $stem, string $digits): array
     {
         $vectors = [];
         for ($code = 0x20; $code <= 0x7E; $code++) {
-            $vectors[] = 'card'.chr($code).'123';
-            $vectors[] = 'cards'.chr($code).'123';
-        }
-
-        return $vectors;
-    }
-
-    /**
-     * The same construction on the OTHER stem (card#5961) — `DL<c>239` and
-     * `DLs<c>239` for every printable-ASCII `c`. Not folded into one parameterized
-     * helper with the card one: the two feed different ties over different
-     * authorities, and a shared helper would only be shorter, not more tied.
-     *
-     * @return list<string>
-     */
-    private static function singleCharacterSeparatorDlVectors(): array
-    {
-        $vectors = [];
-        for ($code = 0x20; $code <= 0x7E; $code++) {
-            $vectors[] = 'DL'.chr($code).'239';
-            $vectors[] = 'DLs'.chr($code).'239';
+            $vectors[] = $stem.chr($code).$digits;
+            $vectors[] = $stem.'s'.chr($code).$digits;
         }
 
         return $vectors;
@@ -772,7 +754,7 @@ class PrTitleLintTest extends TestCase
         $looks = $this->stepRegex('Warn on a card or DL token', 'looks');
         $corpus = array_values(array_unique(array_merge(
             CardTokenGrammar::probeVectors(),
-            self::singleCharacterSeparatorVectors(),
+            self::singleCharacterSeparatorVectors('card', '123'),
             ['supports card 2 in prose', 'card 123', 'cards 123', 'discards 5 items',
                 'wildcards 3 more', 'scorecard_2', 'no token at all'],
         )));
@@ -1010,7 +992,7 @@ class PrTitleLintTest extends TestCase
         $looksDl = $this->stepRegex('Warn on a card or DL token', 'looks_dl');
         $corpus = array_values(array_unique(array_merge(
             DlTokenGrammar::probeVectors(),
-            self::singleCharacterSeparatorDlVectors(),
+            self::singleCharacterSeparatorVectors('DL', '239'),
             ['mentions DL 239 in prose', 'DL 239', 'DLs 239', 'handles idl_239',
                 'the middleware_2 rewrite', 'no token at all'],
         )));
@@ -2660,7 +2642,7 @@ class PrTitleLintTest extends TestCase
                 "the '{$step}' step matches card tokens but contributes no `good=`/`token=` assignment the scan collects — a card-token regex renamed or re-quoted out of the tie answers to nothing");
         }
 
-        $vectors = array_merge(CardTokenGrammar::VECTORS, self::singleCharacterSeparatorVectors());
+        $vectors = array_merge(CardTokenGrammar::VECTORS, self::singleCharacterSeparatorVectors('card', '123'));
         $answers = [];
         foreach ($found as $assignment) {
             $where = "{$assignment['step']} `{$assignment['name']}=`";
@@ -2930,7 +2912,7 @@ class PrTitleLintTest extends TestCase
             'docs: cite the ruling (no-close) (card#8286)',
             'docs: cite the ruling [no-close!] (card#8286)',
         ];
-        $bash = $this->fixedGrepMatchesAll(NoCloseGrammar::MARKER, $corpus);
+        $bash = $this->grepMatchesAll(NoCloseGrammar::MARKER, $corpus, matcher: 'F');
         $php = array_values(array_filter($corpus, fn (string $t) => NoCloseGrammar::marks($t)));
 
         $this->assertSame($bash, $php, 'the CI step and the writeback disagree about which titles carry the marker');
@@ -2945,37 +2927,7 @@ class PrTitleLintTest extends TestCase
         // which is the direction that cannot produce a wrong move, and is what the
         // `revert-*` exemption already does for GitHub's own mint.
         $quoted = 'Revert "docs: cite the ruling [no-close] (card#8286)" (closes card#456)';
-        $this->assertSame([$quoted], $this->fixedGrepMatchesAll(NoCloseGrammar::MARKER, [$quoted]));
+        $this->assertSame([$quoted], $this->grepMatchesAll(NoCloseGrammar::MARKER, [$quoted], matcher: 'F'));
         $this->assertFalse(NoCloseGrammar::marks($quoted));
-    }
-
-    /**
-     * The step's fold + `grep -F`, over many subjects in one process — the fixed-string
-     * sibling of {@see grepMatchesAll()}, and separate from it for the reason the two DL /
-     * card vector helpers are separate: they tie different engines over different
-     * authorities, and folding them would be shorter rather than more tied.
-     *
-     * @param  list<string>  $subjects
-     * @return list<string>
-     */
-    private function fixedGrepMatchesAll(string $needle, array $subjects): array
-    {
-        $this->assertNotEmpty($subjects, 'a batched grep over nothing would report every needle as matching nothing');
-        $this->assertSame([], array_values(array_filter($subjects, fn (string $s) => str_contains($s, "\n"))),
-            'a batched subject must be one line — a newline in one shifts every later line number');
-
-        $pipeline = 'printf '.escapeshellarg('%s\n').' '
-            .implode(' ', array_map('escapeshellarg', $subjects))
-            ." | tr '[:upper:]' '[:lower:]' | grep -nF ".escapeshellarg($needle);
-        $rc = 0;
-        $out = [];
-        exec('bash -c '.escapeshellarg($pipeline).' 2>/dev/null', $out, $rc);
-
-        $matched = [];
-        foreach ($out as $line) {
-            $matched[] = $subjects[((int) explode(':', $line, 2)[0]) - 1];
-        }
-
-        return $matched;
     }
 }
