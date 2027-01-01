@@ -2,13 +2,10 @@
 
 namespace App\Bridge\Writeback;
 
-/**
- * A {@see CardMoveRequest} whose card has been read and found on a board the operator declares: the
- * request, the card as it was BEFORE any write, and the stage it is to move to.
- */
+/** A {@see CardMoveRequest} with its card, as read BEFORE any write, and the stage the card is to move to. */
 final class CardMove
 {
-    /** What the card's stored refs name relative to this event; every surface that reports on them reads this one. */
+    /** What the card's stored refs name relative to this event. */
     public readonly StoredPrRef $storedRef;
 
     /**
@@ -25,23 +22,19 @@ final class CardMove
         $this->storedRef = StoredPrRef::of($card, $request->repo, $request->payload['stamp_pr'] ?? null);
     }
 
-    /** As kanban answered it, so not always an int. */
     public function currentStage(): mixed
     {
         return $this->card['workflow_stage_id'] ?? null;
     }
 
-    /** Work began on a parked card: a `started` move out of an `unpark_from_stages` stage. */
+    /** Work began on a parked card. */
     public function isUnpark(): bool
     {
         return $this->request->outcome === 'started'
             && in_array($this->currentStage(), $this->mapping->unparkFromStages ?? [], true);
     }
 
-    /**
-     * A reopened pull request whose card sits in the abandon stage (`stages.closed_unmerged`). Never
-     * a shipped or released card: those are not in that stage.
-     */
+    /** The pull request of an abandoned card was reopened. Never a shipped card: those are not in that stage. */
     public function isRevive(): bool
     {
         $abandon = $this->mapping->stageFor(PrOutcome::CLOSED_UNMERGED);

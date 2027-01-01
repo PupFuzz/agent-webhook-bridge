@@ -13,14 +13,12 @@ use Illuminate\Support\Facades\Log;
  *
  * ADD-IF-MISSING: a value the card already holds is never overwritten, since that would point the card
  * away from the pull request it tracks. An offered ref the card answers DIFFERENTLY is dropped and
- * reported; one that says the same is silent, so a replay of the card's own pull request writes nothing.
- * The one value written over is a `.../pull/0` url ({@see placeholderThisPrMayReplace()}).
+ * reported; one that says the same is silent.
  *
- * ⛔ A PULL REQUEST'S TWO REFS ARE STAMPED AS A PAIR OR NOT AT ALL (DL-429). A `pr_number` carries no
- * repo, so without a `pr_url` beside it that names the same pull request it identifies none: every
- * consumer skips such a card, and {@see CardTokenCorroboration} refuses this pull request's own next
- * event. And kanban takes the repo from `pr_url` and the number from `pr_number`, so a url beside a
- * number that is not its own would index the card under the wrong pull request.
+ * ⛔ A PULL REQUEST'S TWO REFS ARE STAMPED AS A PAIR OR NOT AT ALL (DL-429). A `pr_number` without a
+ * `pr_url` names no repo: every consumer skips such a card, and {@see CardTokenCorroboration} refuses
+ * this pull request's own next event. And kanban takes the repo from the one and the number from the
+ * other, so a url beside a number that is not its own indexes the card under the wrong pull request.
  *
  * @phpstan-type DroppedRefs array<string, array{card: mixed, offered: mixed}>
  */
@@ -33,11 +31,9 @@ final class CorrelationRefStamper
     ) {}
 
     /**
-     * Call it only for a card this event is known to be about, at its stage, entering it or held where
-     * it is — never after a refusal that questions which card the event means.
+     * Never call it after a refusal that questions which card the event means.
      *
-     * @throws RequestException a transient refusal, so the write stays owed and its retry stamps again;
-     *                          swallowed, the card would stay without refs for good
+     * @throws RequestException a transient refusal, so the write stays owed and its retry stamps again
      */
     public function stamp(CardMove $move): void
     {
@@ -64,7 +60,7 @@ final class CorrelationRefStamper
         if (! is_string($stampDl) || $stampDl === '') {
             return ['refs' => [], 'dropped' => []];
         }
-        // The zero-padded spelling kbcard writes too. Readers strip the non-digits, so the width says nothing.
+        // The spelling kbcard writes too; readers compare the digits only.
         $offered = sprintf('DL-%04d', (int) preg_replace('/\D/', '', $stampDl));
         $storedDl = $stored['dl_number'] ?? null;
         if (($storedDl ?? '') === '') {
@@ -76,9 +72,8 @@ final class CorrelationRefStamper
     }
 
     /**
-     * The url is decided first, because the url the card ends up with decides whether the number may
-     * be written at all. A number not written for that reason is `withheld`; a url not written because
-     * its number was dropped is `urlWithdrawn`.
+     * The url the card ends up with decides whether the number may be written; one that may not is
+     * `withheld`. A url not written because its number was dropped is `urlWithdrawn`.
      *
      * @param  array<string, mixed>  $stored  the card's payload
      * @return array{refs: array<string, int|string>, dropped: DroppedRefs, withheld: ?int, urlWithdrawn: bool}
@@ -138,12 +133,9 @@ final class CorrelationRefStamper
     }
 
     /**
-     * Does the card hold a `pr_number` that is not provably this pull request's?
-     *
-     * An EQUAL number is not yet proof: two repos can share one, so it counts only where the card's own
-     * `pr_url` names a real pull request — never the url this event offers, which would confirm itself.
-     * Where the event offers no url, nothing is written that could re-attribute the card, and an equal
-     * number is left alone.
+     * Two repos can share a number, so an EQUAL one counts only where the card's own `pr_url` names a
+     * real pull request. The url this event offers would only confirm itself; where it offers none,
+     * nothing is written that could re-attribute the card.
      */
     private static function mustDropPrNumber(StoredPrRef $storedRef, bool $offersUrl): bool
     {
@@ -154,16 +146,14 @@ final class CorrelationRefStamper
         };
     }
 
-    /** A `dl_number` by its digits, as every reader compares one: `DL-9`, `dl-0009` and `9` are one value. */
     private static function dlNumberOf(mixed $value): int
     {
         return is_scalar($value) ? (int) preg_replace('/\D/', '', (string) $value) : 0;
     }
 
     /**
-     * `.../pull/0` names a repo and no pull request: an operator stamps it so that a repo-qualified
-     * lookup finds the card before one exists. Its repo is a deliberate choice, so only a pull request
-     * of that repo may replace it.
+     * `.../pull/0` names a repo and no pull request: an operator stamps it so that a lookup by repo
+     * finds the card before one exists. Only a pull request of that repo may replace it.
      */
     private static function placeholderThisPrMayReplace(?PrUrlRef $stored, ?PrUrlRef $offered): bool
     {
@@ -174,9 +164,8 @@ final class CorrelationRefStamper
     }
 
     /**
-     * Do the two urls name one pull request, however each is spelled (repo case, a `/files` suffix)?
-     * A stored value that is no pull-request url is never the same, and an equal `pr_number` beside it
-     * does not make it so: a number says nothing about the repo.
+     * One pull request has many url spellings (repo case, a `/files` suffix). A stored value that is no
+     * pull-request url is never the same, not even beside an equal `pr_number`, which names no repo.
      */
     private static function samePrUrl(?PrUrlRef $storedRef, mixed $stored, ?PrUrlRef $offeredRef, string $offered): bool
     {
@@ -215,7 +204,6 @@ final class CorrelationRefStamper
         $request = $move->request;
         try {
             $move->client->stampCorrelationRefs($request->cardId, $refs);
-            // With the card's own board: on a card already at its stage this is the delivery's only record of a write.
             Log::info('kanban_move_card: stamped correlation refs', ['catalog_id' => 'move_card.stamped', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'stamp', 'card_id' => $request->cardId, 'refs' => array_keys($refs)] + MappedBoardGuard::boardContext($move->card, $move->mapping));
         } catch (RequestException $e) {
             if (! RefusalContext::isPermanent($e)) {

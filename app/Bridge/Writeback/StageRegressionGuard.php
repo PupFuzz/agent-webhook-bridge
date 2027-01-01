@@ -10,15 +10,14 @@ use Throwable;
 
 /**
  * Keeps a stale, repeated or late pull-request event from moving a card backward, by the order of the
- * board's workflow stages. It FAILS OPEN: without an order it allows the move, because refusing would
- * strand cards exactly when kanban is degraded, and it logs each time it does.
+ * board's workflow stages. It FAILS OPEN: without an order it allows the move and logs that, because
+ * refusing would strand cards exactly when kanban is degraded.
  */
 final class StageRegressionGuard
 {
     /**
-     * Stage orders by board id. One delivery can move several cards on one board through one instance,
-     * and each would read the same order. Lives as long as the instance, which is one request: a
-     * runtime that kept instances across requests would have to clear it.
+     * By board id, so a delivery that moves several cards on one board reads its order once; a failed
+     * read is not kept. A runtime that kept this instance across requests would have to clear it.
      *
      * @var array<int, array<int, float>>
      */
@@ -27,8 +26,7 @@ final class StageRegressionGuard
     /**
      * Would this move take the card to an earlier stage in a way its outcome does not allow?
      *
-     * @throws RequestException the order read was RATE LIMITED, the one case that does not fail open:
-     *                          the write stays owed, and a retried write is the one most likely to be stale
+     * @throws RequestException the order read was RATE LIMITED: a write that waited is the likeliest to be stale
      */
     public function refuses(CardMove $move): bool
     {
@@ -76,7 +74,6 @@ final class StageRegressionGuard
     {
         $boardId = $move->mapping->boardId;
         try {
-            // A throw stores nothing, so the next card reads again.
             return $this->stageOrders[$boardId] ??= $move->client->boardStageOrder($boardId);
         } catch (Throwable $e) {
             if ($e instanceof RequestException && RefusalContext::isRateLimited($e)) {
