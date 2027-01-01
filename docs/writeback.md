@@ -1210,7 +1210,7 @@ read -rsp 'new token: ' TOKEN; printf '%s' "$TOKEN" > "$tmp"; unset TOKEN
 mv -f "$tmp" "$f"
 ```
 
-These commands write no name record, so the line then says `UNNAMED`, or `UNNAMED (record is for another token)` when the old token had one. `coord-token place` writes the token and its record together, for a token file declared as a slot of the seat that runs it (the framework's `TOKENS.md` § *A bridge's own token file*).
+These commands write no name record, so the line then says `UNNAMED`, or `UNNAMED (record is for another token)` when the old token had one. From a framework release that writes names, `coord-token place` writes the token and its record together, for a token file declared as a slot of the seat that runs it; that release's `TOKENS.md` says how, in § *A bridge's own token file*. An older release does not have that section, and its `place` writes no record.
 
 How to place a value without it reaching a terminal, an argv or your history is owned by [`config-schema.md`](config-schema.md) § *Handling a secret VALUE*.
 
@@ -1432,7 +1432,7 @@ The `github.token_sources` leg lists the GitHub token files this install reads, 
 
 The leg judges nothing else and never fails: whether the token can serve its legs is `github.token_file`'s and `github.repo_access`'s, and a repo whose token does not resolve is `github.token_file`'s to report and is not listed. A `writeback.json` that did not load leaves the leg silent, since which repo resolves which token was not determined. **Cost:** one `GET /user` per line, with a 10 s timeout.
 
-**Where the name comes from.** It is the name the token was created under, read from a record beside the token file: the path of the token file, with symlinks followed, plus `.name`. The coordination framework's `coord-token place` writes the record, and the framework owns its format (`plugins/coord/docs/TOKENS.md` § *The token name record*, version 1); `App\Bridge\Writeback\TokenNameRecord` is the bridge's reader of it. No setting names the file. A token without a record is normal, and a record never changes whether a token is used or how the line is judged. The first row that fits decides:
+**Where the name comes from.** It is the name the token was created under, read from a record beside the token file: the path of the token file, with symlinks followed, plus `.name`. The coordination framework's `coord-token place` writes the record, from a framework release that writes names; an older release writes none. The framework owns the format, version 1, in `plugins/coord/docs/TOKENS.md` § *The token name record*, a section that an older release does not have; `App\Bridge\Writeback\TokenNameRecord` is the bridge's reader of it. No setting names the file. A token without a record is normal, and a record never changes whether a token is used or how the line is judged. The first row that fits decides:
 
 <!-- token-name-record:begin -->
 | Case | The record | The line says |
@@ -1446,7 +1446,7 @@ The leg judges nothing else and never fails: whether the token can serve its leg
 | `named` | fits the token in the file | `<name>` |
 <!-- token-name-record:end -->
 
-*Record is for another token* is not a fault. It stays after a token file was replaced by hand, until the next `coord-token place`, and on a file whose token the framework's GitHub App renews. The bridge cannot check that the name is the token's name on GitHub. Nothing in this repo fails when the framework changes the format: the test vector in `TokenNameRecordTest` is a copy of the framework's.
+*Record is for another token* is not a fault. It stays after a token file was replaced by hand, until the next `coord-token place` from a framework release that writes names, and on a file whose token the framework's GitHub App renews. The bridge cannot check that the name is the token's name on GitHub. Nothing in this repo fails when the framework changes the format: the test vector in `TokenNameRecordTest` is a copy of the framework's.
 
 ## Failure behaviour (what retries vs not)
 

@@ -7,6 +7,8 @@ use App\Bridge\Writeback\TokenNameRecord;
 use Illuminate\Support\Facades\File;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
 use Tests\Support\TempPath;
 use Tests\TestCase;
 
@@ -142,6 +144,44 @@ class TokenNameRecordTest extends TestCase
 
         posix_mkfifo($this->tokenFile.'.name', 0o600);
         $this->assertReports('unreadable', $this->describe());
+    }
+
+    /**
+     * The test swaps the record between a regular file and a FIFO while another process reads it,
+     * until that process has opened a FIFO that took the file's place after the regular-file check:
+     * the only way to `malformed` here. An open that waits for a writer stays in that process and
+     * ends at the time limit.
+     */
+    public function test_a_fifo_that_takes_the_records_place_before_the_open_cannot_hang_the_read(): void
+    {
+        $file = $this->dir.'/regular';
+        $fifo = $this->dir.'/fifo';
+        File::put($file, self::VECTOR);
+        chmod($file, 0o600);
+        posix_mkfifo($fifo, 0o600);
+        link($file, $this->tokenFile.'.name');
+        $reader = new Process([PHP_BINARY, '-r', <<<'PHP'
+            require $argv[1];
+            Illuminate\Container\Container::getInstance()->bind(App\Bridge\Support\ProcessIdentity::class, App\Bridge\Support\SystemProcessIdentity::class);
+            do {
+                $said = App\Bridge\Writeback\TokenNameRecord::describe($argv[2], $argv[3]);
+            } while ($said !== 'UNNAMED (record malformed)');
+            PHP, base_path('vendor/autoload.php'), $this->tokenFile, self::TOKEN], timeout: 20);
+
+        $reader->start();
+        try {
+            while ($reader->isRunning()) {
+                foreach ([$fifo, $file] as $next) {
+                    link($next, $this->dir.'/next');
+                    rename($this->dir.'/next', $this->tokenFile.'.name');
+                }
+                $reader->checkTimeout();
+            }
+        } catch (ProcessTimedOutException) {
+            $this->fail('the reader did not get past a FIFO within the time limit: its open of the record waits for a writer');
+        }
+
+        $this->assertSame(0, $reader->getExitCode(), $reader->getErrorOutput());
     }
 
     public function test_a_record_this_user_may_not_read(): void
