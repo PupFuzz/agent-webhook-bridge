@@ -5,37 +5,45 @@
 > 49 branch predicates in `handle()`, in 50 minutes. Decision record: **DL-242**.
 
 > ⚠ **STALE — the counts below are NOT this branch's.** The mutation pass has not been run
-> since `handle()` changed. Since that run, slots were added to `handle()`, and the text
-> report left it for `app/Bridge/Check/CheckTextRenderer.php`. The **49** above is what the
-> run measured; `php bin/check-golden-predicates.php --json | jq length` prints the count of
-> today. The pass takes about 50 minutes and rewrites the source, so it runs on a COPY of the
-> repository.
+> since `CheckCommand` changed. Since that run, slots were added, the text report left the
+> command for `app/Bridge/Check/CheckTextRenderer.php`, and `handle()` was cut into one method
+> per phase. The **49** above is what the run measured, in `handle()` alone; `php
+> bin/check-golden-predicates.php --json | jq length` prints the count of today, over every
+> method of the command. The pass takes about 50 minutes and rewrites the source, so it runs on
+> a COPY of the repository.
 
 > ⚠ **SUBJECT MOVED — the predicates described below are NOT this branch's.**
-> - **Spelled differently now:** `$this->emitReport(` is `$this->text->emitReport(`, and
->   `$this->json` is `$json`.
-> - **No longer in `handle()`:** `if $this->unvalidatedCount > 0`. It is in `CheckTextRenderer`
->   now, and so is every other branch of the text report. This file says nothing about
->   that class; `tests/Unit/Console/CheckInventoryLineTest.php`, `CheckOutputChannelTest.php` and
+> - **Emits are no predicates any more.** `if ! $this->emitReport($runner->run(…))` is a plain
+>   call of `emit()`, which remembers a `fail` itself. Only `CheckSlot::AgentClassifier` is still
+>   asked for its answer.
+> - **Spelled differently now:** the context is `$this->ctx`, `$this->json` is `$json`, and these
+>   are negated, with an early return: `$declares`, the test for `writeback.json`, the one for
+>   its mappings, `$ctx->boardToolsEnabled !== []` and `$this->json`. The loop over the agent
+>   files reads `SubscriptionRegistry::eachConfig()`. `$githubScopes` is looped over where
+>   `$cfg->subscriptions` was filtered a second and a third time.
+> - **Gone from the command:** the loops and tests that read the severities of the pinned key line
+>   back. `SshPinnedLineCheck` publishes that itself, and `SshPinnedLineCheckTest.php` covers it.
+>   `if $ctx->boardToolsClient !== null` became the return of the `catch` before it. `if
+>   $this->unvalidatedCount > 0` is in `CheckTextRenderer`, and so is every other branch of the
+>   text report. This file says nothing about that class;
+>   `tests/Unit/Console/CheckInventoryLineTest.php`, `CheckOutputChannelTest.php` and
 >   `CheckCommandSeverityContractTest.php` call it directly.
-> - **Never measured:** the emits of `CheckSlot::Jobs`, `Standup`, `IdleNudge`, `BoardToolsLost`,
->   `GithubWebhook`, `GithubTokenFile` and `ClientFleet`, and `if $scopedAgents === []`. They are
+> - **Never measured:** `if $loaded instanceof Throwable` and `if $scopedAgents === []`. They are
 >   not in the table of gaps because nobody measured them, which is not the same as being
->   protected. `tests/Feature/Console/BridgeCommandsTest.php` drives both branches of the
->   `BoardToolsLost` emit, `GitHubWebhookSubscriptionCheckTest.php` those of `GithubWebhook`, and
->   `GitHubTokenFileCheckTest.php` those of `GithubTokenFile`.
+>   protected. The golden captures `agents-aborted-beside-a-healthy-one` and
+>   `board-tools-without-board-scope` were made for them.
 >
 > `php bin/check-golden-mutate.php` writes this file again and removes both banners.
 
 > ⚑ **WHAT IS GUARDED HERE, AND WHAT IS NOT (card#7992).** Two suite guards keep this file
 > honest about its SUBJECT — the predicate count stated above, and the set of conditions the
-> tables below name. Both are compared against a live enumeration of `handle()` on every suite
+> tables below name. Both are compared against a live enumeration of the command on every suite
 > run, and a disagreement must be declared in a banner under this header, so neither can drift
 > in silence. **The verdicts are NOT guarded.** Nothing re-derives `observed` /
 > `observed-via-abort` / `UNOBSERVED`, because re-deriving them IS this measurement. They are
 > only as current as the mutation run that wrote this file, and a regenerated golden capture, a
 > changed check implementation or a changed config default can move one without any guard going
-> red. A green suite is therefore evidence that this file describes THIS `handle()`, and no
+> red. A green suite is therefore evidence that this file describes THIS command, and no
 > evidence at all about how current the three columns are.
 
 > ⚑ **A CONFIG DEFAULT MOVED UNDER THIS MEASUREMENT (card#10918 / DL-441), and it was not
@@ -55,8 +63,7 @@
 > - `command grep -L 'standup: ON (the default) but NOT SET UP' tests/Fixtures/check-golden/*.txt`
 > - `command grep -L 'no ENABLED .idle_nudge. job instance exists' tests/Fixtures/check-golden/*.txt`
 >
-> Both slots' own predicates are already in the never-measured list in the banner above, so no
-> verdict below claims them. For every OTHER predicate the change can only ADD differing output
+> Neither slot was in the command when the run was taken, so no verdict below claims them. For every OTHER predicate the change can only ADD differing output
 > to a mutant's capture — a line that was already different stays different — so it can turn an
 > UNOBSERVED verdict observed, never an observed one unobserved; the table may therefore overstate the gaps, not understate them.
 

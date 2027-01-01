@@ -23,10 +23,9 @@ parameters:
     paths:
         - app/Bridge
         # Not a general widening of the analysed surface (card 5178). This command
-        # consumes the Severity vocabulary app/Bridge owns with an exhaustive match:
-        # outside the analysed paths a fifth enum case would reach it as a runtime
-        # UnhandledMatchError instead of a CI error. Clean at level 7 when added —
-        # no baseline, no suppressions.
+        # builds the context every check in app/Bridge/Check reads and turns their
+        # findings into the exit code, so a type error here is an error there. Clean
+        # at level 7 when added — no baseline, no suppressions.
         - app/Console/Commands/Bridge/CheckCommand.php
         # Same reason, same rule, two more consumers (card#8336/DL-322): both must stay
         # exhaustive over `WebhookSecretFailure`. The middleware's match decides the

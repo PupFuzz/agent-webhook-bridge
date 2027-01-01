@@ -2,6 +2,7 @@
 
 namespace App\Bridge\Check;
 
+use App\Bridge\Check\Checks\SshPinnedLineCheck;
 use App\Bridge\Check\EventConsumers\EventConsumerReconciliation;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\AgentRegistry;
@@ -533,19 +534,9 @@ final class CheckContext
     public ?KanbanClient $boardToolsClient = null;
 
     /**
-     * Agent name => its ssh setup is INCOMPLETE or could not be verified, read back off
-     * the {@see CheckSlot::BoardToolsSsh} findings' severities. Absent ⇒ verified, or
-     * that slot never ran for the agent.
-     *
-     * THE FIRST FIELD HERE THAT IS NOT A FACT ABOUT THE INSTALL — it is a fact about what
-     * another check REPORTED, so it exists only after that slot has run and it changes
-     * meaning if that slot's severities are re-assigned — which DL-251 did, moving both of
-     * the pinned-line leg's `warn`s to `unvalidated`; the predicate that reads this widened
-     * in the same commit. Every other field is derived from config, the filesystem or a board
-     * read, and is therefore true independently of the registry. The cost is a real
-     * coupling: the DL-225 advisory that reads this is downstream of another check's
-     * SEVERITY vocabulary, not of the install, and `CheckCommand` narrows that coupling
-     * to one check id rather than the whole slot (see its readback).
+     * Agent name => its ssh setup is INCOMPLETE or could not be verified, published by
+     * {@see SshPinnedLineCheck}. Absent ⇒ verified, or that check never ran for the agent, so
+     * it is empty until {@see CheckSlot::BoardToolsSsh} has run.
      *
      * @var array<string, true>
      */

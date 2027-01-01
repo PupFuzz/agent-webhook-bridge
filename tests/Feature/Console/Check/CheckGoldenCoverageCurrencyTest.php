@@ -10,7 +10,7 @@ use Tests\TestCase;
  * stale silently (card#7756 review finding).
  *
  * WHAT WENT WRONG WITHOUT THIS. The file's header says the measurement covered N branch
- * predicates in `CheckCommand::handle()`. `handle()` grows; the file does not, because
+ * predicates in `CheckCommand`. The command grows; the file does not, because
  * regenerating it is a ~40-minute mutation run nobody does casually. The header then reads
  * as a current fact to the one audience that opens the file — someone deciding whether a
  * green golden suite protects the branch they are about to change — and the disclosed-gap
@@ -33,7 +33,7 @@ use Tests\TestCase;
  * that produced them, and this test cannot re-derive them (that is the ~40-minute run). It
  * says nothing about whether any particular predicate is protected, and absence from the
  * disclosed gaps list is not protection in either direction — the file is bounded to
- * `handle()`, so a migrated check has no predicates there at all.
+ * `CheckCommand`, so a migrated check has no predicates there at all.
  *
  * ⚑ THE LIVE COUNT COMES FROM THE ENUMERATOR, NOT FROM A REGEX HERE. `bin/check-golden-
  * predicates.php` is the same instrument `bin/check-golden-mutate.php` drives to produce the
@@ -54,7 +54,7 @@ class CheckGoldenCoverageCurrencyTest extends TestCase
         $doc = (string) file_get_contents(base_path(self::DOC));
         $this->assertSame(
             1,
-            preg_match('/(\d+) branch predicates in `handle\(\)`/', $doc, $m),
+            preg_match('/(\d+) branch predicates in `/', $doc, $m),
             self::DOC.' no longer states a predicate count in the header this guard reads. If the generator\'s wording moved, move this pattern with it — do not delete the guard.',
         );
         $stated = (int) $m[1];
@@ -64,7 +64,7 @@ class CheckGoldenCoverageCurrencyTest extends TestCase
             $this->assertStringNotContainsString(
                 self::STALE_BANNER,
                 $doc,
-                self::DOC." states {$stated} predicates and `handle()` has {$live}, so the measurement is current — but the file still carries the STALE banner. Remove it; a banner that outlives its staleness trains readers to ignore it.",
+                self::DOC." states {$stated} predicates and `CheckCommand` has {$live}, so the measurement is current — but the file still carries the STALE banner. Remove it; a banner that outlives its staleness trains readers to ignore it.",
             );
 
             return;
@@ -73,7 +73,7 @@ class CheckGoldenCoverageCurrencyTest extends TestCase
         $this->assertStringContainsString(
             self::STALE_BANNER,
             $doc,
-            self::DOC." says the mutation run covered {$stated} branch predicates in `handle()`, and the live enumeration finds {$live}. The counts below are therefore not this branch's: either re-run `php bin/check-golden-mutate.php` (~40 minutes) or add the STALE banner under the header so a reader is told before trusting the disclosed-gap list.",
+            self::DOC." says the mutation run covered {$stated} branch predicates, and the live enumeration finds {$live}. The counts below are therefore not this branch's: either re-run `php bin/check-golden-mutate.php` (~40 minutes) or add the STALE banner under the header so a reader is told before trusting the disclosed-gap list.",
         );
     }
 

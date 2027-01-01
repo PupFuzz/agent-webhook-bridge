@@ -3,6 +3,8 @@
 namespace App\Bridge\Support;
 
 use App\Bridge\Exceptions\ConfigException;
+use Generator;
+use Throwable;
 
 /**
  * Answers "which agents subscribe to this (provider, scope)?" by scanning the
@@ -60,10 +62,34 @@ final class SubscriptionRegistry
         }
 
         $configs = [];
-        foreach (glob(rtrim($this->configDir, '/').'/*.yml') ?: [] as $file) {
-            $configs[] = AgentConfig::load(basename($file, '.yml'), $this->configDir);
+        foreach ($this->eachConfig() as $loaded) {
+            if ($loaded instanceof Throwable) {
+                throw $loaded;
+            }
+            $configs[] = $loaded;
         }
 
         return $this->configs = $configs;
+    }
+
+    /**
+     * Every agent in the config dir, by name, each with its config or the error that loading it gave.
+     * For a command that reports on the whole install and must go on past a broken file. Anything that
+     * dispatches an event uses {@see self::agentConfigs()}, which fails closed.
+     *
+     * @return Generator<string, AgentConfig|Throwable>
+     */
+    public function eachConfig(): Generator
+    {
+        foreach (glob(rtrim($this->configDir, '/').'/*.yml') ?: [] as $file) {
+            $name = basename($file, '.yml');
+            try {
+                $loaded = AgentConfig::load($name, $this->configDir);
+            } catch (Throwable $e) {
+                $loaded = $e;
+            }
+
+            yield $name => $loaded;
+        }
     }
 }

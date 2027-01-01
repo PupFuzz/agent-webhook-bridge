@@ -3,7 +3,6 @@
 namespace App\Bridge\Check\Checks;
 
 use App\Bridge\Check\CheckContext;
-use App\Bridge\Check\CheckSlot;
 use App\Bridge\Check\PerAgentCheck;
 use App\Bridge\Check\Silence;
 use App\Bridge\Support\AgentConfig;
@@ -20,24 +19,9 @@ use App\Bridge\Support\Finding;
  * pre-deploy heads-up. An EXPLICIT `transport:` choice is intentional and never advised,
  * which is what `transportExplicit` records.
  *
- * ITS INPUT IS ANOTHER CHECK'S REPORT, NOT THE INSTALL — the one place in this registry
- * where that is true. {@see CheckContext::$sshSetupIncomplete} is read back off
- * {@see CheckSlot::BoardToolsSsh}'s findings by `CheckCommand`, which selects them BY CHECK
- * ID so a second check registered into that slot cannot silently start feeding this
- * advisory. The consequence to keep in view: this check is downstream of another check's
- * SEVERITY vocabulary, so a re-assignment there changes what this advises with nothing in
- * this file to show for it. **DL-251 was that re-assignment** — both of
- * `SshPinnedLineCheck`'s `warn`s became `unvalidated`, and `severityMeansSetupIncomplete()`
- * had to widen in the same commit or this advisory would have gone silent on the very
- * install shape it exists for. The coupling is unchanged, and so is the reason to keep
- * naming it; the root-cause fix (have the pinned-line leg report the FACT instead of this
- * inferring it from a severity) is named in DL-251 and not built.
- *
- * ABSENT ⇒ NOT INCOMPLETE, deliberately. The map carries only agents whose pinned-line
- * findings said otherwise, so an agent whose ssh setup verified clean and an agent whose
- * slot never ran are both absent — the inline code read the same `?? false`. That is
- * correct for an advisory whose action is "pin transport: http": nothing to advise on
- * evidence nobody produced.
+ * Its input is not the install but what {@see SshPinnedLineCheck} published about it in
+ * {@see CheckContext::$sshSetupIncomplete}, so it runs after that check has run for every agent. An
+ * agent that is absent there is not advised: its setup was certified, or nobody looked.
  */
 final class BoardToolsSshDefaultAdvisoryCheck implements PerAgentCheck
 {

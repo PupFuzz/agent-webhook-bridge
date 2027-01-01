@@ -37,9 +37,9 @@ use App\Bridge\Tools\ServedTools;
  *
  * ⭐ IT DERIVES, IT DOES NOT MEASURE. Every input is something this run already produced:
  * the parsed agent configs, the bearer index the command built once, and the pinned-line
- * and client-half {@see CheckResult}s (read by check id, the way the command's own DL-225
- * readback reads them — and NOT through {@see CheckContext::$sshSetupIncomplete}, which
- * folds `unvalidated` into `true` and so cannot tell a blind read from a measured fault). It walks no directory, opens no token file and
+ * and client-half {@see CheckResult}s (read by check id, and NOT through
+ * {@see CheckContext::$sshSetupIncomplete}, which folds `unvalidated` into `true` and so
+ * cannot tell a blind read from a measured fault). It walks no directory, opens no token file and
  * issues no board read — a second walk would be a second answer able to disagree with the
  * lines printed above it, which is the defect this whole command's registry exists to
  * remove.
@@ -63,12 +63,11 @@ use App\Bridge\Tools\ServedTools;
  * values and yields no {@see Finding}, and only a `fail` finding moves
  * `bridge:check`'s verdict. Nothing here changes what the command accepts or rejects.
  *
- * ⚠ THAT IS A STATEMENT ABOUT THIS DERIVATION, NOT ABOUT EVERY FAULT IT POINTS AT, and since
- * card#9150 the difference is visible on one screen. The board-tools entries point at legs
- * that never fail; a {@see NextStepState::GithubWebhookMissing} entry points at a leg that
- * DOES, so an install printing one exits non-zero — because of the finding above it, never
- * because of the line here. Reading the sentence above as *this block appearing means the run
- * still passed* was true when it was written and is not any more.
+ * ⚠ THAT IS A STATEMENT ABOUT THIS DERIVATION, NOT ABOUT EVERY FAULT IT POINTS AT. A
+ * {@see NextStepState::GithubWebhookMissing} entry, or a
+ * {@see NextStepState::BridgeSideIncomplete} one, can point at a finding that fails the run,
+ * so an install that prints the block can exit non-zero — because of the finding above it,
+ * never because of the line here.
  */
 final class NextSteps
 {
@@ -303,8 +302,7 @@ final class NextSteps
         // ⭐ THE SPLIT THE STATE EXISTS FOR. `Unvalidated` is a leg that COULD NOT LOOK, and
         // it must not be spent as a fault: the remedy for a fault is to re-provision, the
         // remedy for a blind read is to re-run as the account that can read, and they are
-        // opposites. `Warn` is grouped with `Fail` because both are MEASURED conclusions
-        // (`CheckCommand::severityMeansSetupIncomplete()` draws the same line). `null` is
+        // opposites. `Warn` is grouped with `Fail` because both are MEASURED conclusions. `null` is
         // an enabled agent nothing asked about — unreachable by construction, since the
         // bearer index is built over every enabled http agent and the pinned-line slot runs
         // for every enabled ssh one — and is grouped with the measured arm rather than the
@@ -379,8 +377,7 @@ final class NextSteps
     /**
      * Every severity ONE per-agent check yielded, keyed by agent — selected BY ID, never by
      * walking the whole report, so a second check later registered in the same slot cannot
-     * silently start feeding this derivation (the rule `CheckCommand`'s own pinned-line
-     * readback follows).
+     * silently start feeding this derivation.
      *
      * @param  list<CheckResult>  $results
      * @return array<string, list<Severity>>

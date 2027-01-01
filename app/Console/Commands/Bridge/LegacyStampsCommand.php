@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands\Bridge;
 
-use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\RedactedErrorText;
+use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Support\UntrustedText;
 use App\Bridge\Tools\BoardCreateCardTool;
 use App\Bridge\Writeback\KanbanClient;
@@ -38,17 +38,14 @@ class LegacyStampsCommand extends BridgeCommand
         $configDir = (string) config('bridge.config_dir');
         $agents = [];
         $unloadable = 0;
-        foreach ($configDir === '' ? [] : (glob(rtrim($configDir, '/').'/*.yml') ?: []) as $file) {
-            $name = basename($file, '.yml');
-            try {
-                $cfg = AgentConfig::load($name, $configDir);
-            } catch (Throwable $e) {
-                $this->error("agent config {$name} could not be loaded, so its board is not counted: ".RedactedErrorText::of($e));
+        foreach ($configDir === '' ? [] : (new SubscriptionRegistry($configDir))->eachConfig() as $name => $loaded) {
+            if ($loaded instanceof Throwable) {
+                $this->error("agent config {$name} could not be loaded, so its board is not counted: ".RedactedErrorText::of($loaded));
                 $unloadable++;
 
                 continue;
             }
-            $bt = $cfg->boardTools;
+            $bt = $loaded->boardTools;
             if ($bt !== null && $bt->enabled && $bt->boardId !== null) {
                 $agents[$name] = $bt->boardId;
             }

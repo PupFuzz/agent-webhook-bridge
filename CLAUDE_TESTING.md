@@ -569,7 +569,7 @@ what turns that from an intention into a measurement.
   direction, so the allow-list is asserted both ways rather than being an escape hatch. The one
   legitimate pair exists because its value is the DIFF against a third fixture, not its own bytes.
 - **A green golden suite is not full protection.** `docs/check-golden-coverage.md` names, by
-  mutation, the predicates in `handle()` that flipping changes no golden file. Read it before
+  mutation, the predicates in `CheckCommand` that flipping changes no golden file. Read it before
   concluding a `bridge:check` refactor is covered.
 - **A coverage claim names the scope it was MEASURED at, and the two scopes have two different
   instruments.** *Fixture scope* — "no golden fixture renders X" — comes from a grep of
@@ -590,7 +590,7 @@ what turns that from an intention into a measurement.
   reds once and is attributed to one of them. So "nothing else observes this arm" out of a batch
   run means *no other test asserts that arm's message* — confirm no cross-arm message overlap in
   the same pass, or re-run the arm alone before stating it any more strongly.
-- **`docs/check-golden-coverage.md` enumerates `handle()`'s predicates and nothing else.** A
+- **`docs/check-golden-coverage.md` enumerates `CheckCommand`'s predicates and nothing else.** A
   migrated check's predicates are not in it and cannot become so, so a comment claiming
   membership in its disclosed-gap list is false by construction rather than merely stale — state
   the fixture-scope fact instead. Absence from that file was never protection either way.

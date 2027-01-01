@@ -56,7 +56,7 @@ class BoardToolsSshDefaultAdvisoryCheckTest extends TestCase
 
     /**
      * The map is keyed by AGENT NAME, so another agent's incomplete setup must not advise
-     * this one — the readback loop writes one key per agent for exactly this reason.
+     * this one — `SshPinnedLineCheck` writes one key per agent for exactly this reason.
      */
     public function test_another_agents_incomplete_setup_does_not_advise_this_one(): void
     {
