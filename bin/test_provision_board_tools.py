@@ -1637,12 +1637,21 @@ class VersionComparatorLockstep(unittest.TestCase):
         self.assertEqual(pbt._version_tuple("v1.x"), (0, 0))
 
     def test_deploy_snapshot_uses_this_comparator(self):
-        # The authority claim is only true while _deploy_snapshot actually decides on
-        # _version_tuple — a rewrite to a plain string/float compare would silently
-        # unbind the two implementations while every vector above still passed.
-        with open(os.path.join(_HERE, "provision-board-tools.py"), encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertIn("if _version_tuple(deployed_version) >= _version_tuple(bundled_version):", src)
+        # The vectors above call only `_version_tuple`; the seat gets what `_deploy_snapshot` decides.
+        for deployed, bundled, sign in self.VECTORS + [(b, a, -sign) for a, b, sign in self.VECTORS]:
+            with self.subTest(deployed=deployed, bundled=bundled), tempfile.TemporaryDirectory() as tmp:
+                source, deploy_dir = os.path.join(tmp, "bundled"), os.path.join(tmp, "deployed")
+                for directory, version in ((source, bundled), (deploy_dir, deployed)):
+                    os.makedirs(directory)
+                    StaleSnapshotRetention._pkg(directory, version)
+                with mock.patch.object(pbt, "_bundled_snapshot_dir", return_value=source), \
+                     mock.patch.object(pbt, "_require_node_20"), \
+                     mock.patch.object(pbt, "_npm_ci"), \
+                     contextlib.redirect_stdout(io.StringIO()):
+                    replaced = pbt._deploy_snapshot(deploy_dir)
+                self.assertEqual(replaced, sign < 0)
+                self.assertEqual(pbt._package_version(os.path.join(deploy_dir, "package.json")),
+                                 bundled if sign < 0 else deployed)
 
 
 class ExpectFingerprintParsing(unittest.TestCase):
@@ -3730,13 +3739,45 @@ class BoardCallLinkFromTheBootstrap(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("board-call-status: kept", lines)
 
+    def _run_on_client_root(self, home, *mode):
+        """One entry point over a seat already on its client root, so the link and the launcher shim
+        are what is left to do; the ssh round-trip and the client install are stubbed."""
+        environ = {"HOME": home, "XDG_DATA_HOME": self.data,
+                   "PATH": os.path.join(home, ".local", "bin") + os.pathsep + os.environ["PATH"]}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environ), \
+             mock.patch.object(pbt, "_self_cert", return_value=0), \
+             mock.patch.object(pbt, "_seed_known_hosts"), \
+             mock.patch.object(pbt, "_bootstrap_client", return_value=False), \
+             contextlib.redirect_stdout(out):
+            rc = pbt.main(["--role", "b", "--agent", "a", "--project-dir", self.project, "--channel-name", "chan",
+                           "--claude-extra-args=--a", *mode])
+        return rc, out.getvalue().splitlines()
+
+    @unittest.skipIf(os.name == "nt", "a POSIX symlink")
+    @unittest.skipIf(_SSH_KEYGEN is None, "ssh-keygen not on PATH (banner printed at import)")
     def test_every_onboarding_entry_point_runs_the_step(self):
-        # The three entry points call one primitive; a fourth call of the launcher-shim step alone
-        # would skip the link.
-        with open(os.path.join(_HERE, "provision-board-tools.py"), encoding="utf-8") as fh:
-            src = fh.read()
-        self.assertEqual(src.count("_offer_launcher_shim("), 2, "its definition and its one caller, _offer_seat_programs")
-        self.assertEqual(src.count("_offer_seat_programs(args.channel_name, args.claude_extra_args)"), 3)
+        _KeyFixtures.build()
+        os.makedirs(os.path.join(self.root, "bin"))
+        for name in ("entry.mjs", "bin/bridge-board-call", "bin/start-claude"):
+            open(os.path.join(self.root, name), "w").close()
+        env = {"BRIDGE_TOOLS_SSH_TARGET": "bridge@127.0.0.1", "BRIDGE_TOOLS_SSH_KEY": _KeyFixtures.plain}
+        with open(self.mcp_path, "w", encoding="utf-8") as fh:
+            json.dump({"mcpServers": {"chan": {
+                "command": "node", "args": [os.path.join(self.root, "entry.mjs")], "env": env}}}, fh)
+        transport = ("--ssh-target", "bridge@127.0.0.1", "--ssh-key", _KeyFixtures.plain)
+        for mode in (("--certify-only",), ("--self-cert", *transport), ("--bootstrap-client",)):
+            with self.subTest(mode=mode[0]):
+                home = tempfile.mkdtemp(dir=self.tmp.name)
+                os.makedirs(os.path.join(home, ".local", "bin"))
+                shim = os.path.join(home, "start-claude.sh")
+                rc, lines = self._run_on_client_root(home, *mode)
+                self.assertEqual(rc, 0)
+                steps = [line.split(" — ")[0] for line in lines
+                         if line.startswith(("board-call-status:", "launcher shim"))]
+                self.assertEqual(steps, ["board-call-status: linked", f"launcher shim: wrote {shim}"])
+                with open(shim, encoding="utf-8") as fh:
+                    self.assertEqual(pbt._shim_value(fh.read(), "BRIDGE_CLAUDE_EXTRA_ARGS"), "--a")
 
 
 class LauncherShim(unittest.TestCase):
