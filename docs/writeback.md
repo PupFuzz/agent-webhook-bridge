@@ -1184,7 +1184,7 @@ So a single file holding one owner's PAT never shadows another owner's mapped re
 
 When a bridge GitHub token leaks, rotate it in this order: find which file holds it and which repos it serves, revoke it on GitHub, place the new token in that file, and check.
 
-**1. Find the file and the repos.** Run `php artisan bridge:check` and read its `github token source:` lines (§ *`bridge:check` lists each token source*). Each line names one source, the file it reads, the repos routed to it and the GitHub login the token authenticates as. Match the leaked token by its login, or by the file you know it sits in. Those repos lose GitHub from the moment you revoke the token until the new one is in place. A repo whose token does not resolve is not listed: `github.token_file` names it and why. The single token file is listed even when no repo is routed to it.
+**1. Find the file and the repos.** Run `php artisan bridge:check` and read its `github token source:` lines (§ *`bridge:check` lists each token source*). Each line names one source, the file it reads, the token's recorded name or `UNNAMED`, the repos routed to it and the GitHub login the token authenticates as. Match the leaked token by its name, by its login, or by the file you know it sits in. Those repos lose GitHub from the moment you revoke the token until the new one is in place. A repo whose token does not resolve is not listed: `github.token_file` names it and why. The single token file is listed even when no repo is routed to it.
 
 **2. Revoke the old token on GitHub**, from the settings of the account the line names. Revoke first, because a leaked token keeps working until it is revoked.
 
@@ -1209,6 +1209,8 @@ read -rsp 'new token: ' TOKEN; printf '%s' "$TOKEN" > "$tmp"; unset TOKEN
 # chown <owner> "$tmp"   # only when written as another user: the "Who writes the file" column
 mv -f "$tmp" "$f"
 ```
+
+These commands write no name record, so the line then says `UNNAMED`, or `UNNAMED (record is for another token)` when the old token had one. `coord-token place` writes the token and its record together, for a token file declared as a slot of the seat that runs it (the framework's `TOKENS.md` § *A bridge's own token file*).
 
 How to place a value without it reaching a terminal, an argv or your history is owned by [`config-schema.md`](config-schema.md) § *Handling a secret VALUE*.
 
@@ -1424,10 +1426,27 @@ The `github.token_sources` leg lists the GitHub token files this install reads, 
 
 - **source** is the source's label as the log rows print it (§ *Which GitHub token a repo uses*): `single token file`, `store key <key>` or `write_token_path`;
 - **file** is the path the bridge reads, never the token;
+- **name** is the token's recorded name, or `UNNAMED` with the reason (below);
 - **repos** are the repos routed to it, or *none of the repos this install maps*;
 - **authenticates as** is the `login` GitHub answers to one `GET /user` made with the token. Where GitHub answers anything but a `2xx` with a login, or cannot be reached, the line is **`unvalidated`** and says *NOT measured*, with the status or the error. It still names the file and the repos.
 
 The leg judges nothing else and never fails: whether the token can serve its legs is `github.token_file`'s and `github.repo_access`'s, and a repo whose token does not resolve is `github.token_file`'s to report and is not listed. A `writeback.json` that did not load leaves the leg silent, since which repo resolves which token was not determined. **Cost:** one `GET /user` per line, with a 10 s timeout.
+
+**Where the name comes from.** It is the name the token was created under, read from a record beside the token file: the path of the token file, with symlinks followed, plus `.name`. The coordination framework's `coord-token place` writes the record, and the framework owns its format (`plugins/coord/docs/TOKENS.md` § *The token name record*, version 1); `App\Bridge\Writeback\TokenNameRecord` is the bridge's reader of it. No setting names the file. A token without a record is normal, and a record never changes whether a token is used or how the line is judged. The first row that fits decides:
+
+<!-- token-name-record:begin -->
+| Case | The record | The line says |
+| --- | --- | --- |
+| `absent` | is not there | `UNNAMED` |
+| `unreadable` | cannot be read by the user running `bridge:check`, is not a regular file, or is a symlink that leads to no file | `UNNAMED (record not readable)` |
+| `refused` | belongs to another user than the token file, or has a group or other permission bit | `UNNAMED (record refused)` |
+| `version` | is one JSON object of at most 512 bytes whose `version` is an integer other than 1 | `UNNAMED (record version <n>)` |
+| `malformed` | is over 512 bytes, is not one JSON object, or has a field missing or out of form | `UNNAMED (record malformed)` |
+| `other-token` | was written for another token than the one in the file | `UNNAMED (record is for another token)` |
+| `named` | fits the token in the file | `<name>` |
+<!-- token-name-record:end -->
+
+*Record is for another token* is not a fault. It stays after a token file was replaced by hand, until the next `coord-token place`, and on a file whose token the framework's GitHub App renews. The bridge cannot check that the name is the token's name on GitHub. Nothing in this repo fails when the framework changes the format: the test vector in `TokenNameRecordTest` is a copy of the framework's.
 
 ## Failure behaviour (what retries vs not)
 
