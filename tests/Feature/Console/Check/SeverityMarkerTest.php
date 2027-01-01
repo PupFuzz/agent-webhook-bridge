@@ -16,7 +16,7 @@ use Tests\TestCase;
  *
  * ⭐ ONE FIXTURE, ALL FOUR SEVERITIES. `config-dir-missing` (also a `CheckGoldenTest`
  * fixture, reproduced here rather than shared so this test does not depend on that
- * class's private `buildFixture()`) prints a `fail`, a `warn`, several `ok` and an
+ * corpus) prints a `fail`, a `warn`, several `ok` and an
  * `unvalidated` finding in one run, so the marker is pinned against the real renderer
  * instead of a hand-built `Finding`.
  */

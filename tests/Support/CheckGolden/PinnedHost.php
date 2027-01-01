@@ -8,16 +8,13 @@ use Illuminate\Support\Facades\File;
 
 /**
  * Pins the ambient host inputs `bridge:check` reads, so a golden capture answers for
- * the FIXTURE and not for the box it ran on (DL-242 stage 0).
+ * the FIXTURE and not for the box it ran on.
  *
- * This class is the stage-0 falsifier's verdict in code. Byte-identical capture IS
- * achievable, but NOT for a naive capture: `bridge:check` reads its host directly,
- * and at least one of those reads is VERDICT-BEARING. With `$COORD_CONFIG` unset the
- * terminal-agreement leg prints *"… $COORD_CONFIG is not set …"*; with it set to a
- * path that does not parse it prints *"… the coordination config at <path> is absent,
- * unreadable, or malformed …"*. Same severity, different diagnosis, different operator
- * instruction — so the plan's "never normalize anything that encodes a verdict" rule
- * forbids normalizing it away. It is pinned instead.
+ * `bridge:check` reads its host directly, and at least one of those reads is VERDICT-BEARING.
+ * With `$COORD_CONFIG` unset the terminal-agreement leg prints *"… $COORD_CONFIG is not set …"*;
+ * with it set to a path that does not parse it prints *"… the coordination config at <path> is
+ * absent, unreadable, or malformed …"*. Same severity, different operator instruction — so it
+ * must not be normalized away ({@see GoldenCapture}). It is pinned instead.
  *
  * WHAT IS PINNED, and why each one is here rather than guessed at:
  *
@@ -27,38 +24,33 @@ use Illuminate\Support\Facades\File;
  *      fallback that inherits the same PATH, so pointing PATH at a fixture bin dir
  *      controls the answer completely. Reached on the DEFAULT path (retention is on by
  *      default), so it affects nearly every fixture — a host without php-fpm emits an
- *      extra retention `unvalidated` line (a `warn` until DL-261, which stopped the leg
- *      convicting the receiver on a PATH read). Whether CI's runner has php-fpm was the
- *      stage-0 NAMED GAP; pinning closes it rather than assuming hosts agree.
+ *      extra retention `unvalidated` line.
  *   2. `XDG_RUNTIME_DIR` — interpolated into the HTTP channel bind-failure marker path.
- *   3. `COORD_CONFIG` — the proven-divergent one above, read by
+ *   3. `COORD_CONFIG` — the verdict-bearing one above, read by
  *      `WritebackBoardStateCheck::coordTerminalAgreement()` (and by
  *      `WritebackMappingConfigCheck`, which spells the same two `$where` diagnoses).
  *   4. `GH_TOKEN` — `GitHubTokenResolver` falls back to it for a caller asking for the
  *      ambient leg (`resolveForCli()`), so an operator shell that exports it
  *      silently satisfies a token probe that must fail on a fixture with no token.
  *
- * (4) is NOT in the falsifier's six. The falsifier enumerated `CheckCommand.php`; this
- * one is reached transitively through `GitHubTokenResolver`, together with the
- * `bridge.coord_credentials_path` config neutralization {@see GoldenInstall} performs. An enumeration bounded by one file is bounded by that file.
+ * The other source of an ambient GitHub token, `bridge.coord_credentials_path`, is config,
+ * and {@see GoldenInstall} neutralizes it.
  *
- * The remaining host inputs from that enumeration are handled elsewhere because they
- * are not env: `posix_getuid()` (the channel-socket uid hint) and absolute paths are
+ * The remaining host inputs are handled elsewhere because they are not env: `posix_getuid()` (the channel-socket uid hint) and absolute paths are
  * NORMALIZED by {@see GoldenCapture} (neither encodes a verdict — the verdict is "not
  * writable" / "absent", which survives), and the retention last-failure marker read by
  * `RetentionPostureCheck` is ambient CACHE state, cleared by {@see resetAmbientState()} —
  * NOT by {@see apply()}, and the difference is load-bearing rather than cosmetic. See that
- * method for why; clearing it from `apply()` silently voided the one fixture that sets it.
+ * method for why.
  *
  * ONE MORE IS PINNED BEHIND A SEAM RATHER THAN HERE: whether anything is LISTENING at a
  * channel endpoint. It is a live connect, not an env read, so it is pinned by binding
- * {@see GoldenChannelEnvironment} for every fixture (DL-242 stage 5b) — verdict-bearing
+ * {@see GoldenChannelEnvironment} for every fixture — verdict-bearing
  * in the same way `$COORD_CONFIG` is, and unreachable by any fixture today, which is
  * precisely why it needed pinning before one reaches it.
  *
  * PINS NAME THE CONSTRUCT, NEVER A `CheckCommand` LINE NUMBER — a pin asserts a HOST FACT,
- * which does not move when the code reading it does (pin 1's reader has already migrated
- * out of `CheckCommand` and the pin is unchanged). Rule and evidence:
+ * which does not move when the code reading it does. Rule and evidence:
  * `docs/CHECK-REGISTRY-PLAN.md` § Stage 2 result.
  */
 final class PinnedHost
@@ -73,9 +65,8 @@ final class PinnedHost
     /**
      * @param  bool  $fpmPresent  Whether a php-fpm binary is on PATH — and ONLY that. It
      *                            is deliberately not described as "whether the receiver's
-     *                            SAPI can finish early": PATH does not establish that, and
-     *                            saying it did is the conflation DL-261 removed from the
-     *                            check itself. Both values are reachable on any host
+     *                            SAPI can finish early": PATH does not establish that.
+     *                            Both values are reachable on any host
      *                            because the binary is a stub.
      * @param  string|null  $coordConfig  Value for `$COORD_CONFIG`; null leaves it UNSET
      *                                    (a distinct, verdict-bearing state, not a default).
@@ -114,14 +105,11 @@ final class PinnedHost
      * Clear the ambient CACHE state `bridge:check` reads (the retention last-failure
      * marker), so a fixture answers for itself and not for a prior test in the process.
      *
-     * SEPARATE FROM {@see apply()}, AND CALLED BEFORE THE FIXTURE IS BUILT — that ordering
-     * is the whole point. The clear used to live at the end of `apply()`, which runs AFTER
-     * the builder (the builder is what tells `apply()` which pins to set), so it erased the
-     * marker `retention-last-pass-failed` had just written: the fixture captured the
-     * healthy output and sat byte-identical to `minimal` from the day it was committed
-     * (card#5552). The cure is to reset ambient state ahead of the builder, never to make
-     * the fixture re-set it afterwards — that would hide the ordering for the next fixture
-     * that needs ambient state.
+     * SEPARATE FROM {@see apply()}, AND CALLED BEFORE THE FIXTURE IS BUILT. `apply()` runs
+     * after the builder, because the builder tells it which pins to set, so a clear there would
+     * erase the marker that `retention-last-pass-failed` writes: that fixture would capture the
+     * healthy output. Never move it, and never make a fixture write its marker again afterwards —
+     * that would hide the ordering from the next fixture that needs ambient state.
      */
     public function resetAmbientState(): void
     {
@@ -138,11 +126,9 @@ final class PinnedHost
 
     /**
      * Record the process's own values of the pinned variables, ONCE per host — before
-     * {@see perturbAmbient()} as well as before {@see apply()}. Snapshotting in `apply()` alone
-     * recorded the PERTURBED values as ambient whenever the immunity test perturbed first, so
-     * `restore()` left the rest of the process on `PATH=/usr/sbin:/usr/bin:/bin:/sbin` and a
-     * fake `GH_TOKEN`: every later test that shelled out to a binary outside those directories
-     * (the CI runner's `node`, for one) failed with exit 127. `PinnedHostTest` pins it.
+     * {@see perturbAmbient()} as well as before {@see apply()}. Recorded in `apply()` alone, they
+     * would be the perturbed ones whenever a test perturbs first, and `restore()` would leave the
+     * rest of the process with that PATH and a fake `GH_TOKEN`. `PinnedHostTest` pins it.
      */
     private function snapshotAmbient(): void
     {

@@ -5,91 +5,33 @@ namespace Tests\Feature\Console\Check;
 use Tests\TestCase;
 
 /**
- * `bin/check-golden-mutate.php` must refuse to publish a verdict that no fixture backs
- * (card#7994), and must derive every verdict from phpunit's own JUnit log rather than from
- * whatever a substituted result printer happened to put on the suite's stdout (card#8019).
- * Three guards do that, and this file drives all three:
+ * `bin/check-golden-mutate.php` must refuse to publish a verdict that no fixture backs, and must
+ * take every verdict from phpunit's JUnit log. Three guards do that:
  *
- *   THE BASELINE CONTROL — one suite run against the UNMUTATED tree before the loop starts.
- *     It refuses the whole run unless that run is green AND wrote a readable JUnit log.
- *   THE UNMEASURED-ITERATION REFUSAL — a predicate whose suite wrote no readable log.
- *   THE IN-LOOP ABORT REFUSAL — an `observed-via-abort` naming no failing fixture.
+ *   - the baseline: one run on the unmutated tree, which must be green and have written a log;
+ *   - the unmeasured iteration: a predicate whose run wrote no readable log;
+ *   - the abort without evidence: an `observed-via-abort` that names no fixture.
  *
- * WHY THE VERDICT COMES FROM `--log-junit`. It used to be `json_decode()`d off the suite's
- * stdout, and that JSON exists only while an installed result printer chooses to emit it — so
- * every verdict depended on a property of the SHELL rather than of the mutant. In a shell whose
- * printer emitted nothing, `json_decode` returned null: EVERY red predicate scored
- * `observed-via-abort` naming no fixture and every green one scored UNOBSERVED. Two distinct
- * statuses, so the degenerate-result-set arm stayed quiet — and the run published a full artifact
- * of pure noise at exit 0. The JUnit log is phpunit's own artifact and cannot drift with the
- * installed printer; `tests/Support/NestedSuite.php` states that rule and is this repo's other
- * caller that follows it. THE STUB SUITE BELOW PRINTS PHPUNIT'S CLASSIC TEXT BANNER ON STDOUT,
- * which is what makes every test here a witness for that: there is no report on stdout for a
- * generator to read. In exactly ONE scenario it prints one anyway, and that report deliberately
- * DISAGREES with the log — which is what turns the witness into a discriminator.
+ * The log and not stdout, because stdout depends on the result printer that is installed. The stub
+ * suite here prints phpunit's plain text banner, so there is no report on stdout to read; one test
+ * prints one on purpose, and it disagrees with the log.
  *
- * WHY AN ABSENT LOG IS A REFUSAL AND NOT A VERDICT. The two verdicts an unmeasured iteration
- * would otherwise fall into are both false, and the second is the silent one: red with no
- * evidence scores `observed-via-abort` naming no fixture, and rc 0 with no evidence scores
- * UNOBSERVED — which renders as a disclosed gap, the strongest claim this artifact makes about a
- * predicate, off evidence nobody read.
+ * A missing log is a refusal and not a verdict, because both verdicts it could fall into are false:
+ * red would read as an abort, and exit 0 as `UNOBSERVED`, the strongest claim the artifact makes.
  *
- * WHAT WENT WRONG WITHOUT THE IN-LOOP ABORT REFUSAL. Run 1 of card#7835's regeneration scored the
- * `CheckSlot::ProbeTools` `emitReport` arm `observed-via-abort` with `"failing": []`. The
- * generated table renders that row exactly like every other reached-but-not-distinguished
- * predicate, so it read as a real result: the false verdict was committed, and it had already
- * propagated into a conclusion in `docs/CHECK-REGISTRY-PLAN.md` before an adversarial review
- * caught it. (Cited by its CONDITION and never by the artifact's own row id: those ids are
- * line-anchored, they rot the moment anything above them moves — the id that record carried
- * now belongs to the same predicate scored `observed` — and the coverage diff keys on the
- * condition text anyway.)
+ * An abort has two shapes. If the mutant threw inside a part of the command that catches, the output
+ * still differs, phpunit records a FAILURE, and its message names the fixture: that is published. If
+ * it escaped, phpunit records an ERROR, which names none. That abort is real, and it is refused all
+ * the same: a published row says that a fixture reached the branch, and here none shows it.
  *
- * ⚠ WHAT AN EMPTY `failing` DOES AND DOES NOT MEAN. An earlier cut of that guard claimed that
- * a genuine `observed-via-abort` carries a non-empty `failing` BY CONSTRUCTION, so an empty
- * one meant the corpus had reacted to nothing. That is false for one of the two abort shapes:
+ * Every path the generator uses lies under `--repo`, so these tests run the real script on a made-up
+ * repository with three predicates and a scripted `phpunit`. They test its verdicts, not PHP's
+ * reading of a mutant.
  *
- *   RENDERED — the mutant threw INSIDE one of the command's fail-soft envelopes. The
- *     command still prints, the golden capture still differs, phpunit records a FAILURE, and
- *     the failure message carries both the `fixture '<name>'` the scrape reads and a
- *     `Fatal error|Uncaught|…` token. Non-empty `failing`. This shape publishes.
- *   ESCAPED — the mutant threw OUTSIDE every envelope. `handle()` has no top-level try/catch,
- *     `GoldenCapture::capture()` calls `Artisan::call` with no catch, and
- *     `Illuminate\Console\Application::call()` runs with `setCatchExceptions(false)`, so the
- *     throwable propagates out of the test and phpunit records an ERROR, not a failure. The
- *     JUnit log puts that on a `<testcase><error>`, the fixture-name scrape reads `<failure>`
- *     only, so `failing` is necessarily `[]`. That is a REAL abort the fixture set genuinely
- *     provoked.
- *
- * REFUSING THE ESCAPED SHAPE IS A RULING, NOT AN OVERSIGHT — stated here rather than left to
- * read as an accident. The row it would render says "reached, and the guard is load-bearing",
- * and with no fixture named nothing the fixture set produced backs either half. An abort with
- * zero fixture-level evidence gives the artifact nothing to publish, so the chosen failure
- * mode is to refuse loudly and let the operator read the error, not to render a row that
- * asserts more than the run measured. What the JUnit log changes is the REFUSAL and not the
- * ruling: the errored testcases are NAMED in the message, where the old report carried nothing
- * to name.
- *
- * WHY THIS TEST CAN RUN IN SECONDS AND NOT ~57 MINUTES. Every path the generator touches is
- * `--repo`-relative: the enumerator subprocess (`$repo/bin/check-golden-predicates.php`), the
- * suite subprocess (`cd $repo && vendor/bin/phpunit …`), the mutation target and both
- * artifacts under `$repo/docs/`. Only its own `require` of the autoloader resolves against the
- * real bin dir. So this builds a SYNTHETIC repo in a temp dir — a three-predicate source, a
- * stub enumerator, a scripted stub `phpunit` — and runs the REAL script against it. The stub
- * suite is scripted per invocation rather than reactive, which is the point: this exercises
- * the generator's VERDICT logic, not php's ability to parse a mutant.
- *
- * ⛔ WHAT A GREEN RUN HERE DOES NOT BUY. It proves the three guards fire on the signatures that
- * were OBSERVED, and (via the control) that none of them refuses a legitimate abort. It does NOT
- * make every degenerate iteration detectable: the mixed shape — some fixtures errored while
- * others reached a golden diff — still publishes as an ordinary `observed-via-abort` whose
- * evidence is partial, which is why the generator persists the `errors` count into each
- * record and why the control below asserts it. A general "was this iteration real" term stays
- * open on card#7994.
- *
- * Nor does it say anything about any particular predicate. The artifact this guards is
- * generated from `CheckCommand` alone, so a check that has already migrated into the
- * registry has no predicates there at all — absence from its disclosed-gap list is NOT
- * protection, in either direction, and a refusal that never fires is not a coverage claim.
+ * Not detected: a run in which some fixtures errored and others showed a difference. It is published
+ * with its `errors` count, which the control below asserts. Nor does a run that is not refused say
+ * anything about a predicate: the artifact covers `CheckCommand` only, so absence from it is not
+ * protection.
  */
 class CheckGoldenMutateVerdictIntegrityTest extends TestCase
 {
@@ -160,14 +102,8 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
 
     public function test_the_verdict_is_read_from_the_junit_log_and_not_from_the_suite_stdout(): void
     {
-        // THE DISCRIMINATING CASE for card#8019, and the only scenario where the two possible
-        // sources disagree ON PURPOSE. Predicate 1's stub prints a report on STDOUT — shaped
-        // exactly like the one the generator used to `json_decode()` — naming a fixture that
-        // does not exist, while its JUnit log names `minimal`. A generator still reading stdout
-        // publishes `stdout-lie`; one reading the log publishes `minimal`.
-        //
-        // Nothing else in this file needs a lying stdout: the stub prints phpunit's classic
-        // text banner everywhere else, so no other scenario has any JSON to read at all.
+        // The one scenario where the two possible sources disagree. Predicate 1's stub prints a
+        // report on stdout that names a fixture that does not exist, while its log names `minimal`.
         $this->scriptBaseline(0, $this->passedJunit());
         $this->scriptPredicate(1, 1, $this->renderedAbortJunit(), $this->paoStyleStdout('stdout-lie'));
         $this->scriptPredicate(2, 0, $this->passedJunit());
@@ -205,12 +141,9 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
 
     public function test_an_observed_via_abort_verdict_naming_no_fixture_refuses_the_whole_run(): void
     {
-        // Predicate 1 ERRORED — a `<testcase><error>` and no `<failure>` anywhere. That is red +
-        // aborted + `failing === []`: the exact shape run 1 of card#7835 published. Predicates 2
-        // and 3 are scripted green, so that WITHOUT the refusal the three would score
-        // `observed-via-abort` + `UNOBSERVED` + `UNOBSERVED` — two distinct statuses, which keeps
-        // the pre-fix run out of the DEGENERATE RESULT SET arm and makes it write both artifacts
-        // at exit 0. That is what this test must see refused.
+        // Predicate 1 errored: a `<testcase><error>` and no `<failure>` anywhere. Predicates 2 and 3
+        // are green, so the statuses would differ and the refusal of a DEGENERATE RESULT SET could
+        // not be the one that fires.
         $this->scriptBaseline(0, $this->passedJunit());
         $this->scriptPredicate(1, 1, $this->erroredJunit());
         $this->scriptPredicate(2, 0, $this->passedJunit());
@@ -234,12 +167,10 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
             $stderr,
             'the refusal must land in the script\'s EXISTING measurement-integrity report, not in a second differently-shaped one.',
         );
-        // What the JUnit log buys over the report it replaced: the errored testcase and its
-        // exception type reach the operator, instead of a bare "errors: 1".
         $this->assertStringContainsString(
             'test_golden_output with data set #0',
             $stderr,
-            'the refusal must name the errored testcase — the JUnit log carries it, and the whole reason this shape used to be unreadable is that the old report did not.',
+            'the refusal must name the errored testcase — the JUnit log carries it.',
         );
         $this->assertStringContainsString(
             'Call to a member function name() on null',
@@ -268,11 +199,8 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
 
     public function test_the_refusal_is_not_restricted_to_if_predicates(): void
     {
-        // The recorded ruling is that the signature is "red with no fixture-level evidence",
-        // which says nothing about whether the mutation was an `if` negation or a `foreach`
-        // emptied to `[]`. Until the synthetic source grew a `foreach` that ruling had no
-        // witness. Predicates 1 and 2 pass, so the run reaches the third — the `foreach` —
-        // and refuses there.
+        // What is refused is red without a fixture, whether the mutation negated an `if` or emptied
+        // a `foreach`. Predicates 1 and 2 pass, so the run reaches the third, the `foreach`.
         $this->scriptBaseline(0, $this->passedJunit());
         $this->scriptPredicate(1, 0, $this->passedJunit());
         $this->scriptPredicate(2, 0, $this->passedJunit());
@@ -309,17 +237,9 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
 
     public function test_a_predicate_whose_suite_wrote_no_junit_log_refuses_the_run(): void
     {
-        // ⭐ THE SILENT SHAPE, and the reason card#8019 exists. rc 0 with no log at all: without
-        // this guard the predicate scores UNOBSERVED, which the artifact renders as a DISCLOSED
-        // GAP — the strongest claim it makes about a predicate — off a run that measured nothing.
-        // ⛔ Nothing here is a claim about any real predicate's membership of that list, which is
-        // generated from `CheckCommand` alone: absence from it is not protection, in
-        // either direction. What is under test is that an unmeasured iteration cannot reach the
-        // list at all. Predicates 2 and 3
-        // are green, so the pre-guard run would have produced three UNOBSERVED rows: a single
-        // status, which the DEGENERATE RESULT SET arm WOULD have caught here. The real corpus is
-        // what makes that arm useless (49 red predicates score one status and 7 green ones
-        // another), so the guard is asserted on the iteration and not on the tally.
+        // Exit 0 and no log: without the guard this predicate would score UNOBSERVED. Here all three
+        // would, which the refusal of a DEGENERATE RESULT SET catches as well; a real run has other
+        // statuses beside it, so the message of this guard is what is asserted.
         $this->scriptBaseline(0, $this->passedJunit());
         $this->scriptPredicate(1, 0, null);
         $this->scriptPredicate(2, 0, $this->passedJunit());
@@ -431,14 +351,11 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
         $this->assertStringContainsString('--log-junit', $stderr, 'the refusal must name the instrument it did not get, or the operator cannot tell which of the suite\'s outputs is missing.');
         $this->assertStringContainsString('found:   the file was never written', $stderr, 'the banner must say WHICH way the log failed — the three ways take different next steps, and it cannot point at the log itself, which is a temp file the run deletes.');
         $this->assertStringNotContainsString('ALREADY RED', $stderr, 'a green-but-unmeasured baseline is not a red corpus, and reporting one would be a wrong-but-specific cause.');
-        // Paired with the presence witness above rather than standing alone: what this asserts
-        // is that the refusal no longer offers a REMEDY for a dependency the generator does not
-        // have. It read the suite's stdout for its verdict until card#8019, and the remedy for
-        // that was to force a result printer to emit JSON; the log makes both false.
+        // The installed result printer has no part in the verdict, so changing it is no remedy.
         $this->assertDoesNotMatchRegularExpression(
             '/result printer|PAO_FORCE|AI.agent shell/i',
             $stderr,
-            'the refusal must not blame — or offer a lever for — a stdout report this generator no longer reads.',
+            'the refusal must not blame — or offer a lever for — a stdout report this generator does not read.',
         );
 
         $this->assertNoMutationWasEverApplied();
@@ -691,8 +608,8 @@ class CheckGoldenMutateVerdictIntegrityTest extends TestCase
     }
 
     /**
-     * A report on STDOUT shaped like the one this generator used to read, naming `$fixture` as
-     * the failure. Used only where the two sources are made to DISAGREE.
+     * A report on STDOUT as a JSON result printer writes it, naming `$fixture` as the failure.
+     * Used only where the two sources are made to DISAGREE.
      */
     private function paoStyleStdout(string $fixture): string
     {

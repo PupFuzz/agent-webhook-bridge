@@ -7,16 +7,13 @@ use App\Bridge\Support\ChannelProbeEnvironment;
 
 /**
  * Stand up a throwaway `bridge:check` install with the FULL pin set applied, in the one
- * order that works (DL-242 stage 0).
+ * order that works.
  *
  * WHY THIS IS A SHARED PRIMITIVE AND NOT A PER-TEST SEQUENCE. The pins are not a
- * checklist a test can be trusted to reproduce: they are four inputs {@see PinnedHost}
- * enumerates plus the channel-probe seam bound here, and a test that copies the sequence
- * and drops ONE of them does not fail — it silently answers for the box it ran on. The
- * first second caller did exactly that, omitting the channel-probe binding, and nothing
- * could have noticed: no fixture it ran reaches a probe, so the omission would have sat
- * there until some later install shape did. One boot site is what makes "every pin, every
- * run" a property of the code rather than of the author's memory.
+ * checklist a test can be trusted to reproduce: they are the variables {@see PinnedHost}
+ * enumerates plus the seams bound here, and a test that copies the sequence and drops ONE
+ * of them does not fail — it silently answers for the box it ran on. One boot site is what
+ * makes "every pin, every run" a property of the code rather than of the author's memory.
  *
  * THE ORDER IS LOAD-BEARING, and each step is here rather than in the caller for a
  * reason the caller cannot see:
@@ -25,8 +22,7 @@ use App\Bridge\Support\ChannelProbeEnvironment;
  *     deliberately instead of inheriting the box;
  *   - {@see PinnedHost::resetAmbientState()} runs BEFORE the builder too, because a
  *     fixture that WANTS ambient cache state sets it in the builder and a reset after
- *     that erases it (card#5552 — one fixture sat byte-identical to its own baseline from
- *     the day it was committed);
+ *     that erases it;
  *   - {@see PinnedHost::apply()} runs AFTER, because the builder is what decides two of
  *     its arguments.
  *

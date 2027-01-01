@@ -8,12 +8,8 @@ use PHPUnit\Framework\Assert;
 
 /**
  * Captures `bridge:check`'s operator-facing output + exit code and compares it against
- * a stored golden file (DL-242 stage 0).
- *
- * This is the safety net stages 1-7 refactor under: each stage moves one check unit out
- * of `handle()` into a `Check`, registered at the same ordinal position, and this
- * comparison is what makes "no operator-visible change" a measured claim instead of an
- * intention.
+ * a stored golden file. It makes "no operator-visible change" a measured claim instead of
+ * an intention.
  *
  * THE BOUND, STATED RATHER THAN OVERSOLD: it holds only over the install shapes the
  * fixtures cover, and only over behavior that reaches stdout. A predicate whose two
@@ -61,11 +57,10 @@ final class GoldenCapture
     /**
      * Compare a capture against `tests/Fixtures/check-golden/<name>.txt`.
      *
-     * Set `UPDATE_GOLDEN=1` to (re)write the file instead of asserting. That is a
-     * deliberate escape hatch for the stages that legitimately change output (8-10) and
-     * for adding a fixture — never a way to green a stage 1-7 diff. A regenerated golden
-     * file must be READ in the PR diff: it is the operator-visible change, and reviewing
-     * it is the point of the harness.
+     * Set `UPDATE_GOLDEN=1` to (re)write the file instead of asserting: for a fixture that
+     * is new and for a change that is meant to alter the output, never to green a refactor.
+     * A regenerated golden file must be READ in the PR diff: it is the operator-visible
+     * change, and reviewing it is the point of the harness.
      */
     public static function assertMatchesGolden(string $name, string $capture): void
     {
@@ -83,7 +78,7 @@ final class GoldenCapture
         Assert::assertSame(
             File::get($path),
             $capture,
-            "bridge:check output changed for fixture '{$name}'. Stages 0-7 hold a byte-identical contract: either the refactor changed behavior (fix the code), or the change is intended (regenerate with UPDATE_GOLDEN=1 and justify the diff in the PR).",
+            "bridge:check output changed for fixture '{$name}': fix the code, or, if the change is intended, regenerate with UPDATE_GOLDEN=1 and justify the diff in the PR.",
         );
     }
 }
