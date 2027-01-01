@@ -14,7 +14,6 @@ use App\Bridge\Support\AuthoredIntentPush;
 use App\Bridge\Support\HandlerRegistry;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\SubscriptionRegistry;
-use App\Bridge\Writeback\GitHubReadClient;
 use App\Models\CiAwait;
 use App\Models\WebhookEvent;
 use Illuminate\Database\Eloquent\Builder;
@@ -149,13 +148,6 @@ final class CiAwaitService
     public const SEAT_READ_LIMITER_PREFIX = 'ci-await-seat-reads:';
 
     /**
-     * At most this many runs already known on a head and missing from its list are looked up one by
-     * one in a read ({@see goneRuns()}) — one GitHub request each — to tell a deleted run from a
-     * partial list (card#12197). More missing is a partial list without a lookup.
-     */
-    public const MISSING_RUNS_LOOKED_UP = 3;
-
-    /**
      * How long past `expires_at` an await whose event keeps failing to reach its seat's inbox is
      * kept before it is dropped, logged as an error. Without it one seat's broken inbox would hold
      * its rows, and the expiry pass's work on them, forever.
@@ -265,30 +257,19 @@ final class CiAwaitService
      * settles it now. NEVER THROWS: the await is already stored, so a failure here — the read, the
      * claim, the database — is reported as `unmeasured`, never as "nothing was stored".
      *
-     * A head whose read ANSWERED within `$cooldownSeconds` is not read again: the answer is
-     * `waiting` with `read_skipped: 'cooldown'`. That is a cost knob, nothing more — the cooldown
-     * says the head was read recently, not that this await was in that read, and the sweep reads
-     * the head like any other ({@see sweepUnsettled()}). A head rate limited until a known instant
-     * is not read either: `waiting`, `read_skipped: 'rate_limited'`, with `retry_not_before`. A seat
-     * past its own registration read budget (`$seatReadsPerHour`, card#11283) is not read either:
-     * `waiting`, `read_skipped: 'seat_read_limited'`, with `retry_not_before` naming when the budget
-     * frees (null when the limiter could not be read). A read
-     * this call made that GitHub rate limited answers `unmeasured` with its `retry_not_before`. An
-     * await that is gone by the time the answer is built was claimed — by this call's read or a
-     * concurrent one — so it answers `settled`.
+     * The read is skipped, and the answer's `read_skipped` says why, when a read of the head ANSWERED
+     * within `$cooldownSeconds` (`cooldown`), while the head waits for a known instant (`rate_limited`
+     * or {@see UNREADABLE_UNCONFIRMED}), and when the seat has spent its `$seatReadsPerHour`
+     * ({@see SEAT_READ_LIMITED}). That changes nothing for the await: a recent read of the head need not
+     * have included it, and the sweep reads the head like any other ({@see sweepUnsettled()}).
      *
-     * ⛔ A READ THAT SAYS THE REPO CANNOT BE READ (card#11600) answers `unreadable`, carrying the
-     * failure, and the await is GONE: this seat's own is removed with no event, because the caller
-     * refuses the registration (`repo_unreadable`); any other seat's await on the head gets
-     * `ci_await_unreadable`. A read this call skipped (cooldown, rate limit, seat budget) changes
-     * nothing — the await waits, and the sweep's read of the head ends it that way instead.
-     *
-     * @return array{state: string, pr: ?int, expires_at: ?string, overdue_at: ?string, overdue_basis: ?string, overdue_sent_at: ?string, runs_total: ?int, runs_completed: ?int, read_error: ?string, read_skipped: ?string, retry_not_before: ?string, unreadable: ?CiRunsReadException}
+     * ⛔ A READ THAT SAYS THE REPO CANNOT BE READ ends this seat's await with NO event, because the
+     * caller refuses the registration; any other seat's await on the head gets `ci_await_unreadable`.
      */
-    public function evaluateRegistration(string $agent, string $repoName, string $headSha, ?int $pr, int $cooldownSeconds, int $seatReadsPerHour): array
+    public function evaluateRegistration(string $agent, string $repoName, string $headSha, ?int $pr, int $cooldownSeconds, int $seatReadsPerHour): RegistrationAnswer
     {
         $key = self::key($repoName);
-        $read = self::noRead();
+        $head = HeadEvaluation::notRead();
         $skipped = null;
         $seatRetryAt = null;
         try {
@@ -297,14 +278,13 @@ final class CiAwaitService
             if ($cooling) {
                 $skipped = 'cooldown';
             } elseif (! self::seatMayRead($agent, $seatReadsPerHour, $seatRetryAt)) {
-                // card#11283: the await is stored; only THIS read is skipped. The instant goes in
-                // the answer and never in the `retry_not_before` column, which is the head's
-                // GitHub rate-limit record and would stop delivery and sweep reads too.
+                // The instant goes in the answer and never in the `retry_not_before` column, which is
+                // the head's GitHub rate-limit record and would stop delivery and sweep reads too.
                 $skipped = self::SEAT_READ_LIMITED;
             } else {
                 $mineId = CiAwait::query()->where('agent', $agent)->where('repo', $key)->where('head_sha', $headSha)->value('id');
-                $read = $this->evaluate($key, $headSha, null, $mineId === null ? null : (int) $mineId);
-                $skipped = ! $read['read'] && $read['retry_not_before'] !== null ? ($read['unconfirmed'] ? self::UNREADABLE_UNCONFIRMED : 'rate_limited') : null;
+                $head = $this->evaluate($key, $headSha, null, $mineId === null ? null : (int) $mineId);
+                $skipped = ! $head->read && $head->retryNotBefore !== null ? ($head->unconfirmed ? self::UNREADABLE_UNCONFIRMED : 'rate_limited') : null;
             }
             $mine = CiAwait::query()->where('agent', $agent)->where('repo', $key)->where('head_sha', $headSha)->first();
         } catch (Throwable $e) {
@@ -312,37 +292,16 @@ final class CiAwaitService
                 'agent' => $agent, 'repo' => $repoName, 'head_sha' => $headSha,
             ] + RedactedErrorText::logContext($e));
 
-            return ['state' => 'unmeasured', 'pr' => $pr, 'expires_at' => null, 'overdue_at' => null, 'overdue_basis' => null, 'overdue_sent_at' => null, 'runs_total' => null, 'runs_completed' => null,
-                'read_error' => 'the await is stored, but evaluating it failed: '.RedactedErrorText::of($e), 'read_skipped' => null, 'retry_not_before' => null, 'unreadable' => null];
+            return RegistrationAnswer::unmeasured($pr, 'the await is stored, but evaluating it failed: '.RedactedErrorText::of($e));
         }
-        if ($read['unreadable'] !== null) {
-            return ['state' => 'unreadable', 'pr' => $pr, 'expires_at' => null, 'overdue_at' => null, 'overdue_basis' => null, 'overdue_sent_at' => null, 'runs_total' => null, 'runs_completed' => null,
-                'read_error' => $read['error'], 'read_skipped' => null, 'retry_not_before' => null, 'unreadable' => $read['unreadable']];
+        if ($head->unreadable) {
+            return RegistrationAnswer::unreadable($pr, $head->error);
         }
+        $retryNotBefore = $seatRetryAt ?? $head->retryNotBefore;
 
-        $emitFailed = $mine !== null && in_array($mine->id, $read['emit_failed'], true);
-        $state = match (true) {
-            $mine === null => 'settled',
-            $emitFailed, $read['error'] !== null => 'unmeasured',
-            default => 'waiting',
-        };
-
-        return [
-            'state' => $state,
-            'pr' => $mine === null ? $pr : $mine->pr,
-            'expires_at' => $mine === null ? null : HeadRuns::instant($mine->expires_at),
-            'overdue_at' => $mine?->overdue_at === null ? null : HeadRuns::instant($mine->overdue_at),
-            'overdue_basis' => $mine?->overdue_basis,
-            'overdue_sent_at' => $mine?->overdue_sent_at === null ? null : HeadRuns::instant($mine->overdue_sent_at),
-            'runs_total' => $read['runs'] === null ? null : count($read['runs']),
-            'runs_completed' => $read['runs'] === null ? null : count(array_filter($read['runs'], static fn (array $r): bool => $r['status'] === 'completed')),
-            'read_error' => $emitFailed
-                ? 'the await is stored and every run is terminal, but ci_settled could not be written to your inbox — the await is kept and the ci_await sweep emits it again'
-                : $read['error'],
-            'read_skipped' => $skipped,
-            'retry_not_before' => $seatRetryAt !== null ? HeadRuns::instant($seatRetryAt) : ($read['retry_not_before'] === null ? null : HeadRuns::instant($read['retry_not_before'])),
-            'unreadable' => null,
-        ];
+        return $mine === null
+            ? RegistrationAnswer::settled($pr, $head, $skipped, $retryNotBefore)
+            : RegistrationAnswer::stored($mine, $head, $skipped, $retryNotBefore);
     }
 
     /**
@@ -619,7 +578,7 @@ final class CiAwaitService
         $failed = 0;
         foreach ($heads as $head) {
             try {
-                $read += $this->evaluate((string) $head->repo, (string) $head->head_sha, null)['read'] ? 1 : 0;
+                $read += $this->evaluate((string) $head->repo, (string) $head->head_sha, null)->read ? 1 : 0;
             } catch (Throwable $e) {
                 $failed++;
                 Log::warning('bridge ci_await: the sweep\'s read of a head threw — it is stamped as read and the pass goes on to the next head', [
@@ -641,86 +600,46 @@ final class CiAwaitService
 
     /**
      * Read the head once and settle every await on it when every deciding run, and every job of
-     * each, is terminal ({@see CiRunsReader::openJobs()}). A jobs read that fails is a failed read like the runs
-     * read, under the same rules below.
+     * each, is terminal. A jobs read that fails is a failed read like the runs read
+     * ({@see readFailed()}).
      *
      * ⚠ The awaits are loaded BEFORE the read, deliberately: the read is slow, and a concurrent
      * evaluation of the same head may claim them meanwhile — {@see claimAndEmit()} is what makes
      * that safe, not the order. An await stored while the read runs is NOT in that set and is not
      * settled by it; the sweep reads its head later ({@see sweepUnsettled()}).
      *
-     * ⚠ A head any of whose awaits carries a `retry_not_before` still in the future is not read
-     * (`read: false`): every await on the head is given that instant and the limiting error.
-     *
-     * ⛔ A READ THAT SAYS THE REPO CANNOT BE READ ENDS EVERY AWAIT IT LOADED (card#11600): reading
-     * again would answer the same, so each gets `ci_await_unreadable` now instead of
-     * `ci_await_expired` hours later ({@see forgetUnreadable()}). A 404 or a missing token says so
-     * at once; a 401 or a non-rate-limited 403 is recorded as `unconfirmed_status` with
-     * `retry_not_before` {@see CiRunsReader::CONFIRM_AFTER_SECONDS} out, and says so only when a read made at
-     * least that long after one recorded on a loaded await answers the same status. Any other
-     * outcome between them clears the record. `$silentAwaitId` is the await of a
-     * registration making this read: it is removed WITHOUT an event, because that seat is answered
-     * by the `repo_unreadable` refusal instead.
-     *
      * @param  ?array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $deliveredRun
+     * @param  ?int  $silentAwaitId  the await of the registration making this read: if the repo turns out unreadable it ends WITHOUT an event, because that seat is answered by the `repo_unreadable` refusal
      * @param  ?list<array{pr: int, head_sha: string}>  $replacedBy  what the delivery that led here showed; null from a sweep or a registration, which have no delivery
-     * @return array{runs: ?list<array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, status: string, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}>, error: ?string, retry_not_before: ?Carbon, read: bool, emit_failed: list<int>, unreadable: ?CiRunsReadException, unconfirmed: bool}
      */
-    private function evaluate(string $key, string $headSha, ?array $deliveredRun, ?int $silentAwaitId = null, ?array $replacedBy = null): array
+    private function evaluate(string $key, string $headSha, ?array $deliveredRun, ?int $silentAwaitId = null, ?array $replacedBy = null): HeadEvaluation
     {
         $awaits = CiAwait::query()->where('repo', $key)->where('head_sha', $headSha)->orderBy('id')->get();
         if ($awaits->isEmpty()) {
-            return self::noRead();
+            return HeadEvaluation::notRead();
         }
 
         $repoName = $awaits->first()->repo_name;
         $measuredAt = Carbon::now();
-        $ids = $awaits->pluck('id')->all();
-
-        $limiting = $awaits->filter(static fn (CiAwait $a): bool => $a->retry_not_before !== null && $a->retry_not_before->isAfter($measuredAt))
-            ->sortByDesc(static fn (CiAwait $a): int => $a->retry_not_before->getTimestamp())->first();
-        if ($limiting !== null) {
-            CiAwait::query()->whereKey($ids)->update(['retry_not_before' => $limiting->retry_not_before, 'last_error' => $limiting->last_error, 'unconfirmed_status' => $limiting->unconfirmed_status]);
-            Log::info('bridge ci_await: the head is rate limited, so it was not read — the sweep reads it after the reset', [
-                'repo' => $repoName, 'head_sha' => $headSha, 'retry_not_before' => HeadRuns::instant($limiting->retry_not_before),
-            ]);
-
-            return ['retry_not_before' => Carbon::instance($limiting->retry_not_before), 'unconfirmed' => $limiting->unconfirmed_status !== null] + self::noRead();
+        $held = self::heldBack($awaits, $measuredAt);
+        if ($held !== null) {
+            return $held;
         }
-        $known = self::knownRunIds($repoName, $headSha, $awaits, $deliveredRun);
+        $known = KnownRuns::on($repoName, $headSha, $awaits, $deliveredRun);
         try {
             $runs = CiRunsReader::runs($repoName, $headSha);
-            // Judged on the list AS GITHUB ANSWERED IT, before the overlay: the delivered run is a
-            // known run, so a list that does not carry it is partial (card#12197).
-            $listed = array_column(HeadRuns::ofCommit($runs)->runs, 'id');
-            $gone = self::goneRuns($repoName, $headSha, array_values(array_diff($known, $listed)));
-            self::recordKnownRuns($awaits, $known, $gone, $listed, $repoName, $headSha);
+            // Before the overlay: the delivered run is a known run, so a list that does not carry it is partial.
+            $known->acceptList($runs);
             if ($deliveredRun !== null) {
                 $runs = self::overlay($runs, $deliveredRun);
             }
-            // Settled is HeadRuns' answer (card#11667) over the runs a commit started (card#11958):
-            // no such run at all is NOT settled, and a run a newer run of its workflow supersedes does
-            // not hold the head open. What it judged is what the answer counts (runs_total).
             $head = HeadRuns::ofCommit($runs);
             $openJobs = $head->settled() ? CiRunsReader::openJobs($repoName, $head) : [];
         } catch (CiRunsReadException $e) {
-            // The column holds 1000 characters; a longer error would fail the write that records it.
-            $error = mb_substr($e->getMessage(), 0, 1000);
-            $confirmed = $e->needsConfirmation && $awaits->contains(static fn (CiAwait $a): bool => $a->unconfirmed_status === $e->status
-                && $a->last_read_at !== null && $a->last_read_at->lte($measuredAt->copy()->subSeconds(CiRunsReader::CONFIRM_AFTER_SECONDS)));
-            CiAwait::query()->whereKey($ids)->update(['last_read_at' => $measuredAt, 'last_error' => $error, 'open_jobs' => null, 'retry_not_before' => $e->retryNotBefore,
-                'unconfirmed_status' => $e->needsConfirmation ? $e->status : null]);
-            if ($e->repoUnreadable || $confirmed) {
-                return ['error' => $error, 'read' => true, 'unreadable' => $e, 'emit_failed' => $this->forgetUnreadable($awaits, $e, $error, $silentAwaitId)] + self::noRead();
-            }
-            Log::warning('bridge ci_await: a GitHub read of the head (its run list, or a deciding run\'s jobs — the error names which) failed, so nothing was emitted — the await is kept, the ci_await sweep reads the head again, and it expires with this error if no read answers', [
-                'repo' => $repoName, 'head_sha' => $headSha, 'awaits' => count($ids), 'error' => $error,
-            ]);
-
-            return ['error' => $error, 'retry_not_before' => $e->retryNotBefore === null ? null : Carbon::instance($e->retryNotBefore), 'read' => true] + self::noRead();
+            return $this->readFailed($awaits, $e, $measuredAt, $silentAwaitId);
         }
         $openRecord = $openJobs === [] ? null : ['count' => count($openJobs), 'first' => $openJobs[0]];
-        CiAwait::query()->whereKey($ids)->update(['last_read_at' => $measuredAt, 'last_error' => null, 'open_jobs' => $openRecord === null ? null : json_encode($openRecord, JSON_THROW_ON_ERROR),
+        CiAwait::query()->whereKey($awaits->modelKeys())->update(['last_read_at' => $measuredAt, 'last_error' => null, 'open_jobs' => $openRecord === null ? null : json_encode($openRecord, JSON_THROW_ON_ERROR),
             'retry_not_before' => null, 'unconfirmed_status' => null]);
 
         if ($openRecord !== null) {
@@ -738,140 +657,59 @@ final class CiAwaitService
             }
         }
 
-        return ['runs' => $head->runs, 'error' => null, 'retry_not_before' => null, 'read' => true, 'emit_failed' => $emitFailed, 'unreadable' => null, 'unconfirmed' => false];
+        return HeadEvaluation::answered($head->runs, $emitFailed);
     }
 
     /**
-     * The ids of the runs a commit started that are already KNOWN on the head (card#12197): every
-     * one a complete read for any of `$awaits` counted ({@see CiAwait::$known_run_ids}), and every
-     * one a `workflow_run` delivery reported ({@see CiHeadRunTracker} — `requested` and
-     * `in_progress` as well as `completed`), and the run this read was made for, `$deliveredRun` —
-     * already tracked unless that write failed — each filtered by {@see HeadRuns::ofCommit()}, the
-     * same rule the settle applies, so a nightly run is never held against a list the settle would
-     * not count it in.
+     * The answer for a head that may not be read yet, null for one that may: while any of its awaits
+     * carries a `retry_not_before` still in the future, every await on it is given that instant and
+     * the error that set it.
      *
      * @param  Collection<int, CiAwait>  $awaits
-     * @param  ?array{id: int, workflow: string, workflow_id: ?int, run_number: ?int, conclusion: ?string, html_url: string, event: string, run_attempt: ?int}  $deliveredRun
-     * @return list<int>
      */
-    private static function knownRunIds(string $repoName, string $headSha, Collection $awaits, ?array $deliveredRun): array
+    private static function heldBack(Collection $awaits, Carbon $now): ?HeadEvaluation
     {
-        $tracked = CiHeadRunTracker::runsOf($repoName, $headSha);
-        if ($deliveredRun !== null) {
-            $tracked[] = $deliveredRun + ['status' => 'completed'];
+        $limiting = $awaits->filter(static fn (CiAwait $a): bool => $a->retry_not_before !== null && $a->retry_not_before->isAfter($now))
+            ->sortByDesc(static fn (CiAwait $a): int => $a->retry_not_before->getTimestamp())->first();
+        if ($limiting === null) {
+            return null;
         }
-        $ids = array_column(HeadRuns::ofCommit($tracked)->runs, 'id');
-        foreach ($awaits as $await) {
-            array_push($ids, ...array_map('intval', $await->known_run_ids ?? []));
-        }
+        CiAwait::query()->whereKey($awaits->modelKeys())->update(['retry_not_before' => $limiting->retry_not_before, 'last_error' => $limiting->last_error, 'unconfirmed_status' => $limiting->unconfirmed_status]);
+        Log::info('bridge ci_await: the head is rate limited, so it was not read — the sweep reads it after the reset', [
+            'repo' => $awaits->first()?->repo_name, 'head_sha' => $limiting->head_sha, 'retry_not_before' => HeadRuns::instant($limiting->retry_not_before),
+        ]);
 
-        return array_values(array_unique($ids));
+        return HeadEvaluation::heldUntil($limiting->retry_not_before, $limiting->unconfirmed_status !== null);
     }
 
     /**
-     * Of the runs already known on the head that this read's list omits, the ones GitHub says are
-     * GONE — the run read answers 404: deleted in the UI, by `gh run delete`, or by a retention job.
-     * A gone run is no run of the head any more, so it does not make the list partial.
+     * Record a failed read on every await it was made for, and keep them for the next one.
      *
-     * ⛔ EVERY OTHER ANSWER FAILS CLOSED (card#12197). A missing run GitHub still has (any 200) or
-     * that could not be read leaves the list partial: {@see partialList()}, or the run read's own
-     * failure. More than {@see MISSING_RUNS_LOOKED_UP} missing is not looked up one by one at all: it
-     * bounds what one read of the head costs, and a list missing that many is the partial answer
-     * GitHub was seen to give (rt#590: seven of eight), not a cleanup.
-     *
-     * @param  list<int>  $missing
-     * @return list<int> the missing runs that are gone
-     *
-     * @throws CiRunsReadException when a missing run is not shown to be gone
-     */
-    private static function goneRuns(string $repoName, string $headSha, array $missing): array
-    {
-        if ($missing === []) {
-            return [];
-        }
-        if (count($missing) > self::MISSING_RUNS_LOOKED_UP) {
-            throw self::partialList($repoName, $headSha, $missing, 'more than '.self::MISSING_RUNS_LOOKED_UP.' are missing, so none was looked up');
-        }
-        $gone = [];
-        $present = [];
-        foreach ($missing as $runId) {
-            $sha = CiRunsReader::runHeadSha($repoName, $runId);
-            if ($sha === null) {
-                $gone[] = $runId;
-            } else {
-                $present[] = $runId;
-            }
-        }
-        if ($present !== []) {
-            throw self::partialList($repoName, $headSha, $present, 'GitHub still has each of them');
-        }
-
-        return $gone;
-    }
-
-    /**
-     * Merge this read into what every await on the head already knows, and judge the read against
-     * the MERGED set — both under a lock on the head's await rows (card#12197).
-     *
-     * ⛔ `$known` IS A SNAPSHOT taken before the GitHub read, which is slow. A read of the same head
-     * that answered meanwhile may have recorded more runs; judging this read on the snapshot alone,
-     * and writing the snapshot plus this list over the column, let a list that omits them pass and
-     * then erase them, and a third read of that short list settle (review of PR #969). So the rows
-     * are locked, their CURRENT `known_run_ids` are read, a run there that this list omits — and that
-     * this read did not find gone — makes it a partial list (thrown, rolling the transaction back),
-     * and the column is written as the union: overlapping reads merge, and the set only grows, except
-     * by a run found gone.
+     * ⛔ A READ THAT SAYS THE REPO CANNOT BE READ ENDS THEM INSTEAD ({@see forgetUnreadable()}):
+     * reading again would answer the same, so the seats are told now and not at expiry. A 404 or a
+     * missing token says so at once; a 401 or a non-rate-limited 403 is recorded as
+     * `unconfirmed_status`, and says so only when a read at least
+     * {@see CiRunsReader::CONFIRM_AFTER_SECONDS} later answers the same status with no other outcome
+     * between them.
      *
      * @param  Collection<int, CiAwait>  $awaits
-     * @param  list<int>  $known
-     * @param  list<int>  $gone
-     * @param  list<int>  $listed
-     *
-     * @throws CiRunsReadException naming the runs the list omits
      */
-    private static function recordKnownRuns(Collection $awaits, array $known, array $gone, array $listed, string $repoName, string $headSha): void
+    private function readFailed(Collection $awaits, CiRunsReadException $e, Carbon $measuredAt, ?int $silentAwaitId): HeadEvaluation
     {
-        $awaitIds = $awaits->modelKeys();
-        DB::transaction(static function () use ($awaitIds, $known, $gone, $listed, $repoName, $headSha): void {
-            $current = $known;
-            foreach (CiAwait::query()->whereKey($awaitIds)->lockForUpdate()->get(['id', 'known_run_ids']) as $await) {
-                array_push($current, ...array_map('intval', $await->known_run_ids ?? []));
-            }
-            $current = array_values(array_diff(array_unique($current), $gone));
-            $missing = array_values(array_diff($current, $listed));
-            if ($missing !== []) {
-                throw self::partialList($repoName, $headSha, $missing, 'another read of the head recorded some of them while this one was reading');
-            }
-            $merged = array_values(array_unique([...$current, ...$listed]));
-            sort($merged);
-            CiAwait::query()->whereKey($awaitIds)->update(['known_run_ids' => json_encode($merged, JSON_THROW_ON_ERROR)]);
-        });
-    }
+        // The column holds 1000 characters; a longer error would fail the write that records it.
+        $error = mb_substr($e->getMessage(), 0, 1000);
+        $confirmed = $e->needsConfirmation && $awaits->contains(static fn (CiAwait $a): bool => $a->unconfirmed_status === $e->status
+            && $a->last_read_at !== null && $a->last_read_at->lte($measuredAt->copy()->subSeconds(CiRunsReader::CONFIRM_AFTER_SECONDS)));
+        CiAwait::query()->whereKey($awaits->modelKeys())->update(['last_read_at' => $measuredAt, 'last_error' => $error, 'open_jobs' => null, 'retry_not_before' => $e->retryNotBefore,
+            'unconfirmed_status' => $e->needsConfirmation ? $e->status : null]);
+        if ($e->repoUnreadable || $confirmed) {
+            return HeadEvaluation::unreadable($error, $this->forgetUnreadable($awaits, $e, $error, $silentAwaitId));
+        }
+        Log::warning('bridge ci_await: a GitHub read of the head (its run list, or a deciding run\'s jobs — the error names which) failed, so nothing was emitted — the await is kept, the ci_await sweep reads the head again, and it expires with this error if no read answers', [
+            'repo' => $awaits->first()?->repo_name, 'head_sha' => $awaits->first()?->head_sha, 'awaits' => $awaits->count(), 'error' => $error,
+        ]);
 
-    /**
-     * ⛔ A LIST THAT OMITS A RUN ALREADY KNOWN ON THE HEAD IS PARTIAL, NOT SETTLED (card#12197).
-     * GitHub's `actions/runs?head_sha=` has answered a head whose eight runs exist with one run, and
-     * with none (rt#590), and that list is self-consistent — its `total_count` matches its rows — so
-     * {@see GitHubReadClient::workflowRunsForHead()} cannot tell. The one-run list was complete and
-     * green by {@see HeadRuns::settled()}, and the await was settled while seven runs were queued. A
-     * run leaves a head's list when it is deleted, which {@see goneRuns()} asks GitHub about; any
-     * other known run missing is a failed read: retryable, recorded, and read again by the sweep —
-     * {@see evaluate()}'s failed-read path, never a settle.
-     *
-     * @param  list<int>  $missing
-     */
-    private static function partialList(string $repoName, string $headSha, array $missing, string $why): CiRunsReadException
-    {
-        sort($missing);
-        $named = implode(', ', array_map(static fn (int $id): string => "run {$id}", array_slice($missing, 0, 5))).(count($missing) > 5 ? ', …' : '');
-
-        return new CiRunsReadException("the workflow-run list for {$repoName}@{$headSha} omits ".count($missing)." run(s) already known on this head ({$named}) from an earlier read of it or a workflow_run delivery — {$why} — so it is a partial list and whether every run is terminal is unknown; read again");
-    }
-
-    /** @return array{runs: null, error: null, retry_not_before: null, read: false, emit_failed: list<int>, unreadable: null, unconfirmed: false} */
-    private static function noRead(): array
-    {
-        return ['runs' => null, 'error' => null, 'retry_not_before' => null, 'read' => false, 'emit_failed' => [], 'unreadable' => null, 'unconfirmed' => false];
+        return HeadEvaluation::failed($e, $error);
     }
 
     /**

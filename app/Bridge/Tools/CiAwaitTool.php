@@ -7,6 +7,7 @@ use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\CiAwait\CiRedNotice;
 use App\Bridge\CiAwait\CiRunsReader;
 use App\Bridge\CiAwait\OverdueDeadline;
+use App\Bridge\CiAwait\RegistrationAnswer;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Exceptions\ToolRefusalException;
 use App\Bridge\Support\BoardToolsConfig;
@@ -129,11 +130,11 @@ final class CiAwaitTool implements SelfScopedTool
             throw new ToolRefusalException('ci_await: this bridge could not store the await (its `ci_awaits` table is missing or the database did not answer). Nothing was stored. This is an INSTALL fault — `php artisan migrate` creates the table; tell your operator.', installFault: true, reason: 'install_fault.ci_await_store_unavailable');
         }
 
-        $result = $service->evaluateRegistration($agentName, $configured, $headSha, $pr, $cooldown, $seatReads);
-        if ($result['unreadable'] !== null) {
-            Log::warning('ci_await: refused — GitHub will not let this install read the repo', ['agent' => $agentName, 'repo' => $configured, 'head_sha' => $headSha, 'error' => $result['read_error']]);
+        $answer = $service->evaluateRegistration($agentName, $configured, $headSha, $pr, $cooldown, $seatReads);
+        if ($answer->state === RegistrationAnswer::UNREADABLE) {
+            Log::warning('ci_await: refused — GitHub will not let this install read the repo', ['agent' => $agentName, 'repo' => $configured, 'head_sha' => $headSha, 'error' => $answer->readError]);
 
-            throw new ToolRefusalException("ci_await: this bridge cannot read `{$configured}`'s workflow runs on GitHub — {$result['read_error']} — so nothing would ever tell you the CI there finished. ".($refreshed ? 'Your existing await on this head was removed.' : 'Nothing was stored.').' Tell your operator, who can '.CiRunsReader::unreadableRemedy($configured).'.', installFault: true, reason: 'repo_unreadable');
+            throw new ToolRefusalException("ci_await: this bridge cannot read `{$configured}`'s workflow runs on GitHub — {$answer->readError} — so nothing would ever tell you the CI there finished. ".($refreshed ? 'Your existing await on this head was removed.' : 'Nothing was stored.').' Tell your operator, who can '.CiRunsReader::unreadableRemedy($configured).'.', installFault: true, reason: 'repo_unreadable');
         }
         try {
             $deliveryKnown = CiAwaitService::hasRecordedWorkflowRun($configured);
@@ -142,33 +143,33 @@ final class CiAwaitTool implements SelfScopedTool
             $deliveryKnown = null;
         }
 
-        Log::info('ci_await: registered', ['agent' => $agentName, 'repo' => $configured, 'head_sha' => $headSha, 'state' => $result['state']]);
+        Log::info('ci_await: registered', ['agent' => $agentName, 'repo' => $configured, 'head_sha' => $headSha, 'state' => $answer->state]);
 
         $response = [
             'repo' => $configured,
             'head_sha' => $headSha,
-            'pr' => $result['pr'],
-            'state' => $result['state'],
+            'pr' => $answer->pr,
+            'state' => $answer->state,
             'refreshed' => $refreshed,
-            'expires_at' => $result['expires_at'],
-            'overdue_at' => $result['overdue_at'],
-            'overdue_basis' => $result['overdue_basis'],
-            'runs_total' => $result['runs_total'],
-            'runs_completed' => $result['runs_completed'],
+            'expires_at' => $answer->expiresAt,
+            'overdue_at' => $answer->overdueAt,
+            'overdue_basis' => $answer->overdueBasis,
+            'runs_total' => $answer->runsTotal,
+            'runs_completed' => $answer->runsCompleted,
         ];
-        if ($result['read_error'] !== null) {
-            $response['read_error'] = $result['read_error'];
+        if ($answer->readError !== null) {
+            $response['read_error'] = $answer->readError;
         }
-        if ($result['read_skipped'] !== null) {
-            $response['read_skipped'] = $result['read_skipped'];
+        if ($answer->readSkipped !== null) {
+            $response['read_skipped'] = $answer->readSkipped;
         }
-        if ($result['overdue_sent_at'] !== null) {
-            $response['overdue_sent_at'] = $result['overdue_sent_at'];
+        if ($answer->overdueSentAt !== null) {
+            $response['overdue_sent_at'] = $answer->overdueSentAt;
         }
-        if ($result['retry_not_before'] !== null) {
-            $response['retry_not_before'] = $result['retry_not_before'];
+        if ($answer->retryNotBefore !== null) {
+            $response['retry_not_before'] = $answer->retryNotBefore;
         }
-        if ($deliveryKnown === false && $result['state'] !== 'settled') {
+        if ($deliveryKnown === false && $answer->state !== RegistrationAnswer::SETTLED) {
             $response['warning'] = "this bridge holds no stored workflow_run delivery from {$configured}: if that repo's webhook does not send Workflow runs here, only the ci-await-sweep's own reads settle this await — at least one sweep interval after CI finishes, and only while that sweep runs. (None stored is not proof — retention prunes old deliveries.)";
         }
 

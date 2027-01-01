@@ -107,12 +107,10 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Check/Checks/ChannelTransportCheck.php::markerLeg#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         // card#11200 / DL-452: a ConfigException naming the BRIDGE_CI_AWAIT_TTL value read (the check and the
         // tool), an agent-config ConfigException (the tool), and a CiRunsReadException whose message the
-        // service composed from a status or an already-redacted error (the evaluate arm; its #2 is the
-        // same caught exception handed on whole as `unreadable`, card#11600).
+        // reader composed from a status or an already-redacted error (`readFailed`).
         'Bridge/Check/Checks/CiAwaitsCheck.php::configValues#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/Check/Checks/WritebackAlertChannelCheck.php::run#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/CiAwait/CiAwaitService.php::evaluate#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
-        'Bridge/CiAwait/CiAwaitService.php::evaluate#2' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
+        'Bridge/CiAwait/CiAwaitService.php::readFailed#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/CiAwait/CiRedNotice.php::startedByCommit#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/ClientUpdate/ClientUpdateDoor.php::report#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,
         'Bridge/ClientUpdate/SeatClientLedger.php::report#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

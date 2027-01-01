@@ -4,6 +4,7 @@ namespace Tests\Feature\CiAwait;
 
 use App\Bridge\CiAwait\CiAwaitService;
 use App\Bridge\CiAwait\CiRunsReader;
+use App\Bridge\CiAwait\KnownRuns;
 use App\Bridge\ClientUpdate\CallerReport;
 use App\Bridge\Scheduling\Handlers\CiAwaitSweepJob;
 use App\Bridge\Scheduling\JobContext;
@@ -973,7 +974,7 @@ class CiAwaitTest extends TestCase
         $this->sweepAt('2026-10-03T10:05:00.000Z');
 
         $this->assertSame([], $this->inbox());
-        $this->assertStringContainsString('more than '.CiAwaitService::MISSING_RUNS_LOOKED_UP.' are missing, so none was looked up', (string) CiAwait::query()->sole()->last_error);
+        $this->assertStringContainsString('more than '.KnownRuns::MISSING_RUNS_LOOKED_UP.' are missing, so none was looked up', (string) CiAwait::query()->sole()->last_error);
         $this->assertSentRunsReadsMatching('/actions/runs/', 0);
     }
 
