@@ -7,13 +7,15 @@ use App\Bridge\Contracts\DurableReaction;
 use App\Bridge\Contracts\Handler;
 use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Support\AgentConfig;
-use App\Bridge\Support\ExternalReferenceNormalizer;
 use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\RefusalContext;
-use App\Bridge\Writeback\BareRefNumber;
 use App\Bridge\Writeback\BoardMoverScope;
+use App\Bridge\Writeback\CardMove;
+use App\Bridge\Writeback\CardMoveRequest;
 use App\Bridge\Writeback\CardNote;
+use App\Bridge\Writeback\CardNoteRecorder;
 use App\Bridge\Writeback\CardTokenCorroboration;
+use App\Bridge\Writeback\CorrelationRefStamper;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\MappedBoardGuard;
 use App\Bridge\Writeback\OwnerlessStart;
@@ -21,12 +23,7 @@ use App\Bridge\Writeback\PinGuard;
 use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
-use App\Bridge\Writeback\PrUrlRef;
 use App\Bridge\Writeback\ReleaseGateHold;
-use App\Bridge\Writeback\StoredPrNumberKind;
-use App\Bridge\Writeback\StoredPrRef;
-use App\Bridge\Writeback\StoredPrUrlKind;
-use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\WritebackAlertNotifier;
 use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
@@ -164,11 +161,17 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
 
     private ReleaseGateHold $releaseGate;
 
+    private CardNoteRecorder $notes;
+
+    private CorrelationRefStamper $stamper;
+
     public function __construct(?WritebackAlertNotifier $alerts = null, ?PrCorrelationCommenter $comments = null)
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
         $this->comments = $comments ?? new PrCorrelationCommenter;
         $this->releaseGate = new ReleaseGateHold($this->alerts);
+        $this->notes = new CardNoteRecorder($this->alerts);
+        $this->stamper = new CorrelationRefStamper($this->alerts, $this->comments, $this->notes);
     }
 
     public function writeOp(ReactionTarget $target): WriteOp
@@ -382,8 +385,8 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // outcome may speak for it. Permanent refusal — alert + log + NO write of any kind.
         //
         // ⛔ PLACED UPSTREAM OF EVERY STAMP CALL SITE, and that is the point rather than a
-        // preference. The three `stampCorrelationRefs` sites below are reached from the
-        // already-in-stage self-heal, the PIN refusal, and the completed move — so the pin,
+        // preference. The stamp sites below are reached from the already-in-stage
+        // self-heal, the PIN refusal, the release-gate hold and the completed move — so the pin,
         // which is the only thing an operator can put on a parent today, leaves the stamp half
         // of this defect wide open by design (it governs the STAGE, not the refs; see the
         // consult's own comment below). Consulting beside the pin would inherit exactly that.
@@ -397,7 +400,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // What the card's stored refs name relative to this event (DL-429 r4) — classified
         // ONCE, here, for every surface below that reports on them: the refusal's log, note
         // and PR comment, and the stamp's decision and drop note on the three stamp paths.
-        $storedRef = StoredPrRef::of($card, $repo, $payload['stamp_pr'] ?? null);
+        $move = new CardMove(new CardMoveRequest($cardId, $repo, $outcome, $payload), $mapping, $client, $card, $stageId);
 
         // An UNCORROBORATED title-only `card#` (card#5287 / DL-270). The classifier
         // found the token in the PR TITLE and nothing agreeing with it in the head
@@ -421,7 +424,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         if (CardTokenCorroboration::refuses($payload['card_token_uncorroborated'] ?? null, $card, $repo, $payload['stamp_pr'] ?? null)) {
             $this->alerts->warnAndNotify(
                 'move_card.card_token_uncorroborated',
-                'kanban_move_card: REFUSED — the card# token appears only in the PR title, with no corroborating token in the head branch, and '.CardTokenCorroboration::refusalCause($storedRef),
+                'kanban_move_card: REFUSED — the card# token appears only in the PR title, with no corroborating token in the head branch, and '.CardTokenCorroboration::refusalCause($move->storedRef),
                 [
                     'handler' => BoardMoverScope::handler(),
                     'webhook_event_id' => BoardMoverScope::webhookEventId(),
@@ -436,11 +439,8 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
             // The alert wakes the operator and the log is the durable record; neither is
             // visible to somebody reading the CARD, which is where the missing correlation
             // is looked for (card#7064). Recorded after the log, and never instead of it.
-            $this->recordCardNote(
-                CardNote::refusedUncorroboratedMove($cardId, $repo, $card, $payload['stamp_pr'] ?? null, $storedRef),
-                $card, $mapping, $cardId, $client, $repo, $outcome,
-            );
-            $this->comments->report($payload, 'card_token_uncorroborated', $mapping, ['stored' => $storedRef]);
+            $this->notes->record(CardNote::refusedUncorroboratedMove($cardId, $repo, $card, $payload['stamp_pr'] ?? null, $move->storedRef), $move);
+            $this->comments->report($payload, 'card_token_uncorroborated', $mapping, ['stored' => $move->storedRef]);
 
             return;
         }
@@ -448,7 +448,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         if (($card['workflow_stage_id'] ?? null) === $stageId) {
             // Self-heal: the move is a no-op (already here), but a card# fallback card
             // may still be missing its correlation refs — stamp add-if-missing (#3866).
-            $this->stampCorrelationRefs($card, $storedRef, $mapping, $payload, $cardId, $client, $repo, $outcome);
+            $this->stamper->stamp($move);
 
             return;   // idempotent: already in the target stage
         }
@@ -513,7 +513,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // answers, so asking it about a move we are about to make anyway would alert on it.
         if (! $isUnpark && ! $isRevive
             && PinGuard::refuses($this->alerts, $card, 'kanban_move_card', "{$outcome} move", $cardId, $repo, $outcome, ['current_stage' => $current])) {
-            $this->stampCorrelationRefs($card, $storedRef, $mapping, $payload, $cardId, $client, $repo, $outcome);
+            $this->stamper->stamp($move);
 
             return;
         }
@@ -576,7 +576,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // Asked last, so it speaks only about a Released move every other guard let through. The
         // card is held at its stage, not severed: its refs still stamp, as on the pin (DL-507).
         if ($outcome === PrOutcome::RELEASE_MERGE && $this->releaseGate->holds($writeback, 'kanban_move_card', $repo, $outcome, $cardId)) {
-            $this->stampCorrelationRefs($card, $storedRef, $mapping, $payload, $cardId, $client, $repo, $outcome);
+            $this->stamper->stamp($move);
 
             return;
         }
@@ -659,396 +659,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // The card is now legitimately at its target stage (it passed every reject-guard
         // above) — stamp its correlation refs add-if-missing (#3866). Done AFTER the move
         // so a stale/redelivered/regressive event, which the guards no-op, never stamps.
-        $this->stampCorrelationRefs($card, $storedRef, $mapping, $payload, $cardId, $client, $repo, $outcome);
-    }
-
-    /**
-     * Stamp the card's correlation refs (`dl_number` / `pr_number` / `pr_url`) add-if-missing
-     * (#3866 / card#4852), so a card the writeback moved becomes visible to release-promote's
-     * `dl_number`/`pr_number` correlation and kanban's by-ref `source` derivation (`pr_url`)
-     * instead of stranding in Shipped-to-Dev. The `card#` fallback path supplies `stamp_dl`
-     * plus the PR refs; the DL-win path supplies the PR refs only (`stamp_pr`/`stamp_pr_url`) —
-     * a DL-resolved card already carries its `dl_number` (that is HOW it resolved), so it is
-     * never re-stamped. NEVER overwrites an existing value: the card's already-read payload
-     * is the authority for "missing" (no extra read). Called only once the card is
-     * legitimately at/entering its target stage (a self-heal no-op or a guard-passed move),
-     * never from a reject-guarded event.
-     *
-     * Best-effort with the move's transient/permanent split
-     * ({@see RefusalContext::isPermanent}): a permanent refusal (e.g. the board has no
-     * `dl_number`/`pr_number` custom field) → alert + log + no-op (never 5xx-storm an unfixable
-     * stamp). A transient failure PROPAGATES → the retry re-stamps (the owed-write queue's for a
-     * rate limit, card#10849) — safe because the stamp is
-     * add-if-missing-idempotent and the move is idempotent, and it closes the window where a
-     * swallowed transient failure would strand the card unstamped forever.
-     *
-     * The stamp arm alerts (card#5312 / DL-274) even though a board with no `dl_number`
-     * custom field 4xxs on EVERY stamp: the `(repo, outcome, reason)` dedup bounds that to
-     * one alert per repo+outcome, and a card silently stranded without correlation refs is
-     * exactly what release-promote later fails to find.
-     *
-     * NEVER-OVERWRITES is the guard, not the whole story: an offered ref the card already
-     * answers with a DIFFERENT value is a SECOND pull request correlating to this card, and
-     * the writeback carries one. That leg is dropped — correctly, since overwriting would
-     * re-point an already-merged leg's correlation — but it used to be dropped in total
-     * silence, because a well-formed PR (head branch carrying the card token, so the DL-270
-     * corroboration gate never fires) landed straight in the nothing-left-to-write return
-     * below. It is now RECORDED: a log + alert for the operator, a note on the card for
-     * whoever later wonders why that PR never correlated (card#7064). Which PR ends up
-     * stamped changes in exactly ONE case, below: a `pr_url` holding the `.../pull/0`
-     * source-only qualifier FOR THIS PR'S OWN REPO is now written over, because it names
-     * no pull request to preserve — unless DL-429's pairing rule below withdraws it. The
-     * distinction that matters is DIFFERS, not nothing-to-write: an idempotent replay of the card's OWN pull request offers exactly
-     * what the card stores and stays silent, which is why the comparison is
-     * {@see BareRefNumber::namesSame} rather than an empty-$refs test.
-     *
-     * DIFFERS is asked per ref through that ref's own notion of equality, never on bytes:
-     * `dl_number` on digits ({@see dlNumberOf}), `pr_number` through `namesSame`, and
-     * `pr_url` through PR IDENTITY ({@see samePrUrl} / {@see PrUrlRef}) — one pull request
-     * has many URL spellings, and the `.../pull/0` source-only qualifier is not one of them
-     * but the absence of a pull request, so this PR's own repo stamps over it rather than
-     * being reported as the second PR it collides with. Only its own repo:
-     * {@see placeholderThisPrMayReplace} (card#7064).
-     *
-     * ⛔ THIS PULL REQUEST'S TWO REFS ARE STAMPED AS A PAIR OR NOT AT ALL (DL-429): on an
-     * event offering both (the classifier takes both from one pull request), this call writes
-     * a ref only where the card ends up with both naming this pull request. Its
-     * `pr_number` is written, or a stored one trusted as its own, only beside a `pr_url`
-     * naming this pull request — the one this call writes, or the one the card already
-     * stores. A bare number names no pull request, so writing (or trusting) one with no such
-     * `pr_url` behind it minted a card every consumer skips and the corroboration gate
-     * refuses — refusing this very PR's next event. Where the url is not this PR's, or is
-     * absent altogether, the number is WITHHELD rather than minted; where the card already
-     * had a number that merely MATCHES this event's, with no `pr_url` to confirm it, that
-     * match is dropped as unverifiable rather than trusted. And whenever this event's
-     * `pr_number` is dropped — that unverifiable match, a stored number that DIFFERS, or a
-     * stored value naming no pull request at all — the `pr_url` it was about to add is
-     * withdrawn with it ({@see withdrawPendingPrUrl}),
-     * so a url for this pull request never lands beside a number that is not provably its
-     * own.
-     *
-     * $repo / $outcome are threaded in for the alert's dedup tuple only — the stamp itself
-     * is keyed on the card. $mapping is threaded in for the success record's board pair
-     * (card#7212): this is a WRITE to a resolved card, and on the self-heal path above it is
-     * the ONLY success record the delivery emits — the `moved` line never fires there — so
-     * without the pair that write's board would go unrecorded entirely.
-     *
-     * @param  array<string, mixed>  $card  the card as already read by getCard()
-     * @param  StoredPrRef  $storedRef  what $card's stored refs name relative to this event's `stamp_pr`
-     * @param  array<string, mixed>  $payload  the target payload (may carry stamp_dl/stamp_pr/stamp_pr_url)
-     */
-    private function stampCorrelationRefs(array $card, StoredPrRef $storedRef, WritebackMapping $mapping, array $payload, int $cardId, KanbanClient $client, string $repo, string $outcome): void
-    {
-        $current = is_array($card['payload'] ?? null) ? $card['payload'] : [];
-        $refs = [];
-        /** @var array<string, array{card: mixed, offered: mixed}> $dropped */
-        $dropped = [];
-        $stampDl = $payload['stamp_dl'] ?? null;
-        if (is_string($stampDl) && $stampDl !== '') {
-            // Canonical zero-padded form every kbcard-written card uses (DL-%04d), so the
-            // card is cosmetically consistent; correlation readers (release-promote, the
-            // by-ref index) strip non-digits, so the width itself carries no meaning.
-            $offered = sprintf('DL-%04d', (int) preg_replace('/\D/', '', $stampDl));
-            $stored = $current['dl_number'] ?? null;
-            if (($stored ?? '') === '') {
-                $refs['dl_number'] = $offered;
-            } elseif (self::dlNumberOf($stored) !== self::dlNumberOf($offered)) {
-                $dropped['dl_number'] = ['card' => $stored, 'offered' => $offered];
-            }
-        }
-
-        $normalizer = new ExternalReferenceNormalizer;
-
-        // pr_url (card#4852) — decided FIRST (DL-429 r1): which pr_url the card ends up
-        // carrying after this event decides whether pr_number may be written at all, below.
-        // Add-if-missing, and compared through PR IDENTITY rather than bytes (card#7064): see
-        // samePrUrl.
-        $writePrUrl = null;
-        $stampPrUrl = $payload['stamp_pr_url'] ?? null;
-        $offeringUrl = is_string($stampPrUrl) && $stampPrUrl !== '';
-        if ($offeringUrl) {
-            $stored = $current['pr_url'] ?? null;
-            $storedUrl = PrUrlRef::parse($stored, $normalizer);
-            $offeredUrl = PrUrlRef::parse($stampPrUrl, $normalizer);
-            if (($stored ?? '') === '' || self::placeholderThisPrMayReplace($storedUrl, $offeredUrl)) {
-                $writePrUrl = $stampPrUrl;
-            } elseif (! self::samePrUrl($storedUrl, $stored, $offeredUrl, $stampPrUrl)) {
-                $dropped['pr_url'] = ['card' => $stored, 'offered' => $stampPrUrl];
-            }
-        }
-
-        // pr_number — ⛔ WRITTEN, OR TRUSTED AS THIS PULL REQUEST'S, ONLY BESIDE A pr_url
-        // NAMING THIS PULL REQUEST (DL-429). A stored number that DIFFERS is kept (first write
-        // wins) and the pr_url decided above is withdrawn with the dropped one. A number
-        // carries no repo, so on its own it names no pull request
-        // (`TrackedRefKind::BarePrNumber`) — every consumer skips or refuses the card that
-        // carries one, including this very gate on THIS pull request's next event. Two shapes:
-        //
-        //  - FRESH (the card had no pr_number): written only when the url the card ends up
-        //    with — the one just decided above, or the one already stored — actually names
-        //    this pull request (DL-429 r1). Otherwise the number is WITHHELD rather than
-        //    minted bare: card#7064's kept foreign placeholder, or a kept different PR, is a
-        //    url the card already has, and writing a bare number beside it is exactly what
-        //    used to make the corroboration gate refuse this SAME pull request's next event.
-        //
-        //  - ALREADY PRESENT: a numeric MATCH alone is not proof of the SAME pull request —
-        //    two repos can share a number, and a repo moved to a new GitHub org restarts its
-        //    numbers — so it is trusted only when the card's OWN, PRE-EXISTING `pr_url`
-        //    names a real pull request at all (never this event's fresh offering, which
-        //    would trivially confirm itself, and never a `.../pull/0` placeholder, which
-        //    names a repo and no pull request — DL-429 / card#9850). Whether that pull
-        //    request's own NUMBER agrees with the stored `pr_number` is {@see samePrUrl}'s
-        //    question, asked in the pr_url decision above; this check only asks whether
-        //    there is any such pull request to ask it about. Checked only when this event
-        //    ALSO offers a pr_url: absent one, nothing new is being written that could
-        //    complete a silent re-attribution, so a dl-only or narrower-payload event is
-        //    read exactly as before — matches, no-op. An unverifiable match drops
-        //    `pr_number` (a note, not a write: the value does not change) and withdraws the
-        //    `pr_url` this event was about to add alongside it.
-        //
-        // A stored value that names NO pull request (`0`, free text, a `#`-decorated number
-        // the admission refuses — DL-309) does not DIFFER from this one; it is not a number at
-        // all, and the mismatch arm is gated on that. Its drop still withdraws the pending url
-        // (DL-429 Decision 4a): the stamp never overwrites the card's `pr_number`, and kanban
-        // derives the card's `github_pr` ref from that key and its repo from `pr_url`, so a
-        // url beside `#148` would index this repo's #148, and beside free text a card whose
-        // url names this PR that no by-ref lookup for it finds.
-        // Which of those shapes the card is in is $storedRef's answer (DL-429 r4), the one
-        // classification every surface reporting this drop reads too.
-        $withheldPr = null;
-        $prUrlWithdrawn = false;
-        $stampPr = $payload['stamp_pr'] ?? null;
-        if (is_numeric($stampPr)) {
-            $dropNumber = match ($storedRef->number) {
-                StoredPrNumberKind::NamesNoPr, StoredPrNumberKind::DifferentNumber => true,
-                StoredPrNumberKind::SameNumber => $offeringUrl && $storedRef->numberUnconfirmed(),
-                StoredPrNumberKind::None => false,
-            };
-            if ($dropNumber) {
-                $dropped['pr_number'] = ['card' => $current['pr_number'] ?? null, 'offered' => (int) $stampPr];
-                $prUrlWithdrawn = self::withdrawPendingPrUrl($dropped, $writePrUrl, $current);
-            } elseif ($storedRef->number === StoredPrNumberKind::None) {
-                $finalUrl = $writePrUrl ?? ($current['pr_url'] ?? null);
-                if (TrackedCardRef::fromPayload(['pr_url' => $finalUrl], $normalizer)->namesPr($repo, $stampPr, $normalizer)) {
-                    $refs['pr_number'] = (int) $stampPr;
-                } else {
-                    $withheldPr = (int) $stampPr;
-                }
-            }
-        }
-        if ($writePrUrl !== null) {
-            $refs['pr_url'] = $writePrUrl;
-        }
-
-        if ($dropped !== []) {
-            $this->alerts->warnAndNotify(
-                'move_card.correlation_ref_not_stamped',
-                'kanban_move_card: a correlation ref this event carries was NOT stamped — the card already answers with a different value, with a pr_number no pr_url confirms, or with a pr_number that names no pull request; a pr_url is withdrawn with its dropped pr_number (a card correlates ONE pull request; first write wins)',
-                [
-                    'handler' => BoardMoverScope::handler(),
-                    'webhook_event_id' => BoardMoverScope::webhookEventId(),
-                    'op' => 'stamp',
-                    'card_id' => $cardId, 'repo' => $repo, 'dropped' => $dropped, 'withheld_pr_number' => $withheldPr,
-                    'pr_number_unconfirmed' => isset($dropped['pr_number']) && $storedRef->number === StoredPrNumberKind::SameNumber,
-                    'pr_url_withdrawn' => $prUrlWithdrawn,
-                    'pr_number_names_no_pr' => isset($dropped['pr_number']) && $storedRef->number === StoredPrNumberKind::NamesNoPr,
-                ],
-                $repo, $outcome, $cardId, 'correlation_ref_not_stamped',
-            );
-            $this->recordCardNote(
-                CardNote::droppedCorrelationRef($cardId, $repo, $dropped, $storedRef, $withheldPr),
-                $card, $mapping, $cardId, $client, $repo, $outcome,
-            );
-            $this->comments->report($payload, 'correlation_ref_not_stamped', $mapping, ['dropped' => array_keys($dropped), 'stored' => $storedRef]);
-        }
-
-        if ($refs === []) {
-            return;
-        }
-
-        try {
-            $client->stampCorrelationRefs($cardId, $refs);
-            Log::info('kanban_move_card: stamped correlation refs', ['catalog_id' => 'move_card.stamped', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'stamp', 'card_id' => $cardId, 'refs' => array_keys($refs)] + MappedBoardGuard::boardContext($card, $mapping));
-        } catch (RequestException $e) {
-            if (RefusalContext::isPermanent($e)) {
-                $this->alerts->warnAndNotify(
-                    'move_card.stamp_4xx',
-                    'kanban_move_card: stamp refused by kanban (4xx) — skipping (see `body` for the reason kanban gave)',
-                    ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'stamp', 'card_id' => $cardId] + RefusalContext::from($e),
-                    $repo, $outcome, $cardId, RefusalContext::writeReason('stamp', $e),
-                );
-
-                return;
-            }
-            // The write stays owed and the retry re-stamps; this row is what a reader of stamp failures sees
-            // meanwhile (the permanent arm above alerts, this one only logs: the owed-write queue alerts if it
-            // gives up).
-            Log::warning('kanban_move_card: stamp failed transiently — the stamp stays owed and the retry re-stamps', ['catalog_id' => 'move_card.stamp_transient_failure', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'stamp', 'card_id' => $cardId] + RefusalContext::from($e));
-            throw $e;   // transient → the retry re-stamps (add-if-missing idempotent)
-        }
-    }
-
-    /**
-     * A `pr_number` this event offered was dropped, so the `pr_url` it was about to add
-     * beside it is dropped too (DL-429): written alone it would sit next to a stored
-     * `pr_number` it does not name — another pull request's number, one not provably this
-     * pull request's, or a value naming no pull request at all. kanban derives the card's
-     * `github_pr` ref from `pr_number` and its repo from `pr_url`, so the pair would attribute
-     * whatever ref kanban derives from the stored value to THIS repo — or, where it derives
-     * none, leave a card whose url names this pull request that kanban's by-ref lookup for it
-     * does not find. Recorded in the drop so the note names it; a no-op when no url was pending.
-     * True when it withdrew one, so the PR comment can say why the url went rather than call
-     * it a url the card already answers differently.
-     *
-     * @param  array<string, array{card: mixed, offered: mixed}>  $dropped
-     * @param  array<string, mixed>  $current
-     *
-     * @param-out null $writePrUrl
-     */
-    private static function withdrawPendingPrUrl(array &$dropped, ?string &$writePrUrl, array $current): bool
-    {
-        if ($writePrUrl === null) {
-            return false;
-        }
-        $dropped['pr_url'] = ['card' => $current['pr_url'] ?? null, 'offered' => $writePrUrl];
-        $writePrUrl = null;
-
-        return true;
-    }
-
-    /**
-     * A `dl_number` as its NUMBER, which is how every correlation reader compares one
-     * (release-promote and the by-ref index both strip non-digits), so `DL-9`, `dl-0009`,
-     * `9` and a numeric custom field's bare int are one value and only a genuinely
-     * different DL reads as different. Comparing the digit STRINGS instead would call
-     * the card's `DL-42` and this handler's own canonical `DL-0042` a conflict — the
-     * zero-padding is cosmetic and carries no meaning.
-     */
-    private static function dlNumberOf(mixed $value): int
-    {
-        return is_scalar($value) ? (int) preg_replace('/\D/', '', (string) $value) : 0;
-    }
-
-    /**
-     * May this pull request's url REPLACE the `.../pull/0` the card stores?
-     *
-     * Only when the placeholder names the SAME repo. `.../pull/0` is not a null value: it
-     * is a by-ref SOURCE an operator stamped on purpose, so that a repo-qualified lookup
-     * resolves the card before any pull request exists. The `0` is the part carrying no
-     * information; the REPO is the load-bearing half. Writing a pull request from another
-     * repo over it would silently re-point a field a human set deliberately — the same
-     * quiet write this whole class exists to stop — so a foreign-repo placeholder is left
-     * alone and the drop is RECORDED instead. That note is true as written: the card
-     * really does name a different repo than the pull request that correlated to it.
-     *
-     * (This was the fork in the fix, ruled this way for the reason above. A placeholder
-     * whose repo does not parse cannot reach here at all — {@see PrUrlRef::parse} only
-     * recognizes the placeholder BECAUSE the repo parsed — so there is no third arm to
-     * write; an unparseable stored value is free text and keeps recording its drop.)
-     */
-    private static function placeholderThisPrMayReplace(?PrUrlRef $storedUrl, ?PrUrlRef $offeredUrl): bool
-    {
-        return $storedUrl !== null
-            && $storedUrl->isSourceOnlyPlaceholder()
-            && $offeredUrl !== null
-            && $storedUrl->canonRepo === $offeredUrl->canonRepo;
-    }
-
-    /**
-     * Does the offered `pr_url` name the pull request this card is ALREADY correlated to?
-     * `pr_url` is the one ref whose value has many spellings for one pull request, so the
-     * question it has to answer is PR identity and not byte equality (card#7064) — a raw
-     * compare reports "a second pull request correlates to this card" for a card that has
-     * only ever had one. The only way the card already answers with this PR is that its
-     * stored `pr_url` names the same {@see PrUrlRef} — a re-spelling (repo case, a `/files`
-     * suffix) of the URL it already holds.
-     *
-     * When the offered value does not parse as a pull-request URL there is no identity to
-     * compare and the byte test stands, as before. A stored value that does not parse
-     * (an operator's free text) names no pull request the offer could BE, so it keeps
-     * recording the drop — and it is never overwritten.
-     *
-     * ⛔ DL-429 r8 DELETED a second leg this docblock used to describe: a matching bare
-     * `pr_number`, trusted as confirmation wherever the stored `pr_url` did not itself name a
-     * real pull request. A stored `pr_number` carries no repo (`TrackedRefKind::BarePrNumber`,
-     * DL-429), so it can never confirm which PULL REQUEST a `pr_url` is — that question is
-     * repo-scoped by definition, and a bare number answers a DIFFERENT, repo-unqualified
-     * question ("is this the same NUMBER", {@see BareRefNumber::namesSame})
-     * that a caller wanting THIS one must not reuse. The leg was already excluded for a
-     * `pr_url` naming ANOTHER pull request (DL-429 r6: {@see StoredPrUrlKind::NamesOtherPr}
-     * fails the canonRepo compare or, since r6, the leg's own explicit guard) and for every
-     * other kind a bare number could sit beside — a same-repo placeholder is decided upstream
-     * by {@see placeholderThisPrMayReplace} before this call, and an empty stored value never
-     * reaches this call at all. Its one live shape was an operator's free-text `pr_url`
-     * ({@see StoredPrUrlKind::NotAPrUrl}) beside a bare `pr_number` that happened to equal this
-     * event's — and there it was WRONG, silently treating the two as one pull request and
-     * contradicting the very next paragraph's claim that free text "keeps recording the drop".
-     * Untested (mutating the leg to `false` stayed green): no test offered a free-text `pr_url`
-     * beside a matching bare number, the one shape it changed.
-     */
-    private static function samePrUrl(?PrUrlRef $storedUrl, mixed $stored, ?PrUrlRef $offeredUrl, string $offered): bool
-    {
-        if ($offeredUrl === null || ! $offeredUrl->namesPr()) {
-            return $stored === $offered;
-        }
-
-        return $offeredUrl->sameAs($storedUrl);
-    }
-
-    /**
-     * Record a {@see CardNote} on the card — the card-VISIBLE half of a refusal or a
-     * dropped stamp (card#7064). The log line and the alert push are the OPERATOR's
-     * surfaces; somebody wondering why a pull request never correlated is reading the
-     * CARD, and until this existed the card was where the drop left nothing at all.
-     *
-     * Written at most once per note: the note's marker is derived from the FACTS (this
-     * card, this dropped ref) and never from the event, so every later event asserting
-     * the same drop — a second PR outcome, or a redelivery of the first — re-derives the
-     * same marker and finds it already on the card. The check reads the `comments` the
-     * card's own getCard aggregate already returned, so it costs no extra read.
-     *
-     * At-most-once is bounded by a note that LANDED: {@see CardNote::alreadyOn} can only
-     * match a comment kanban stored, so a send that failed is re-attempted by the next
-     * event asserting the same drop (with its own alert). Within one delivery nothing is
-     * retried — but an install whose token lacks comment-create re-POSTs and re-alerts on
-     * every such event rather than falling silent after the first, which is the direction
-     * this whole class is for.
-     *
-     * BEST-EFFORT, and structurally so: nothing here may throw. A throw would 5xx a move
-     * that has already happened (or a refusal that is permanent), turning an observability
-     * write into a redelivery storm — the exact anti-pattern the refusal arms above exist
-     * to avoid. Every failure routes through the paired alert primitive instead, so the
-     * operator learns that the record did not land; a 403 here means the writeback token
-     * cannot create comments, which is a NARROWER permission than the card writes it
-     * already makes, hence its own reason string rather than `stamp_403_*`'s.
-     *
-     * @param  array<string, mixed>  $card  the card as already read by getCard()
-     */
-    private function recordCardNote(CardNote $note, array $card, WritebackMapping $mapping, int $cardId, KanbanClient $client, string $repo, string $outcome): void
-    {
-        if ($note->alreadyOn($card)) {
-            return;
-        }
-
-        try {
-            $client->addComment($cardId, $note->content());
-            Log::info('kanban_move_card: recorded a correlation note on the card', ['catalog_id' => 'move_card.note_recorded', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'comment', 'card_id' => $cardId, 'marker' => $note->marker] + MappedBoardGuard::boardContext($card, $mapping));
-        } catch (RequestException $e) {
-            $this->alerts->warnAndNotify(
-                'move_card.note_refused',
-                'kanban_move_card: the card note was refused by kanban — the dropped correlation leg stays in this log but is NOT visible on the card (see `body` for the reason kanban gave)',
-                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'comment', 'card_id' => $cardId, 'marker' => $note->marker] + RefusalContext::from($e),
-                $repo, $outcome, $cardId,
-                RefusalContext::isPermanent($e) ? RefusalContext::writeReason('cardnote', $e) : 'cardnote_send_failed',
-            );
-        } catch (Throwable $e) {
-            $this->alerts->warnAndNotify(
-                'move_card.note_send_failed',
-                'kanban_move_card: the card note could not be sent to kanban — the dropped correlation leg stays in this log but is NOT visible on the card',
-                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'comment', 'card_id' => $cardId, 'marker' => $note->marker, 'error' => RedactedErrorText::of($e)],
-                $repo, $outcome, $cardId, 'cardnote_send_failed',
-            );
-        }
+        $this->stamper->stamp($move);
     }
 
     /**

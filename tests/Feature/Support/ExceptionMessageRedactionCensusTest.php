@@ -101,7 +101,7 @@ class ExceptionMessageRedactionCensusTest extends TestCase
         'Bridge/Adapters/AbstractWebhookAdapter.php::scalarToString#1' => 'mixed $value is an envelope field; the cast sits behind an is_scalar() guard that throws otherwise',
         'Bridge/Classifiers/InboxOnlyClassifier.php::scalar#1' => 'mixed $value is a payload field; the cast is behind is_scalar()',
         'Bridge/Handlers/KanbanDependabotCardHandler.php::restampNames#1' => 'mixed $title is the payload\'s pr_title, written as a card name; the only caller passes $p[\'pr_title\']',
-        'Bridge/Handlers/KanbanMoveCardHandler.php::dlNumberOf#1' => 'mixed $value is a card payload dl_number; the cast is behind is_scalar()',
+        'Bridge/Writeback/CorrelationRefStamper.php::dlNumberOf#1' => 'mixed $value is a card payload dl_number; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCardProjection.php::capDescription#1' => 'mixed $raw is a board row\'s description; the cast is behind is_scalar()',
         'Bridge/Tools/BoardCallRefusal.php::errorEntries#1' => 'mixed $value is a value decoded from a board 422 body\'s `errors`; the array literal holds it only behind is_string()',
         'Bridge/Check/Checks/ChannelTransportCheck.php::markerLeg#1' => self::BINDING_EXCLUDES_REQUEST_EXCEPTION,

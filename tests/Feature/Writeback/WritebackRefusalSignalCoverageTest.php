@@ -18,7 +18,8 @@ use Tests\TestCase;
  * to mint the bug again (canon #7).
  *
  * POPULATION, re-derived every run rather than counted once: every `Log::warning(` and
- * `Log::error(` call site in `app/Bridge/Handlers/Kanban*Handler.php`. `Log::error` is IN
+ * `Log::error(` call site in `app/Bridge/Handlers/Kanban*Handler.php` and in the steps of a
+ * handler that live in a class of their own ({@see self::HANDLER_STEPS}). `Log::error` is IN
  * the population deliberately — a permanent refusal that only writes an error line is the
  * same defect at a different level, and excluding it would report clean over a population
  * that had been narrowed to exclude the sibling.
@@ -58,6 +59,15 @@ use Tests\TestCase;
  */
 class WritebackRefusalSignalCoverageTest extends TestCase
 {
+    /**
+     * The steps of `KanbanMoveCardHandler` that are classes of their own. A refusal in one is a
+     * refusal of the handler, so its bare log calls are held to the same list.
+     */
+    private const HANDLER_STEPS = [
+        'app/Bridge/Writeback/CardNoteRecorder.php',
+        'app/Bridge/Writeback/CorrelationRefStamper.php',
+    ];
+
     /**
      * Every bare `Log::warning`/`Log::error` in the writeback handlers, each with the
      * reason it does NOT route through the paired alert primitive.
@@ -176,8 +186,10 @@ class WritebackRefusalSignalCoverageTest extends TestCase
         $files = glob(base_path('app/Bridge/Handlers/Kanban*Handler.php')) ?: [];
         $this->assertGreaterThanOrEqual(6, count($files), 'the handler population came back short — the glob, not the code, is what changed');
 
+        $steps = array_map(base_path(...), self::HANDLER_STEPS);
+
         $found = [];
-        foreach ($files as $file) {
+        foreach ([...$files, ...$steps] as $file) {
             foreach (self::bareLogCalls((string) file_get_contents($file), basename($file)) as $site) {
                 $found[$site] = true;
             }
