@@ -66,6 +66,7 @@ class WritebackRefusalSignalCoverageTest extends TestCase
     private const HANDLER_STEPS = [
         'app/Bridge/Writeback/CardNoteRecorder.php',
         'app/Bridge/Writeback/CorrelationRefStamper.php',
+        'app/Bridge/Writeback/StageRegressionGuard.php',
     ];
 
     /**

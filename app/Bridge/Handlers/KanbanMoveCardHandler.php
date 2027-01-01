@@ -7,7 +7,6 @@ use App\Bridge\Contracts\DurableReaction;
 use App\Bridge\Contracts\Handler;
 use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Support\AgentConfig;
-use App\Bridge\Support\RedactedErrorText;
 use App\Bridge\Support\RefusalContext;
 use App\Bridge\Writeback\BoardMoverScope;
 use App\Bridge\Writeback\CardMove;
@@ -16,7 +15,6 @@ use App\Bridge\Writeback\CardNote;
 use App\Bridge\Writeback\CardNoteRecorder;
 use App\Bridge\Writeback\CardTokenCorroboration;
 use App\Bridge\Writeback\CorrelationRefStamper;
-use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\MappedBoardGuard;
 use App\Bridge\Writeback\OwnerlessStart;
 use App\Bridge\Writeback\PinGuard;
@@ -24,6 +22,7 @@ use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\ReleaseGateHold;
+use App\Bridge\Writeback\StageRegressionGuard;
 use App\Bridge\Writeback\WritebackAlertNotifier;
 use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
@@ -31,7 +30,6 @@ use App\Bridge\Writeback\WritebackMapping;
 use App\Bridge\Writeback\WriteOp;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Log;
-use Throwable;
 
 /**
  * Move a kanban card to a workflow stage — the bridge's first WRITEBACK
@@ -140,22 +138,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
 {
     private WritebackAlertNotifier $alerts;
 
-    /**
-     * Per-instance memo of a board's stage order (the no-regression guard's
-     * preload read), keyed by boardId. A bundled PR/DL correlating to N cards
-     * emits N `kanban_move_card` targets that all resolve through THIS singleton
-     * handler (HandlerRegistry holds one instance) in one request — and, being on
-     * the same mapped board, would each re-fetch the identical `/preload.json`.
-     * Memoizing collapses that to one read per board. Request-scoped: the bridge
-     * runs synchronously per PHP-FPM request, so the singleton — and this memo —
-     * lives exactly one request, within which the board's stage order is stable.
-     * (This is the handler's only mutable request-state; a future Octane migration
-     * — which persists singletons across requests — would need to reset it between
-     * requests to avoid serving a stale order.)
-     *
-     * @var array<int, array<int, float>>
-     */
-    private array $stageOrderMemo = [];
+    private StageRegressionGuard $stageRegression;
 
     private PrCorrelationCommenter $comments;
 
@@ -169,6 +152,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
         $this->comments = $comments ?? new PrCorrelationCommenter;
+        $this->stageRegression = new StageRegressionGuard;
         $this->releaseGate = new ReleaseGateHold($this->alerts);
         $this->notes = new CardNoteRecorder($this->alerts);
         $this->stamper = new CorrelationRefStamper($this->alerts, $this->comments, $this->notes);
@@ -465,7 +449,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // Won't-Do-revival (DL-195): a `reopened` PR whose card CURRENTLY sits in the
         // mapped `closed_unmerged` (abandon) stage is revived to the `opened` (In-Review)
         // stage — the backward move the DL-163 guard below otherwise refuses. Detected
-        // here so the post-move alert can fire; the guard carve-out is in isRegressiveMove.
+        // here so the post-move alert can fire; the guard carve-out is in StageRegressionGuard.
         // Terminal-safe by construction: a Shipped/Released card is never in the abandon
         // stage (and GitHub can't reopen a merged PR). `reopened` reaches the handler only
         // when the mapping opted in (the classifier emits `opened` otherwise), so revive-off
@@ -558,9 +542,9 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         // from the abandon stage (the revival), else is forward-only like `opened`.
         // Fail-open: when the order can't be read (preload down, or a stage not on the
         // board) the move proceeds as it did pre-guard — except on a rate limit, which
-        // requeues the move (card#10849; isRegressiveMove says why).
+        // requeues the move.
         if (in_array($outcome, ['opened', 'merged', 'merged_to_main', PrOutcome::CLOSED_UNMERGED, PrOutcome::REOPENED], true)) {
-            if (is_int($current) && $this->isRegressiveMove($outcome, $current, $stageId, $mapping, $client)) {
+            if ($this->stageRegression->refuses($move)) {
                 Log::info('kanban_move_card: move skipped — would regress the card to an earlier stage (no regression)', [
                     'catalog_id' => 'move_card.would_regress',
                     'handler' => BoardMoverScope::handler(),
@@ -709,104 +693,5 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         }
 
         return null;
-    }
-
-    /**
-     * Whether applying $outcome would regress the card to an earlier workflow stage
-     * in a way the no-regression guard (#2935) refuses. Fail-open (false) whenever
-     * the board order can't be determined — the guard never blocks a move on missing
-     * order data, only on a definite backward step. ONE exception: a RATE-LIMITED order read
-     * rethrows (card#10849 / DL-440), so the owed-write queue retries the move rather than
-     * applying a possibly-stale one blind.
-     *
-     * ⭐ THERE ARE TWO FAIL-OPEN ROUTES AND BOTH ARE LOUD (card#8761). Failing open is the
-     * ruled behaviour and card#8761 did not change it: refusing the move when the order
-     * cannot be read would strand cards exactly when kanban is degraded. What it changed is
-     * that the second route now SAYS it fired. Read the two lines apart by `reason`: absent
-     * (the catch arm carries `error` instead) ⇒ the preload read threw; `stage_order_empty`
-     * ⇒ it answered, with nothing usable — `KanbanClient::preloadStages()` emits a second,
-     * more specific line when the cause was a 200 carrying no workflows collection, and its
-     * ABSENCE beside this one means the board genuinely has no stages; `stage_not_on_board`
-     * ⇒ the order read fine and one of these two stage ids is not in it, i.e. `writeback.json`
-     * names a stage this board does not have (the same drift `bridge:check` warns about at
-     * preflight, seen here at runtime).
-     */
-    private function isRegressiveMove(string $outcome, int $currentStage, int $targetStage, WritebackMapping $mapping, KanbanClient $client): bool
-    {
-        try {
-            // ??= caches only a successful read: a throw leaves the key unset so a
-            // later card retries (preserving the per-card fail-open below).
-            $order = $this->stageOrderMemo[$mapping->boardId] ??= $client->boardStageOrder($mapping->boardId);
-        } catch (Throwable $e) {
-            // ⛔ NOT ON A RATE LIMIT (card#10849 / DL-440). This read is the one thing standing
-            // between a QUEUED write and a card that moved on while it waited — a retried
-            // `opened` landing after `merged` — so failing open here is exactly backwards.
-            // Rethrown, the owed-write queue keeps the move queued and retries it; every other
-            // failure keeps the ruled fail-open below.
-            if ($e instanceof RequestException && RefusalContext::isRateLimited($e)) {
-                throw $e;
-            }
-            Log::warning('kanban_move_card: could not read board stage order for the no-regression guard — allowing the move', [
-                'catalog_id' => 'move_card.stage_order_unreadable',
-                'handler' => BoardMoverScope::handler(),
-                'webhook_event_id' => BoardMoverScope::webhookEventId(),
-                'op' => 'move',
-                'board' => $mapping->boardId, 'error' => RedactedErrorText::of($e),
-            ]);
-
-            return false;   // fail-open: a diagnostic guard must not break the writeback
-        }
-
-        $currentPos = $order[$currentStage] ?? null;
-        $targetPos = $order[$targetStage] ?? null;
-        if ($currentPos === null || $targetPos === null) {
-            // The catch above needs kanban to THROW; this route needs only a 200 the client
-            // could not read, or one stale stage id — so it is the one that actually happens,
-            // and it was the silent one. Same tail as the catch arm so one grep finds both.
-            Log::warning('kanban_move_card: could not place this move in the board stage order for the no-regression guard — allowing the move', [
-                'catalog_id' => 'move_card.stage_order_unplaceable',
-                'handler' => BoardMoverScope::handler(),
-                'webhook_event_id' => BoardMoverScope::webhookEventId(),
-                'op' => 'move',
-                'board' => $mapping->boardId,
-                // Two keys, two jobs: `catalog_id` names this ARM for docs/board-mover-catalog.json
-                // readers; `reason` is the per-branch sub-cause within it. Do not merge them.
-                'reason' => $order === [] ? 'stage_order_empty' : 'stage_not_on_board',
-                'outcome' => $outcome,
-                'current_stage' => $currentStage,
-                'target_stage' => $targetStage,
-            ]);
-
-            return false;   // a stage isn't on the board (config drift) → can't order → allow
-        }
-
-        if ($outcome === PrOutcome::CLOSED_UNMERGED) {
-            // Legitimately backward (In-Review → In-Progress). Refuse ONLY once the
-            // card has reached a terminal (Shipped/Released) stage, so a stale close
-            // can't resurrect a shipped/released card. No terminal stage configured
-            // ⇒ no terminal concept on this board ⇒ allow the backward move.
-            $terminalFloor = $mapping->terminalFloor($order);
-
-            return $terminalFloor !== null && $currentPos >= $terminalFloor;
-        }
-
-        if ($outcome === PrOutcome::REOPENED) {
-            // Won't-Do-revival (DL-195): ALLOW the otherwise-refused backward move ONLY
-            // from the mapped `closed_unmerged` (abandon) stage — the revival. Anywhere
-            // else a `reopened` is forward-only, identical to `opened` (so a reopen of a
-            // still-in-progress card, or a stale reopen on a terminal card, can't drag it
-            // back). `closed_unmerged` unmapped ⇒ no abandon stage ⇒ falls through to
-            // forward-only (revival can't apply without a parked-from stage).
-            $abandon = $mapping->stageFor(PrOutcome::CLOSED_UNMERGED);
-            if ($abandon !== null && $currentStage === $abandon) {
-                return false;   // revival: the backward Won't-Do → In-Review move is allowed
-            }
-
-            return $targetPos < $currentPos;
-        }
-
-        // Forward outcomes (opened / merged / merged_to_main): refuse any move to a
-        // stage earlier than the card's current one.
-        return $targetPos < $currentPos;
     }
 }
