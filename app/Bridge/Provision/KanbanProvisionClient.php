@@ -4,6 +4,7 @@ namespace App\Bridge\Provision;
 
 use App\Bridge\Support\KanbanHttpClient;
 use Illuminate\Http\Client\PendingRequest;
+use RuntimeException;
 
 /**
  * Thin client for kanban-board's webhook API, scoped to what provisioning
@@ -25,12 +26,19 @@ final class KanbanProvisionClient
 
     /**
      * @return list<array<string, mixed>>
+     *
+     * @throws RuntimeException when a 2xx answer is not a list of webhooks. Read as an empty list,
+     *                          it would have the caller register a second webhook.
      */
     public function listWebhooks(string $scopeId): array
     {
-        $data = $this->http()->get("/boards/{$scopeId}/webhooks.json")->throw()->json('data');
+        $response = $this->http()->get("/boards/{$scopeId}/webhooks.json")->throw();
+        $data = $response->json('data');
+        if (! is_array($data) || ! array_is_list($data) || array_filter($data, is_array(...)) !== $data) {
+            throw new RuntimeException("the board answered HTTP {$response->status()} to the request for its webhooks, but the answer is not a list of webhooks, so nothing was changed — check that the API base URL is the board's own API");
+        }
 
-        return is_array($data) ? array_values(array_filter($data, 'is_array')) : [];
+        return $data;
     }
 
     /**

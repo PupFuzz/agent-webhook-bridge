@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\PullRequestRepos;
 use Tests\TestCase;
 
 class GitHubPrCardMoveClassifierTest extends TestCase
@@ -67,7 +68,7 @@ class GitHubPrCardMoveClassifierTest extends TestCase
     {
         return (new GitHubPrCardMoveClassifier)->classify(new ClassifyContext(
             $eventType,
-            ['pull_request' => $pr, 'repository' => ['full_name' => $repo]] + $extra,
+            ['pull_request' => PullRequestRepos::same($pr), 'repository' => ['full_name' => $repo]] + $extra,
             new Actor('999'),
             'github',
             $repo,
@@ -634,9 +635,9 @@ class GitHubPrCardMoveClassifierTest extends TestCase
     public static function correlationSurfaces(): array
     {
         return [
-            'pull request move' => ['pull_request.opened', ['pull_request' => ['title' => 'Fix DL-9 thing', 'head' => ['ref' => 'f']]], 'move'],
+            'pull request move' => ['pull_request.opened', ['pull_request' => PullRequestRepos::same(['title' => 'Fix DL-9 thing', 'head' => ['ref' => 'f']])], 'move'],
             'branch-create push' => ['push', ['created' => true, 'ref' => 'refs/heads/feat/DL-9-thing'], 'move'],
-            'draft overlay' => ['pull_request.converted_to_draft', ['pull_request' => ['title' => 'DL-9 wip', 'head' => ['ref' => 'f']]], 'write'],
+            'draft overlay' => ['pull_request.converted_to_draft', ['pull_request' => PullRequestRepos::same(['title' => 'DL-9 wip', 'head' => ['ref' => 'f']])], 'write'],
         ];
     }
 

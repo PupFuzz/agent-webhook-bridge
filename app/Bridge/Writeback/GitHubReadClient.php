@@ -451,9 +451,11 @@ final class GitHubReadClient
      * the backstop would re-plan on a schedule exactly the move the event path allowed —
      * or, worse here, decline one the event path made. GitHub retains `head.ref` on the PR
      * record after the branch is DELETED (which is the normal post-merge state of every PR
-     * this leg reads), so it is available on the whole population; `head.repo` is the field
-     * that goes null on a deleted fork, and nothing here reads it. An absent ref reads as
+     * this leg reads), so it is available on the whole population. An absent ref reads as
      * `''`, which names no card: the safe direction, and the same one the title takes.
+     *
+     * `from_fork` is {@see PullRequestOrigin::isFork()}. A caller that can lead to a board write
+     * must ask it: such a pull request changes nothing on a board.
      *
      * ⛔ `title` AND `head_ref` ARE THE TWO FIELDS ON THIS PROJECTION A STRANGER CHOOSES,
      * so they leave here as {@see ForeignText} and not as `string` (card#9200, DL-366). Both
@@ -478,7 +480,7 @@ final class GitHubReadClient
      * the two apart, and {@see warnUnreadableBody} names the cause here for the callers that
      * cannot.
      *
-     * @return array{state: string, merged: ?bool, base_ref: string, html_url: string, merge_commit_sha: string, title: ForeignText, head_ref: ForeignText}
+     * @return array{state: string, merged: ?bool, base_ref: string, html_url: string, merge_commit_sha: string, title: ForeignText, head_ref: ForeignText, from_fork: bool}
      */
     public function getPull(string $repo, int $number): array
     {
@@ -503,6 +505,7 @@ final class GitHubReadClient
             'merge_commit_sha' => is_string($pr['merge_commit_sha'] ?? null) ? $pr['merge_commit_sha'] : '',
             'title' => ForeignText::of(is_string($pr['title'] ?? null) ? $pr['title'] : ''),
             'head_ref' => ForeignText::of(is_string($head) ? $head : ''),
+            'from_fork' => PullRequestOrigin::isFork($pr),
         ];
     }
 

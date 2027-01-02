@@ -4,6 +4,7 @@ namespace App\Console\Commands\Bridge;
 
 use App\Models\AgentDispatch;
 use App\Models\WebhookEvent;
+use Symfony\Component\Console\Formatter\OutputFormatter;
 
 /**
  * Pretty-print a single webhook event and its per-agent dispatch ledger.
@@ -32,7 +33,7 @@ class InspectCommand extends BridgeCommand
             return self::FAILURE;
         }
 
-        $this->table(['field', 'value'], [
+        $this->table(['field', 'value'], self::escapedCells([
             ['id', $event->id],
             ['delivery_id', $event->delivery_id],
             ['provider', $event->provider],
@@ -40,7 +41,7 @@ class InspectCommand extends BridgeCommand
             ['event_type', $event->event_type],
             ['actor_id', $event->actor_id ?? '(null)'],
             ['received_at', (string) $event->received_at],
-        ]);
+        ]));
 
         $this->line('payload:');
         // ⛔ NOT `json_encode(null)` — that prints the bare literal `null`, which reads as
@@ -72,7 +73,7 @@ class InspectCommand extends BridgeCommand
             (string) $d->processed_at,
             mb_strimwidth((string) ($d->reason ?? $d->error_message ?? ''), 0, 60, '…'),
         ])->values()->all();
-        $this->table(['agent', 'outcome', 'processed_at', 'reason / error'], $rows);
+        $this->table(['agent', 'outcome', 'processed_at', 'reason / error'], self::escapedCells($rows));
 
         // ⭐ WHAT THE WORD IN THAT COLUMN COVERS (card#9172, DL-370). `delivered` is the
         // stored outcome and it reads as "the seat got it"; the bridge only ever held
@@ -106,5 +107,14 @@ class InspectCommand extends BridgeCommand
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  list<list<int|string>>  $rows
+     * @return list<list<string>>
+     */
+    private static function escapedCells(array $rows): array
+    {
+        return array_map(static fn (array $row): array => array_map(OutputFormatter::escape(...), $row), $rows);
     }
 }

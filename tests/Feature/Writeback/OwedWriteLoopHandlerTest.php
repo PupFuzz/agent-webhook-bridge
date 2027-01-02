@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Tests\Fixtures\HandlerRecorder;
 use Tests\Fixtures\RecordingDurableHandler;
 use Tests\Support\KanbanCardStub;
+use Tests\Support\PullRequestRepos;
 use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
 
@@ -79,7 +80,7 @@ class OwedWriteLoopHandlerTest extends TestCase
                     return Http::response(['message' => 'API rate limit exceeded'], 429, ['Retry-After' => '60']);
                 }
 
-                return Http::response(['merged' => true, 'merge_commit_sha' => 'SHA'.basename($r->url()), 'state' => 'closed', 'base' => ['ref' => 'dev']]);
+                return Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA'.basename($r->url()), 'state' => 'closed', 'base' => ['ref' => 'dev']]));
             },
             'https://api.github.com/repos/owner/repo/compare/*' => Http::response(['status' => 'ahead']),
         ] + ReleaseGateDeclarationStub::absent() + $stub->stub());

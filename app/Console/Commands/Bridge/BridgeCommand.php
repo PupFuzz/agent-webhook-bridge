@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Bridge;
 
+use App\Bridge\Console\WritesTextVerbatim;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Support\TerminalProbe;
@@ -20,6 +21,8 @@ use Throwable;
  */
 abstract class BridgeCommand extends Command
 {
+    use WritesTextVerbatim;
+
     /**
      * WILL A HUMAN SEE THIS QUESTION, AND CAN THEY ANSWER IT? That one sentence is the whole
      * of what this predicate decides, and it is what every `bridge:*` command that gates a
@@ -170,7 +173,7 @@ abstract class BridgeCommand extends Command
             if ($diagnostics === null) {
                 $this->error($message);
             } else {
-                $diagnostics->writeln('<error>'.$message.'</error>');
+                $diagnostics->writeln($message, OutputInterface::OUTPUT_RAW);
             }
 
             return self::FAILURE;

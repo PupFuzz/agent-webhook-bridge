@@ -28,7 +28,12 @@
     TUNNEL_HOST  -- the SSH endpoint, "<agent>@<bridge-host>"   (no generic default; must be set)
     SSH_KEY      -- path to the reverse-tunnel private key       (default: ~\.ssh\bridge-channel-tunnel,
                     else ~\.ssh\coord-channel-tunnel when only that one exists)
-    REMOTE_PORT / LOCAL_PORT -- HTTP channel port (default 8790)
+    LOCAL_PORT   -- HTTP channel port on this machine. BRIDGE_CHANNEL_PORT sets the same port: in
+                    the environment, in settings.local.json .env, or in the channel's entry of
+                    ~\.mcp.json. One of the four is enough, and with none the port is 8790. The
+                    launch is refused when two that are set differ.
+    REMOTE_PORT  -- the tunnel's port on the bridge host (default 8790; it does not follow
+                    BRIDGE_CHANNEL_PORT)
     SERVER_DIR   -- a COPIED channel-server dir, read only when NOT run from a client root
                     (default ~\agent-webhook-bridge-channel)
   No secrets live in this file -- the channel bearer token is in ~/.mcp.json, not here.
@@ -64,11 +69,47 @@ if ($Tunnel) {
   return
 }
 
+# The .env object of settings.local.json; $null without the file. Throws when it is not JSON.
+function Get-SettingsEnv {
+  $s = Join-Path $env:USERPROFILE '.claude\settings.local.json'
+  if (-not (Test-Path $s)) { return $null }
+  return (Get-Content $s -Raw | ConvertFrom-Json).env
+}
+# The one port the seat's settings name. The session's channel server takes it from the channel's
+# entry in .mcp.json, else from settings.local.json, which Claude Code applies over the environment,
+# and only then from what this launcher exports. So two values that differ can leave the tunnel
+# pointing at a port nothing listens on.
+function Resolve-LocalPort {
+  param([string]$Channel, [int]$Given)
+  $mcpFile = Join-Path $env:USERPROFILE '.mcp.json'
+  $found = @(if ($Given) { @{ Place = '-LocalPort'; Port = $Given } } else {
+    @{ Place = 'LOCAL_PORT in the environment'; Port = $env:LOCAL_PORT }
+    @{ Place = 'BRIDGE_CHANNEL_PORT in the environment'; Port = $env:BRIDGE_CHANNEL_PORT }
+  })
+  # A broken file does not stop the launch here. The parser's own message can quote the file, which
+  # may hold a token: it is not shown.
+  try { $found += @{ Place = "BRIDGE_CHANNEL_PORT in $env:USERPROFILE\.claude\settings.local.json"; Port = (Get-SettingsEnv).BRIDGE_CHANNEL_PORT } }
+  catch { Write-Warning "cannot read settings.local.json, so a BRIDGE_CHANNEL_PORT in it is not used." }
+  if (Test-Path $mcpFile) {
+    try {
+      $port = (Get-Content $mcpFile -Raw | ConvertFrom-Json).mcpServers.$Channel.env.BRIDGE_CHANNEL_PORT
+      # Claude Code expands ${VAR} in this file; this launcher does not, so such a value is not compared.
+      if ("$port" -match '^\d+$') { $found += @{ Place = "BRIDGE_CHANNEL_PORT for '$Channel' in $mcpFile"; Port = $port } }
+    } catch { Write-Warning "cannot read $mcpFile, so a channel port in it is not used." }
+  }
+  $set = @($found | Where-Object { $_.Port })
+  if (-not $set) { return 8790 }
+  if (@($set | ForEach-Object { [int]$_.Port } | Select-Object -Unique).Count -gt 1) {
+    $values = ($set | ForEach-Object { "$($_.Place) is $($_.Port)" }) -join '; '
+    throw "the channel port settings disagree: $values. The session could listen on one port and the tunnel lead to another, and then it hears nothing. Make them equal, or keep one and remove the others. Then open a new terminal and relaunch."
+  }
+  return [int]$set[0].Port
+}
+
 # ===== CONFIG (from the environment -- see the header) =====
 # TUNNEL_HOST has NO usable generic default -- set $env:TUNNEL_HOST.
 if (-not $TunnelHost) { $TunnelHost = if ($env:TUNNEL_HOST) { $env:TUNNEL_HOST } else { '<agent>@<bridge-host>' } }
 if (-not $RemotePort) { $RemotePort = if ($env:REMOTE_PORT) { [int]$env:REMOTE_PORT } else { 8790 } }
-if (-not $LocalPort)  { $LocalPort  = if ($env:LOCAL_PORT)  { [int]$env:LOCAL_PORT }  else { 8790 } }
 if (-not $SshKey) {
   if ($env:SSH_KEY) { $SshKey = $env:SSH_KEY }
   else {
@@ -83,9 +124,7 @@ if (-not $SshKey) {
 # ===== 1. resolve channel =====
 function Resolve-Channel {
   if ($env:BRIDGE_CHANNEL_NAME) { return $env:BRIDGE_CHANNEL_NAME }            # (a)
-  $s = Join-Path $env:USERPROFILE '.claude\settings.local.json'
-  if (-not (Test-Path $s)) { return $null }
-  $e = (Get-Content $s -Raw | ConvertFrom-Json).env
+  $e = Get-SettingsEnv
   if ($e.BRIDGE_CHANNEL_NAME) { return $e.BRIDGE_CHANNEL_NAME }                # (b)
   if ($e.COORD_AGENT -and $e.COORD_CONFIG) {                                   # (c)
     $c = $e.COORD_CONFIG
@@ -103,6 +142,8 @@ if (-not $Channel) {
   exit 1
 }
 if ($ResolveOnly) { Write-Output $Channel; exit 0 }
+
+$LocalPort = Resolve-LocalPort -Channel $Channel -Given $LocalPort
 
 # TUNNEL_HOST has no generic default: with the placeholder the tunnel loops on a failing ssh in a
 # hidden window and the session comes up deaf with nothing said. Refuse instead.
@@ -267,8 +308,9 @@ $tunnelProc = Start-TunnelProcess -ScriptPath $PSCommandPath -Channel $Channel -
                 -RemotePort $RemotePort -LocalPort $LocalPort -TunnelHost $TunnelHost
 
 # ===== 6. export the resolved identity so the channel server binds what we guarded =====
-# Mirrors the bash launcher's step 7: the server (.mjs) derives its port + marker from these,
-# so exporting the resolved values guarantees it binds the endpoint this launcher guarded.
+# The server (.mjs) derives its port + marker from these. A BRIDGE_CHANNEL_PORT in
+# settings.local.json or in the server's own .mcp.json env wins over this one; Resolve-LocalPort
+# has refused a different one.
 $env:BRIDGE_CHANNEL_NAME      = $Channel
 $env:BRIDGE_CHANNEL_TRANSPORT = 'http'
 $env:BRIDGE_CHANNEL_PORT      = "$LocalPort"
