@@ -10,6 +10,7 @@ use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\PastedSecretShape;
 use App\Bridge\Support\SecretFile;
+use App\Bridge\Support\StateWriterRefusal;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Tools\AgentNameShape;
 use App\Bridge\Tools\BoardToolsSetupPacket;
@@ -187,13 +188,25 @@ class ProvisionToolsCommand extends BridgeCommand
                 continue;
             }
 
+            $refusal = $this->mintRefusal($path);
+            if ($refusal !== null) {
+                $this->error("{$label} FAIL — no bearer was minted: {$refusal}");
+                $rc = self::FAILURE;
+
+                continue;
+            }
             if ($dryRun) {
                 $this->line("{$label} DRY-RUN — would mint a new bearer at {$shown}");
 
                 continue;
             }
             $value = bin2hex(random_bytes(32));
-            $this->writeSecret($path, $value);
+            if (! BridgePaths::createFileOwnerOnly($path, static fn (): string => $value)) {
+                $this->error("{$label} FAIL — something that is not a regular file is already at {$shown}; remove it and re-run");
+                $rc = self::FAILURE;
+
+                continue;
+            }
             $this->info("{$label} MINTED — {$shown}");
             $tokenValues[$cfg->agentName] = $value;
         }
@@ -292,14 +305,22 @@ class ProvisionToolsCommand extends BridgeCommand
         return $clean;
     }
 
-    private function writeSecret(string $path, string $value): void
+    /**
+     * Why this process must not create the bearer file, or null when it may. The receiver refuses a
+     * webhook secret that anyone but its owner can read, so the owner of those files is the user it
+     * runs as. With none of them on disk, only root is known to be the wrong user.
+     */
+    private function mintRefusal(string $path): ?string
     {
-        BridgePaths::ensureDir(dirname($path));
-        // Umask-safe: pin 0600 on the empty file BEFORE the secret bytes land, so the
-        // token is never briefly world-readable on a multi-tenant host.
-        touch($path);
-        chmod($path, 0o600);
-        file_put_contents($path, $value, LOCK_EX);
+        $secretDir = rtrim((string) config('bridge.secret_dir'), '/');
+        $secrets = glob("{$secretDir}/*/webhook-secret-scope-*") ?: [];
+
+        return StateWriterRefusal::check(
+            $secrets[0] ?? $path,
+            $secrets,
+            'the receiver cannot read a bearer file that root creates',
+            "`sudo chown -R <receiver user> {$secretDir}`, then run bridge:provision-tools as that user",
+        );
     }
 
     /**
