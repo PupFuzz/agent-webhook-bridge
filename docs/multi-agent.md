@@ -6,7 +6,7 @@ Run two or more agents (e.g. `prod-agent` + `dev-agent`) on the same bridge host
 
 1. One HTTP POST arrives at `/webhooks/<provider>?b=<scope>`.
 2. `DispatchService` calls `SubscriptionRegistry::subscribedTo(provider, scope)` — iterates every `*.yml` in the config dir, returns those subscribed to that `(provider, scope)`. Each matching agent is processed **synchronously in the same request**: classify → stage intents to `inbox.jsonl` → run handlers.
-3. Each agent gets its own `agent_dispatches` row (`webhook_event_id`, `agent_name`, `processed_at`, `error_message`). Per-agent error isolation: treatment-A (classify throws) records the error on that agent's row and continues; the other agents and the 200 ack are unaffected. See `CLAUDE_ARCHITECTURE.md § The three-way failure treatment`.
+3. Each agent gets its own `agent_dispatches` row (`webhook_event_id`, `agent_name`, `processed_at`, `error_message`). Per-agent error isolation: treatment-A (classify throws) records the error on that agent's row and continues; the other agents and the 200 ack are unaffected. A failed board write (treatment D) leaves that agent's row unprocessed and the other agents unaffected too, but the delivery answers 5xx. See `CLAUDE_ARCHITECTURE.md § The three-way failure treatment`.
 4. 200 returns only after every subscribed agent is processed.
 
 No consumer cron, no drain loop, no daemon. Drop a new `<agent>.yml` in the config dir and the next delivery to that scope fans out to it automatically.
@@ -216,6 +216,8 @@ If you can decompose work into disjoint scopes, do that. The overlapping model i
 ### Per-agent error isolation
 
 When `pm`'s classifier throws on event N, `pm`'s `agent_dispatches` row records the error (`error_message` set, `processed_at` null). The other agents' rows for the same event are unaffected. Recovery: `php artisan bridge:replay N --agent pm` re-runs the dispatch loop scoped to that agent only — **while event N still has its payload** (`retention.null_payloads_older_than`, default 7d: replay REFUSES a payload-nulled event, DL-315; see [`CLAUDE_DEPLOYMENT.md`](../CLAUDE_DEPLOYMENT.md) § *Retention config (DL-199)*).
+
+When a board write of `pm` fails, the other agents get the event too. `pm`'s row stays `pending` in `bridge:inspect N`, and the same replay runs it ([`writeback.md`](writeback.md) § *Failure behaviour*).
 
 ### Per-agent observability
 

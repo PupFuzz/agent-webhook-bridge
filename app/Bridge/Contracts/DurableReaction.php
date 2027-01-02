@@ -17,7 +17,7 @@ namespace App\Bridge\Contracts;
  * write stays owed — the delivery acks 200 and the bridge retries it itself, in order,
  * per subject. Anything else makes the delivery answer 5xx, once the event's other durable
  * targets were tried too (a card's moves and blocks only up to the first that fails): no
- * target may rely on an earlier one having succeeded.
+ * target may rely on an earlier one having succeeded. The agents after this one still run.
  *
  * Durability is a property of the HANDLER (operator-registered), never of the
  * ReactionTarget (classifier-emitted, attacker-influenceable) — so the classify

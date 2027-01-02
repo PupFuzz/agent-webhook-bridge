@@ -3471,15 +3471,15 @@ class BridgeCommandsTest extends TestCase
         $this->assertSame(AgentDispatch::OUTCOME_DELIVERED, AgentDispatch::where('agent_name', 'gone-agent')->firstOrFail()->outcome);
     }
 
-    public function test_replay_force_that_stops_at_one_agent_leaves_the_next_one_for_a_plain_replay(): void
+    public function test_replay_force_runs_the_agent_after_a_failed_one_and_a_plain_replay_then_runs_only_the_failed_one(): void
     {
         $handler = new class implements DurableReaction, Handler
         {
-            public bool $boardDown = true;
+            public int $calls = 0;
 
             public function handle(ReactionTarget $target, AgentConfig $agent): void
             {
-                if ($this->boardDown) {
+                if (++$this->calls === 1) {
                     throw new \RuntimeException('board down');
                 }
             }
@@ -3501,10 +3501,10 @@ class BridgeCommandsTest extends TestCase
             $thrown = $e;
         }
         $this->assertSame('board down', $thrown?->getMessage());
-        $this->assertSame([null, null], AgentDispatch::orderBy('agent_name')->pluck('outcome')->all());
+        $this->assertSame([null, 'delivered'], AgentDispatch::orderBy('agent_name')->pluck('outcome')->all());
 
-        $handler->boardDown = false;
         $this->assertSame(0, Artisan::call('bridge:replay', ['id' => $event->id]));
+        $this->assertStringNotContainsString('for agent b-agent', Artisan::output());
         $this->assertSame(['delivered', 'delivered'], AgentDispatch::orderBy('agent_name')->pluck('outcome')->all());
     }
 
