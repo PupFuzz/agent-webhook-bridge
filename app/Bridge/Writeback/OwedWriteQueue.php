@@ -36,7 +36,8 @@ use Throwable;
  * IS the one just inserted, with no added latency, and a subject that owes an older write
  * applies that one first. There is no "is anything pending?" branch and no second apply path:
  * the ordering guarantee is a property of the table (FIFO by autoincrement `id` within a
- * subject), not of which caller got there first.
+ * subject), not of which caller got there first. A card's moves and its blocks share one such
+ * order ({@see lane}), under one lock.
  *
  * ⭐ A RATE LIMIT (408/429) STOPS THE SUBJECT, NOTHING ELSE. drain() catches a rate-limited
  * `RequestException`, records the attempt ({@see MAX_ATTEMPTS}, exponential from
@@ -53,7 +54,7 @@ use Throwable;
  * Declaring at the one place every row is born makes "an owed row has the watchdog and the
  * retry sweep behind it" a property of the insert, not of which way the apply failed.
  *
- * ⭐ ONE CONCURRENCY PRIMITIVE: a NON-BLOCKING per-subject `Cache::lock` around drain(), the
+ * ⭐ ONE CONCURRENCY PRIMITIVE: a NON-BLOCKING per-lane `Cache::lock` around drain(), the
  * shape `App\Bridge\Support\AfterResponseGate` takes for the job registry. A caller that loses
  * it returns at once (its row is already inserted), and every holder RE-CHECKS the subject
  * after releasing — without that re-check a row inserted by the loser after the holder's last
@@ -74,7 +75,7 @@ final class OwedWriteQueue
     public const BASE_BACKOFF_S = 60;
 
     /**
-     * The per-subject lock's TTL. It must outlive the slowest handle(), the promote scan, or two
+     * The per-lane lock's TTL. It must outlive the slowest handle(), the promote scan, or two
      * drains could apply one subject at once. `OwedWriteQueueTest` holds it above the scan's
      * candidate loop at its cap: two GitHub reads, the longest chain of reverts and one kanban
      * write per candidate, at their own timeouts. That product leaves out the release gate's
@@ -121,6 +122,15 @@ final class OwedWriteQueue
     }
 
     /**
+     * One key for every subject that a single {@see drain} applies together ({@see lane}): a caller
+     * with several subjects drains each lane once.
+     */
+    public static function laneKey(string $provider, string $scopeId, string $handler, string $debounceKey): string
+    {
+        return self::lane($provider, $scopeId, $handler, $debounceKey)[0];
+    }
+
+    /**
      * Record $target as owed for $event. IDEMPOTENT on `(subject, event)` ONLY WHILE that row
      * still exists — a concurrent insert of the same pending write, or a redelivery arriving
      * before it is applied, is a no-op. Once that row is applied and deleted, a later call for
@@ -141,7 +151,7 @@ final class OwedWriteQueue
         if ($this->find($subjectKey, (int) $event->id) !== null) {
             return;
         }
-        $this->purgeOnOverflow($subjectKey);
+        $this->purgeOnOverflow($subjectKey, self::laneKey((string) $event->provider, (string) $event->scope_id, $target->handler, $target->debounceKey));
 
         try {
             WritebackOwedWrite::query()->create([
@@ -164,26 +174,31 @@ final class OwedWriteQueue
     }
 
     /**
-     * Apply the subject's due rows, oldest first, until it is empty, its head is not yet due,
-     * or its head is rate-limited again. Non-blocking: a subject another caller is draining is
-     * left to that caller.
+     * Apply the due rows of the subject's lane ({@see lane}), oldest first, until it is empty, its
+     * head is not yet due, or its head is rate-limited again. Non-blocking: a lane another caller
+     * is draining is left to that caller.
      */
     public function drain(string $subjectKey): void
     {
+        $row = WritebackOwedWrite::query()->where('subject_key', $subjectKey)->first();
+        if ($row === null) {
+            return;
+        }
+        $lane = self::lane($row->provider, $row->scope_id, $row->handler, $row->debounce_key);
         do {
-            $lock = Cache::lock(self::lockKey($subjectKey), self::LEASE_S);
+            $lock = Cache::lock(self::lockKey($lane[0]), self::LEASE_S);
             if (! $lock->get()) {
                 return;
             }
             try {
-                $mayContinue = $this->drainLocked($subjectKey);
+                $mayContinue = $this->drainLocked($lane);
             } finally {
                 $lock->release();
             }
             // ⛔ THE RE-CHECK AFTER RELEASE. A caller that lost the lock above inserted its row
             // and returned trusting THIS holder to apply it; if that insert landed after this
             // holder's last head read, only this read can see it.
-        } while ($mayContinue && $this->dueHead($subjectKey) !== null);
+        } while ($mayContinue && $this->dueHead($lane) !== null);
     }
 
     /** The row owed for `(subject, event)`, or null when there is none (never queued, or applied). */
@@ -196,7 +211,8 @@ final class OwedWriteQueue
     }
 
     /**
-     * The scheduled sweep's pass: drain up to $maxSubjects subjects whose HEAD is due.
+     * The scheduled sweep's pass: drain up to $maxSubjects subjects whose HEAD is due. A
+     * card's moves and blocks count as one subject here ({@see laneHeads}).
      *
      * ⛔ NO SUBJECT IS STARVED, on three legs. (1) EACH SUBJECT IS ISOLATED, and the first
      * failure is rethrown only AFTER the pass — a throw that ended the pass would starve every
@@ -227,7 +243,7 @@ final class OwedWriteQueue
      */
     public function sweep(int $maxSubjects): int
     {
-        $due = fn () => $this->heads()
+        $due = fn () => $this->laneHeads()
             ->where(fn ($q) => $q->whereNull('not_before')->orWhere('not_before', '<=', now()));
 
         $reserved = $due()->whereNotNull('last_failed_at')
@@ -279,7 +295,7 @@ final class OwedWriteQueue
 
         $expired = 0;
         foreach ($aged as $row) {
-            $lock = Cache::lock(self::lockKey($row->subject_key), self::LEASE_S);
+            $lock = Cache::lock(self::lockKey(self::laneKey($row->provider, $row->scope_id, $row->handler, $row->debounce_key)), self::LEASE_S);
             if (! $lock->get()) {
                 continue;
             }
@@ -318,17 +334,19 @@ final class OwedWriteQueue
      * One drain under the lock. Returns false when it stopped because the subject refused
      * (a rate limit, or its agent config could not be read) — the caller must then not come
      * straight back — and true when it stopped because nothing is due.
+     *
+     * @param  non-empty-list<string>  $lane
      */
-    private function drainLocked(string $subjectKey): bool
+    private function drainLocked(array $lane): bool
     {
-        $row = $this->dueHead($subjectKey);
+        $row = $this->dueHead($lane);
         while ($row !== null) {
             $handler = $this->handlers->resolve($row->handler);
             if (! $handler instanceof DurableReaction) {
                 // The handler that owes this write is no longer registered as durable here —
                 // nothing can apply it, so waiting would only age it out later and quieter.
                 $this->giveUp($row, 'target_gone');
-                $row = $this->dueHead($subjectKey);
+                $row = $this->dueHead($lane);
 
                 continue;
             }
@@ -344,7 +362,7 @@ final class OwedWriteQueue
             }
             if ($agent === null) {
                 $this->giveUp($row, 'target_gone');
-                $row = $this->dueHead($subjectKey);
+                $row = $this->dueHead($lane);
 
                 continue;
             }
@@ -365,7 +383,7 @@ final class OwedWriteQueue
             }
 
             $row->delete();
-            $row = $this->dueHead($subjectKey);
+            $row = $this->dueHead($lane);
         }
 
         return true;
@@ -458,16 +476,16 @@ final class OwedWriteQueue
 
     /**
      * The (MAX_QUEUE_PER_SUBJECT + 1)th insert on one subject: give up EVERY row it owes in one
-     * alert and empty it, so the new row starts clean. Under the subject's lock, so a drain
+     * alert and empty it, so the new row starts clean. Under the lane's lock, so a drain
      * mid-apply is never reported as dropped; a subject someone is draining is left for the
      * next insert to purge.
      */
-    private function purgeOnOverflow(string $subjectKey): void
+    private function purgeOnOverflow(string $subjectKey, string $laneKey): void
     {
         if (WritebackOwedWrite::query()->where('subject_key', $subjectKey)->count() < self::MAX_QUEUE_PER_SUBJECT) {
             return;
         }
-        $lock = Cache::lock(self::lockKey($subjectKey), self::LEASE_S);
+        $lock = Cache::lock(self::lockKey($laneKey), self::LEASE_S);
         if (! $lock->get()) {
             return;
         }
@@ -543,10 +561,14 @@ final class OwedWriteQueue
         }
     }
 
-    /** The subject's oldest row, when it is due now. */
-    private function dueHead(string $subjectKey): ?WritebackOwedWrite
+    /**
+     * The lane's oldest row, when it is due now.
+     *
+     * @param  non-empty-list<string>  $lane
+     */
+    private function dueHead(array $lane): ?WritebackOwedWrite
     {
-        $head = WritebackOwedWrite::query()->where('subject_key', $subjectKey)->orderBy('id')->first();
+        $head = WritebackOwedWrite::query()->whereIn('subject_key', $lane)->orderBy('id')->first();
         if ($head === null || ($head->not_before !== null && $head->not_before->isFuture())) {
             return null;
         }
@@ -562,6 +584,33 @@ final class OwedWriteQueue
     private function heads()
     {
         return WritebackOwedWrite::query()->whereIn('id', WritebackOwedWrite::query()->selectRaw('MIN(id)')->groupBy('subject_key'));
+    }
+
+    /**
+     * The head row of every lane ({@see lane}) — {@see heads}, with a card's moves and blocks as one.
+     *
+     * @return Builder<WritebackOwedWrite>
+     */
+    private function laneHeads()
+    {
+        $card = "CASE WHEN handler IN ('".implode("', '", self::CARD_KEYED_HANDLERS)."') THEN debounce_key ELSE subject_key END";
+
+        return WritebackOwedWrite::query()->whereIn('id', WritebackOwedWrite::query()->selectRaw('MIN(id)')->groupByRaw("provider, scope_id, {$card}"));
+    }
+
+    /**
+     * The subjects that share one order with the row's, its own included: a card's moves and its
+     * blocks. A block pins the card ({@see PinGuard}), so either kind landing ahead of an older one
+     * of the other kind can have a move refused for good. The first key names the lane's lock.
+     *
+     * @return non-empty-list<string>
+     */
+    private static function lane(string $provider, string $scopeId, string $handler, string $debounceKey): array
+    {
+        return array_map(
+            static fn (string $name): string => self::subjectKey($provider, $scopeId, $name, $debounceKey),
+            in_array($handler, self::CARD_KEYED_HANDLERS, true) ? self::CARD_KEYED_HANDLERS : [$handler],
+        );
     }
 
     private static function lockKey(string $subjectKey): string

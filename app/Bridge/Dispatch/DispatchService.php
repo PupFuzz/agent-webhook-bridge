@@ -53,7 +53,8 @@ use Throwable;
  *        shared with the scheduled sweep (card#10849 / DL-440). A RATE LIMIT (408/429) is
  *        caught there and leaves the write queued: the dispatch is still marked delivered
  *        (answering 200), with a note saying the write is owed, and every other target, push
- *        and agent runs. Any OTHER durable failure propagates exactly as before → 5xx.
+ *        and agent runs. Any OTHER durable failure → 5xx, once every durable target of this
+ *        agent has been recorded and tried.
  *
  * NO DB::transaction wraps the loop (implementation requirement 2): each
  * agent's processed_at commit must persist as it happens, so a mid-loop 5xx +
@@ -401,7 +402,7 @@ final class DispatchService
         // Partition by durability (DL-009). A DurableReaction handler performs
         // a non-loss-tolerant side effect (e.g. a card-move writeback); its
         // failure must not be swallowed as a best-effort note. Durable handlers
-        // run FIRST so a durable throw short-circuits BEFORE any best-effort
+        // run FIRST so a durable failure is thrown BEFORE any best-effort
         // handler fires — a redelivery, where the upstream redelivers, then re-runs
         // the whole dispatch (durable handlers MUST be idempotent) without
         // re-amplifying best-effort pushes.
@@ -417,17 +418,11 @@ final class DispatchService
         }
 
         // Durable: treatment (D). A rate limit leaves the write OWED and is not a
-        // delivery failure; anything else propagates → 5xx, the dispatch stays
+        // delivery failure; anything else is thrown → 5xx, the dispatch stays
         // unprocessed (processed_at null), and the write stays owed either way —
         // retried by the subject's next event or the retry sweep, and by a
         // redelivery only where the upstream redelivers (GitHub never does, DL-183).
-        $owedNotes = [];
-        foreach ($durable as $durableTarget) {
-            $owedNote = $this->runDurable($durableTarget, $agent, $event, $provider, $scopeId);
-            if ($owedNote !== null) {
-                $owedNotes[] = $owedNote;
-            }
-        }
+        $owedNotes = $this->runDurable($durable, $agent, $event, $provider, $scopeId);
 
         // Best-effort: a throw is a recorded note, not a delivery failure.
         $note = null;
@@ -484,32 +479,61 @@ final class DispatchService
     }
 
     /**
-     * Apply one durable target the only way any durable write is applied (card#10849 /
-     * DL-440): record it as owed, then drain its subject. On the healthy path the drain
-     * applies — and deletes — the row just inserted, in this request, so what it adds is a
-     * few indexed queries on a table that is empty between requests. A subject that already owes an older write applies that one
-     * first; one whose head is rate-limited (or being drained by a concurrent request) leaves
-     * this write queued behind it.
+     * Apply the durable targets the only way any durable write is applied: record each as
+     * owed, then drain its subject. On the healthy path the drain applies — and deletes — the
+     * row just inserted, in this request, so what it adds is a few indexed queries on a table
+     * that is empty between requests. A subject that already owes an older write applies that
+     * one first; one whose head is rate-limited (or being drained by a concurrent request)
+     * leaves this write queued behind it.
+     *
+     * ALL ARE RECORDED BEFORE THE FIRST IS APPLIED, because a write that is not recorded is
+     * known to no retry. One that cannot be recorded throws at once: those before it stay owed.
      *
      * ⛔ NO BRANCH ON "IS ANYTHING PENDING?" and none on arming: the insert is unconditional,
-     * and the table's FIFO order is the whole ordering guarantee. A rate limit never escapes
-     * the drain; any other failure — including the insert itself — propagates → 5xx.
+     * and the table's order is the whole ordering guarantee. A rate limit never escapes the
+     * drain. Any other failure does, and the FIRST one is thrown once everything was drained.
      *
-     * Returns a note for the dispatch row when this delivery did NOT apply the write, else
-     * null.
+     * @param  list<ReactionTarget>  $targets
+     * @return list<string> a note for the dispatch row per write this delivery did NOT apply
      */
-    private function runDurable(ReactionTarget $target, AgentConfig $agent, WebhookEvent $event, string $provider, string $scopeId): ?string
+    private function runDurable(array $targets, AgentConfig $agent, WebhookEvent $event, string $provider, string $scopeId): array
     {
-        $subject = OwedWriteQueue::subjectKey($provider, $scopeId, $target->handler, $target->debounceKey);
-        $this->owed->enqueue($subject, $target, $agent, $event);
-        $this->owed->drain($subject);
-
-        $owed = $this->owed->find($subject, (int) $event->id);
-        if ($owed === null) {
-            return null;
+        $lanes = [];
+        foreach ($targets as $target) {
+            $subject = OwedWriteQueue::subjectKey($provider, $scopeId, $target->handler, $target->debounceKey);
+            $this->owed->enqueue($subject, $target, $agent, $event);
+            $lanes[OwedWriteQueue::laneKey($provider, $scopeId, $target->handler, $target->debounceKey)][$subject] = $target;
         }
 
-        return "owed write: {$target->handler} ({$target->debounceKey}) was not applied by this delivery — it is queued behind a rate-limited or in-progress write of the same subject, and the bridge retries it (attempts so far: {$owed->attempts}; card#10849)";
+        $failure = null;
+        $notes = [];
+        foreach ($lanes as $lane) {
+            try {
+                // The newest: an older one may already be applied by a concurrent drain.
+                $this->owed->drain(array_key_last($lane));
+            } catch (Throwable $e) {
+                if ($failure !== null) {
+                    Log::warning('bridge dispatch: a further durable write of this event failed — the delivery reports only the first failure', [
+                        'agent' => $agent->agentName, 'event' => $event->id, 'handler' => implode(', ', array_column($lane, 'handler')), 'target_id' => array_first($lane)->targetId,
+                    ] + RedactedErrorText::logContext($e));
+                }
+                $failure ??= $e;
+
+                continue;
+            }
+
+            foreach ($lane as $subject => $target) {
+                $owed = $this->owed->find($subject, (int) $event->id);
+                if ($owed !== null) {
+                    $notes[] = "owed write: {$target->handler} ({$target->debounceKey}) was not applied by this delivery — it is queued behind a rate-limited or in-progress write of the same subject or card, and the bridge retries it (attempts so far: {$owed->attempts}; card#10849)";
+                }
+            }
+        }
+        if ($failure !== null) {
+            throw $failure;
+        }
+
+        return $notes;
     }
 
     /**
