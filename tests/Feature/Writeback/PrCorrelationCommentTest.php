@@ -29,6 +29,7 @@ use RuntimeException;
 use Tests\Support\GitHubIssueCommentsStub;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\PreloadStub;
+use Tests\Support\PullRequestRepos;
 use Tests\TestCase;
 
 /**
@@ -1862,13 +1863,13 @@ class PrCorrelationCommentTest extends TestCase
     {
         return [
             'action' => $action,
-            'pull_request' => [
+            'pull_request' => PullRequestRepos::same([
                 'number' => $number,
                 'title' => $title,
                 'html_url' => 'https://github.com/'.self::REPO.'/pull/'.$number,
                 'head' => ['ref' => $head],
                 'base' => ['ref' => 'dev'],
-            ] + $extra + ['draft' => false],
+            ] + $extra + ['draft' => false]),
             'repository' => ['full_name' => self::REPO],
             'sender' => ['id' => 555],
         ];

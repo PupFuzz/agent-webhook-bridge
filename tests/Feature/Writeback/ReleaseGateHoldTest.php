@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\PreloadStub;
+use Tests\Support\PullRequestRepos;
 use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\Support\ScopeLookupStub;
 use Tests\TestCase;
@@ -224,7 +225,7 @@ class ReleaseGateHoldTest extends TestCase
         $card = new KanbanCardStub([5 => self::row($route === 'promote' ? 52 : 50)]);
         $sweep = [
             '*/tasks/search.json*' => Http::response(['data' => [self::row(52)], 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
         ];
         Http::fake($github + ($route === 'promote' ? $sweep : ScopeLookupStub::onMappedBoard(8)) + $this->kanbanStubs($card));

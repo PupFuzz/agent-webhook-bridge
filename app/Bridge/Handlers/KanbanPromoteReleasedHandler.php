@@ -19,6 +19,7 @@ use App\Bridge\Writeback\MappedBoardGuard;
 use App\Bridge\Writeback\PinGuard;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
+use App\Bridge\Writeback\PullRequestOrigin;
 use App\Bridge\Writeback\ReleaseGateHold;
 use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\TrackedRefKind;
@@ -461,6 +462,18 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
 
         if (isset($rateLimited[self::SOURCE_KANBAN])) {
             return false;   // kanban already refused this run — no further call to it
+        }
+
+        if ($pr['from_fork']) {
+            // Said, because no later release promotes this card either: a person has to move it.
+            $this->alerts->warnAndNotify(
+                'promote_released.pr_from_fork',
+                'kanban_promote_released: '.PullRequestOrigin::IGNORED.' — skipping card (move it to Released by hand)',
+                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber],
+                $repo, 'promote_on_release', $cardId, 'promote_pr_from_fork',
+            );
+
+            return false;
         }
 
         try {
