@@ -196,7 +196,7 @@ The middleware loads the per-`(provider, scope)` HMAC secret from:
 <bridge.secret_dir>/<provider>/webhook-secret-scope-<scope>
 ```
 
-For API-provisionable providers, `bridge:provision` writes this file before creating the subscription. For GitHub, `php artisan bridge:init` creates the file ([`install.md`](install.md) § *4. Agent files: bridge:init*). For any other provider, write the secret manually:
+For API-provisionable providers, `bridge:provision` writes this file before creating the subscription, or uses the one that is there. For GitHub, `php artisan bridge:init` creates the file ([`install.md`](install.md) § *4. Agent files: bridge:init*). For any other provider, write the secret manually:
 
 ```bash
 mkdir -p "$BRIDGE_SECRET_DIR/your_provider"

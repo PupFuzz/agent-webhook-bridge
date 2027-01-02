@@ -8,6 +8,7 @@ use App\Bridge\Provision\WebhookProvisioner;
 use App\Bridge\Support\ReceiverUrl;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Support\UrlValidator;
+use Closure;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Artisan;
@@ -623,7 +624,114 @@ class ProvisionTest extends TestCase
             // expected (Http throw on 422)
         }
 
-        // The secret written before the create must be removed so a re-run starts clean.
+        // kanban refused it, so it holds no webhook with this secret.
+        $this->assertFileDoesNotExist(SecretPath::for($this->dir, 'kanban', '5'));
+    }
+
+    /** @return array<string, array{Closure(): mixed}> */
+    public static function unconfirmedCreates(): array
+    {
+        return [
+            'the answer is lost' => [fn () => Http::failedConnection('cURL error 28: Operation timed out')],
+            'a server error' => [fn () => Http::response(['error' => 'boom'], 502)],
+        ];
+    }
+
+    /** kanban may hold the webhook after either, and the next run must find its secret here. */
+    #[DataProvider('unconfirmedCreates')]
+    public function test_a_create_that_was_not_refused_keeps_the_secret_and_the_next_run_uses_it(Closure $answer): void
+    {
+        $sent = [];
+        Http::fake(function (Request $r) use ($answer, &$sent) {
+            if ($r->method() === 'GET') {
+                return Http::response(['data' => []]);
+            }
+            $sent[] = $r['secret'];
+
+            return count($sent) === 1 ? $answer() : Http::response(['data' => ['id' => 7]]);
+        });
+
+        $this->artisan('bridge:provision')->assertExitCode(1);
+        $this->assertSame($sent[0], File::get(SecretPath::for($this->dir, 'kanban', '5')));
+
+        $this->artisan('bridge:provision')->assertExitCode(0);
+        $this->assertSame([$sent[0], $sent[0]], $sent);
+    }
+
+    public function test_a_create_with_the_secret_already_here_says_so_and_names_the_file(): void
+    {
+        $this->putSecret('the-old-webhooks-secret');
+        Http::fake(fn (Request $r) => Http::response(['data' => $r->method() === 'GET' ? [] : ['id' => 7]]));
+
+        $this->assertSame(0, Artisan::call('bridge:provision'));
+
+        $this->assertStringContainsString('CREATED — webhook id=7', $out = Artisan::output());
+        $this->assertStringContainsString('the existing secret file '.SecretPath::for($this->dir, 'kanban', '5').' was used, so the secret is NOT new', $out);
+        $this->assertStringNotContainsString('the-old-webhooks-secret', $out);
+    }
+
+    public function test_a_create_with_a_new_secret_names_no_existing_file(): void
+    {
+        Http::fake(fn (Request $r) => Http::response(['data' => $r->method() === 'GET' ? [] : ['id' => 7]]));
+
+        $this->assertSame(0, Artisan::call('bridge:provision'));
+
+        $this->assertStringContainsString('CREATED — webhook id=7', $out = Artisan::output());
+        $this->assertStringNotContainsString('existing secret file', $out);
+    }
+
+    public function test_a_create_that_kanban_refuses_leaves_a_secret_this_run_did_not_write(): void
+    {
+        $this->putSecret('the-old-webhooks-secret');
+        Http::fake(fn (Request $r) => $r->method() === 'GET'
+            ? Http::response(['data' => [['id' => 3, 'url' => 'https://old.example.com/webhooks/kanban?b=5', 'active' => true]]])
+            : Http::response(['error' => 'boom'], 422));
+
+        $this->artisan('bridge:provision')->assertExitCode(1);
+
+        Http::assertSent(fn (Request $r) => $r->method() === 'POST' && $r['secret'] === 'the-old-webhooks-secret');
+        $this->assertSame('the-old-webhooks-secret', File::get(SecretPath::for($this->dir, 'kanban', '5')));
+    }
+
+    /** @param  array<string, bool>  $options */
+    #[DataProvider('provisioningModes')]
+    public function test_no_webhook_is_created_over_a_secret_file_this_run_may_not_use(array $options): void
+    {
+        $this->putSecret('the-old-webhooks-secret');
+        $path = SecretPath::for($this->dir, 'kanban', '5');
+        chmod($path, 0o644);
+        Http::fake(['*' => Http::response(['data' => []])]);
+
+        $exit = Artisan::call('bridge:provision', $options);
+
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('NOT CREATED', $out = Artisan::output());
+        $this->assertStringContainsString('group/world-readable (mode 0644)', $out);
+        $this->assertOnlyReadUpstream();
+        $this->assertSame('the-old-webhooks-secret', File::get($path));
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function answersThatAreNotAWebhookList(): array
+    {
+        return [
+            'no data' => [['status' => 'ok']],
+            'data that is not a list' => [['data' => ['id' => 3]]],
+            'a row that is not an object' => [['data' => ['x']]],
+            'not JSON' => ['<html>Sign in</html>'],
+        ];
+    }
+
+    #[DataProvider('answersThatAreNotAWebhookList')]
+    public function test_an_answer_that_is_not_a_webhook_list_stops_the_run(mixed $body): void
+    {
+        Http::fake(['*' => Http::response($body)]);
+
+        $exit = Artisan::call('bridge:provision');
+
+        $this->assertSame(1, $exit);
+        $this->assertStringContainsString('the answer is not a list of webhooks', Artisan::output());
+        $this->assertOnlyReadUpstream();
         $this->assertFileDoesNotExist(SecretPath::for($this->dir, 'kanban', '5'));
     }
 

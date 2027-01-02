@@ -13,7 +13,10 @@
 import './live-state-guard.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { scrubSnippet, relayBridgeResponse, deriveMeta, boardToolsTransport, httpRoundTrip, errorDetail, redactUrl } from '../channel-lib.mjs';
 
 // ---------------------------------------------------------------------------
@@ -243,6 +246,24 @@ test('redactUrl: origin and path only — never userinfo, query or fragment; a f
   assert.equal(redactUrl('http://u:hunter2@SECRETTAIL@127.0.0.1:8787/agent-tools/call?token=SECRETQ#frag'), 'http://127.0.0.1:8787/agent-tools/call');
   assert.equal(redactUrl('http://u:pa/SECRETTAIL@127.0.0.1/x'), redactUrl('not a url'));
   assert.doesNotMatch(redactUrl('http://u:pa/SECRETTAIL@127.0.0.1/x'), /SECRETTAIL|u:pa/);
+});
+
+test('boardToolsTransport: a token file that cannot be read is invalid, named with its error code, and never falls back', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'token-file-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const transport = (file) => boardToolsTransport({ BRIDGE_TOOLS_ENDPOINT: 'http://x', BRIDGE_TOOLS_TOKEN_FILE: file, BRIDGE_CHANNEL_TOKEN: 'fallback' });
+
+  const absent = path.join(dir, 'absent');
+  assert.deepEqual(transport(absent), { kind: 'invalid', why: `BRIDGE_TOOLS_TOKEN_FILE could not be read (${absent}): ENOENT` });
+  assert.deepEqual(transport(dir), { kind: 'invalid', why: `BRIDGE_TOOLS_TOKEN_FILE could not be read (${dir}): EISDIR` });
+
+  const pasted = transport('pasted-sample-token');
+  assert.equal(pasted.kind, 'invalid');
+  assert.doesNotMatch(pasted.why, /pasted-sample-token/);
+
+  const readable = path.join(dir, 'token');
+  fs.writeFileSync(readable, 'from-file\n');
+  assert.deepEqual(transport(readable), { kind: 'http', url: 'http://x', token: 'from-file' });
 });
 
 test('boardToolsTransport: an endpoint that does not parse, or carries userinfo, is invalid and never quoted', () => {
