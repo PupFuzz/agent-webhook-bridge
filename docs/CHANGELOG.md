@@ -14,10 +14,18 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
   - Pull requests from a branch of the repository itself, Dependabot's included, work as before.
   - **What you do by hand now:** move the card of an outside contribution yourself, also after the merge. Or push the contribution to a branch of the repository and open the pull request from there.
   - **Where you see it:** in `bridge:inspect` the delivery is `dropped`, with the reason that the pull request does not come from this repository. `bridge:reconcile` prints the same reason for the card and skips it. When a release promotes cards, a card in Shipped whose released pull request came from a fork stays there, with a warning and one alert, `promote_pr_from_fork`.
-  - **Not covered: reverting such a pull request.** GitHub then copies the outsider's branch name and title into your repository, and the revert can move the card they name to review. Read both before you press Revert (`docs/writeback.md`, *Not covered*). Reverts of your own pull requests work as before.
+  - The revert of such a pull request changes no board either: card#16410, below.
   - **Not covered: issues.** An outsider's issue can still create, rename or move its own card where those settings are on. A merged pull request from a fork that says `Closes #12` closes issue 12, which can move the card of that issue.
   - The bridge no longer comments on a merged pull request from a fork to say that no card moved.
   - There is no setting, no migration and nothing to do on an install. A custom classifier that moves cards must ask `PullRequestOrigin::isFork()` itself (`docs/customization.md`).
+- **card#16410 / DL-DLNUM** (#PRNUM) — **Reverting a pull request from a fork no longer changes a board.** When you press *Revert* on a merged pull request, GitHub makes a branch in your repository that carries the original's branch name, and a pull request that quotes its title. So after a stranger's contribution was merged and reverted, the names the stranger chose could start a card, move it to review, or mark it as blocked. The bridge now asks GitHub for the original pull request first. If it came from a fork, no card changes. A revert of a revert is followed to the first pull request.
+  - Reverts of your own pull requests, and reverts of those, work as before.
+  - **If the original cannot be read, no card moves,** and the log and one alert say so (`revert_source_guard.refused`). Move the card by hand. After a short failure of GitHub the bridge tries again by itself.
+  - **Before you upgrade:** the GitHub token of each mapped repository needs read access to pull requests. Without it a revert moves no card, your own included. After the upgrade `bridge:check` asks for it.
+  - `bridge:reconcile` and the step that moves shipped cards to Released follow the same rule.
+  - **Not covered:** a revert made by hand with `git revert` on a branch with another name. If its title quotes the stranger's title, it can name a card.
+  - A classifier of your own that moves cards has to pass the number on (`docs/customization.md`).
+  - The lock that stops two runs of the same write from overlapping now lasts up to 50 minutes instead of 30, so that it outlives the added reads of a release run. You see it only if the bridge is killed in the middle of a write: the next try for that card waits that much longer.
 
 ### Fixed
 
