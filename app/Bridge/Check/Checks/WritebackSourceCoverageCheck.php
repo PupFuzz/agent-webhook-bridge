@@ -163,7 +163,7 @@ final class WritebackSourceCoverageCheck implements Check
             return null;   // not a DL card
         }
         $source = $refs->sourceFor($payload, is_string($card['external_link'] ?? null) ? $card['external_link'] : null);
-        if ($source === null ? $lookupRepos !== [] && ! $shared : in_array($source, $lookupRepos, true)) {
+        if (self::isFoundByDlNumber($source, $lookupRepos, $shared)) {
             return null;
         }
 
@@ -186,6 +186,14 @@ final class WritebackSourceCoverageCheck implements Check
             ? "dl_number, but the repos mapped to this board ({$mapped}) name it only in `boards`"
             : 'source='.UntrustedText::forOperator($source).', which names this board only in `boards`').self::ONLY_BY_CARD_ID)
             ->withDetail("the bridge looks a DL number up only on the `board_id` of a pull request's repo, never on its `boards`");
+    }
+
+    /** @param  list<?string>  $lookupRepos */
+    private static function isFoundByDlNumber(?string $source, array $lookupRepos, bool $shared): bool
+    {
+        return $source === null
+            ? $lookupRepos !== [] && ! $shared
+            : in_array($source, $lookupRepos, true);
     }
 
     /**
