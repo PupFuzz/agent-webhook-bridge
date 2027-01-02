@@ -281,16 +281,36 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
     #[DataProvider('forkOrigins')]
     public function test_a_shipped_card_that_tracks_a_merged_pull_request_from_a_fork_is_not_promoted(string $build): void
     {
+        $this->promoteBesideAForkCandidate($build, 'ahead');
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => ($ctx['catalog_id'] ?? null) === 'promote_released.pr_from_fork'
+            && ($ctx['card_id'] ?? null) === 5 && ($ctx['pr'] ?? null) === 103 && str_contains($msg, PullRequestOrigin::IGNORED))->once();
+        Http::assertSent(fn (Request $r) => $this->isAlertPush($r) && str_contains($r->body(), 'promote_pr_from_fork'));
+    }
+
+    /** The alert is sent once per repo and reason, so one sent too early would silence the one that is due. */
+    #[DataProvider('forkOrigins')]
+    public function test_a_fork_candidate_that_is_not_on_main_yet_is_skipped_without_a_warning(string $build): void
+    {
+        $this->promoteBesideAForkCandidate($build, 'diverged');
+
+        Log::shouldNotHaveReceived('warning');
+        Http::assertNotSent(fn (Request $r) => $this->isAlertPush($r));
+    }
+
+    /** Runs the scan over card 5, whose pull request came from a fork, and card 7, whose did not and is on main. */
+    private function promoteBesideAForkCandidate(string $build, string $compareStatus): void
+    {
         $this->writeWritebackWithAlert(['promote_on_release' => true]);
         $this->fakeBoard([
-            ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/103']],
-            ['id' => 7, 'board_id' => 8, 'workflow_stage_id' => 52, 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/100']],
+            ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/103']],
+            ['id' => 7, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/100']],
         ], [
             self::ALERT_URL.'*' => Http::response('ok'),
             'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::$build(
                 ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']],
             )),
-            'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => 'ahead']),
+            'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => $compareStatus]),
         ]);
         Log::spy();
 
@@ -298,9 +318,6 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
 
         $this->assertNotMoved(5);
         $this->assertMoved(7, 53);   // control: a pull request from this repository still promotes
-        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => ($ctx['catalog_id'] ?? null) === 'promote_released.pr_from_fork'
-            && ($ctx['card_id'] ?? null) === 5 && ($ctx['pr'] ?? null) === 103 && str_contains($msg, PullRequestOrigin::IGNORED))->once();
-        Http::assertSent(fn (Request $r) => $this->isAlertPush($r) && str_contains($r->body(), 'promote_pr_from_fork'));
     }
 
     /**

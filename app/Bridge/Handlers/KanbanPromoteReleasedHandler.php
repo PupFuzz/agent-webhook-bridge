@@ -420,17 +420,6 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
         if ($pr['merged'] !== true) {
             return false;   // genuinely still open / closed-unmerged — QUIET, the normal negative
         }
-        if ($pr['from_fork']) {
-            // Said, because no later release promotes this card either: a person has to move it.
-            $this->alerts->warnAndNotify(
-                'promote_released.pr_from_fork',
-                'kanban_promote_released: '.PullRequestOrigin::IGNORED.' — skipping card (move it to Released by hand)',
-                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber],
-                $repo, 'promote_on_release', $cardId, 'promote_pr_from_fork',
-            );
-
-            return false;
-        }
         if ($pr['merge_commit_sha'] === '') {
             $this->skipUnverifiable($repo, $cardId, $prNumber, 'promote_merged_without_merge_sha');
 
@@ -473,6 +462,18 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
 
         if (isset($rateLimited[self::SOURCE_KANBAN])) {
             return false;   // kanban already refused this run — no further call to it
+        }
+
+        if ($pr['from_fork']) {
+            // Said, because no later release promotes this card either: a person has to move it.
+            $this->alerts->warnAndNotify(
+                'promote_released.pr_from_fork',
+                'kanban_promote_released: '.PullRequestOrigin::IGNORED.' — skipping card (move it to Released by hand)',
+                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber],
+                $repo, 'promote_on_release', $cardId, 'promote_pr_from_fork',
+            );
+
+            return false;
         }
 
         try {
