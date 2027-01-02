@@ -79,7 +79,9 @@ class OwedWriteQueueTest extends TestCase
 
         $this->behaviour = static function (): void {};
         $this->handlers = new HandlerRegistry;
-        $this->handlers->register('probe_write', $this->probe());
+        foreach (['probe_write', 'kanban_move_card', 'kanban_block_reason'] as $name) {
+            $this->handlers->register($name, $this->probe());
+        }
     }
 
     protected function tearDown(): void
@@ -518,6 +520,30 @@ class OwedWriteQueueTest extends TestCase
         $this->assertNull($drained, 'the failing head still fails the pass');
     }
 
+    public function test_blocks_that_wait_for_a_move_take_no_slot_of_the_sweep(): void
+    {
+        $this->rateLimitFirst(retryAfter: null);
+        $this->oweOn('5', 'move', 'kanban_move_card');
+        $this->queue()->drain(OwedWriteQueue::subjectKey('kanban', '5', 'kanban_move_card', '5'));
+        $this->oweOn('5', 'block', 'kanban_block_reason');
+        $this->oweOn('probe-healthy', 'healthy');
+
+        $this->assertSame(1, $this->queue()->sweep(1));
+
+        $this->assertSame(['healthy'], $this->applied);
+    }
+
+    public function test_a_block_waits_only_for_an_older_move_of_its_own_card(): void
+    {
+        $this->oweOn('6', 'other card', 'kanban_move_card');
+        $this->oweOn('5', 'block', 'kanban_block_reason');
+        $this->oweOn('5', 'later move', 'kanban_move_card');
+
+        $this->queue()->drain(OwedWriteQueue::subjectKey('kanban', '5', 'kanban_block_reason', '5'));
+
+        $this->assertSame(['block'], $this->applied);
+    }
+
     /**
      * Two requests owing their subjects' first writes at once both see no instance and both
      * insert; `scheduled_jobs.name` is unique, so the loser's insert is refused. The instance
@@ -630,15 +656,15 @@ class OwedWriteQueueTest extends TestCase
     }
 
     /** Insert one owed write on ANOTHER subject (its own target id), without draining it. */
-    private function oweOn(string $targetId, string $tag): void
+    private function oweOn(string $targetId, string $tag, string $handler = 'probe_write'): void
     {
         $event = WebhookEvent::query()->create([
             'delivery_id' => 'owed-'.(++$this->deliveries),
             'provider' => 'kanban', 'scope_id' => '5', 'event_type' => 'task.moved', 'payload' => [],
         ]);
         $this->queue()->enqueue(
-            OwedWriteQueue::subjectKey('kanban', '5', 'probe_write', $targetId),
-            ReactionTarget::make('probe_write', $targetId, payload: ['tag' => $tag]),
+            OwedWriteQueue::subjectKey('kanban', '5', $handler, $targetId),
+            ReactionTarget::make($handler, $targetId, payload: ['tag' => $tag]),
             AgentConfig::load('prod-agent', $this->dir),
             $event,
         );

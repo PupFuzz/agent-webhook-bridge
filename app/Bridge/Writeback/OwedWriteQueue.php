@@ -18,6 +18,7 @@ use App\Bridge\Support\SubscriptionRegistry;
 use App\Models\WebhookEvent;
 use App\Models\WritebackOwedWrite;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
@@ -36,7 +37,8 @@ use Throwable;
  * IS the one just inserted, with no added latency, and a subject that owes an older write
  * applies that one first. There is no "is anything pending?" branch and no second apply path:
  * the ordering guarantee is a property of the table (FIFO by autoincrement `id` within a
- * subject), not of which caller got there first.
+ * subject), not of which caller got there first. One order spans two subjects: a card's block
+ * waits for its older moves ({@see withoutWaitingBlocks}).
  *
  * ⭐ A RATE LIMIT (408/429) STOPS THE SUBJECT, NOTHING ELSE. drain() catches a rate-limited
  * `RequestException`, records the attempt ({@see MAX_ATTEMPTS}, exponential from
@@ -227,7 +229,7 @@ final class OwedWriteQueue
      */
     public function sweep(int $maxSubjects): int
     {
-        $due = fn () => $this->heads()
+        $due = fn () => self::withoutWaitingBlocks($this->heads())
             ->where(fn ($q) => $q->whereNull('not_before')->orWhere('not_before', '<=', now()));
 
         $reserved = $due()->whereNotNull('last_failed_at')
@@ -543,10 +545,10 @@ final class OwedWriteQueue
         }
     }
 
-    /** The subject's oldest row, when it is due now. */
+    /** The subject's oldest row, when it is due now and waits for no other subject. */
     private function dueHead(string $subjectKey): ?WritebackOwedWrite
     {
-        $head = WritebackOwedWrite::query()->where('subject_key', $subjectKey)->orderBy('id')->first();
+        $head = self::withoutWaitingBlocks(WritebackOwedWrite::query()->where('subject_key', $subjectKey))->orderBy('id')->first();
         if ($head === null || ($head->not_before !== null && $head->not_before->isFuture())) {
             return null;
         }
@@ -562,6 +564,26 @@ final class OwedWriteQueue
     private function heads()
     {
         return WritebackOwedWrite::query()->whereIn('id', WritebackOwedWrite::query()->selectRaw('MIN(id)')->groupBy('subject_key'));
+    }
+
+    /**
+     * Leave out every block of a card that still owes an older move. A blocked card is pinned
+     * ({@see PinGuard}), so a block that lands first has the move refused for good when it is retried.
+     *
+     * @param  Builder<WritebackOwedWrite>  $rows
+     * @return Builder<WritebackOwedWrite>
+     */
+    private static function withoutWaitingBlocks(Builder $rows): Builder
+    {
+        return $rows->whereNot(fn (Builder $row) => $row
+            ->where('handler', 'kanban_block_reason')
+            ->whereExists(fn (QueryBuilder $move) => $move
+                ->from('writeback_owed_writes', 'move')
+                ->where('move.handler', 'kanban_move_card')
+                ->whereColumn('move.provider', 'writeback_owed_writes.provider')
+                ->whereColumn('move.scope_id', 'writeback_owed_writes.scope_id')
+                ->whereColumn('move.debounce_key', 'writeback_owed_writes.debounce_key')
+                ->whereColumn('move.id', '<', 'writeback_owed_writes.id')));
     }
 
     private static function lockKey(string $subjectKey): string

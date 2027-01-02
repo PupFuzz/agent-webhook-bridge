@@ -129,6 +129,19 @@ class OwedWriteDispatchTest extends TestCase
         Http::assertNotSent(fn (Request $r) => str_starts_with($r->url(), self::ALERT_URL));
     }
 
+    public function test_a_failed_durable_write_still_runs_the_other_durable_one_and_no_push(): void
+    {
+        $this->app->make(HandlerRegistry::class)->register('kanban_move_card', new RecordingDurableHandler('move', throw: true));
+        $this->githubAgent('agent-a');
+        $this->fake($this->card(48));
+
+        $this->postGithub(['with_probes' => true], 'gh-failed-1')->assertStatus(500);
+
+        $this->assertSame(['move', 'durable-probe'], HandlerRecorder::$calls);
+        $this->assertNull(AgentDispatch::query()->sole()->processed_at);
+        $this->assertSame('kanban_move_card', WritebackOwedWrite::query()->sole()->handler);
+    }
+
     // --- §10.3: inline recovery on the subject's next live event ---
 
     public function test_the_next_live_event_for_the_subject_applies_the_owed_write_inline_with_no_scheduler(): void

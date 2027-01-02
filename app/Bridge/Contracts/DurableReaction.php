@@ -15,7 +15,8 @@ namespace App\Bridge\Contracts;
  * recorded as owed first, and deleted once handle() returns. A RATE-LIMITED
  * `RequestException` (408/429, `RefusalContext::isRateLimited()`) is caught there and the
  * write stays owed — the delivery acks 200 and the bridge retries it itself, in order,
- * per subject. Anything else PROPAGATES (→ 5xx) exactly as before.
+ * per subject. Anything else makes the delivery answer 5xx, once the event's other durable
+ * targets were tried too: no target may rely on an earlier one having succeeded.
  *
  * Durability is a property of the HANDLER (operator-registered), never of the
  * ReactionTarget (classifier-emitted, attacker-influenceable) — so the classify
