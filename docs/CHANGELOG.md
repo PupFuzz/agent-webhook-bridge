@@ -25,6 +25,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#16349** (#1300) — **Internal only: the tests of the check for secrets in documentation examples are repaired.** Some of them missed the fault they are for: for example, one compared an empty text with the sample taken from release v0.79.0, and one did not notice a wrong section name in the check's message. Repeated tests are now rows of one table. Only tests changed; the check finds and accepts the same as before, and there is nothing to do.
 - **card#16349** (#1302) — **Internal only: the tests of one repo's mapping in `writeback.json` now have their own file, `WritebackMappingParserTest`.** Each test of a refusal now names the message it expects, so a refusal for another reason no longer passes it. Only tests changed, so nothing changes for users.
 
+### Fixed
+
+- **card#16332** (#PRNUM) — **Four places where the bridge hid a message, dropped a recipient or gave a wrong value are repaired.**
+  - **New messages are shown again after `BRIDGE_INBOX_LAYOUT` goes back to `shared`.** `bridge:inbox --agent`, `bridge:stats --agent`, the standup digest and the idle nudge kept reading the old `inbox-<agent>.jsonl`, which gets no new messages. On an install that switched back earlier, the messages hidden since then appear at the first read, and what is still unread in the old file is no longer shown.
+  - **A `TO:` or `FROM:` line with a character such as ✅ is read to its end.** Before, the line was cut inside the character, so a recipient named after it was dropped and the rest could be read as a line of its own.
+  - **`bridge:writeback-exposure --pull-sample=<N>` reads up to N pull requests when N is above 100.** It read at most 100, because GitHub returns no more on one page, and still printed the larger number. Each 100 now cost one request for each mapping.
+  - **A custom scheduled job gets the time of its previous run in `$ctx->lastRunAt`,** and `null` on its first run. It always got the time of the current run.
+
 ## [0.118.0] - 2027-01-01
 
 **Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:
