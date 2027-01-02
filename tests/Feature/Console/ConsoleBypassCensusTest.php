@@ -222,8 +222,6 @@ class ConsoleBypassCensusTest extends TestCase
             'NullOutput discards every write and holds no stream'],
         'Console/Commands/Bridge/InitCommand.php::plannedFiles#1' => ['::dump()', self::NOT_A_TERMINAL_WRITE,
             'Symfony\\Component\\Yaml\\Yaml::dump(): it returns the YAML text, which becomes the content of the agent file'],
-        'Console/Commands/Bridge/ProvisionToolsCommand.php::writeSecret#1' => ['file_put_contents(undecidable: $path)', self::UNDECIDABLE_RULED_BY_READING,
-            "its one caller passes the agent's board-tools token path under the secret dir, touched and chmod 0600 before the write"],
         'Console/Commands/Bridge/ToolsCallCommand.php::(file scope)#1' => ['literal: STDOUT', self::NOT_A_TERMINAL_WRITE,
             'the $description prose'],
         'Console/Commands/Bridge/ToolsCallCommand.php::diag#1' => ['fwrite(undecidable: $io->err())', self::UNDECIDABLE_RULED_BY_READING,

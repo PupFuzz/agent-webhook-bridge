@@ -394,6 +394,101 @@ class SecretScrubberTest extends TestCase
     }
 
     /**
+     * Asserted on the whole result: a redaction that leaves the tail of the value standing still
+     * prints `[REDACTED]`.
+     *
+     * @return array<string, array{0: string, 1: string}>
+     */
+    public static function quotedValues(): array
+    {
+        return [
+            'key=value' => ['refused password="CANARY" for svc', 'refused password=[REDACTED] for svc'],
+            'key=value with a space in the value' => ['password="CANARY one CANARY" for svc', 'password=[REDACTED] for svc'],
+            'key=value with an ampersand in the value' => ['password="CANARY&CANARY"&board=8', 'password=[REDACTED]&board=8'],
+            'key=value with an escaped quote in the value' => ['password="CANARY\\"CANARY" for svc', 'password=[REDACTED] for svc'],
+            'key=value opening with JSON punctuation' => ['password="},CANARY" for svc', 'password=[REDACTED] for svc'],
+            'key=value with no closing quote' => ["password=\"CANARY one CANARY\nnext line", "password=[REDACTED]\nnext line"],
+            'header name' => ['X-Api-Key: "CANARY" refused', 'X-Api-Key: [REDACTED] refused'],
+            'header name with a scheme before the quote' => ['Authorization: Bearer "CANARY" refused', 'Authorization: [REDACTED] refused'],
+            'header name with a scheme and a no-break space' => ["Authorization: Bearer\u{00A0}\"CANARY\" refused", 'Authorization: [REDACTED] refused'],
+            'bearer' => ['sent Bearer "CANARY" upstream', 'sent Bearer [REDACTED] upstream'],
+            'basic' => ['sent Basic "svc:CANARY CANARY" upstream', 'sent Basic [REDACTED] upstream'],
+        ];
+    }
+
+    #[DataProvider('quotedValues')]
+    public function test_text_redacts_a_quoted_value(string $text, string $expected): void
+    {
+        $this->assertSame($expected, SecretScrubber::text($text));
+    }
+
+    #[DataProvider('quotedValues')]
+    public function test_text_redacts_a_quoted_value_inside_a_json_body(string $text, string $expected): void
+    {
+        $body = json_encode(['error' => $text, 'card_id' => 5]);
+        $this->assertIsString($body);
+
+        $scrubbed = SecretScrubber::text($body);
+
+        $this->assertStringNotContainsString('CANARY', $scrubbed);
+        $decoded = json_decode($scrubbed, true);
+        $this->assertIsArray($decoded, 'the redaction took a quote that delimits the JSON');
+        $this->assertSame(5, $decoded['card_id']);
+        $this->assertStringContainsString('[REDACTED]', $decoded['error']);
+    }
+
+    public function test_a_quoted_value_inside_a_json_body_ends_at_its_closing_quote(): void
+    {
+        $this->assertSame(
+            '{"error":"password=[REDACTED] for svc"}',
+            SecretScrubber::text('{"error":"password=\\"CANARY one CANARY\\" for svc"}'),
+        );
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function credentialsAfterAQuotedName(): array
+    {
+        return [
+            'bearer after a quoted bearer' => ['{"error":"expected \\"Bearer \\" prefix, got \\"Bearer CANARY1\\""}'],
+            'basic after a quoted bearer' => ['{"error":"header must start with \\"Bearer \\", got \\"Basic CANARY1\\""}'],
+            'bearer after a quoted key' => ['{"error":"use \\"token=\\" in the query, not \\"Bearer CANARY1\\""}'],
+            'github token scheme after a quoted bearer' => ['{"error":"not \\"Bearer \\" but \\"token CANARY0123456789\\""}'],
+            'a scheme split from its value by a newline' => ["use token=\" and Bearer\nCANARY1"],
+        ];
+    }
+
+    /** A quoted name opens no value, and must not hide the scheme word of the credential after it. */
+    #[DataProvider('credentialsAfterAQuotedName')]
+    public function test_text_redacts_a_credential_that_follows_a_quoted_name(string $text): void
+    {
+        $this->assertStringNotContainsString('CANARY', SecretScrubber::text($text));
+    }
+
+    /** The quote after the key or scheme closes the JSON string here, so there is no value to redact. */
+    public function test_a_quote_that_closes_a_json_string_is_not_taken_for_an_opening_one(): void
+    {
+        foreach ([
+            '{"error":"missing token:","card_id":5}',
+            '{"error":"missing token=", "card_id":5}',
+            '{"errors":[{"error":"expected Bearer "},{"error":"invalid stage"}]}',
+            '{"error":"missing token="}',
+            "{\n  \"error\": \"missing token:\",\n  \"card_id\": 5\n}",
+            'password="" was refused',
+        ] as $body) {
+            $this->assertSame($body, SecretScrubber::text($body));
+        }
+    }
+
+    /** The accepted cost of the quoted value: in prose, a closing quote reads as an opening one. */
+    public function test_a_closing_quote_in_prose_takes_the_rest_of_the_line(): void
+    {
+        $this->assertSame(
+            "must start with \"Bearer [REDACTED]\nnext line",
+            SecretScrubber::text("must start with \"Bearer \" prefix\nnext line"),
+        );
+    }
+
+    /**
      * ⛔ A STATED BOUND THAT WAS BEING RELIED ON UNSTATED (card#9528 R2 review): `<` AND `>`
      * END THE EMBEDDED-URL RUN.
      *

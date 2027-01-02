@@ -7,6 +7,7 @@ use App\Bridge\Exceptions\HandlerException;
 use App\Bridge\Handlers\SpawnDetachedHandler;
 use App\Bridge\Support\AgentConfig;
 use Illuminate\Support\Facades\File;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\PastedTokenFixture;
 use Tests\TestCase;
 
@@ -130,7 +131,7 @@ class SpawnDetachedHandlerTest extends TestCase
         }
 
         $this->assertFileExists($marker);
-        $this->assertFileExists($this->dir.'/state/spawn-job1.log');   // default log path
+        $this->assertFileExists($this->dir.'/state/spawn/job1.log');   // default log path
     }
 
     public function test_argv_has_no_shell_injection_surface(): void
@@ -163,5 +164,57 @@ class SpawnDetachedHandlerTest extends TestCase
 
         $this->assertFileExists($weirdName);    // argv passed whole; child finished
         $this->assertFileDoesNotExist($evil);   // injection did NOT execute
+    }
+
+    public function test_an_env_name_the_operator_did_not_list_is_refused_and_nothing_runs(): void
+    {
+        config(['bridge.spawn.env_allowlist' => ['KANBAN_BOARD_ID']]);
+
+        try {
+            $this->spawn(['cmd' => [$this->touch, $this->dir.'/x'], 'env' => ['KANBAN_BOARD_ID' => '5', 'BASH_ENV' => '/tmp/evil']]);
+            $this->fail('expected the handler to refuse');
+        } catch (HandlerException $e) {
+            $this->assertStringContainsString('env name "BASH_ENV" is not in bridge.spawn.env_allowlist', $e->getMessage());
+        }
+        $this->assertDirectoryDoesNotExist($this->dir.'/state/spawn');
+    }
+
+    public function test_a_listed_env_name_reaches_the_program(): void
+    {
+        $env = $this->resolveProgram('env');
+        config(['bridge.spawn.allowlist' => [$env], 'bridge.spawn.env_allowlist' => ['KANBAN_BOARD_ID']]);
+        $log = $this->dir.'/state/spawn/board.log';
+
+        $this->spawn(['cmd' => [$env], 'env' => ['KANBAN_BOARD_ID' => '5'], 'log_path' => $log]);
+
+        $deadline = microtime(true) + 5.0;
+        while (! str_contains((string) file_get_contents($log), 'KANBAN_BOARD_ID=') && microtime(true) < $deadline) {
+            usleep(50_000);
+        }
+        $this->assertStringContainsString("KANBAN_BOARD_ID=5\n", (string) file_get_contents($log));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function logPathsOutsideTheFolder(): array
+    {
+        return [
+            'another directory' => ['/elsewhere/x.log'],
+            'the inbox beside the folder' => ['/state/inbox.jsonl'],
+            'a way out of the folder' => ['/state/spawn/../inbox.jsonl'],
+            'a directory below it' => ['/state/spawn/sub/x.log'],
+            'the parent itself' => ['/state/spawn/..'],
+        ];
+    }
+
+    #[DataProvider('logPathsOutsideTheFolder')]
+    public function test_a_log_path_outside_the_log_folder_is_refused_and_nothing_is_written(string $path): void
+    {
+        try {
+            $this->spawn(['cmd' => [$this->touch, $this->dir.'/x'], 'log_path' => $this->dir.$path]);
+            $this->fail('expected the handler to refuse');
+        } catch (HandlerException $e) {
+            $this->assertStringContainsString('payload.log_path must name a file directly in '.$this->dir.'/state/spawn', $e->getMessage());
+        }
+        $this->assertSame([], File::allFiles($this->dir));
     }
 }

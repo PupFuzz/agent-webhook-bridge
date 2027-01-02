@@ -88,9 +88,10 @@ TWO BUILD REQUIREMENTS, both about not BREAKING the thing being diagnosed.
 (a) EVERY CHANNEL-ADDRESSING INPUT THE ENTRY READS IS NEUTRALISED — not the socket
     specifically. The general rule, because the specific one was under-specified once
     already: enumerate the entry's addressing inputs AT SOURCE and assign a throwaway
-    for each, before shipping a new transport. Today that is four —
+    for each, before shipping a new transport. Today they are —
     `BRIDGE_CHANNEL_TRANSPORT` (pinned to `http`), `BRIDGE_CHANNEL_SOCKET`,
-    `BRIDGE_CHANNEL_PORT` (0, ephemeral) and `XDG_RUNTIME_DIR` — all assigned in
+    `BRIDGE_CHANNEL_PORT` (0, ephemeral), `BRIDGE_CHANNEL_TOKEN` (random: the entry
+    opens no `http` listener without one) and `XDG_RUNTIME_DIR` — all assigned in
     `child_env()`, which is the single place it happens. Pinning the transport is the
     load-bearing one twice over: it stops an unpinned Windows child defaulting to
     `unix` and false-FAILing a healthy deployment, and an ephemeral loopback bind
@@ -172,7 +173,7 @@ def child_env(parent_env, socket_path: str, runtime_dir: str) -> dict:
     """The child's environment: the parent's, with EVERY channel-addressing input the
     entry reads OVERRIDDEN to something this run owns.
 
-    All four are assignments, never `setdefault` — the seat exports the real values and
+    All are assignments, never `setdefault` — the seat exports the real values and
     they must LOSE. Dropping any one puts a live endpoint, or the wrong platform
     default, back in reach.
 
@@ -203,6 +204,9 @@ def child_env(parent_env, socket_path: str, runtime_dir: str) -> dict:
     happens before either transport branch and is identical under both.
 
     `BRIDGE_CHANNEL_PORT=0` is an ephemeral port, never the seat's configured one.
+    `BRIDGE_CHANNEL_TOKEN` is there because the pin to `http` needs one: a `unix` seat has
+    none, and the entry would then open no listener. So this tool does not report an `http`
+    seat whose token is missing; the entry says that itself when the session starts.
     `XDG_RUNTIME_DIR` is where a `.FAILED` marker lands under either transport (and the
     only input to the default socket path, which the pin makes moot anyway).
     """
@@ -210,6 +214,7 @@ def child_env(parent_env, socket_path: str, runtime_dir: str) -> dict:
     env["BRIDGE_CHANNEL_TRANSPORT"] = "http"
     env["BRIDGE_CHANNEL_SOCKET"] = socket_path
     env["BRIDGE_CHANNEL_PORT"] = "0"
+    env["BRIDGE_CHANNEL_TOKEN"] = os.urandom(16).hex()
     env["XDG_RUNTIME_DIR"] = runtime_dir
     return env
 

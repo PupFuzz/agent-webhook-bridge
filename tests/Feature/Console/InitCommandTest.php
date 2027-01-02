@@ -4,7 +4,6 @@ namespace Tests\Feature\Console;
 
 use App\Bridge\Support\ProcessIdentity;
 use App\Bridge\Support\SubscriptionRegistry;
-use App\Bridge\Support\SystemProcessIdentity;
 use App\Console\Commands\Bridge\InitCommand;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
@@ -16,6 +15,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use Tests\Support\CheckGolden\BootsGoldenInstall;
 use Tests\Support\CheckGolden\GoldenInstall;
+use Tests\Support\OwnedFilesProcessIdentity;
 use Tests\TestCase;
 
 /** `bridge:init`: it creates what one agent is missing, replaces nothing and prints no secret. */
@@ -239,31 +239,7 @@ class InitCommandTest extends TestCase
         foreach ($owners as $path => $uid) {
             $absolute[$this->install->path($path)] = $uid;
         }
-        $this->app->instance(ProcessIdentity::class, new class($euid, $absolute) implements ProcessIdentity
-        {
-            /** @param  array<string, int>  $owners */
-            public function __construct(private readonly int $euid, private readonly array $owners) {}
-
-            public function euid(): ?int
-            {
-                return $this->euid;
-            }
-
-            public function ownerOf(string $path): ?int
-            {
-                return (new SystemProcessIdentity)->ownerOf($path) === null ? null : ($this->owners[$path] ?? $this->euid);
-            }
-
-            public function accountName(int $uid): ?string
-            {
-                return [0 => 'root', 33 => 'www-data', 1000 => 'bridge'][$uid] ?? null;
-            }
-
-            public function homeOf(int $uid): ?string
-            {
-                return null;
-            }
-        });
+        $this->app->instance(ProcessIdentity::class, new OwnedFilesProcessIdentity($euid, $absolute));
     }
 
     public function test_only_the_owner_of_the_existing_files_may_run_it_and_never_root(): void

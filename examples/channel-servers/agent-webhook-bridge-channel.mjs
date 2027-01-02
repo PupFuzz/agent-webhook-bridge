@@ -67,6 +67,15 @@ import { channelSocketPath, failureMarkerPath } from './entry.mjs';
 const SERVER_NAME = process.env.BRIDGE_CHANNEL_NAME || 'agent-webhook-bridge';
 const TRANSPORT = (process.env.BRIDGE_CHANNEL_TRANSPORT || 'unix').toLowerCase();
 const SHARED_TOKEN = process.env.BRIDGE_CHANNEL_TOKEN || '';
+// Any local user, and any web page open on this machine, can reach the loopback port, so without a
+// token the http listener is not opened. Only the channel is off: the tools run over stdio, and the
+// process stays up for them.
+const CHANNEL_REFUSED =
+  TRANSPORT === 'http' && !SHARED_TOKEN
+    ? 'BRIDGE_CHANNEL_TRANSPORT=http needs BRIDGE_CHANNEL_TOKEN, which is not set, so the channel is not opened — ' +
+      'THIS Claude Code session is deaf to live-wake. Set it to the token the bridge sends ' +
+      "(the file that channel.auth.token_path names in this agent's YAML) and restart the session"
+    : null;
 // The per-thread burst window (DL-516); channel-lib.mjs owns the rules.
 const BURST_WINDOW = burstWindowMs(process.env);
 
@@ -1104,6 +1113,7 @@ const CLIENT_UPDATE_LINE = process.env.AWB_CLIENT_ROOT
 
 const INSTRUCTIONS = [
   ...(CLIENT_UPDATE_LINE ? [CLIENT_UPDATE_LINE] : []),
+  ...(CHANNEL_REFUSED ? [`NO channel event reaches this session: ${CHANNEL_REFUSED}.`] : []),
   `Events from the agent-webhook-bridge arrive as <channel source="${SERVER_NAME}" kind="..." target_id="...">.`,
   'The body is JSON: {"intent": {kind, subject_id, summary, payload, ...}}; the kind and target_id attributes are copied from it (target_id is intent.subject_id) and are absent when a body carries no intent.',
   'These channel EVENTS are one-way notifications: read them and act — no reply is sent back through the event.',
@@ -1419,25 +1429,55 @@ const burst = new BurstWindow({
     ),
 });
 
+// Well above the bridge's own limit for a webhook (BRIDGE_MAX_BODY_BYTES, 1 MiB by default), since
+// the intent built from one adds its own fields and JSON escapes.
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+// The names the bridge accepts for a loopback endpoint. Any port: an SSH tunnel may map it.
+const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
 const server = http.createServer((req, res) => {
+  const refuse = (status, reason) => {
+    res.writeHead(status, { 'Content-Type': 'text/plain', Connection: 'close' });
+    res.end(reason);
+  };
   if (req.method !== 'POST' && req.method !== 'PUT' && req.method !== 'PATCH') {
-    res.writeHead(405, { 'Content-Type': 'text/plain' });
-    res.end('method not allowed');
+    refuse(405, 'method not allowed');
+    return;
+  }
+  // A browser sends Origin with every cross-site write; the bridge never does. The Host check is for
+  // a page whose own name was pointed at 127.0.0.1.
+  if (req.headers.origin !== undefined) {
+    refuse(403, 'requests from a web page are not accepted');
+    return;
+  }
+  if (TRANSPORT === 'http' && !LOOPBACK_HOST.test(req.headers.host || '')) {
+    refuse(403, 'the Host header must be 127.0.0.1, localhost or [::1]');
     return;
   }
 
   if (SHARED_TOKEN) {
     const auth = req.headers['authorization'] || '';
     if (auth !== `Bearer ${SHARED_TOKEN}`) {
-      res.writeHead(401, { 'Content-Type': 'text/plain' });
-      res.end('unauthorized');
+      refuse(401, 'unauthorized');
       return;
     }
   }
 
   const chunks = [];
-  req.on('data', (c) => chunks.push(c));
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size <= MAX_BODY_BYTES) {
+      chunks.push(c);
+    } else if (!res.headersSent) {
+      chunks.length = 0;
+      refuse(413, `the body is larger than ${MAX_BODY_BYTES} bytes`);
+    }
+  });
   req.on('end', async () => {
+    if (res.headersSent) {
+      return;
+    }
     const body = Buffer.concat(chunks).toString('utf8');
     const offered = burst.offer(body);
     if (offered.held) {
@@ -1598,6 +1638,10 @@ if (TRANSPORT === 'unix') {
     }
     startBackgroundUpdate();
   });
+} else if (CHANNEL_REFUSED) {
+  writeFailureMarker(CHANNEL_REFUSED);
+  console.error(`[${SERVER_NAME}] ${CHANNEL_REFUSED}`);
+  startBackgroundUpdate();
 } else {
   server.on('error', (err) => {
     if (err && err.code === 'EADDRINUSE') {
@@ -1616,14 +1660,7 @@ if (TRANSPORT === 'unix') {
   server.listen(SERVER_PORT, SERVER_HOST, () => {
     clearFailureMarker();
     console.error(`[${SERVER_NAME}] listening on http://${SERVER_HOST}:${SERVER_PORT}`);
-    if (SHARED_TOKEN) {
-      console.error(`[${SERVER_NAME}] bearer-token gating active`);
-    } else {
-      console.error(
-        `[${SERVER_NAME}] no token gating — relying on localhost-bind for the trust boundary. ` +
-          `For multi-user hosts, set BRIDGE_CHANNEL_TOKEN or switch to BRIDGE_CHANNEL_TRANSPORT=unix.`,
-      );
-    }
+    console.error(`[${SERVER_NAME}] bearer-token gating active`);
     startBackgroundUpdate();
   });
 }
