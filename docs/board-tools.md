@@ -93,7 +93,9 @@ The channel server advertises on a **tri-state** (`BRIDGE_CHANNEL_TOOLS`):
 - **unset** → advertise **iff** `BRIDGE_TOOLS_ENDPOINT` is set **and** a bearer
   resolves (`BRIDGE_TOOLS_TOKEN` / `BRIDGE_TOOLS_TOKEN_FILE`, or the
   `BRIDGE_CHANNEL_TOKEN` fallback). Wire the one endpoint line and the tools come
-  on for free; a bare channel agent with no tools wiring advertises nothing.
+  on for free; a bare channel agent with no tools wiring advertises nothing. With the
+  endpoint set and a token file that cannot be read, the tools are listed and each call
+  answers with the file's path and the error code (client 0.9.100).
 
 > **Not the only tool the channel server can list.** The reference channel server
 > also carries a **local-exec** self-management tool, `clear_context`, on a gate

@@ -40,6 +40,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 // Helpers split into sibling modules so they can be tested directly (this file
 // self-executes on import) and shared with the client updater: channel-lib.mjs
 // holds the relay contract and the bridge transport, entry.mjs the channel's socket and
@@ -1211,11 +1212,11 @@ async function callToolOverHttp(payload, url, token) {
 }
 
 // LOCAL-EXEC self-management (card 5089): spawn the clear-agent.sh helper DETACHED and
-// return immediately — this NEVER proxies to the bridge (orthogonal to the board tools).
-// The clear terminates THIS session, so we do not await the child; detached + unref +
+// return once it has started — this NEVER proxies to the bridge (orthogonal to the board tools).
+// The clear terminates THIS session, so we do not await the child's end; detached + unref +
 // ignored stdio let it outlive this process's stdio pipe. Called-but-not-armed ($STY unset
 // or the helper absent) returns a STRUCTURED MCP error, never a silent no-op.
-function handleClearContext() {
+async function handleClearContext() {
   const helper = resolveOnPath(CLEAR_AGENT_HELPER);
   if (!process.env.STY || !helper) {
     const missing = [
@@ -1234,6 +1235,8 @@ function handleClearContext() {
   }
   try {
     const child = spawn(helper, [], { detached: true, stdio: 'ignore' });
+    // A failed spawn is an `error` EVENT, not a throw, and with no listener it ends this process.
+    await once(child, 'spawn');
     child.unref();
   } catch (err) {
     return {
@@ -1272,7 +1275,7 @@ if (ADVERTISE_ANY_TOOL) {
     // Handled unconditionally (not gated on CLEAR_CONTEXT_ENABLED) so a not-armed call
     // gets the structured "not armed" error instead of being proxied as a board tool.
     if (toolName === 'clear_context') {
-      return handleClearContext();
+      return await handleClearContext();
     }
 
     // Past here it's a board tool. If board tools are not enabled on this seat, only
@@ -1335,7 +1338,10 @@ if (ADVERTISE_ANY_TOOL) {
 
 await mcp.connect(new StdioServerTransport());
 
-if (TOOLS_ENABLED) {
+const TRANSPORT_AT_START = boardToolsTransport(process.env);
+if (TOOLS_ENABLED && TRANSPORT_AT_START.kind === 'invalid') {
+  console.error(`[${SERVER_NAME}] board tools are listed, but every call will be refused: ${TRANSPORT_AT_START.why}`);
+} else if (TOOLS_ENABLED) {
   const target = TOOLS_SSH_TARGET
     ? `ssh:${TOOLS_SSH_TARGET}`
     : TOOLS_ENDPOINT ? redactUrl(TOOLS_ENDPOINT) : '(BRIDGE_TOOLS_ENDPOINT unset)';
