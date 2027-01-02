@@ -8,6 +8,12 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ## [Unreleased]
 
+### Fixed
+
+- **card#16326** (#1309) — **Security: text on a card can no longer stop an agent from receiving its messages.** `bridge:inbox` read certain sequences of angle brackets in a card title or a comment as colour and style instructions. One kind made the command fail on every later run, so the agent got nothing more. Another kind broke the message for the hook, and the message was still marked as read. A third kind was removed from the text. Anyone who can title a card that an agent hears about, or comment on a card assigned to it, could cause this, also by accident. The text now arrives unchanged.
+  - The same fault is fixed in the text and JSON output of the other `bridge:*` commands. For example, one such error answer from kanban ended `bridge:provision` before it reached the remaining boards. Control characters are still removed.
+  - After the upgrade there is nothing to do. An inbox that was stuck delivers its waiting messages on the next run. A message that was lost stays marked as read, but its line is still in the agent's inbox file until `bridge:prune` removes it.
+
 ### Changed
 
 - **card#16349** (#1298) — **Internal only: some tests of refusals now fail when the refusal they are named after is missing.** They cover the channel push, the detached spawn, the agent file and the card move. Before, another check refused the same input, so these tests stayed green. Only tests changed. There is nothing to do on an install.

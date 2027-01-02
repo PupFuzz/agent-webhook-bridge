@@ -2,6 +2,7 @@
 
 namespace App\Bridge\Check;
 
+use App\Bridge\Console\WritesTextVerbatim;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
 use App\Bridge\Support\UntrustedText;
@@ -10,12 +11,14 @@ use Illuminate\Console\OutputStyle;
 
 /**
  * The operator's text report of one `bridge:check` run; {@see CheckJsonRenderer} is the other renderer.
- * One instance serves one run, because it counts what it rendered. It does not escape a finding: the
- * check does that, where it interpolates the foreign value.
+ * One instance serves one run, because it counts what it rendered. It does not escape the
+ * control characters in a finding: the check does that, where it interpolates the foreign value.
  */
 final class CheckTextRenderer
 {
-    use InteractsWithIO;
+    use InteractsWithIO, WritesTextVerbatim {
+        WritesTextVerbatim::line insteadof InteractsWithIO;
+    }
 
     /** Findings, not checks: a per-agent check can report one for each agent. */
     private int $unvalidatedCount = 0;
