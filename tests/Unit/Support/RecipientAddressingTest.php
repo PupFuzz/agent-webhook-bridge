@@ -3,6 +3,7 @@
 namespace Tests\Unit\Support;
 
 use App\Bridge\Support\RecipientAddressing;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -130,5 +131,29 @@ class RecipientAddressingTest extends TestCase
         // (symmetric with recipients() tokenizing on commas).
         $this->assertSame('alice', RecipientAddressing::author('FROM: alice, bob'));
         $this->assertSame('alice', RecipientAddressing::author('FROM: ,alice'));
+    }
+
+    public function test_a_character_that_holds_the_byte_0x85_does_not_end_the_line(): void
+    {
+        $this->assertStringContainsString("\x85", '✅');
+
+        $this->assertSame(['agentb ✅', 'agentc'], RecipientAddressing::recipients('TO: agentB ✅, agentC'));
+        $this->assertNull(RecipientAddressing::recipients('done ✅TO: agentB'));
+        $this->assertSame('✅agentb', RecipientAddressing::author('FROM: ✅agentB'));
+    }
+
+    #[DataProvider('lineEnds')]
+    public function test_every_line_end_separates_the_header_lines(string $eol): void
+    {
+        $body = "intro{$eol}FROM: agentA{$eol}TO: agentB{$eol}text";
+
+        $this->assertSame('agenta', RecipientAddressing::author($body));
+        $this->assertSame(['agentb'], RecipientAddressing::recipients($body));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function lineEnds(): array
+    {
+        return ['LF' => ["\n"], 'CRLF' => ["\r\n"], 'CR' => ["\r"]];
     }
 }
