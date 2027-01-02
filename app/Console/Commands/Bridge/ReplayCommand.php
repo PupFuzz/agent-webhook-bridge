@@ -161,16 +161,16 @@ class ReplayCommand extends BridgeCommand
     private function report(WebhookEvent $event, array $ran): int
     {
         if ($ran === []) {
-            $this->info("event {$event->id}: nothing was replayed, every subscribed agent has already processed it");
+            $this->info("event {$event->id}: nothing was replayed, every agent this run reaches has already processed it");
 
             return self::SUCCESS;
         }
 
         $rc = self::SUCCESS;
         foreach ($ran as $dispatch) {
-            $note = $dispatch->reason ?? $dispatch->error_message;
+            $notes = array_filter([$dispatch->reason, $dispatch->error_message], static fn (?string $n): bool => $n !== null);
             $ended = "agent {$dispatch->agent_name}: {$dispatch->outcome}"
-                .($note !== null ? ' — '.UntrustedText::forOperator($note) : '');
+                .($notes !== [] ? ' — '.UntrustedText::forOperator(implode('; ', $notes)) : '');
             if ($dispatch->outcome === AgentDispatch::OUTCOME_ERRORED) {
                 $this->error("event {$event->id} FAILED for {$ended}");
                 $rc = self::FAILURE;
