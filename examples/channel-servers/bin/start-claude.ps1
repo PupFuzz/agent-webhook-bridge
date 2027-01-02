@@ -28,10 +28,10 @@
     TUNNEL_HOST  -- the SSH endpoint, "<agent>@<bridge-host>"   (no generic default; must be set)
     SSH_KEY      -- path to the reverse-tunnel private key       (default: ~\.ssh\bridge-channel-tunnel,
                     else ~\.ssh\coord-channel-tunnel when only that one exists)
-    LOCAL_PORT   -- HTTP channel port on this machine. Without it: BRIDGE_CHANNEL_PORT from the
-                    environment, then from settings.local.json .env, as the bash launcher reads
-                    it; then 8790. The launch is refused when it differs from BRIDGE_CHANNEL_PORT,
-                    or when the port differs from the one in the channel's entry of ~\.mcp.json.
+    LOCAL_PORT   -- HTTP channel port on this machine. BRIDGE_CHANNEL_PORT sets the same port: in
+                    the environment, in settings.local.json .env, or in the channel's entry of
+                    ~\.mcp.json. One of the four is enough, and with none the port is 8790. The
+                    launch is refused when two that are set differ.
     REMOTE_PORT  -- the tunnel's port on the bridge host (default 8790; it does not follow
                     BRIDGE_CHANNEL_PORT)
     SERVER_DIR   -- a COPIED channel-server dir, read only when NOT run from a client root
@@ -75,36 +75,35 @@ function Get-SettingsEnv {
   if (-not (Test-Path $s)) { return $null }
   return (Get-Content $s -Raw | ConvertFrom-Json).env
 }
-function Resolve-BridgeChannelPort {
-  if ($env:BRIDGE_CHANNEL_PORT) { return [int]$env:BRIDGE_CHANNEL_PORT }
-  # With BRIDGE_CHANNEL_NAME set this is the file's only reader, so a broken file does not stop the
-  # launch. The parser's own message can quote the file, which may hold a token: it is not shown.
-  try { $settingsEnv = Get-SettingsEnv }
-  catch { Write-Warning "cannot read settings.local.json, so a BRIDGE_CHANNEL_PORT in it is not used." }
-  if ($settingsEnv.BRIDGE_CHANNEL_PORT) { return [int]$settingsEnv.BRIDGE_CHANNEL_PORT }
-  return $null
-}
+# The one port the seat's settings name. The session's channel server takes it from the channel's
+# entry in .mcp.json, else from settings.local.json, which Claude Code applies over the environment,
+# and only then from what this launcher exports. So two values that differ can leave the tunnel
+# pointing at a port nothing listens on.
 function Resolve-LocalPort {
-  $bridgePort = Resolve-BridgeChannelPort
-  if (-not $env:LOCAL_PORT) { return $(if ($bridgePort) { $bridgePort } else { 8790 }) }
-  $local = [int]$env:LOCAL_PORT
-  if ($bridgePort -and $bridgePort -ne $local) {
-    throw "LOCAL_PORT is $local but BRIDGE_CHANNEL_PORT is $bridgePort -- they set the same port. Remove one of them, or make them equal, then open a new terminal and relaunch."
+  param([string]$Channel, [int]$Given)
+  $mcpFile = Join-Path $env:USERPROFILE '.mcp.json'
+  $found = @(if ($Given) { @{ Place = '-LocalPort'; Port = $Given } } else {
+    @{ Place = 'LOCAL_PORT in the environment'; Port = $env:LOCAL_PORT }
+    @{ Place = 'BRIDGE_CHANNEL_PORT in the environment'; Port = $env:BRIDGE_CHANNEL_PORT }
+  })
+  # A broken file does not stop the launch here. The parser's own message can quote the file, which
+  # may hold a token: it is not shown.
+  try { $found += @{ Place = "BRIDGE_CHANNEL_PORT in $env:USERPROFILE\.claude\settings.local.json"; Port = (Get-SettingsEnv).BRIDGE_CHANNEL_PORT } }
+  catch { Write-Warning "cannot read settings.local.json, so a BRIDGE_CHANNEL_PORT in it is not used." }
+  if (Test-Path $mcpFile) {
+    try {
+      $port = (Get-Content $mcpFile -Raw | ConvertFrom-Json).mcpServers.$Channel.env.BRIDGE_CHANNEL_PORT
+      # Claude Code expands ${VAR} in this file; this launcher does not, so such a value is not compared.
+      if ("$port" -match '^\d+$') { $found += @{ Place = "BRIDGE_CHANNEL_PORT for '$Channel' in $mcpFile"; Port = $port } }
+    } catch { Write-Warning "cannot read $mcpFile, so a channel port in it is not used." }
   }
-  return $local
-}
-# The channel server binds the port in its own .mcp.json env before the one this launcher exports, so
-# a different one there leaves the tunnel pointing at a port nothing listens on.
-function Assert-McpPortAgrees {
-  param([string]$Channel, [int]$Port)
-  $file = Join-Path $env:USERPROFILE '.mcp.json'
-  if (-not (Test-Path $file)) { return }
-  try { $servers = (Get-Content $file -Raw | ConvertFrom-Json).mcpServers }
-  catch { Write-Warning "cannot read $file, so the channel port in it was not checked."; return }
-  $bound = "$($servers.$Channel.env.BRIDGE_CHANNEL_PORT)"
-  if ($bound -match '^\d+$' -and [int]$bound -ne $Port) {
-    throw "this launcher uses port $Port but BRIDGE_CHANNEL_PORT for '$Channel' in $file is $bound, so the session would hear nothing. Set the same port in both: run setx BRIDGE_CHANNEL_PORT $bound, or correct or remove the one in the file. Then open a new terminal and relaunch."
+  $set = @($found | Where-Object { $_.Port })
+  if (-not $set) { return 8790 }
+  if (@($set | ForEach-Object { [int]$_.Port } | Select-Object -Unique).Count -gt 1) {
+    $values = ($set | ForEach-Object { "$($_.Place) is $($_.Port)" }) -join '; '
+    throw "the channel port settings disagree: $values. The session could listen on one port and the tunnel lead to another, and then it hears nothing. Make them equal, or keep one and remove the others. Then open a new terminal and relaunch."
   }
+  return [int]$set[0].Port
 }
 
 # ===== CONFIG (from the environment -- see the header) =====
@@ -144,8 +143,7 @@ if (-not $Channel) {
 }
 if ($ResolveOnly) { Write-Output $Channel; exit 0 }
 
-if (-not $LocalPort) { $LocalPort = Resolve-LocalPort }
-Assert-McpPortAgrees -Channel $Channel -Port $LocalPort
+$LocalPort = Resolve-LocalPort -Channel $Channel -Given $LocalPort
 
 # TUNNEL_HOST has no generic default: with the placeholder the tunnel loops on a failing ssh in a
 # hidden window and the session comes up deaf with nothing said. Refuse instead.
@@ -310,8 +308,9 @@ $tunnelProc = Start-TunnelProcess -ScriptPath $PSCommandPath -Channel $Channel -
                 -RemotePort $RemotePort -LocalPort $LocalPort -TunnelHost $TunnelHost
 
 # ===== 6. export the resolved identity so the channel server binds what we guarded =====
-# The server (.mjs) derives its port + marker from these. A BRIDGE_CHANNEL_PORT in the server's
-# own .mcp.json env wins over this one; Assert-McpPortAgrees has refused a different one.
+# The server (.mjs) derives its port + marker from these. A BRIDGE_CHANNEL_PORT in
+# settings.local.json or in the server's own .mcp.json env wins over this one; Resolve-LocalPort
+# has refused a different one.
 $env:BRIDGE_CHANNEL_NAME      = $Channel
 $env:BRIDGE_CHANNEL_TRANSPORT = 'http'
 $env:BRIDGE_CHANNEL_PORT      = "$LocalPort"

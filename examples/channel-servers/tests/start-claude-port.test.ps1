@@ -13,7 +13,7 @@ $launcher = Join-Path $PSScriptRoot '..\bin\start-claude.ps1'
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $launcher).Path, [ref]$tokens, [ref]$errors)
 if ($errors) { throw "start-claude.ps1 does not parse: $($errors[0].Message)" }
-foreach ($name in @('Get-SettingsEnv', 'Resolve-BridgeChannelPort', 'Resolve-LocalPort', 'Assert-McpPortAgrees')) {
+foreach ($name in @('Get-SettingsEnv', 'Resolve-LocalPort')) {
   $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
   if (-not $fn) { throw "start-claude.ps1 defines no function $name" }
   . ([scriptblock]::Create($fn.Extent.Text))
@@ -31,19 +31,25 @@ $cases = @(
   @{ Name = 'nothing set'; Want = 8790 }
   @{ Name = 'BRIDGE_CHANNEL_PORT in the environment'; Bridge = '8792'; Want = 8792 }
   @{ Name = 'BRIDGE_CHANNEL_PORT in settings.local.json'; Settings = $with; Want = 8793 }
-  @{ Name = 'the environment before settings.local.json'; Bridge = '8792'; Settings = $with; Want = 8792 }
+  @{ Name = 'the environment against settings.local.json'; Bridge = '8792'; Settings = $with; Refusal = 'BRIDGE_CHANNEL_PORT in the environment is 8792; BRIDGE_CHANNEL_PORT in .*settings\.local\.json is 8793\.' }
+  @{ Name = 'the environment equal to settings.local.json'; Bridge = '8793'; Settings = $with; Want = 8793 }
   @{ Name = 'LOCAL_PORT alone'; Local = '8791'; Want = 8791 }
   @{ Name = 'LOCAL_PORT equal to BRIDGE_CHANNEL_PORT'; Local = '8792'; Bridge = '8792'; Want = 8792 }
-  @{ Name = 'LOCAL_PORT against the environment'; Local = '8791'; Bridge = '8792'; Refusal = 'LOCAL_PORT is 8791 but BRIDGE_CHANNEL_PORT is 8792' }
-  @{ Name = 'LOCAL_PORT against settings.local.json'; Local = '8791'; Settings = $with; Refusal = 'LOCAL_PORT is 8791 but BRIDGE_CHANNEL_PORT is 8793' }
+  @{ Name = 'LOCAL_PORT against the environment'; Local = '8791'; Bridge = '8792'; Refusal = 'LOCAL_PORT in the environment is 8791; BRIDGE_CHANNEL_PORT in the environment is 8792\.' }
+  @{ Name = 'LOCAL_PORT against settings.local.json'; Local = '8791'; Settings = $with; Refusal = 'LOCAL_PORT in the environment is 8791; BRIDGE_CHANNEL_PORT in .*settings\.local\.json is 8793\.' }
   @{ Name = 'settings.local.json with no port'; Settings = '{"env":{"COORD_AGENT":"impl"}}'; Want = 8790 }
   @{ Name = 'settings.local.json with no env'; Settings = '{}'; Want = 8790 }
   @{ Name = 'settings.local.json that is not JSON'; Settings = '{"env": sample-secret'; Want = 8790; Warns = $true }
   @{ Name = '.mcp.json with the same port'; Bridge = '8788'; Mcp = $mcp; Want = 8788 }
-  @{ Name = '.mcp.json with another port'; Bridge = '8792'; Mcp = $mcp; Refusal = "uses port 8792 but BRIDGE_CHANNEL_PORT for 'chan' .* is 8788" }
-  @{ Name = '.mcp.json with a port nothing else sets'; Mcp = $mcp; Refusal = 'uses port 8790 but .* is 8788' }
+  @{ Name = '.mcp.json with another port'; Bridge = '8792'; Mcp = $mcp; Refusal = "BRIDGE_CHANNEL_PORT in the environment is 8792; BRIDGE_CHANNEL_PORT for 'chan' in .*\.mcp\.json is 8788\." }
+  @{ Name = '.mcp.json against settings.local.json'; Settings = $with; Mcp = $mcp; Refusal = "BRIDGE_CHANNEL_PORT in .*settings\.local\.json is 8793; BRIDGE_CHANNEL_PORT for 'chan' in .*\.mcp\.json is 8788\." }
+  @{ Name = 'three that differ'; Bridge = '8792'; Settings = $with; Mcp = $mcp; Refusal = "BRIDGE_CHANNEL_PORT in the environment is 8792; BRIDGE_CHANNEL_PORT in .*settings\.local\.json is 8793; BRIDGE_CHANNEL_PORT for 'chan' in .*\.mcp\.json is 8788\." }
+  @{ Name = 'the same port in all four'; Local = '8788'; Bridge = '8788'; Settings = $with.Replace('8793', '8788'); Mcp = $mcp; Want = 8788 }
+  @{ Name = '.mcp.json with a port nothing else sets'; Mcp = $mcp; Want = 8788 }
   @{ Name = '.mcp.json with a port for another channel only'; Mcp = $mcp.Replace('chan', 'other'); Want = 8790 }
   @{ Name = '.mcp.json with a variable'; Mcp = $mcp.Replace('8788', '${PORT}'); Want = 8790 }
+  @{ Name = '-LocalPort in place of the environment'; Given = 8795; Local = '8791'; Bridge = '8792'; Want = 8795 }
+  @{ Name = '-LocalPort against settings.local.json'; Given = 8795; Settings = $with; Refusal = '-LocalPort is 8795; BRIDGE_CHANNEL_PORT in .*settings\.local\.json is 8793\.' }
   @{ Name = '.mcp.json that is not JSON'; Mcp = '{"env": sample-secret'; Want = 8790; Warns = $true }
 )
 
@@ -56,8 +62,7 @@ foreach ($c in $cases) {
   if ($c.Mcp) { Set-Content -LiteralPath $mcpFile -Encoding UTF8 -Value $c.Mcp }
   $refusal = $null
   try {
-    $out = @(Resolve-LocalPort 3>&1)
-    $out += @(Assert-McpPortAgrees -Channel 'chan' -Port ($out | Where-Object { $_ -is [int] }) 3>&1)
+    $out = @(Resolve-LocalPort -Channel 'chan' -Given $c.Given 3>&1)
   } catch { $refusal = $_.Exception.Message }
   if ($refusal -or $c.Refusal) {
     if (-not $c.Refusal -or $refusal -notmatch $c.Refusal) { $failures += "$($c.Name): refused with [$refusal], want [$($c.Refusal)]" }
