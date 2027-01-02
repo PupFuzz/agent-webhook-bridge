@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands\Bridge;
 
+use App\Bridge\Support\AgentConfig;
+use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Support\TerminalProbe;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
@@ -87,6 +89,30 @@ abstract class BridgeCommand extends Command
         $value = $this->option($name);
 
         return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * The agents a command works on: the one `--agent` names, or all of them. Null, with the
+     * error already printed, when `--agent` names no agent config.
+     *
+     * @return ?list<AgentConfig>
+     */
+    protected function selectedAgents(SubscriptionRegistry $registry): ?array
+    {
+        $all = $registry->agentConfigs();
+        $only = $this->strOption('agent');
+        if ($only === null) {
+            return $all;
+        }
+
+        $named = array_values(array_filter($all, static fn (AgentConfig $a): bool => $a->agentName === $only));
+        if ($named === []) {
+            $this->error("no agent config named '{$only}' in ".config('bridge.config_dir'));
+
+            return null;
+        }
+
+        return $named;
     }
 
     /**

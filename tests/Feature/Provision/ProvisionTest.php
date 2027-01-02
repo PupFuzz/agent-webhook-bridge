@@ -1284,4 +1284,23 @@ class ProvisionTest extends TestCase
 
         return $labels;
     }
+
+    /** @param  array<string, bool>  $mode */
+    #[DataProvider('provisionModes')]
+    public function test_an_agent_name_that_matches_no_config_is_refused_before_any_request(array $mode): void
+    {
+        Http::fake();
+
+        $code = Artisan::call('bridge:provision', ['--agent' => 'prod-agnet'] + $mode);
+
+        $this->assertSame(1, $code);
+        $this->assertStringContainsString("no agent config named 'prod-agnet' in {$this->dir}", Artisan::output());
+        Http::assertNothingSent();
+    }
+
+    /** @return array<string, array{array<string, bool>}> */
+    public static function provisionModes(): array
+    {
+        return ['provision' => [[]], 'dry run' => [['--dry-run' => true]], 'list' => [['--list' => true]]];
+    }
 }
