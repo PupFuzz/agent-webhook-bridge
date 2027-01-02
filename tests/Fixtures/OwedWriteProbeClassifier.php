@@ -5,6 +5,7 @@ namespace Tests\Fixtures;
 use App\Bridge\Contracts\Classifier;
 use App\Bridge\Dispatch\ClassifyContext;
 use App\Bridge\Dispatch\ClassifyResult;
+use App\Bridge\Dispatch\OnceKey;
 use App\Bridge\Dispatch\ReactionTarget;
 
 /**
@@ -15,7 +16,7 @@ use App\Bridge\Dispatch\ReactionTarget;
  * target (`test_durable_probe`) and a best-effort one (`test_push_probe`), which a test
  * registers as {@see RecordingDurableHandler} / {@see RecordingHandler}; with `probe.only_push:
  * true` it emits the best-effort one ALONE — a delivery with no durable target. `probe.extra` is
- * merged into the move's payload (e.g. `stamp_pr`).
+ * merged into the move's payload (e.g. `stamp_pr`). `probe.once` is the once key the result carries.
  */
 class OwedWriteProbeClassifier implements Classifier
 {
@@ -37,6 +38,8 @@ class OwedWriteProbeClassifier implements Classifier
             $targets[] = ReactionTarget::make('test_push_probe', 'probe');
         }
 
-        return new ClassifyResult(targets: $targets);
+        $once = is_string($probe['once'] ?? null) ? new OnceKey($probe['once'], 'probe', 'probe', 'already carried') : null;
+
+        return new ClassifyResult(targets: $targets, once: $once);
     }
 }

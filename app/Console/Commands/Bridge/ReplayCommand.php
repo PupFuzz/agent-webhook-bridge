@@ -19,10 +19,12 @@ use App\Models\WebhookEvent;
  * still keys on `outcome`/`processed_at` exactly as before. --agent scopes to one agent;
  * --force clears processed_at first so succeeded rows re-run too. It clears the rows of every
  * agent the run is for (subscribed, and named by --agent if given) before the first one runs,
- * and no other row. When a durable handler throws, the run stops there: the agents after it
- * keep an empty result, and a replay without --force runs them.
+ * and no other row. When a durable handler throws, the agents after it still run, and the first
+ * such failure then escapes this command: it exits 1 and prints that error instead of the line per
+ * agent. An agent that failed keeps an empty result, and so does each one behind an error that ends
+ * the run (the database, the inbox); a replay without --force runs exactly those.
  *
- * Exits non-zero when no subscribed agent matches or an agent's classifier throws again.
+ * Also exits non-zero when no subscribed agent matches or an agent's classifier throws again.
  *
  * An event whose payload retention has NULLED is REFUSED, not replayed — see the
  * guard in handleGuarded(). That makes the `null_payloads_older_than` window the

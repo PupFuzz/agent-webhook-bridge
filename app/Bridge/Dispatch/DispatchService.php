@@ -26,13 +26,14 @@ use App\Models\WebhookEvent;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
+use PDOException;
 use Throwable;
 
 /**
  * The synchronous per-agent dispatch loop (the plan's keystone). Runs inline in
  * the webhook request: store the event, then for each subscribed agent classify
  * → stage intents → run handlers → mark the dispatch done. Returns to the
- * controller (which acks 200) only when every agent is processed.
+ * controller (which acks 200) only when no agent's turn threw.
  *
  * Failure treatment is split by transience/phase (implementation requirement 1),
  * NOT by exception class:
@@ -54,12 +55,14 @@ use Throwable;
  *        caught there and leaves the write queued: the dispatch is still marked delivered
  *        (answering 200), with a note saying the write is owed, and every other target, push
  *        and agent runs. Any OTHER durable failure → 5xx, once every durable target of this
- *        agent has been recorded and tried.
+ *        agent has been recorded and tried and the agents after it have run ({@see DurableWriteFailed}).
+ *        Every other throw that leaves an agent's turn, a database error among them, ends the loop.
+ *        The FIRST failure is the one thrown.
  *
  * NO DB::transaction wraps the loop (implementation requirement 2): each
- * agent's processed_at commit must persist as it happens, so a mid-loop 5xx +
- * redelivery resumes from where it stopped (earlier agents stay skipped) rather
- * than re-running — and re-firing — every agent.
+ * agent's processed_at commit must persist as it happens, so a redelivery after a
+ * 5xx runs only the agents that are not done rather than re-running — and
+ * re-firing — every agent.
  */
 final class DispatchService
 {
@@ -106,14 +109,29 @@ final class DispatchService
         // calls on the bound instance).
         $warned = [];
         $ran = [];
+        $failure = null;
 
         // Reads the per-agent YAMLs (fail-closed: a malformed
         // config throws here → 5xx → redelivered once fixed).
         foreach ($this->matching($provider, $scopeId, $onlyAgent) as $agent) {
-            $dispatch = $this->dispatchTo($agent, $event, $dto, $payload, $provider, $scopeId, $warned);
-            if ($dispatch !== null) {
-                $ran[] = $dispatch;
+            try {
+                $dispatch = $this->dispatchTo($agent, $event, $dto, $payload, $provider, $scopeId, $warned);
+                if ($dispatch !== null) {
+                    $ran[] = $dispatch;
+                }
+            } catch (Throwable $e) {
+                $cause = $e instanceof DurableWriteFailed ? $e->cause : $e;
+                if ($failure !== null) {
+                    $this->warnFurtherFailure('the event failed for a further agent', $cause, ['agent' => $agent->agentName, 'event' => $event->id]);
+                }
+                $failure ??= $cause;
+                if (! $e instanceof DurableWriteFailed) {
+                    break;
+                }
             }
+        }
+        if ($failure !== null) {
+            throw $failure;
         }
 
         return $ran;
@@ -550,7 +568,8 @@ final class DispatchService
      *
      * ⛔ NO BRANCH ON "IS ANYTHING PENDING?" and none on arming: the insert is unconditional,
      * and the table's order is the whole ordering guarantee. A rate limit never escapes the
-     * drain. Any other failure does, and the FIRST one is thrown once everything was drained.
+     * drain. Any other failure does, and the FIRST one is thrown once everything was drained,
+     * as {@see DurableWriteFailed} unless it is the database's.
      *
      * @param  list<ReactionTarget>  $targets
      * @return list<string> a note for the dispatch row per write this delivery did NOT apply
@@ -572,9 +591,9 @@ final class DispatchService
                 $this->owed->drain(array_key_last($lane));
             } catch (Throwable $e) {
                 if ($failure !== null) {
-                    Log::warning('bridge dispatch: a further durable write of this event failed — the delivery reports only the first failure', [
+                    $this->warnFurtherFailure('a further durable write of this event failed', $e, [
                         'agent' => $agent->agentName, 'event' => $event->id, 'handler' => implode(', ', array_column($lane, 'handler')), 'target_id' => array_first($lane)->targetId,
-                    ] + RedactedErrorText::logContext($e));
+                    ]);
                 }
                 $failure ??= $e;
 
@@ -589,10 +608,17 @@ final class DispatchService
             }
         }
         if ($failure !== null) {
-            throw $failure;
+            // The database is every agent's: without it the next one cannot be dispatched either.
+            throw $failure instanceof PDOException ? $failure : new DurableWriteFailed($failure);
         }
 
         return $notes;
+    }
+
+    /** @param  array<string, mixed>  $context */
+    private function warnFurtherFailure(string $what, Throwable $e, array $context): void
+    {
+        Log::warning("bridge dispatch: {$what} — the delivery reports only the first failure", $context + RedactedErrorText::logContext($e));
     }
 
     /**
