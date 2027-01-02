@@ -509,7 +509,8 @@ final class DispatchService
         $notes = [];
         foreach ($lanes as $lane) {
             try {
-                $this->owed->drain(array_key_first($lane));
+                // The newest: an older one may already be applied by a concurrent drain.
+                $this->owed->drain(array_key_last($lane));
             } catch (Throwable $e) {
                 if ($failure !== null) {
                     Log::warning('bridge dispatch: a further durable write of this event failed — the delivery reports only the first failure', [

@@ -9780,9 +9780,9 @@ diagnostic on the failure path.
 
 ---
 
-*[Annotation, 2027-01-02 (card#16416) — ADDITIVE, nothing removed; DL-540 stays frozen as written.]* Decision 3's **"Only that write is kept"** and the sentences after it, down to *"A 429 or a 408 does not stop the later targets"*, are superseded by DL-DLNUM: the later targets of the event are recorded and tried too. The reason it gives for reading in the handlers stands.
+*[Annotation, 2027-01-02 (card#16416) — ADDITIVE, nothing removed; DL-540 stays frozen as written.]* Decision 3's **"Only that write is kept"** and the sentences after it, down to *"A 429 or a 408 does not stop the later targets"*, are superseded by DL-541: the later targets of the event are recorded and tried too. The reason it gives for reading in the handlers stands.
 
-## DL-DLNUM — Correction to DL-540 Decision 3 and DL-440 Decisions 2 and 3: every durable write of an event is owed before the first one runs, and a card's moves and blocks share one order (card#16416)
+## DL-541 — Correction to DL-540 Decision 3 and DL-440 Decisions 2 and 3: every durable write of an event is owed before the first one runs, and a card's moves and blocks share one order (card#16416)
 
 - **Date:** 2027-01-02
 - **Status:** implemented (card#16416). No migration, no config key. The rest of DL-540 and DL-440 stands.

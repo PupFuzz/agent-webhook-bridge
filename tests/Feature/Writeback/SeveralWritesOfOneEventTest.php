@@ -206,6 +206,25 @@ class SeveralWritesOfOneEventTest extends TestCase
         $this->assertSame([], $this->owed());
     }
 
+    public function test_a_block_recorded_after_a_concurrent_pass_applied_its_move_is_applied_by_the_same_delivery(): void
+    {
+        config(['bridge.jobs.enabled' => false]);
+        WritebackOwedWrite::creating(function (WritebackOwedWrite $row): void {
+            if ($row->handler === 'kanban_block_reason') {
+                $this->sweep();
+            }
+        });
+
+        try {
+            $this->assertSame(200, $this->deliverPull('opened', ['title' => 'work', 'head' => ['ref' => 'card-5-x'], 'draft' => true]));
+        } finally {
+            WritebackOwedWrite::flushEventListeners();
+        }
+
+        $this->assertSame([self::MOVE, self::BLOCK], $this->cards->appliedPatchesTo(5));
+        $this->assertSame([], $this->owed());
+    }
+
     public function test_the_release_scan_runs_although_the_move_of_a_reapply_into_main_failed(): void
     {
         $this->failures = ['GET /pulls/13' => 502];
