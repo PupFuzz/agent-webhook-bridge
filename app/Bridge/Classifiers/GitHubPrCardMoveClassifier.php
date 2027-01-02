@@ -126,7 +126,9 @@ use Illuminate\Support\Facades\Log;
  *
  * A PULL REQUEST FROM A FORK DOES NOTHING HERE, whatever its state ({@see PullRequestOrigin}):
  * whoever opened it chose its branch name and title. So "the head branch is this install's own
- * artifact" holds for every pull request the rest of this class reads.
+ * artifact" holds for every pull request the rest of this class reads, except the REVERT of a merged
+ * one from a fork: GitHub copies that fork's branch name into a branch of this repository, and
+ * nothing in the event tells it from a revert of our own work, which does select its card.
  *
  * Emits NO intents (the writeback is machine-only, "no agent in the loop"). A PR
  * with no parseable card reference, or a repo with no `writeback.json` mapping →
