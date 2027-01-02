@@ -405,6 +405,39 @@ class KnownHostsAction(unittest.TestCase):
         )
 
 
+class SeedKnownHosts(unittest.TestCase):
+    _PRESENT = "other-host ssh-ed25519 AAAAotherhostkey"
+    _SCANNED = [
+        "|1|c2FsdA==|aGFzaA== ecdsa-sha2-nistp256 AAAAecdsakey",
+        "|1|c2FsdA==|aGFzaA== ssh-ed25519 AAAAed25519key",
+    ]
+
+    def _seed_over(self, existing: str) -> str:
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, ".ssh", "known_hosts")
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(existing)
+            scan = subprocess.CompletedProcess([], 0, stdout="\n".join(self._SCANNED) + "\n", stderr="")
+            with mock.patch.object(pbt, "_host_b_home", return_value=home), \
+                 mock.patch.object(pbt.subprocess, "run", return_value=scan), \
+                 mock.patch.object(pbt, "_print_scanned_fingerprints"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                pbt._seed_known_hosts("host-A", None)
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+
+    def test_each_host_key_gets_a_line_of_its_own_whatever_the_file_ends_with(self):
+        scanned = "\n".join(self._SCANNED) + "\n"
+        for name, existing, want in (
+            ("no final newline", self._PRESENT, f"{self._PRESENT}\n{scanned}"),
+            ("a final newline", f"{self._PRESENT}\n", f"{self._PRESENT}\n{scanned}"),
+            ("an empty file", "", scanned),
+        ):
+            with self.subTest(name):
+                self.assertEqual(want, self._seed_over(existing))
+
+
 class AllowlistRegexes(unittest.TestCase):
     """What the three patterns accept and refuse. These cases do not run the tool: that each mode
     applies its pattern, to the whole value, is tested with that mode (`_unsafe_values`)."""
@@ -1811,6 +1844,20 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertEqual(self.chowns, [], "the self-account arm must not chown anything")
         self.assertEqual(oct(os.stat(self.authz).st_mode & 0o777), "0o600")
         self.assertIn("default path; sshd's AuthorizedKeysFile is not resolved by this tool", out)
+
+    def test_the_line_starts_on_its_own_line_when_the_file_has_no_final_newline(self):
+        present = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 someone@laptop"
+        os.makedirs(os.path.dirname(self.authz))
+        with open(self.authz, "w", encoding="utf-8") as fh:
+            fh.write(present)
+
+        self._run()
+
+        lines = self._authz_lines()
+        self.assertEqual(2, len(lines), lines)
+        self.assertEqual(present, lines[0])
+        self.assertTrue(lines[1].startswith('command="'), lines[1])
+        self.assertIn(self.pubkey, lines[1])
 
     def test_a_non_root_run_against_another_account_is_refused_by_name(self):
         with self.assertRaises(SystemExit) as cm:
