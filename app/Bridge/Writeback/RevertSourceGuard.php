@@ -21,7 +21,7 @@ final class RevertSourceGuard implements GitHubTokenFileConsumer
 
     public static function fileTokenLeg(): string
     {
-        return 'the source check of a revert (DL-DLNUM)';
+        return 'the source check of a revert';
     }
 
     public static function fileTokenRepos(?WritebackConfig $writeback): array
