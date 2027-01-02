@@ -8,6 +8,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -267,6 +268,74 @@ class GitHubReadClientTest extends TestCase
         Log::shouldHaveReceived('warning')->once()->withArgs(
             fn (string $msg) => str_contains($msg, 'is not a list of pull requests')
                 && str_contains($msg, 'UNMEASURED, not empty'),
+        );
+    }
+
+    /** Answers `/pulls` from `$total` merged pull requests numbered from 1, capping `per_page` at 100 as GitHub does. */
+    private static function fakePullHistory(int $total): void
+    {
+        Http::fake(function (Request $r) use ($total) {
+            parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $query);
+            $size = min((int) $query['per_page'], 100);
+            $numbers = array_slice($total === 0 ? [] : range(1, $total), ((int) ($query['page'] ?? 1) - 1) * $size, $size);
+
+            return Http::response(array_map(self::mergedPull(...), $numbers));
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private static function mergedPull(int $number): array
+    {
+        return ['number' => $number, 'merged_at' => '2026-09-03T00:00:00Z', 'title' => "pr {$number}", 'head' => ['ref' => "b-{$number}"]];
+    }
+
+    #[DataProvider('pullSamples')]
+    public function test_recently_merged_pull_requests_reads_as_many_as_asked_for(int $total, int $limit, int $expected, int $requests): void
+    {
+        self::fakePullHistory($total);
+
+        $pulls = (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', $limit);
+
+        $this->assertSame($expected === 0 ? [] : range(1, $expected), array_column($pulls, 'number'));
+        Http::assertSentCount($requests);
+    }
+
+    /** @return array<string, array{int, int, int, int}> total, limit, rows expected, requests expected */
+    public static function pullSamples(): array
+    {
+        return [
+            'three full pages' => [500, 300, 300, 3],
+            'a limit inside a page' => [500, 250, 250, 3],
+            'a history shorter than the limit' => [130, 300, 130, 2],
+            'one page' => [500, 50, 50, 1],
+            'no pull requests' => [0, 300, 0, 1],
+        ];
+    }
+
+    public function test_a_pull_request_that_moves_to_the_next_page_during_the_read_is_returned_once(): void
+    {
+        Http::fake(['https://api.github.com/*' => Http::sequence()
+            ->push(array_map(self::mergedPull(...), range(1, 100)))
+            ->push(array_map(self::mergedPull(...), range(100, 150)))]);
+
+        $pulls = (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', 200);
+
+        $this->assertSame(range(1, 150), array_column($pulls, 'number'));
+    }
+
+    public function test_an_unreadable_later_page_keeps_the_pages_before_it_and_reports(): void
+    {
+        Log::spy();
+        Http::fake(['https://api.github.com/*' => Http::sequence()
+            ->push(array_map(self::mergedPull(...), range(1, 100)))
+            ->push(['message' => 'something else entirely'])]);
+
+        $pulls = (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', 300);
+
+        $this->assertSame(range(1, 100), array_column($pulls, 'number'));
+        Http::assertSentCount(2);
+        Log::shouldHaveReceived('warning')->once()->withArgs(
+            fn (string $msg, array $context): bool => str_contains($msg, 'page 2 of') && $context['page'] === 2,
         );
     }
 
