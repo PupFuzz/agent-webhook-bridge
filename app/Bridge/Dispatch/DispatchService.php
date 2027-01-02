@@ -26,7 +26,6 @@ use App\Models\WebhookEvent;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
-use PDOException;
 use Throwable;
 
 /**
@@ -56,7 +55,8 @@ use Throwable;
  *        (answering 200), with a note saying the write is owed, and every other target, push
  *        and agent runs. Any OTHER durable failure → 5xx, once every durable target of this
  *        agent has been recorded and tried and the agents after it have run ({@see DurableWriteFailed}).
- *        Every other throw that leaves an agent's turn, a database error among them, ends the loop.
+ *        Every other throw that leaves an agent's turn, a failure to record the write among them,
+ *        ends the loop.
  *        The FIRST failure is the one thrown.
  *
  * NO DB::transaction wraps the loop (implementation requirement 2): each
@@ -569,7 +569,7 @@ final class DispatchService
      * ⛔ NO BRANCH ON "IS ANYTHING PENDING?" and none on arming: the insert is unconditional,
      * and the table's order is the whole ordering guarantee. A rate limit never escapes the
      * drain. Any other failure does, and the FIRST one is thrown once everything was drained,
-     * as {@see DurableWriteFailed} unless it is the database's.
+     * as {@see DurableWriteFailed}.
      *
      * @param  list<ReactionTarget>  $targets
      * @return list<string> a note for the dispatch row per write this delivery did NOT apply
@@ -608,8 +608,7 @@ final class DispatchService
             }
         }
         if ($failure !== null) {
-            // The database is every agent's: without it the next one cannot be dispatched either.
-            throw $failure instanceof PDOException ? $failure : new DurableWriteFailed($failure);
+            throw new DurableWriteFailed($failure);
         }
 
         return $notes;

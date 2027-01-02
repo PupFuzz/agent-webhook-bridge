@@ -22,7 +22,7 @@ use App\Models\WebhookEvent;
  * and no other row. When a durable handler throws, the agents after it still run, and the first
  * such failure then escapes this command: it exits 1 and prints that error instead of the line per
  * agent. An agent that failed keeps an empty result, and so does each one behind an error that ends
- * the run (the database, the inbox); a replay without --force runs exactly those.
+ * the run (the inbox, a database that stays down); a replay without --force runs exactly those.
  *
  * Also exits non-zero when no subscribed agent matches or an agent's classifier throws again.
  *

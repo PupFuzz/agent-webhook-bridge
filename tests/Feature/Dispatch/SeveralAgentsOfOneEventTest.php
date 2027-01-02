@@ -153,14 +153,21 @@ class SeveralAgentsOfOneEventTest extends TestCase
         $this->assertSame(1, $this->pushes());
     }
 
-    public function test_a_database_error_ends_the_delivery_at_once(): void
+    public function test_the_next_agent_gets_the_event_after_a_brief_database_error_in_a_write(): void
     {
-        WritebackOwedWrite::deleting(static fn () => throw new PDOException('server has gone away'));
+        $failed = false;
+        WritebackOwedWrite::deleting(static function () use (&$failed): void {
+            if (! $failed) {
+                $failed = true;
+                throw new PDOException('database is locked');
+            }
+        });
 
         $this->assertSame(500, $this->deliver());
 
-        $this->assertSame(['a-writer' => null], $this->outcomes());
-        $this->assertSame(0, $this->pushes());
+        $this->assertTrue($failed);
+        $this->assertSame(['a-writer' => null, 'b-reader' => 'delivered'], $this->outcomes());
+        $this->assertSame([1, 1], [$this->pushes(), $this->inboxEntries()]);
     }
 
     public function test_an_error_of_the_install_after_a_failed_write_ends_the_delivery_with_the_failed_write(): void
