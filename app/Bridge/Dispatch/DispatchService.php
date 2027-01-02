@@ -110,167 +110,226 @@ final class DispatchService
         // Reads the per-agent YAMLs (fail-closed: a malformed
         // config throws here → 5xx → redelivered once fixed).
         foreach ($this->matching($provider, $scopeId, $onlyAgent) as $agent) {
-            /** @var AgentDispatch $dispatch */
-            $dispatch = $this->dedupCreate(
-                AgentDispatch::class,
-                ['webhook_event_id' => $event->id, 'agent_name' => $agent->agentName],
-                ['webhook_event_id' => $event->id, 'agent_name' => $agent->agentName],
-            );
-            if ($dispatch->processed_at !== null) {
-                continue;   // already done on a prior delivery → redelivery-skip
-            }
-            $ran[] = $dispatch;
-
-            $actor = $this->agents->actorFromEvent($provider, $dto->actorId, $payload);
-
-            // Resolved BEFORE the gates because the gates' disposition depends
-            // on the classifier's marker (DL-203) — the marker cannot be read
-            // without loading the class. A CATCHABLE resolution failure (missing
-            // class, not-a-Classifier, ConfigException) is the same deterministic
-            // config error as a classify throw → treatment A (record + ack 200).
-            // A DL-025 stale-signature classifier is an UNCATCHABLE E_COMPILE_ERROR
-            // that fatals here as it already does on every ungated event —
-            // `bridge:check`'s out-of-process probeLoadable is the pre-deploy gate
-            // for that, and hoisting widens WHICH events hit it (a gated stream no
-            // longer acks 200 first), it does not create the failure mode.
-            try {
-                $classifier = ClassifierResolver::for($agent);
-            } catch (Throwable $e) {
-                $this->recordError($dispatch, $e);
-
-                continue;
-            }
-
-            // Echo/signal are AGENT-SURFACE concerns, not dispatch concerns
-            // (DL-203): for a github writeback-emitting classifier a gate hit
-            // means classify-then-STRIP (inbox/wake surface removed, machine
-            // writeback preserved — the agent's own PR merge must still move
-            // its card) instead of a wholesale drop. Everything else keeps the
-            // cheap pre-classify drop byte-identical — the provider gate keeps
-            // the kanban global-echo stream (the writeback identity's own
-            // card_updated echo, incl. a kanban-triage marker seat) off the
-            // classify path entirely.
-            $stripToMachine = $provider === 'github' && $classifier instanceof EmitsWritebackReactions;
-
-            // Filtered out before classify → a gate-drop, not a delivery (DL-036).
-            $gateReason = null;
-            // A dependency-advisory notice is opened by an automation account no `treat_as_signal`
-            // list names, and its wake is default-ON (DL-506). It rides the DL-203 strip below
-            // past the SIGNAL gate only — never the echo gate — and keeps nothing but its own
-            // subject, so every other surface of a non-signal event stays suppressed.
-            $advisorySubject = null;
-            if ($this->isEcho($provider, $agent, $actor)) {
-                $gateReason = 'echo: own write';
-                $this->warnAccountEchoUnderReattribution($provider, $agent, $classifier, $actor, $event);
-            } elseif (! $this->isSignal($agent, $actor)) {
-                $gateReason = 'actor is not a signal';
-                $advisorySubject = $stripToMachine
-                    ? AdvisoryNotice::of($agent, $provider, $scopeId, $dto->eventType, $payload)?->subjectId
-                    : null;
-            }
-            if ($gateReason !== null && ! $stripToMachine) {
-                $this->markDropped($dispatch, $gateReason);
-
-                continue;
-            }
-
-            // (A) classify — application error → record + continue (no 5xx).
-            // A throw on an already-gate-flagged dispatch is STILL treatment A
-            // (ruled, DL-203): the classifier error is real and must stay
-            // replayable regardless of how the gate would have disposed of it.
-            try {
-                $ctx = new ClassifyContext($dto->eventType, $payload, $actor, $provider, $scopeId, $agent, $this->subscriptions, $this->agents);
-                $result = $classifier->classify($ctx);
-            } catch (Throwable $e) {
-                $this->recordError($dispatch, $e);
-
-                continue;
-            }
-
-            // Shared-identity echo completion (DL-005): the pre-classify echo
-            // gate above could only match the raw id for a shared upstream
-            // account (Actor.name was null by design, DL-002). If the classifier
-            // recovered WHO PERFORMED THIS EVENT, re-run the SAME per-agent echo
-            // check on that — drop the agent's OWN write (a different shared-id
-            // agent's write has a non-self name and stays). No-op when the
-            // classifier left reattributedActor null, and redundant when a
-            // pre-classify gate already flagged the dispatch.
-            //
-            // NULL DELIVERS, AND THAT IS THE CONTRACT (DL-253): a name here is a
-            // claim that this agent WROTE this event, so a classifier that cannot
-            // evidence the actor must leave it null rather than substituting a
-            // related name. Feeding it the thread's AUTHOR — the shape shipped
-            // until DL-253 — dropped a counterparty's bodyless action on a thread
-            // the serving agent had opened, as that agent's own write.
-            if ($gateReason === null && $result->reattributedActor !== null && $this->isEcho($provider, $agent, $result->reattributedActor)) {
-                if (! $stripToMachine) {
-                    $this->markDropped($dispatch, 'echo: own write (reattributed author)');
-
-                    continue;
-                }
-                $gateReason = 'echo: own write (reattributed author)';
-            }
-
-            // The DL-203 strip: a gate hit on a github writeback classifier
-            // removes the agent-facing surface — every intent (so inbox staging
-            // AND the route_intents synthesis below derive nothing) and every
-            // non-DurableReaction target (fail-closed: an unmarked or
-            // unregistered custom handler is agent-facing until marked durable,
-            // so a classifier bug can't leak an own-write wake/spawn). Nothing
-            // machine-facing left → the gate wins whole, recorded under its
-            // ORIGINAL reason (never 'classifier emitted no reactions' — the
-            // classifier may well have emitted; the gate ate it). The one agent
-            // surface it keeps is a non-signal advisory notice's (DL-506).
-            if ($gateReason !== null) {
-                $machineTargets = array_values(array_filter(
-                    $result->targets,
-                    fn (ReactionTarget $t): bool => $this->handlers->resolve($t->handler) instanceof DurableReaction,
-                ));
-                $advisory = $advisorySubject === null ? null : $this->onlyAdvisory($result, $advisorySubject);
-                if ($machineTargets === [] && $advisory === null) {
-                    $this->markDropped($dispatch, $gateReason);
-
-                    continue;
-                }
-                $result = new ClassifyResult(
-                    targets: [...$machineTargets, ...($advisory->targets ?? [])],
-                    intents: $advisory->intents ?? [],
-                    once: $advisory?->once,
-                );
-                if ($advisory !== null) {
-                    $gateReason = null;   // the notice IS this event's agent surface: delivered, not suppressed
-                }
-            }
-
-            // Once keys (card#12576): claimed HERE, past every gate above that can still
-            // suppress this delivery and before anything is staged, so a claim means this
-            // delivery is delivering. A gate-stripped result carries no key but an
-            // advisory notice's, which governs the one subject the strip kept. Losing removes
-            // only the subject the key governs; the rest of the result is delivered.
-            $once = $result->once;
-            if ($once !== null && ! OnceLedger::claim($agent->agentName, $once, (int) $event->id)) {
-                $lostReason = $once->lostReason;
-                $result = $this->withoutSubject($result, $once->subjectId);
-                $once = null;
-                if ($result->intents === [] && $result->targets === []) {
-                    $this->markDropped($dispatch, $lostReason);
-
-                    continue;
-                }
-            }
-
-            try {
-                $this->deliver($result, $agent, $event, $dispatch, $classifier, $gateReason, $provider, $scopeId, $warned);
-            } catch (Throwable $e) {
-                // A 5xx GitHub never retries: give the key back so a later twin delivers.
-                if ($once !== null) {
-                    OnceLedger::release($agent->agentName, $once, (int) $event->id);
-                }
-                throw $e;
+            $dispatch = $this->dispatchTo($agent, $event, $dto, $payload, $provider, $scopeId, $warned);
+            if ($dispatch !== null) {
+                $ran[] = $dispatch;
             }
         }
 
         return $ran;
+    }
+
+    /**
+     * One agent's turn in the loop: gate → classify → strip → deliver.
+     *
+     * @param  array<mixed>  $payload
+     * @param  array<string, true>  $warned
+     * @return ?AgentDispatch the row, holding how the run ended; null when a prior delivery already processed it
+     */
+    private function dispatchTo(AgentConfig $agent, WebhookEvent $event, EventDto $dto, array $payload, string $provider, string $scopeId, array &$warned): ?AgentDispatch
+    {
+        /** @var AgentDispatch $dispatch */
+        $dispatch = $this->dedupCreate(
+            AgentDispatch::class,
+            ['webhook_event_id' => $event->id, 'agent_name' => $agent->agentName],
+            ['webhook_event_id' => $event->id, 'agent_name' => $agent->agentName],
+        );
+        if ($dispatch->processed_at !== null) {
+            return null;   // already done on a prior delivery → redelivery-skip
+        }
+
+        $actor = $this->agents->actorFromEvent($provider, $dto->actorId, $payload);
+
+        // Resolved BEFORE the gates because the gates' disposition depends
+        // on the classifier's marker (DL-203) — the marker cannot be read
+        // without loading the class. A CATCHABLE resolution failure (missing
+        // class, not-a-Classifier, ConfigException) is the same deterministic
+        // config error as a classify throw → treatment A (record + ack 200).
+        // A DL-025 stale-signature classifier is an UNCATCHABLE E_COMPILE_ERROR
+        // that fatals here as it already does on every ungated event —
+        // `bridge:check`'s out-of-process probeLoadable is the pre-deploy gate
+        // for that, and hoisting widens WHICH events hit it (a gated stream no
+        // longer acks 200 first), it does not create the failure mode.
+        try {
+            $classifier = ClassifierResolver::for($agent);
+        } catch (Throwable $e) {
+            $this->recordError($dispatch, $e);
+
+            return $dispatch;
+        }
+
+        $stripToMachine = $provider === 'github' && $classifier instanceof EmitsWritebackReactions;
+
+        [$gateReason, $advisorySubject] = $this->gate($agent, $event, $dto, $payload, $provider, $scopeId, $classifier, $actor, $stripToMachine);
+        if ($gateReason !== null && ! $stripToMachine) {
+            $this->markDropped($dispatch, $gateReason);
+
+            return $dispatch;
+        }
+
+        // (A) classify — application error → record + continue (no 5xx).
+        // A throw on an already-gate-flagged dispatch is STILL treatment A
+        // (ruled, DL-203): the classifier error is real and must stay
+        // replayable regardless of how the gate would have disposed of it.
+        try {
+            $ctx = new ClassifyContext($dto->eventType, $payload, $actor, $provider, $scopeId, $agent, $this->subscriptions, $this->agents);
+            $result = $classifier->classify($ctx);
+        } catch (Throwable $e) {
+            $this->recordError($dispatch, $e);
+
+            return $dispatch;
+        }
+
+        if ($gateReason === null && $this->isReattributedEcho($provider, $agent, $result)) {
+            if (! $stripToMachine) {
+                $this->markDropped($dispatch, 'echo: own write (reattributed author)');
+
+                return $dispatch;
+            }
+            $gateReason = 'echo: own write (reattributed author)';
+        }
+
+        if ($gateReason !== null) {
+            $result = $this->stripped($result, $advisorySubject);
+            if ($result === null) {
+                $this->markDropped($dispatch, $gateReason);
+
+                return $dispatch;
+            }
+            if ($result->intents !== []) {
+                $gateReason = null;   // the notice IS this event's agent surface: delivered, not suppressed
+            }
+        }
+
+        $this->deliverOnce($result, $agent, $event, $dispatch, $classifier, $gateReason, $provider, $scopeId, $warned);
+
+        return $dispatch;
+    }
+
+    /**
+     * The echo and signal gates, before classify.
+     *
+     * Echo/signal are AGENT-SURFACE concerns, not dispatch concerns
+     * (DL-203): for a github writeback-emitting classifier a gate hit
+     * means classify-then-STRIP (inbox/wake surface removed, machine
+     * writeback preserved — the agent's own PR merge must still move
+     * its card) instead of a wholesale drop. Everything else keeps the
+     * cheap pre-classify drop byte-identical — the provider gate keeps
+     * the kanban global-echo stream (the writeback identity's own
+     * card_updated echo, incl. a kanban-triage marker seat) off the
+     * classify path entirely.
+     *
+     * @param  array<mixed>  $payload
+     * @return array{?string, ?string} the reason a gate hit, and the advisory subject that survives its strip
+     */
+    private function gate(AgentConfig $agent, WebhookEvent $event, EventDto $dto, array $payload, string $provider, string $scopeId, Classifier $classifier, Actor $actor, bool $stripToMachine): array
+    {
+        // Filtered out before classify → a gate-drop, not a delivery (DL-036).
+        $gateReason = null;
+        // A dependency-advisory notice is opened by an automation account no `treat_as_signal`
+        // list names, and its wake is default-ON (DL-506). It rides the DL-203 strip
+        // past the SIGNAL gate only — never the echo gate — and keeps nothing but its own
+        // subject, so every other surface of a non-signal event stays suppressed.
+        $advisorySubject = null;
+        if ($this->isEcho($provider, $agent, $actor)) {
+            $gateReason = 'echo: own write';
+            $this->warnAccountEchoUnderReattribution($provider, $agent, $classifier, $actor, $event);
+        } elseif (! $this->isSignal($agent, $actor)) {
+            $gateReason = 'actor is not a signal';
+            $advisorySubject = $stripToMachine
+                ? AdvisoryNotice::of($agent, $provider, $scopeId, $dto->eventType, $payload)?->subjectId
+                : null;
+        }
+
+        return [$gateReason, $advisorySubject];
+    }
+
+    /**
+     * Shared-identity echo completion (DL-005): the pre-classify echo
+     * gate could only match the raw id for a shared upstream
+     * account (Actor.name was null by design, DL-002). If the classifier
+     * recovered WHO PERFORMED THIS EVENT, re-run the SAME per-agent echo
+     * check on that — drop the agent's OWN write (a different shared-id
+     * agent's write has a non-self name and stays). No-op when the
+     * classifier left reattributedActor null, and redundant when a
+     * pre-classify gate already flagged the dispatch.
+     *
+     * NULL DELIVERS, AND THAT IS THE CONTRACT (DL-253): a name here is a
+     * claim that this agent WROTE this event, so a classifier that cannot
+     * evidence the actor must leave it null rather than substituting a
+     * related name. Feeding it the thread's AUTHOR — the shape shipped
+     * until DL-253 — dropped a counterparty's bodyless action on a thread
+     * the serving agent had opened, as that agent's own write.
+     */
+    private function isReattributedEcho(string $provider, AgentConfig $agent, ClassifyResult $result): bool
+    {
+        return $result->reattributedActor !== null && $this->isEcho($provider, $agent, $result->reattributedActor);
+    }
+
+    /**
+     * The DL-203 strip: a gate hit on a github writeback classifier
+     * removes the agent-facing surface — every intent (so inbox staging
+     * AND the route_intents synthesis derive nothing) and every
+     * non-DurableReaction target (fail-closed: an unmarked or
+     * unregistered custom handler is agent-facing until marked durable,
+     * so a classifier bug can't leak an own-write wake/spawn). Nothing
+     * machine-facing left → the gate wins whole, recorded under its
+     * ORIGINAL reason (never 'classifier emitted no reactions' — the
+     * classifier may well have emitted; the gate ate it). The one agent
+     * surface it keeps is a non-signal advisory notice's (DL-506).
+     *
+     * @return ?ClassifyResult null when nothing is left to deliver
+     */
+    private function stripped(ClassifyResult $result, ?string $advisorySubject): ?ClassifyResult
+    {
+        $machineTargets = array_values(array_filter(
+            $result->targets,
+            fn (ReactionTarget $t): bool => $this->handlers->resolve($t->handler) instanceof DurableReaction,
+        ));
+        $advisory = $advisorySubject === null ? null : $this->onlyAdvisory($result, $advisorySubject);
+        if ($machineTargets === [] && $advisory === null) {
+            return null;
+        }
+
+        return new ClassifyResult(
+            targets: [...$machineTargets, ...($advisory->targets ?? [])],
+            intents: $advisory->intents ?? [],
+            once: $advisory?->once,
+        );
+    }
+
+    /**
+     * Once keys (card#12576): claimed HERE, past every gate that can still
+     * suppress this delivery and before anything is staged, so a claim means this
+     * delivery is delivering. A gate-stripped result carries no key but an
+     * advisory notice's, which governs the one subject the strip kept. Losing removes
+     * only the subject the key governs; the rest of the result is delivered.
+     *
+     * @param  array<string, true>  $warned
+     */
+    private function deliverOnce(ClassifyResult $result, AgentConfig $agent, WebhookEvent $event, AgentDispatch $dispatch, Classifier $classifier, ?string $gateReason, string $provider, string $scopeId, array &$warned): void
+    {
+        $once = $result->once;
+        if ($once !== null && ! OnceLedger::claim($agent->agentName, $once, (int) $event->id)) {
+            $lostReason = $once->lostReason;
+            $result = $this->withoutSubject($result, $once->subjectId);
+            $once = null;
+            if ($result->intents === [] && $result->targets === []) {
+                $this->markDropped($dispatch, $lostReason);
+
+                return;
+            }
+        }
+
+        try {
+            $this->deliver($result, $agent, $event, $dispatch, $classifier, $gateReason, $provider, $scopeId, $warned);
+        } catch (Throwable $e) {
+            // A 5xx GitHub never retries: give the key back so a later twin delivers.
+            if ($once !== null) {
+                OnceLedger::release($agent->agentName, $once, (int) $event->id);
+            }
+            throw $e;
+        }
     }
 
     /**
