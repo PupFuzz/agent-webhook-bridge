@@ -23,7 +23,6 @@ use App\Bridge\Support\UntrustedText;
 use App\Bridge\Support\UrlValidator;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Routing\Router;
-use Symfony\Component\Console\Formatter\OutputFormatter;
 use Throwable;
 
 /**
@@ -74,7 +73,7 @@ class ProvisionCommand extends BridgeCommand
         }
         $refusal = $this->option('list') ? null : $this->receiverBaseRefusal($receiverBaseUrl);
         if ($refusal !== null) {
-            $this->error(OutputFormatter::escape($refusal));
+            $this->error($refusal);
 
             return self::FAILURE;
         }
@@ -145,7 +144,7 @@ class ProvisionCommand extends BridgeCommand
                 try {
                     UrlValidator::configDoorSecureHttpUrl($apiBaseUrl, "bridge.providers.{$sub->provider}.api_base_url");
                 } catch (ConfigException $e) {
-                    $this->error(OutputFormatter::escape("{$label} FAIL — ".$e->getMessage()));
+                    $this->error("{$label} FAIL — ".$e->getMessage());
                     $rc = self::FAILURE;
 
                     continue;
@@ -251,19 +250,19 @@ class ProvisionCommand extends BridgeCommand
         $flag = '--'.self::ALLOW_UNREACHABLE_RECEIVER;
 
         if ($this->option(self::ALLOW_UNREACHABLE_RECEIVER)) {
-            $this->warn(OutputFormatter::escape(
+            $this->warn(
                 "{$label} OVERRIDE — {$shown} reaches no receiver route in this app; provisioning it anyway because {$flag} was given."
-            ));
+            );
 
             return true;
         }
 
-        $this->error(OutputFormatter::escape(
+        $this->error(
             "{$label} REFUSED — the receiver URL {$shown} reaches no receiver route in this app, so a delivery to it would be refused here; nothing was sent upstream or written. "
             .'Likely cause: BRIDGE_RECEIVER_BASE_URL, which must already end in the receiver path (see .env.example) — a bare host, that path doubled, or a base carrying its own query (which swallows the ?b= appended after it) looks like this. '
             .'Fix it in this install\'s .env and re-run (bridge:check fails on the same value). '
             ."Only the path and query were checked, against this app's own router: if this install is served behind something that REWRITES the request path, re-run with {$flag} to provision it anyway."
-        ));
+        );
 
         return false;
     }
@@ -344,15 +343,11 @@ class ProvisionCommand extends BridgeCommand
             return;
         }
 
-        // ⚠ ESCAPED, because these lines interpolate values this command did not choose —
-        // a kanban display name, a path — and the console INTERPRETS `<…>` style tags. The
-        // operator is being asked to recognise an account by that name, so a name the
-        // renderer silently rewrote is one they cannot check against the board.
         foreach ($plan->notes as $note) {
-            $this->line(OutputFormatter::escape($note));
+            $this->line($note);
         }
         foreach ($plan->warnings as $warning) {
-            $this->warn(OutputFormatter::escape($warning));
+            $this->warn($warning);
         }
 
         $identity = $plan->offered;
@@ -380,7 +375,7 @@ class ProvisionCommand extends BridgeCommand
             $this->warn(sprintf(
                 'writeback: identity_id %d was NOT written — %s. Nothing else changed; put the number in by hand (docs/writeback.md § 2).',
                 $identity->id,
-                OutputFormatter::escape(RedactedErrorText::of($e)),
+                RedactedErrorText::of($e),
             ));
         }
     }
@@ -461,14 +456,14 @@ class ProvisionCommand extends BridgeCommand
             'create_blocked' => $this->error(OutputFormatter::escape("{$label} NOT CREATED — {$result->detail}. Nothing was changed: the file may hold the secret of a working webhook")),
             'reconciled' => $this->info("{$label} RECONCILED ({$result->detail}) — webhook id={$result->webhookId} → {$url}"),
             'would_reconcile' => $this->line("{$label} DRY-RUN — would reconcile ({$result->detail}) → {$url}"),
-            'secret_missing' => $this->error(OutputFormatter::escape(
+            'secret_missing' => $this->error(
                 "{$label} SECRET MISSING — webhook id={$result->webhookId} exists on the board, but {$result->detail}, so this bridge refuses every event the board sends. Nothing was changed. "
                 .'If you still have the file (a backup, or the host this install came from), put it back there with mode 600 and re-run. '
                 .'Otherwise re-run with --reconcile as '.EnvRemedy::RECEIVER_USER.': it gives the webhook a new secret and writes the file, and a copy of the old file then no longer works'
-            )),
+            ),
             'secret_renewed' => $this->info("{$label} REPAIRED (secret was missing) — webhook id={$result->webhookId} has a new secret, and its file is written → {$url}"),
             'would_renew_secret' => $this->line("{$label} DRY-RUN — would give webhook id={$result->webhookId} a new secret and write its file (secret is missing) → {$url}"),
-            'secret_unusable' => $this->error(OutputFormatter::escape("{$label} SECRET NOT USABLE — webhook id={$result->webhookId} exists on the board, but {$result->detail}. Nothing was changed")),
+            'secret_unusable' => $this->error("{$label} SECRET NOT USABLE — webhook id={$result->webhookId} exists on the board, but {$result->detail}. Nothing was changed"),
             default => $this->warn("{$label} DRIFT ({$result->detail}) — webhook id={$result->webhookId}; re-run with --reconcile to fix"),
         };
     }
