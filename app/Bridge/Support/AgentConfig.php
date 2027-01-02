@@ -99,7 +99,7 @@ final class AgentConfig
     {
         self::warnUnknownTopLevelKeys($raw, $agentName);
 
-        $identity = IdentityConfig::fromArray(self::section($raw, 'identity'));
+        $identity = IdentityConfig::fromArray(self::mapping($raw, 'identity'));
 
         $subsRaw = $raw['subscriptions'] ?? [];
         if (! is_array($subsRaw)) {
@@ -122,7 +122,7 @@ final class AgentConfig
         // self, which drifts), and self-by-name is the filename (agentName). Its
         // kanban id is seeded at dispatch from the coord roster (DL-450).
         // treat_as_echo / treat_as_signal name OTHER agents only.
-        $echoRaw = EchoSuppressionConfig::fromArray(self::section($raw, 'echo_suppression'));
+        $echoRaw = EchoSuppressionConfig::fromArray(self::mapping($raw, 'echo_suppression'));
         $echo = new EchoSuppressionConfig(
             treatAsEcho: $echoRaw->treatAsEcho,
             treatAsSignal: $echoRaw->treatAsSignal,
@@ -167,7 +167,7 @@ final class AgentConfig
             classifierClass: $classifierClass,
             classifierConfig: $classifierConfig,
             channel: $channel,
-            tokenPathOverrides: self::resolveTokenOverrides(self::section($raw, 'api')),
+            tokenPathOverrides: self::resolveTokenOverrides(self::mapping($raw, 'api')),
             surfaceSilentDropWarnings: $silentDrop,
             raw: $raw,
             boardTools: $boardTools,
@@ -263,10 +263,14 @@ final class AgentConfig
     private static function resolveTokenOverrides(array $api): array
     {
         $overrides = [];
-        foreach ($api as $provider => $cfg) {
-            if (is_array($cfg) && isset($cfg['token_path']) && is_string($cfg['token_path']) && $cfg['token_path'] !== '') {
-                $name = (string) $provider;
-                $overrides[$name] = PathHelper::expandUser($cfg['token_path'], "api.{$name}.token_path");
+        foreach (array_keys($api) as $provider) {
+            $name = (string) $provider;
+            $path = ConfigMapping::require($api, $name, "api.{$name}")['token_path'] ?? '';
+            if (! is_string($path)) {
+                throw new ConfigException("api.{$name}.token_path must be a path");
+            }
+            if ($path !== '') {
+                $overrides[$name] = PathHelper::expandUser($path, "api.{$name}.token_path");
             }
         }
 
@@ -393,17 +397,20 @@ final class AgentConfig
     }
 
     /**
-     * Read a top-level section as an array, defaulting to empty (tolerant — a
-     * non-mapping value is coerced to empty).
+     * A section whose keys limit who reaches the agent or name its token. A list is refused too:
+     * none of its entries would be read as a key, so the limit it was meant to set would be off.
      *
      * @param  array<mixed>  $raw
      * @return array<mixed>
      */
-    private static function section(array $raw, string $key): array
+    private static function mapping(array $raw, string $key): array
     {
-        $value = $raw[$key] ?? [];
+        $value = ConfigMapping::require($raw, $key, $key);
+        if ($value !== [] && array_is_list($value)) {
+            throw new ConfigException("{$key} must be a mapping, not a list");
+        }
 
-        return is_array($value) ? $value : [];
+        return $value;
     }
 
     /**

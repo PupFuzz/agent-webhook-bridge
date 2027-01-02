@@ -142,6 +142,13 @@ final class SecretScrubber
     private const REDACTED = '[REDACTED]';
 
     /**
+     * What {@see self::redactedRun()} writes for a run that opened with `\"`, so that
+     * {@see self::redactQuotedValues()} can finish it. It is free of delimiters, so every rule in
+     * between treats it like {@see self::REDACTED}.
+     */
+    private const REDACTED_OPEN_QUOTE = '[REDACTED:OPEN]';
+
+    /**
      * A Mezzanine fleet token, as a (prefix, body alphabet) row. The framework's vocabulary does
      * not have it. Its alphabet is not published, so the body runs to the next delimiter.
      */
@@ -182,6 +189,57 @@ final class SecretScrubber
     private static function valueRun(string $extraTerminators): string
     {
         return '(?:\\\\.|[^'.$extraTerminators.'"\\\\])';
+    }
+
+    /**
+     * Redact the value run of a `key=` or a scheme, up to the delimiters of this site. The
+     * separator of a scheme, whatever it was, becomes one space.
+     *
+     * @param  string  $name  the pattern of what stands in front of the value, with no capturing group
+     */
+    private static function redactedRun(string $name, string $extraTerminators, string $text): string
+    {
+        $run = self::valueRun($extraTerminators);
+
+        return (string) preg_replace_callback(
+            '/('.$name.')(?:(\\\\")'.$run.'*|'.$run.'+)/i',
+            static fn (array $m): string => preg_replace('/'.self::SCHEME_SEPARATOR.'\z/', ' ', $m[1]).(isset($m[2]) ? self::REDACTED_OPEN_QUOTE : self::REDACTED),
+            $text,
+        );
+    }
+
+    /**
+     * Redact a value in double quotes after a `key=`, a header name or an auth scheme: up to its
+     * closing quote, or to the end of the line when it has none, because whoever composed the text
+     * may have cut it. Inside a JSON string the quotes are written `\"`.
+     *
+     * A bare quote with only JSON punctuation between it and the next quote or the end of the text
+     * closes a JSON string (`{"error":"missing token:","card_id":5}`). It opens no value, and the
+     * rest of the body stays readable.
+     *
+     * ⛔ RUN IT LAST. A quote that closes a name in prose (`must start with "Bearer " prefix`) reads
+     * as an opening one, and the text up to the next quote goes. That text can hold the `Bearer` in
+     * front of the next credential, which the other rules need to find it.
+     */
+    private static function redactQuotedValues(string $text): string
+    {
+        $run = self::valueRun('\r\n');
+        $key = '(?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.')';
+
+        // The header rule replaces a scheme in front of the quote (`Authorization: Bearer "…"`) and
+        // leaves a space there.
+        $text = (string) preg_replace(
+            '/(?|('.$key.self::KEY_CHARS.'=|\b(?:Bearer|Basic)'.self::SCHEME_SEPARATOR.')|('.$key.':[ \t]*)(?:\[REDACTED\] )?)'
+                .'"(?![\s,:{}\[\]]*+(?:"|\z))'.$run.'++"?/i',
+            '$1'.self::REDACTED,
+            $text,
+        );
+
+        return (string) preg_replace(
+            '/'.preg_quote(self::REDACTED_OPEN_QUOTE, '/').'(?:(?!\\\\")'.$run.')*+(?:\\\\")?/',
+            self::REDACTED,
+            $text,
+        );
     }
 
     /**
@@ -268,9 +326,12 @@ final class SecretScrubber
         // ⚠ STATED COST: a line whose key is a bare ambiguous word — `the token: expired` —
         // loses the rest of that line. It is the same prose cost the auth-scheme rules carry,
         // on the side this class declares it errs on.
-        $text = (string) preg_replace(
-            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.'):[ \t]*)'.self::valueRun('\r\n').'+/i',
-            '$1'.self::REDACTED,
+        //
+        // A space at the end of the value is kept: {@see self::redactQuotedValues()} tells by it that
+        // the quote after it opens a value (`Authorization: Bearer "…"`) and does not close a string.
+        $text = (string) preg_replace_callback(
+            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.'):[ \t]*+)('.self::valueRun('\r\n').'+)/i',
+            static fn (array $m): string => $m[1].self::REDACTED.(preg_match('/[^\x21-\x7E]\z/', $m[2]) === 1 ? ' ' : ''),
             $text,
         );
 
@@ -278,21 +339,17 @@ final class SecretScrubber
         // The key is matched by CONTAINING a sensitive word, not by BEING one —
         // {@see self::KEY_CHARS} owns why.
         //
-        // ⚠ THE VALUE RUN ENDS AT WHITESPACE, AND THAT IS A BOUND RATHER THAN A CLEARANCE.
+        // ⚠ AN UNQUOTED VALUE ENDS AT WHITESPACE, AND THAT IS A BOUND RATHER THAN A CLEARANCE.
         // For genuine form-encoding a space IS the end of the value, but this class mostly
         // reads PROSE, where `password=a <secret>` leaves `password=[REDACTED] <secret>` —
         // the shape this card calls the dangerous one, because the output carries
         // `[REDACTED]`. It is not widened because crossing whitespace here would eat the
         // rest of every sentence that mentions a form field, and a value with a space in it
         // is not what an encoder emits; a credential that reaches this rule with a literal
-        // space in it is covered only as far as that space.
+        // space in it is covered only as far as that space, unless it is in quotes.
         // ⛔ AN ESCAPED `\"` IS PART OF THE VALUE AND DOES NOT END THE RUN, on the same
         // measurement and for the same reason as the header run above — {@see self::valueRun()}.
-        $text = (string) preg_replace(
-            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.')'.self::KEY_CHARS.'=)'.self::valueRun('&\s').'+/i',
-            '$1'.self::REDACTED,
-            $text,
-        );
+        $text = self::redactedRun('(?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.')'.self::KEY_CHARS.'=', '&\s', $text);
 
         // HTTP `Bearer`/`Basic` auth schemes echoed as raw text (e.g. an echoed
         // Authorization header). These keywords are never followed by a prose word in
@@ -300,11 +357,7 @@ final class SecretScrubber
         // must not slip through. Both bounds are by EXCLUSION: the separator is
         // {@see self::SCHEME_SEPARATOR} and the value {@see self::valueRun()}, and each owns
         // why enumerating its own characters was the defect.
-        $text = (string) preg_replace(
-            '/\b(Bearer|Basic)'.self::SCHEME_SEPARATOR.self::valueRun('\s').'+/i',
-            '$1 '.self::REDACTED,
-            $text,
-        );
+        $text = self::redactedRun('\b(?:Bearer|Basic)'.self::SCHEME_SEPARATOR, '\s', $text);
 
         // GitHub's `token <pat>` scheme. Unlike Bearer/Basic, bare `token` DOES occur
         // in prose ("token expired", "token cannot write …"), so require a
@@ -325,11 +378,13 @@ final class SecretScrubber
         $tokens = self::publishedTokenPatterns();
         $text = (string) preg_replace($tokens, self::REDACTED, $text);
 
-        return (string) preg_replace_callback(
+        $text = (string) preg_replace_callback(
             '~(\\\\(?:u[0-9A-Fa-f]{4}|[bfnrt]))([^\\\\]+)~',
             static fn (array $m): string => $m[1].preg_replace($tokens, self::REDACTED, $m[2]),
             $text,
         );
+
+        return self::redactQuotedValues($text);
     }
 
     /**

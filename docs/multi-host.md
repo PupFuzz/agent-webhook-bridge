@@ -63,6 +63,26 @@ TOKEN_FILE="$HOME/.config/agent-webhook-bridge/secrets/channel/<agent>-token"
 export BRIDGE_CHANNEL_TOKEN="$(cat "$TOKEN_FILE")"
 ```
 
+On a Windows host B, in PowerShell:
+
+```powershell
+$env:BRIDGE_CHANNEL_PORT = '8788'
+
+$TokenFile = "$env:USERPROFILE\.config\agent-webhook-bridge\secrets\channel\<agent>-token"
+New-Item -ItemType Directory -Force (Split-Path $TokenFile) | Out-Null
+# Only your account may read the file, before the token is in it.
+New-Item -ItemType File -Force $TokenFile | Out-Null
+icacls $TokenFile /inheritance:r /grant:r "$($env:USERNAME):F" | Out-Null
+$Bytes = New-Object byte[] 48
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($Bytes)
+[IO.File]::WriteAllText($TokenFile, ([Convert]::ToBase64String($Bytes) -replace '[/=+]', ''))
+
+# For the later steps in THIS window only (the value never reaches the screen).
+$env:BRIDGE_CHANNEL_TOKEN = [IO.File]::ReadAllText($TokenFile)
+```
+
+> **Adding a token to a seat that runs without one: the bridge first, then the seat.** A client older than 0.9.101 that has no token ignores the one the bridge sends, so no event is lost in between. The other way round, every push gets `401` until the bridge has it. Client 0.9.101 and later does not open the `http` channel without a token.
+
 > ⛔ **Do not print this token, and do not let an AI agent run this step.** `cat`-ing it — or generating it onto stdout — puts a live token into a scrollback, a shell log, or an agent's session transcript, and the only repair for that is regenerating it. You need the value twice: step 2 pastes it into `.mcp.json` here on B, and host A holds it in a `0600` file of its own (step 5's `channel.auth.token_path`). Read `$TOKEN_FILE` yourself, in an editor at your own terminal, and carry it to A on the channel you already trust for keys. The general rule is [`docs/config-schema.md § Handling a secret VALUE`](config-schema.md#handling-a-secret-value-not-just-its-file).
 
 > **Distinct port per seat on a shared box.** `BRIDGE_CHANNEL_PORT` defaults to `8788`
@@ -303,6 +323,8 @@ Expected (the `-i` is what prints the first two): HTTP **202**, an `X-Channel-De
 | --- | --- | --- |
 | `curl: connection refused` from host A | SSH tunnel down (autossh restarting, network partition, host B asleep) | Check `systemctl --user status agent-webhook-bridge-tunnel` on B; verify autossh process; restart unit if needed |
 | `curl` returns `401 unauthorized` | `BRIDGE_CHANNEL_TOKEN` mismatch between `.mcp.json` (server) and classifier (client) | Compare the two **digests** (`sha256sum`), never the values — see [`docs/config-schema.md § Handling a secret VALUE`](config-schema.md#handling-a-secret-value-not-just-its-file); regenerate + redeploy if either rotated |
+| `connection refused` on B's own port, and a `.FAILED` marker that names `BRIDGE_CHANNEL_TOKEN` | The `http` channel has no token, so the server did not open it (the session says so too) | Put the token of step 1 on **both** sides, the bridge first: on A, a `0600` file that `channel.auth.token_path` names; then on B, `BRIDGE_CHANNEL_TOKEN` in `.mcp.json`, and restart the session. With the seat's half alone, every push gets `401` |
+| `curl` returns `403` | The request carries an `Origin` header, or its `Host` is not `127.0.0.1`, `localhost` or `[::1]` | Call the tunnel by one of those names |
 | `curl` returns 200 but Claude Code shows nothing | Channel server isn't bound (Claude Code session closed) OR `--dangerously-load-development-channels` flag missing | Run `/mcp` in the Claude Code session; check `~/.claude/debug/<session-id>.txt` for spawn errors |
 | Bridge logs `bridge dispatch: handler failed` with `handler: channel_push` constantly | Tunnel is up but channel server crashed | Restart the Claude Code session on B (the server dies and respawns with the session) |
 | `connection refused` only sometimes | Tunnel flapping during autossh reconnect | Standard. The Intent emission still feeds `php artisan bridge:inbox` for next-session catch-up — and the silent-drop guard warns if the classifier ever emits the push WITHOUT that paired Intent |

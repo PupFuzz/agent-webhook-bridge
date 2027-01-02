@@ -87,8 +87,8 @@ subscriptions:
 # not EventDriven, or it double-pushes).
 #
 # auth.token_path (HTTP transport only): a chmod-600 file holding the Bearer
-# token the channel server validates (BRIDGE_CHANNEL_TOKEN). Required on a
-# cross-user / multi-tenant host where loopback-bind is not the trust boundary;
+# token the channel server validates (BRIDGE_CHANNEL_TOKEN). Required: the
+# shipped channel server does not open an HTTP channel without a token;
 # read fail-closed at push time (must be 0600, non-empty). UDS needs no token.
 # On systemd Linux, prefer the uid-agnostic ${XDG_RUNTIME_DIR} form below over a
 # literal /run/user/<uid>/… path: the uid drops out of config, so restoring the
