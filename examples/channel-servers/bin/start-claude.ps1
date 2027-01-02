@@ -28,7 +28,11 @@
     TUNNEL_HOST  -- the SSH endpoint, "<agent>@<bridge-host>"   (no generic default; must be set)
     SSH_KEY      -- path to the reverse-tunnel private key       (default: ~\.ssh\bridge-channel-tunnel,
                     else ~\.ssh\coord-channel-tunnel when only that one exists)
-    REMOTE_PORT / LOCAL_PORT -- HTTP channel port (default 8790)
+    LOCAL_PORT   -- HTTP channel port on this machine. Without it: BRIDGE_CHANNEL_PORT from the
+                    environment, then from settings.local.json .env, as the bash launcher reads
+                    it; then 8790.
+    REMOTE_PORT  -- the tunnel's port on the bridge host (default 8790; it does not follow
+                    BRIDGE_CHANNEL_PORT)
     SERVER_DIR   -- a COPIED channel-server dir, read only when NOT run from a client root
                     (default ~\agent-webhook-bridge-channel)
   No secrets live in this file -- the channel bearer token is in ~/.mcp.json, not here.
@@ -64,11 +68,28 @@ if ($Tunnel) {
   return
 }
 
+# The .env object of settings.local.json; $null without the file. Throws when it is not JSON.
+function Get-SettingsEnv {
+  $s = Join-Path $env:USERPROFILE '.claude\settings.local.json'
+  if (-not (Test-Path $s)) { return $null }
+  return (Get-Content $s -Raw | ConvertFrom-Json).env
+}
+function Resolve-LocalPort {
+  if ($env:LOCAL_PORT) { return [int]$env:LOCAL_PORT }
+  if ($env:BRIDGE_CHANNEL_PORT) { return [int]$env:BRIDGE_CHANNEL_PORT }
+  # With BRIDGE_CHANNEL_NAME set this is the file's only reader, so a broken file does not stop the
+  # launch. The parser's own message can quote the file, which may hold a token: it is not shown.
+  try { $settingsEnv = Get-SettingsEnv }
+  catch { Write-Warning "cannot read settings.local.json, so a BRIDGE_CHANNEL_PORT in it is not used." }
+  if ($settingsEnv.BRIDGE_CHANNEL_PORT) { return [int]$settingsEnv.BRIDGE_CHANNEL_PORT }
+  return 8790
+}
+
 # ===== CONFIG (from the environment -- see the header) =====
 # TUNNEL_HOST has NO usable generic default -- set $env:TUNNEL_HOST.
 if (-not $TunnelHost) { $TunnelHost = if ($env:TUNNEL_HOST) { $env:TUNNEL_HOST } else { '<agent>@<bridge-host>' } }
 if (-not $RemotePort) { $RemotePort = if ($env:REMOTE_PORT) { [int]$env:REMOTE_PORT } else { 8790 } }
-if (-not $LocalPort)  { $LocalPort  = if ($env:LOCAL_PORT)  { [int]$env:LOCAL_PORT }  else { 8790 } }
+if (-not $LocalPort)  { $LocalPort = Resolve-LocalPort }
 if (-not $SshKey) {
   if ($env:SSH_KEY) { $SshKey = $env:SSH_KEY }
   else {
@@ -83,9 +104,7 @@ if (-not $SshKey) {
 # ===== 1. resolve channel =====
 function Resolve-Channel {
   if ($env:BRIDGE_CHANNEL_NAME) { return $env:BRIDGE_CHANNEL_NAME }            # (a)
-  $s = Join-Path $env:USERPROFILE '.claude\settings.local.json'
-  if (-not (Test-Path $s)) { return $null }
-  $e = (Get-Content $s -Raw | ConvertFrom-Json).env
+  $e = Get-SettingsEnv
   if ($e.BRIDGE_CHANNEL_NAME) { return $e.BRIDGE_CHANNEL_NAME }                # (b)
   if ($e.COORD_AGENT -and $e.COORD_CONFIG) {                                   # (c)
     $c = $e.COORD_CONFIG
@@ -267,8 +286,8 @@ $tunnelProc = Start-TunnelProcess -ScriptPath $PSCommandPath -Channel $Channel -
                 -RemotePort $RemotePort -LocalPort $LocalPort -TunnelHost $TunnelHost
 
 # ===== 6. export the resolved identity so the channel server binds what we guarded =====
-# Mirrors the bash launcher's step 7: the server (.mjs) derives its port + marker from these,
-# so exporting the resolved values guarantees it binds the endpoint this launcher guarded.
+# The server (.mjs) derives its port + marker from these. A BRIDGE_CHANNEL_PORT in the server's
+# own .mcp.json env wins over this one, and this launcher does not read that file.
 $env:BRIDGE_CHANNEL_NAME      = $Channel
 $env:BRIDGE_CHANNEL_TRANSPORT = 'http'
 $env:BRIDGE_CHANNEL_PORT      = "$LocalPort"

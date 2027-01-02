@@ -71,6 +71,13 @@ export BRIDGE_CHANNEL_TOKEN="$(cat "$TOKEN_FILE")"
 > writes an `EADDRINUSE` `.FAILED` marker, and exits — but a multi-seat box (e.g. two agents
 > on one Windows machine) must give each seat a distinct `BRIDGE_CHANNEL_PORT` to run both.
 
+> **On Windows, with the bridge's launcher (`start-claude.ps1`).** The launcher opens the tunnel
+> itself, so skip step 3. It does not read `.mcp.json`. Give it the same port as step 2:
+> `setx BRIDGE_CHANNEL_PORT 8788` (or `.env` in `settings.local.json`; `LOCAL_PORT` wins over
+> both), and `setx REMOTE_PORT 8788` for the port in `channel.url` on host A. Without them it
+> uses `8790` on both sides and the session hears nothing. Needs channel client 0.9.100 or later;
+> an older one reads only `LOCAL_PORT`.
+
 ### 2. On host B — configure Claude Code for HTTP transport
 
 Drop `.mcp.json` in your Claude Code project root:
