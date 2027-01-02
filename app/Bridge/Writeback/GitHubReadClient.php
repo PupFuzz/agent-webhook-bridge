@@ -584,9 +584,8 @@ final class GitHubReadClient
      * stale-but-recently-touched PR is more likely to reflect the citation grammar in force
      * today than an old one that has not moved.
      *
-     * ⛔ THE UNREADABLE-200 CASE IS NOT SILENTLY EMPTY. A body this projection cannot read is
-     * reported the way every other read here reports one and ends the walk: the rows of the
-     * pages before it are returned, so an unreadable first page yields none.
+     * ⛔ THE UNREADABLE-200 CASE IS NOT SILENTLY EMPTY. A page whose body is not a list throws
+     * UnexpectedValueException: fewer rows than asked for would read as "cites no other cards".
      *
      * Throws RequestException on any non-2xx; the caller decides whether that is a skip or a
      * failure, exactly as with {@see getPull}.
@@ -603,12 +602,7 @@ final class GitHubReadClient
             ])->throw()->json();
 
             if (! is_array($body) || ! array_is_list($body)) {
-                self::warnUnreadableBody(
-                    "page {$page} of the closed-pull-request list for {$repo} returned a 200 whose body is not a list of pull requests, so this repo's merged history from that page on is UNMEASURED, not empty",
-                    ['repo' => $repo, 'read' => 'list-pulls', 'page' => $page],
-                );
-
-                break;
+                throw new UnexpectedValueException("page {$page} of the closed-pull-request list for {$repo} returned a 200 whose body is not a list of pull requests; ".self::UNREADABLE_BODY_CAUSE);
             }
 
             foreach (array_slice($body, 0, $left) as $pr) {

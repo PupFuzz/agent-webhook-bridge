@@ -6,6 +6,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\TempPath;
 use Tests\TestCase;
 
@@ -192,11 +193,12 @@ class WritebackExposureCommandTest extends TestCase
      * non-zero exit says the measurement is incomplete, so a caller that only reads the exit
      * code still cannot mistake it for a clean bill.
      */
-    public function test_a_repo_whose_pull_requests_cannot_be_read_is_unreachable_and_never_clean(): void
+    #[DataProvider('unreadablePullLists')]
+    public function test_a_repo_whose_pull_requests_cannot_be_read_is_unreachable_and_never_clean(int $status): void
     {
         $this->writeMapping(['board_id' => self::COORD_BOARD, 'create_coord_cards' => true, 'coord_card_stage_id' => 21]);
         Http::fake([
-            'https://api.github.com/repos/owner/coord-repo/pulls*' => Http::response(['message' => 'Not Found'], 404),
+            'https://api.github.com/repos/owner/coord-repo/pulls*' => Http::response(['message' => 'Not Found'], $status),
             '*/tasks/search.json*' => Http::response(['data' => []]),
         ]);
 
@@ -288,5 +290,11 @@ class WritebackExposureCommandTest extends TestCase
         $this->assertStringContainsString('2 cited card(s), 1 on NO declared board (card#222) -> EXPOSED', $output,
             'card#111 resolves and card#222 does not, so a command reading only the LEFTMOST token would have '
             .'cleared this repo — the id named here is the proof both were probed');
+    }
+
+    /** @return array<string, array{int}> */
+    public static function unreadablePullLists(): array
+    {
+        return ['refused' => [404], 'a 200 that is no list' => [200]];
     }
 }
