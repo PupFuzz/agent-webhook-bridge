@@ -247,6 +247,8 @@ php artisan bridge:inbox --agent backend
 
 Each agent has its **own** seen cursor (`state/inbox-seen-<agent>.json`), so `pm` marking-seen never hides `backend`'s intents. `--agent` works under every layout — with `per-agent`/`both` it reads `inbox-<agent>.jsonl`; under `shared` it reads `inbox.jsonl` filtered by the `agent` tag.
 
+> **Before you switch back to `shared`, let each agent read its inbox.** From the switch on, `--agent` reads only `inbox.jsonl`. Messages that are still unread in an `inbox-<agent>.jsonl` are not shown any more; the file itself stays until retention trims its lines.
+
 For an install with **one primary** agent that still wants the per-agent file/cursor, set a default so a bare `bridge:inbox` targets it:
 
 ```bash

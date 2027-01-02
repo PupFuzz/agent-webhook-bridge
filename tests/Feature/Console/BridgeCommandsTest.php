@@ -3271,6 +3271,7 @@ class BridgeCommandsTest extends TestCase
 
     public function test_inbox_reads_per_agent_file_when_present(): void
     {
+        config(['bridge.inbox_layout' => 'per-agent']);
         File::ensureDirectoryExists($this->dir.'/state');
         File::put($this->dir.'/state/inbox-pm.jsonl',
             json_encode(['id' => 'e:pm:0', 'ts' => 1.0, 'agent' => 'pm', 'kind' => 'new_card', 'summary' => 'from per-agent file'])."\n");

@@ -80,9 +80,14 @@ final class BridgePaths
 
     /**
      * The inbox lines for a serving agent (or the shared inbox when null) —
-     * the single home for the layout-fallback contract: a per-agent file when
-     * present (per-agent / both layout), else the shared inbox filtered by the
-     * `agent` tag (so --agent works under every layout).
+     * the single home for the layout contract: the agent's own file under
+     * `per-agent` / `both`, the shared inbox filtered by the `agent` tag under `shared`
+     * (so --agent works under every layout). A per-agent file that `shared` finds is left
+     * over from an earlier layout and receives no new line. An agent whose own file does
+     * not exist yet falls back to the shared inbox.
+     *
+     * The layout is compared raw, not through {@see inboxLayout()}: that throws on an
+     * unrecognized value, and a reader must still show what was staged before the mistake.
      *
      * @return list<array<string, mixed>>
      */
@@ -93,7 +98,7 @@ final class BridgePaths
         }
 
         $perAgent = self::agentInboxPath($agent);
-        if (is_file($perAgent)) {
+        if (config('bridge.inbox_layout') !== 'shared' && is_file($perAgent)) {
             return self::readJsonl($perAgent);
         }
 
