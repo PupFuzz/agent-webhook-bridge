@@ -20,13 +20,16 @@ use Throwable;
  * `source`, which the kanban derives from the card's payload and `external_link` by the
  * rule {@see ExternalReferenceNormalizer::sourceFor} mirrors (it owns the input order). There
  * a dl_number card that yields no source (source=null), or one whose derived owner/repo
- * matches no repo mapped to that board, is EXCLUDED by the lookup and silently never self-moves — indistinguishable from a
- * legitimate no-match in the dispatch ledger. That is the one writeback failure that stays
+ * matches no repo mapped to that board, is EXCLUDED by the lookup, so a pull request that names
+ * it only by its DL number silently does not move it (one that names `card#<id>` does, because that
+ * read asks for no source) — indistinguishable from a legitimate no-match in the dispatch ledger. That is the one writeback failure that stays
  * invisible even to an operator reading the ledger, which is why it is checked at config
  * time. Warn (never fail) so it is named + actionable (root cause closed by
  * `kbcard --pr-url` + the on-ramp docs). On a NON-shared board the qualifier is omitted
  * (DL-174) so source=null is fine and not warned; a derived source naming a repo NOT mapped
- * to the board still warns everywhere (operator error). Per board (deduped across mappings).
+ * to the board still warns everywhere (operator error). Per board (deduped across mappings), and
+ * over every board a mapping declares, `boards` included: {@see WritebackConfig::boardIsShared}
+ * and the lookup count those too.
  * The three legs that DID NOT ANSWER report `unvalidated` instead, not `warn` (DL-251): a
  * board read that threw, a read that hit the page ceiling so the cards past it were never
  * examined, and a read that came back with NO CARDS AT ALL.
@@ -96,8 +99,11 @@ final class WritebackSourceCoverageCheck implements Check
         $refs = new ExternalReferenceNormalizer;
         $reposByBoard = [];
         foreach ($writeback->mappings as $repo => $mapping) {
-            $reposByBoard[$mapping->boardId][] = $refs->canonicalizeSource((string) $repo);
+            foreach ($mapping->declaredBoardIds() as $declaredId) {
+                $reposByBoard[$declaredId][] = $refs->canonicalizeSource((string) $repo);
+            }
         }
+        $mappedBoardIds = array_column($writeback->mappings, 'boardId');
         foreach ($reposByBoard as $boardId => $repos) {
             try {
                 $read = $client->readBoardCards($boardId);
@@ -109,6 +115,7 @@ final class WritebackSourceCoverageCheck implements Check
                 continue;
             }
             $flagged = 0;
+            $shared = $writeback->boardIsShared((int) $boardId);
             // ⛔ ESCAPED (card#9200, DL-366 Decision 12): `readBoardCards()` returns RAW API
             // ROWS, so a card's `id`, its `payload.dl_number` and the `source` derived from
             // its `payload.repo` are bytes a card's AUTHOR chose — on a mapped board that is
@@ -131,15 +138,17 @@ final class WritebackSourceCoverageCheck implements Check
                 $externalLink = is_string($card['external_link'] ?? null) ? $card['external_link'] : null;
                 $source = $refs->sourceFor($payload, $externalLink);
                 if ($source === null) {
-                    if ($writeback->boardIsShared((int) $boardId)) {
-                        yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on SHARED board {$boardId} has dl_number but source=null, so it will NEVER self-move")
+                    if ($shared) {
+                        yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on SHARED board {$boardId} has dl_number but source=null, so a pull request that names only its DL number will not move it")
                             ->withRemedy(self::remedy($id, $payload['pr_number'] ?? null, $refs))
-                            ->withDetail('the repo-qualified by-ref lookup EXCLUDES a card with no repo / pr_url / issue_url / html_url / external_link to derive a source from');
+                            ->withDetail('the repo-qualified by-ref lookup EXCLUDES a card with no repo / pr_url / issue_url / html_url / external_link to derive a source from; a pull request that names the card itself (card#<id>) still moves it');
                         $flagged++;
                     }
                     // non-shared board: the qualifier is omitted (DL-174) — null source correlates fine.
                 } elseif (! in_array($source, $repos, true)) {
-                    yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on board {$boardId} has source=".UntrustedText::forOperator($source).', which matches no repo mapped to that board ('.implode(', ', $repos).') — no mapped event will move it.');
+                    yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on board {$boardId} has source=".UntrustedText::forOperator($source).', which matches no repo mapped to that board ('.implode(', ', $repos).')'.($shared
+                        ? ', so a pull request that names only its DL number will not move it; one that names the card itself (card#<id>) still does'
+                        : ' — check the repo its refs name, because a pull request of a mapped repo that names the same DL number can move this card'));
                     $flagged++;
                 }
             }
@@ -147,7 +156,7 @@ final class WritebackSourceCoverageCheck implements Check
                 yield Finding::unvalidated("writeback: dl source-coverage check on board {$boardId} is INCOMPLETE — the board read hit the page ceiling; cards beyond it were not checked.");
             } elseif ($read->cards === []) {
                 yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, so no card was examined")
-                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::verifyBoardAccess())
+                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::verifyBoardAccess(in_array($boardId, $mappedBoardIds, true) ? null : "boards.{$boardId}"))
                     ->withDetail("kanban answers identically for an empty board and for one whose cards this token's user cannot see, so there is no all-clear to give");
             } elseif ($flagged === 0) {
                 yield Finding::ok("writeback: dl_number cards on board {$boardId} all have a mapped source (self-move-eligible)");
