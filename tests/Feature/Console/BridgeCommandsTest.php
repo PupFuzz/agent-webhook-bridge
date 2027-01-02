@@ -3,10 +3,15 @@
 namespace Tests\Feature\Console;
 
 use App\Bridge\Classifiers\CoordinationClassifier;
+use App\Bridge\Contracts\DurableReaction;
+use App\Bridge\Contracts\Handler;
+use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Retention\RetentionGate;
+use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\BridgePaths;
 use App\Bridge\Support\ChannelSnapshotProbe;
+use App\Bridge\Support\HandlerRegistry;
 use App\Bridge\Support\ReceiverPhpLimits;
 use App\Bridge\Tools\AuthorizedKeysRead;
 use App\Bridge\Tools\CallProvenance;
@@ -26,6 +31,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Fixtures\LogIntentClassifier;
 use Tests\Fixtures\ThrowingClassifier;
 use Tests\Fixtures\UnreadableDeclarationClassifier;
 use Tests\Support\AssertsSeatToolRemedy;
@@ -3399,9 +3405,15 @@ class BridgeCommandsTest extends TestCase
         // the "counts gate drops" half of this test's name could not be measured at all
         // (card#7471) — the bare `'gate-DROPPED'` matched a caption, and any count assertion
         // over a one-row fixture would have been a second reading of the same figure.
+        File::copy($this->dir.'/prod-agent.yml', $this->dir.'/other-agent.yml');
         AgentDispatch::create([
             'webhook_event_id' => $event->id, 'agent_name' => 'other-agent',
             'processed_at' => now(), 'outcome' => AgentDispatch::OUTCOME_DELIVERED,
+        ]);
+        // Counted in neither: --force, which the line advises, does not run an agent with no subscription.
+        AgentDispatch::create([
+            'webhook_event_id' => $event->id, 'agent_name' => 'gone-agent',
+            'processed_at' => now(), 'outcome' => AgentDispatch::OUTCOME_DROPPED, 'reason' => 'echo',
         ]);
 
         $code = Artisan::call('bridge:replay', ['id' => $event->id]);
@@ -3456,6 +3468,43 @@ class BridgeCommandsTest extends TestCase
 
         $this->assertStringContainsString("replayed event {$event->id} for agent prod-agent: delivered", Artisan::output());
         $this->assertSame(AgentDispatch::OUTCOME_DELIVERED, AgentDispatch::where('agent_name', 'gone-agent')->firstOrFail()->outcome);
+    }
+
+    public function test_replay_force_that_stops_at_one_agent_leaves_the_next_one_for_a_plain_replay(): void
+    {
+        $handler = new class implements DurableReaction, Handler
+        {
+            public bool $boardDown = true;
+
+            public function handle(ReactionTarget $target, AgentConfig $agent): void
+            {
+                if ($this->boardDown) {
+                    throw new \RuntimeException('board down');
+                }
+            }
+        };
+        app(HandlerRegistry::class)->register('log_intent', $handler);
+        $event = $this->event();
+        foreach (['a-agent', 'b-agent'] as $name) {
+            File::put($this->dir."/{$name}.yml", "subscriptions:\n  - provider: kanban\n    scopes: [5]\nclassifier:\n  class: ".LogIntentClassifier::class."\n");
+            AgentDispatch::create([
+                'webhook_event_id' => $event->id, 'agent_name' => $name,
+                'processed_at' => now(), 'outcome' => AgentDispatch::OUTCOME_DELIVERED,
+            ]);
+        }
+
+        $thrown = null;
+        try {
+            Artisan::call('bridge:replay', ['id' => $event->id, '--force' => true]);
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        }
+        $this->assertSame('board down', $thrown?->getMessage());
+        $this->assertSame([null, null], AgentDispatch::orderBy('agent_name')->pluck('outcome')->all());
+
+        $handler->boardDown = false;
+        $this->assertSame(0, Artisan::call('bridge:replay', ['id' => $event->id]));
+        $this->assertSame(['delivered', 'delivered'], AgentDispatch::orderBy('agent_name')->pluck('outcome')->all());
     }
 
     #[DataProvider('unmatchedReplays')]

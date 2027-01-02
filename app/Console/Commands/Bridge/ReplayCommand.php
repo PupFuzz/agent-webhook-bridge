@@ -17,8 +17,10 @@ use App\Models\WebhookEvent;
  * unconfirmed — at best accepted by its transport — which is why the skip is stated as
  * "already sent" rather than "already delivered". The skip itself is unchanged, and it
  * still keys on `outcome`/`processed_at` exactly as before. --agent scopes to one agent;
- * --force clears processed_at first so succeeded rows re-run too; it touches only the rows
- * of agents this run reaches, so the result of an agent no longer subscribed stays.
+ * --force clears processed_at first so succeeded rows re-run too. It clears the rows of every
+ * agent the run is for (subscribed, and named by --agent if given) before the first one runs,
+ * and no other row. When a durable handler throws, the run stops there: the agents after it
+ * keep an empty result, and a replay without --force runs them.
  *
  * Exits non-zero when no subscribed agent matches or an agent's classifier throws again.
  *
@@ -131,14 +133,14 @@ class ReplayCommand extends BridgeCommand
             $processed = AgentDispatch::query()
                 ->where('webhook_event_id', $event->id)
                 ->whereNotNull('processed_at')
-                ->when($onlyAgent !== null, fn ($q) => $q->where('agent_name', $onlyAgent))
+                ->whereIn('agent_name', $recipients)
                 ->count();
             if ($processed > 0) {
                 $dropped = AgentDispatch::query()
                     ->where('webhook_event_id', $event->id)
                     ->whereNotNull('processed_at')
                     ->where('outcome', AgentDispatch::OUTCOME_DROPPED)
-                    ->when($onlyAgent !== null, fn ($q) => $q->where('agent_name', $onlyAgent))
+                    ->whereIn('agent_name', $recipients)
                     ->count();
                 $this->warn("skipping {$processed} already-processed dispatch row(s)"
                     .($dropped > 0 ? " — {$dropped} were gate-DROPPED (recoverable after a gate fix)" : '')
