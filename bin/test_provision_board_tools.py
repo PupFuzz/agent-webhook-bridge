@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -403,6 +404,39 @@ class KnownHostsAction(unittest.TestCase):
             pbt.resolve_known_hosts_action(existing, "host-A", None, [self._SCAN_ECDSA_NEW]),
             "skip",
         )
+
+
+class SeedKnownHosts(unittest.TestCase):
+    _PRESENT = "other-host ssh-ed25519 AAAAotherhostkey"
+    _SCANNED = [
+        "|1|c2FsdA==|aGFzaA== ecdsa-sha2-nistp256 AAAAecdsakey",
+        "|1|c2FsdA==|aGFzaA== ssh-ed25519 AAAAed25519key",
+    ]
+
+    def _seed_over(self, existing: str) -> str:
+        with tempfile.TemporaryDirectory() as home:
+            path = os.path.join(home, ".ssh", "known_hosts")
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(existing)
+            scan = subprocess.CompletedProcess([], 0, stdout="\n".join(self._SCANNED) + "\n", stderr="")
+            with mock.patch.object(pbt, "_host_b_home", return_value=home), \
+                 mock.patch.object(pbt.subprocess, "run", return_value=scan), \
+                 mock.patch.object(pbt, "_print_scanned_fingerprints"), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                pbt._seed_known_hosts("host-A", None)
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+
+    def test_each_host_key_gets_a_line_of_its_own_whatever_the_file_ends_with(self):
+        scanned = "\n".join(self._SCANNED) + "\n"
+        for name, existing, want in (
+            ("no final newline", self._PRESENT, f"{self._PRESENT}\n{scanned}"),
+            ("a final newline", f"{self._PRESENT}\n", f"{self._PRESENT}\n{scanned}"),
+            ("an empty file", "", scanned),
+        ):
+            with self.subTest(name):
+                self.assertEqual(want, self._seed_over(existing))
 
 
 class AllowlistRegexes(unittest.TestCase):
@@ -1831,6 +1865,20 @@ class RoleASelfAccountArm(unittest.TestCase):
         self.assertEqual(self.chowns, [], "the self-account arm must not chown anything")
         self.assertEqual(oct(os.stat(self.authz).st_mode & 0o777), "0o600")
         self.assertIn("default path; sshd's AuthorizedKeysFile is not resolved by this tool", out)
+
+    def test_the_line_starts_on_its_own_line_when_the_file_has_no_final_newline(self):
+        present = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 someone@laptop"
+        os.makedirs(os.path.dirname(self.authz))
+        with open(self.authz, "w", encoding="utf-8") as fh:
+            fh.write(present)
+
+        self._run()
+
+        lines = self._authz_lines()
+        self.assertEqual(2, len(lines), lines)
+        self.assertEqual(present, lines[0])
+        self.assertTrue(lines[1].startswith('command="'), lines[1])
+        self.assertIn(self.pubkey, lines[1])
 
     def test_a_non_root_run_against_another_account_is_refused_by_name(self):
         with self.assertRaises(SystemExit) as cm:
@@ -4590,7 +4638,7 @@ class LauncherShim(unittest.TestCase):
                 home = self._windows_home(files)
                 with mock.patch.dict(os.environ, {}, clear=True):
                     status, lines = pbt.install_launcher_shims("chan", root, home, os_name)
-                # Same root: the .sh and the .bat are current; the .ps1 gains its byte-order mark once.
+                # Same root: the .sh is current; the .bat gains the quotes around its path, the .ps1 its byte-order mark.
                 self.assertEqual(status, "written" if os_name == "nt" else "up_to_date", lines)
                 with mock.patch.dict(os.environ, {}, clear=True):
                     status, lines = pbt.install_launcher_shims("chan", root + "-moved", home, os_name)
@@ -4599,6 +4647,13 @@ class LauncherShim(unittest.TestCase):
                     with open(os.path.join(home, name), encoding="utf-8-sig", newline="") as fh:
                         self.assertEqual(fh.read(), body, name)
 
+    def test_the_bat_line_that_reports_a_missing_launcher_has_no_bracket_of_the_path_outside_quotes(self):
+        root = "C:\\Users\\Ann (work)\\AppData\\Local\\agent-webhook-bridge\\client\\chan"
+        bat = dict(pbt.launcher_shims("chan", root, "nt"))["start-claude.bat"]
+        line = next(ln for ln in bat.splitlines() if ln.startswith("if not exist"))
+        unquoted = re.sub(r'"[^"]*"', "", line)
+        self.assertEqual((1, 1), (unquoted.count("("), unquoted.count(")")), line)
+        self.assertTrue(unquoted.endswith("exit /b 2)"), line)
 
     def test_a_windows_pair_of_ours_that_disagrees_is_kept_unless_the_run_names_the_arguments(self):
         a = dict(pbt.launcher_shims("chan", "C:\\r", "nt", "--a"))

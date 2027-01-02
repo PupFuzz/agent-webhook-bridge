@@ -91,6 +91,17 @@ $env:BRIDGE_CHANNEL_TOKEN = [IO.File]::ReadAllText($TokenFile)
 > writes an `EADDRINUSE` `.FAILED` marker, and exits — but a multi-seat box (e.g. two agents
 > on one Windows machine) must give each seat a distinct `BRIDGE_CHANNEL_PORT` to run both.
 
+> **On Windows, with the bridge's launcher (`start-claude.ps1`).** The launcher opens the tunnel
+> itself, so skip step 3. Set the local port in one place. The port of step 2 is enough, when that
+> `.mcp.json` is in `%USERPROFILE%` and its entry has the name of the channel. Three others set the
+> same port: `LOCAL_PORT` and `BRIDGE_CHANNEL_PORT` in the environment, and `BRIDGE_CHANNEL_PORT`
+> under `env` in `%USERPROFILE%\.claude\settings.local.json`. With none of the four it is `8790`.
+> The launcher refuses to start when two that are set differ, and names each place and its value.
+> Also run `setx REMOTE_PORT 8788`, with the port in `channel.url` on host A: it is `8790` when
+> unset and does not follow the local port. The launcher cannot check it, and with a wrong one the
+> session hears nothing. All this needs channel client 0.9.100 or later; an older one reads only
+> `LOCAL_PORT` and checks nothing.
+
 ### 2. On host B — configure Claude Code for HTTP transport
 
 Drop `.mcp.json` in your Claude Code project root:

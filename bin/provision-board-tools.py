@@ -875,7 +875,8 @@ def run_role_a(args) -> int:
                     f"from {authz}, then re-run. Refusing to silently leave the old key authorized."
                 )
         else:
-            _append_authorized_key_line(dfd, authz, f"{forced} {pubkey}\n", root_arm=root_arm)
+            line = _starting_a_new_line(authz_text, f"{forced} {pubkey}\n")
+            _append_authorized_key_line(dfd, authz, line, root_arm=root_arm)
             print(f"authorized_keys: appended the forced-command line for agent {agent}.")
 
         _pin_authorized_keys_perms(dfd, authz, pw.pw_uid, pw.pw_gid, root_arm=root_arm)
@@ -1115,6 +1116,15 @@ def _read_authorized_keys(dfd: int, authz: str, *, root_arm: bool) -> str:
         return ""
     with os.fdopen(fd, encoding="utf-8") as fh:
         return fh.read()
+
+
+def _starting_a_new_line(existing: str, addition: str) -> str:
+    """`addition` as it must be written to follow `existing` in an append.
+
+    `authorized_keys` and `known_hosts` are edited by hand and can end without a newline. An
+    entry appended there joins the last line: ssh never sees it, and can lose the last one too.
+    """
+    return addition if not existing or existing.endswith("\n") else "\n" + addition
 
 
 def _append_authorized_key_line(dfd: int, authz: str, line: str, *, root_arm: bool) -> None:
@@ -2282,8 +2292,7 @@ def _seed_known_hosts(host: str, port) -> None:
             new_lines.append(ln)
     os.makedirs(os.path.dirname(known_hosts), exist_ok=True)
     with open(known_hosts, "a", encoding="utf-8") as fh:
-        for ln in new_lines:
-            fh.write(ln + "\n")
+        fh.write(_starting_a_new_line(existing, "".join(f"{ln}\n" for ln in new_lines)))
     os.chmod(known_hosts, 0o600)
     print(f"known_hosts: seeded {len(new_lines)} host key(s) for {host}.")
 

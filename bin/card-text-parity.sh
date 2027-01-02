@@ -34,8 +34,10 @@ set -uo pipefail
 corpus="" toolkit="" control=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --corpus) corpus="${2:-}"; shift 2 ;;
-        --toolkit) toolkit="${2:-}"; shift 2 ;;
+        --corpus|--toolkit)
+            [[ $# -ge 2 ]] || { echo "card-text-parity: $1 needs a value — usage: bin/card-text-parity.sh --corpus <file> --toolkit <checkout> [--control]" >&2; exit 2; }
+            if [[ "$1" == --corpus ]]; then corpus="$2"; else toolkit="$2"; fi
+            shift 2 ;;
         --control) control=1; shift ;;
         *) printf 'card-text-parity: unknown argument %q\n' "$1" >&2; exit 2 ;;
     esac

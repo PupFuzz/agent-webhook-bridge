@@ -37,6 +37,7 @@ name: Channel-server supply chain
 #      unix socket or a bash fake `ssh`, which have no Windows form. The same job parses the
 #      PowerShell launcher and runs tests/start-claude-tunnel-args.test.ps1, which starts the
 #      launcher's real tunnel-process code against a probe under a path with a space (card#12112).
+#      It also runs tests/start-claude-port.test.ps1: which local port the launcher takes.
 #
 # Cost-scoped on purpose: only fires when the example actually changes (PR path
 # filter) plus a weekly cron to catch newly-disclosed CVEs without a code change.
@@ -139,6 +140,17 @@ jobs:
           foreach ($exe in @('powershell.exe', 'pwsh')) {
             Write-Host "== under $exe"
             & $exe -NoProfile -ExecutionPolicy Bypass -File tests/start-claude-tunnel-args.test.ps1
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+          }
+          if ($failed) { exit 1 }
+
+      - name: The launcher takes its local port from the seat's settings
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($exe in @('powershell.exe', 'pwsh')) {
+            Write-Host "== under $exe"
+            & $exe -NoProfile -ExecutionPolicy Bypass -File tests/start-claude-port.test.ps1
             if ($LASTEXITCODE -ne 0) { $failed = $true }
           }
           if ($failed) { exit 1 }

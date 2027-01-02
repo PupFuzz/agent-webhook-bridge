@@ -23,6 +23,7 @@
 // relative `./channel-lib.mjs` specifier — no build step, plain ESM.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { STRICT_RELEASE, LAUNCH_ID } from './entry.mjs';
 
@@ -112,26 +113,28 @@ function parseIntent(body) {
 
 // Bearer precedence (pinned): explicit BRIDGE_TOOLS_TOKEN (non-empty), else the
 // explicit BRIDGE_TOOLS_TOKEN_FILE (non-empty path) — and a configured-but-unreadable
-// FILE SHORT-CIRCUITS to '' (never silently falling through to the channel token),
-// else the BRIDGE_CHANNEL_TOKEN fallback. An empty-string env var does not
+// FILE SHORT-CIRCUITS to no token (never silently falling through to the channel token),
+// with `fault` naming the file and the error code, else the BRIDGE_CHANNEL_TOKEN fallback. An empty-string env var does not
 // "configure" a source (it is treated as unset for this chain). `env` is the process
 // environment the caller reads; the board-tools proxy and the updater pass the same one.
 export function resolveToolsToken(env) {
   if (env.BRIDGE_TOOLS_TOKEN) {
-    return env.BRIDGE_TOOLS_TOKEN;
+    return { token: env.BRIDGE_TOOLS_TOKEN };
   }
   const file = env.BRIDGE_TOOLS_TOKEN_FILE;
   if (file) {
     try {
-      return fs.readFileSync(file, 'utf8').trim();
-    } catch {
-      return '';   // configured-but-unreadable file short-circuits; no fallthrough
+      return { token: fs.readFileSync(file, 'utf8').trim() };
+    } catch (err) {
+      // A token pasted into the path setting must not be printed as if it were a path.
+      const shown = path.isAbsolute(file) ? file : 'its value is not an absolute path and is not shown';
+      return { token: '', fault: `BRIDGE_TOOLS_TOKEN_FILE could not be read (${shown}): ${err.code}` };
     }
   }
   if (env.BRIDGE_CHANNEL_TOKEN) {
-    return env.BRIDGE_CHANNEL_TOKEN;
+    return { token: env.BRIDGE_CHANNEL_TOKEN };
   }
-  return '';
+  return { token: '' };
 }
 
 // This client's OWN package version, sent on every board-tools call as `client_version`
@@ -323,9 +326,10 @@ export async function httpRoundTrip({ url, token, body, signal }) {
 //   { kind: 'ssh', target, key, port }   BRIDGE_TOOLS_SSH_TARGET (bearer-free, DR2-5)
 //   { kind: 'http', url, token }         BRIDGE_TOOLS_ENDPOINT, a URL with no credential in it, and
 //                                        a bearer `resolveToolsToken` finds
-//   { kind: 'invalid', why }             an endpoint and a bearer, but an endpoint `fetch` would
-//                                        refuse: it does not parse, or it carries userinfo. `why`
-//                                        never quotes the value, which may hold a credential.
+//   { kind: 'invalid', why }             an endpoint whose bearer file cannot be read, or an endpoint
+//                                        and a bearer, but an endpoint `fetch` would refuse: it does
+//                                        not parse, or it carries userinfo. `why` never quotes the
+//                                        endpoint or a file's content, which may hold a credential.
 //   { kind: 'conflict' }                 both set: a seat has exactly one transport
 //   { kind: 'incomplete', missing }      neither usable; `missing` names the settings to set
 // Pure but for `resolveToolsToken`'s read of a configured token FILE, so a rotated file is read at
@@ -339,7 +343,10 @@ export function boardToolsTransport(env) {
   if (target) {
     return { kind: 'ssh', target, key: env.BRIDGE_TOOLS_SSH_KEY || '', port: env.BRIDGE_TOOLS_SSH_PORT || '' };
   }
-  const token = resolveToolsToken(env);
+  const { token, fault } = resolveToolsToken(env);
+  if (endpoint && fault) {
+    return { kind: 'invalid', why: fault };
+  }
   if (endpoint && token) {
     let url;
     try {

@@ -168,6 +168,20 @@ test('calling clear_context spawns the detached helper and does NOT proxy to the
   assert.equal(bridge.hits(), 0, 'clear_context must NOT reach the bridge board-tools endpoint');
 });
 
+test('a clear-agent.sh whose interpreter does not exist is reported, and the server stays up', async (t) => {
+  const { env } = armedEnv(t);
+  const helper = path.join(env.PATH.split(path.delimiter)[0], 'clear-agent.sh');
+  fs.writeFileSync(helper, '#!/no/such/interpreter\n');
+  const client = await connectServer(t, env, serverOpts);
+
+  const res = await client.callTool({ name: 'clear_context', arguments: {} });
+
+  assert.equal(res.isError, true, `expected an error result, got ${JSON.stringify(res)}`);
+  assert.match(res.content[0].text, /could not spawn .*ENOENT/);
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map((tool) => tool.name), ['clear_context']);
+});
+
 // Requirement 3: a not-armed clear_context call returns a STRUCTURED error, never a
 // silent no-op. Board tools are ON so the tools/call handler is registered; $STY is
 // unset so clear_context is disarmed.
