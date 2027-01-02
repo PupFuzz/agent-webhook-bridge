@@ -75,13 +75,14 @@ final class WritebackBoardStateCheck implements Check
                 yield from $this->visibility($repo, $mapping, $client);
                 yield from $this->swimlane($repo, $mapping, $client);
                 yield from $this->dependabotCardFields($repo, $mapping, $client);
-                yield from $this->issueNumberField($repo, $mapping, $client);
                 yield from $this->mappedStageIds($repo, $mapping, $client);
                 yield from $this->addedBoardStageIds($repo, $mapping, $client);
                 yield from $this->terminalPreflight($repo, $mapping, $client, $ctx);
             } catch (Throwable $e) {
                 yield Finding::unvalidated("writeback: could not read board {$mapping->boardId} ({$repo}) with the writeback token — ".UntrustedText::forOperator(RedactedErrorText::of($e)));
             }
+            // Outside the `try`: the one fail-closed leg must run when a leg above could not read the board.
+            yield from $this->issueNumberField($repo, $mapping, $client);
         }
     }
 

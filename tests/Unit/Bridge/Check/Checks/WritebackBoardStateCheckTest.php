@@ -1029,4 +1029,14 @@ class WritebackBoardStateCheckTest extends TestCase
     {
         return implode("\n", array_column($findings, 'message'));
     }
+
+    public function test_the_fail_closed_leg_still_fails_when_no_read_of_the_board_works(): void
+    {
+        Http::fake(fn () => Http::response(['message' => 'nope'], 500));
+
+        $findings = $this->findings($this->coordMapping());
+
+        $this->assertSame([Severity::Unvalidated, Severity::Fail], array_column($findings, 'severity'));
+        $this->assertStringContainsString("could NOT read board 8's custom fields to verify issue_number registration", $findings[1]['message']);
+    }
 }
