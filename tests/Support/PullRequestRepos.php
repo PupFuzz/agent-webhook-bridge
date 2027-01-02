@@ -7,40 +7,25 @@ final class PullRequestRepos
 {
     private const BASE_REPO = ['id' => 1001, 'full_name' => 'owner/repo'];
 
-    /**
-     * @param  array<mixed>  $pullRequest
-     * @return array<mixed>
-     */
+    /** @return array<mixed> */
     public static function same(array $pullRequest = []): array
     {
         return self::withHeadRepo($pullRequest, self::BASE_REPO);
     }
 
-    /**
-     * @param  array<mixed>  $pullRequest
-     * @return array<mixed>
-     */
+    /** @return array<mixed> */
     public static function fork(array $pullRequest = []): array
     {
         return self::withHeadRepo($pullRequest, ['id' => 2002, 'full_name' => 'stranger/repo']);
     }
 
-    /**
-     * What GitHub sends once the fork is deleted.
-     *
-     * @param  array<mixed>  $pullRequest
-     * @return array<mixed>
-     */
+    /** @return array<mixed> What GitHub sends once the fork is deleted. */
     public static function deletedFork(array $pullRequest = []): array
     {
         return self::withHeadRepo($pullRequest, null);
     }
 
-    /**
-     * @param  array<mixed>  $pullRequest
-     * @param  array<string, mixed>|null  $headRepo
-     * @return array<mixed>
-     */
+    /** @return array<mixed> */
     private static function withHeadRepo(array $pullRequest, ?array $headRepo): array
     {
         $pullRequest['head'] = ['repo' => $headRepo] + ($pullRequest['head'] ?? []);
