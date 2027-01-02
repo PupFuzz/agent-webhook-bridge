@@ -437,6 +437,14 @@ class SecretScrubberTest extends TestCase
         $this->assertStringContainsString('[REDACTED]', $decoded['error']);
     }
 
+    public function test_a_quoted_value_inside_a_json_body_ends_at_its_closing_quote(): void
+    {
+        $this->assertSame(
+            '{"error":"password=[REDACTED] for svc"}',
+            SecretScrubber::text('{"error":"password=\\"CANARY one CANARY\\" for svc"}'),
+        );
+    }
+
     /** The quote after the key or scheme closes the JSON string here, so there is no value to redact. */
     public function test_a_quote_that_closes_a_json_string_is_not_taken_for_an_opening_one(): void
     {
