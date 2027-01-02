@@ -30,7 +30,7 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 
 ### Fixed
 
-- **card#16419** (#PRNUM) — **One agent's failed board change no longer hides the event from the next agent.** When several agents listen to the same repository, an event goes to each of them in turn. When the board answered the card change of one agent with an error, the agents after it never heard of the event, for example that a pull request was merged, until somebody replayed it. They now get their inbox entry, their push and their own board changes.
+- **card#16419** (#1316) — **One agent's failed board change no longer hides the event from the next agent.** When several agents listen to the same repository, an event goes to each of them in turn. When the board answered the card change of one agent with an error, the agents after it never heard of the event, for example that a pull request was merged, until somebody replayed it. They now get their inbox entry, their push and their own board changes.
   - The answer to GitHub is the same as before: 5xx when a change failed. It reports the first failure. The log has a line for each further agent that failed, with its name.
   - A redelivery or `bridge:replay <id>` runs only the agents that failed. No push is sent twice. `bridge:inspect <id>` shows those agents as `pending`.
   - `bridge:replay` goes on after an agent that fails too, also with `--force`. It still ends with exit code 1 and prints the first error.

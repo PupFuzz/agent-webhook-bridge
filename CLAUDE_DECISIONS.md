@@ -9794,9 +9794,9 @@ diagnostic on the failure path.
 - **Rejected.** (a) *Skip the block in the dispatcher when the move failed*: the sweep would still run it first. (b) *One `subject_key` for both kinds*: the unique index on `(subject_key, webhook_event_id)` allows one row per event, so it takes a migration; the lane gives the same order without one. (c) *Only hold a row back while an older one of the other kind exists*: the row then lands on a later pass of the sweep, or never where the sweep is switched off, and the select compares every row with every other. (d) *Let the move ignore the bridge's own marker*: it changes what a pin refuses (DL-178). (e) *One transaction around the inserts*: a failed insert would take the recorded ones with it.
 - **Consequences.** Changed: `DispatchService`, `OwedWriteQueue`, `DurableReaction` (docblock), `docs/writeback.md`, `docs/customization.md`, `CLAUDE_ARCHITECTURE.md`, `docs/CHANGELOG.md`. Tests: `SeveralWritesOfOneEventTest`, `OwedWriteDispatchTest`, `OwedWriteQueueTest`.
 
-*[Annotation, 2027-01-02 (card#16419) — ADDITIVE, nothing removed; DL-541 stays frozen as written.]* Bound (4) is superseded by DL-DLNUM: the agents after the failing one are dispatched in the same delivery.
+*[Annotation, 2027-01-02 (card#16419) — ADDITIVE, nothing removed; DL-541 stays frozen as written.]* Bound (4) is superseded by DL-542: the agents after the failing one are dispatched in the same delivery.
 
-## DL-DLNUM — Correction to DL-541 Bound (4): a failed durable write of one agent does not end the dispatch for the agents after it (card#16419)
+## DL-542 — Correction to DL-541 Bound (4): a failed durable write of one agent does not end the dispatch for the agents after it (card#16419)
 
 - **Date:** 2027-01-02
 - **Status:** implemented (card#16419). No migration, no config key. The rest of DL-541 stands.
