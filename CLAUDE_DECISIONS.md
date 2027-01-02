@@ -9750,7 +9750,7 @@ diagnostic on the failure path.
 - **Rejected.** (a) *Only report it (option REPORT)*: the operator would have to delete the webhook by hand, with the loss named in Decision 3. (b) *Leave it as it was (option KEEP)*. (c) *Repair without the option*: a copy of the old file, which may still exist in a backup, stops working.
 - **Consequences.** Ordinary drift with a usable secret is still fixed by delete and create with the same secret. A new secret file now has mode 0600 from its first byte. New: `app/Bridge/Exceptions/WebhookSecretRepairException.php`. Changed: `WebhookProvisioner`, `ProvisionResult`, `KanbanProvisionClient`, `ProvisionCommand`, `README.md`, `CLAUDE_ARCHITECTURE.md`, `CLAUDE_DEPLOYMENT.md`, `docs/config-schema.md`, `docs/CHANGELOG.md`. Tests: `ProvisionTest`; `PinnedFieldWriteCoverageTest` lists the new PATCH, which writes a webhook and no card, so the card pin does not govern it.
 
-## DL-DLNUM — A pull request from a fork changes nothing on a board (card#16328)
+## DL-539 — A pull request from a fork changes nothing on a board (card#16328)
 
 - **Date:** 2027-01-02
 - **Status:** implemented (card#16328). **Operator decision 2027-01-02** (card#16328, register item `opq-1798789567-9931`), in the operator's own words and wider than each option offered: *"No fork should be able to make any changes to our board."* No migration, no config key.
