@@ -22,7 +22,7 @@ final class JobContext
         public readonly string $name,
         /** @var array<mixed> Handler input as stored on the row; `[]` when the row has none. */
         public readonly array $payload,
-        /** When this instance last ran, or null if it never has. */
+        /** When this instance ran before the current run, or null if this is its first. A failed or refused run counts. */
         public readonly ?Carbon $lastRunAt,
         /** The instance's configured cadence, in seconds. */
         public readonly int $intervalS,
@@ -30,12 +30,16 @@ final class JobContext
         public readonly JobPassSource $source,
     ) {}
 
-    public static function forJob(ScheduledJob $job, JobPassSource $source): self
+    /**
+     * @param  ?Carbon  $previousRunAt  passed in because {@see JobScheduler} stamps the row's
+     *                                  `last_run_at` with the current run before the handler is called
+     */
+    public static function forJob(ScheduledJob $job, JobPassSource $source, ?Carbon $previousRunAt): self
     {
         return new self(
             name: $job->name,
             payload: $job->payload ?? [],
-            lastRunAt: $job->last_run_at,
+            lastRunAt: $previousRunAt,
             intervalS: $job->interval_s,
             source: $source,
         );

@@ -310,6 +310,9 @@ final class MyWatchJob implements JobHandler
 }
 ```
 
+`$ctx->lastRunAt` is the time of the run before this one, and `null` on the first run. A run
+that failed or was refused counts.
+
 Register it against the container singleton, from a service provider **both** the FPM worker
 and the CLI process load (see `docs/customization.md`) — a handler wired anywhere else
 exists on one ingress and is a loud refusal on the other:
