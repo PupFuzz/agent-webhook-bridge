@@ -76,16 +76,12 @@ final class DispatchService
     /**
      * @param  array<mixed>  $payload  the parsed event body
      * @param  ?string  $onlyAgent  when set, dispatch to only this agent (used by bridge:replay --agent)
+     * @return list<AgentDispatch> the row of each agent this call ran, holding how it ended; an
+     *                             agent whose row was already processed did not run and is absent
      */
-    public function dispatch(string $provider, string $scopeId, EventDto $dto, array $payload, ?string $onlyAgent = null): void
+    public function dispatch(string $provider, string $scopeId, EventDto $dto, array $payload, ?string $onlyAgent = null): array
     {
-        // Refuse to write to a crosstalk-mismatched DB (DL-001). A misconfig
-        // here is a 5xx (fail-closed) — kanban-board holds the event and
-        // redelivers once the operator fixes the install, rather than letting
-        // a -dev install write into the prod DB (or vice versa).
-        if (($crosstalk = InstallGuard::dsnCrosstalk()) !== null) {
-            throw new ConfigException($crosstalk);
-        }
+        $this->refuseCrosstalk();
 
         /** @var WebhookEvent $event */
         $event = $this->dedupCreate(
@@ -108,13 +104,11 @@ final class DispatchService
         // and an instance property would add an unwanted third across dispatch()
         // calls on the bound instance).
         $warned = [];
+        $ran = [];
 
-        // subscribedTo() reads the per-agent YAMLs (fail-closed: a malformed
+        // Reads the per-agent YAMLs (fail-closed: a malformed
         // config throws here → 5xx → redelivered once fixed).
-        foreach ($this->subscriptions->subscribedTo($provider, $scopeId) as $agent) {
-            if ($onlyAgent !== null && $agent->agentName !== $onlyAgent) {
-                continue;   // bridge:replay --agent scoping
-            }
+        foreach ($this->matching($provider, $scopeId, $onlyAgent) as $agent) {
             /** @var AgentDispatch $dispatch */
             $dispatch = $this->dedupCreate(
                 AgentDispatch::class,
@@ -124,6 +118,7 @@ final class DispatchService
             if ($dispatch->processed_at !== null) {
                 continue;   // already done on a prior delivery → redelivery-skip
             }
+            $ran[] = $dispatch;
 
             $actor = $this->agents->actorFromEvent($provider, $dto->actorId, $payload);
 
@@ -272,6 +267,43 @@ final class DispatchService
                 }
                 throw $e;
             }
+        }
+
+        return $ran;
+    }
+
+    /**
+     * The names of the agents {@see self::dispatch()} would reach with the same arguments, for a
+     * caller that changes dispatch rows before it dispatches. Refuses a crosstalk-mismatched DB as
+     * dispatch does, so that such a change never lands in another install's database.
+     *
+     * @return list<string>
+     */
+    public function recipients(string $provider, string $scopeId, ?string $onlyAgent = null): array
+    {
+        $this->refuseCrosstalk();
+
+        return array_map(static fn (AgentConfig $a): string => $a->agentName, $this->matching($provider, $scopeId, $onlyAgent));
+    }
+
+    /** @return list<AgentConfig> */
+    private function matching(string $provider, string $scopeId, ?string $onlyAgent): array
+    {
+        return array_values(array_filter(
+            $this->subscriptions->subscribedTo($provider, $scopeId),
+            static fn (AgentConfig $a): bool => $onlyAgent === null || $a->agentName === $onlyAgent,
+        ));
+    }
+
+    /**
+     * Refuse to write to a crosstalk-mismatched DB (DL-001). In the receiver this is a 5xx
+     * (fail-closed): kanban-board holds the event and redelivers once the operator fixes the
+     * install, rather than letting a -dev install write into the prod DB (or vice versa).
+     */
+    private function refuseCrosstalk(): void
+    {
+        if (($crosstalk = InstallGuard::dsnCrosstalk()) !== null) {
+            throw new ConfigException($crosstalk);
         }
     }
 
