@@ -7,6 +7,7 @@ namespace App\Bridge\Provision;
  *  - exists          a live webhook already points at our receiver URL, active,
  *                    with a matching filter, and its secret file is usable (no-op)
  *  - created         a new webhook was registered
+ *  - created_with_existing_secret the same, with the secret of the file that was already here
  *  - would_create    dry-run: a webhook is missing and would be created
  *  - drift           a live webhook at our URL is inactive or filter-drifted,
  *                    and --reconcile was NOT passed (reported, not fixed)
@@ -24,7 +25,8 @@ namespace App\Bridge\Provision;
  *                    missing one) write it
  *
  * `detail` carries the drift kind (inactive / filter_drifted) for the drift /
- * reconcile statuses, and the whole reason for create_blocked and the secret statuses.
+ * reconcile statuses, the secret file for created_with_existing_secret, and the whole
+ * reason for create_blocked and the secret statuses.
  */
 final class ProvisionResult
 {
@@ -42,6 +44,11 @@ final class ProvisionResult
     public static function created(string $webhookId): self
     {
         return new self('created', $webhookId, '');
+    }
+
+    public static function createdWithExistingSecret(string $webhookId, string $shownSecretPath): self
+    {
+        return new self('created_with_existing_secret', $webhookId, $shownSecretPath);
     }
 
     public static function wouldCreate(): self

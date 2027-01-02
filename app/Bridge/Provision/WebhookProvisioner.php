@@ -87,9 +87,11 @@ final class WebhookProvisioner
             return ProvisionResult::wouldCreate();
         }
 
-        return ProvisionResult::created(
-            (string) ($this->createWithSecret($client, $scopeId, $receiverUrl, $eventFilter, $secretPath, $secret)['id'] ?? '?'),
-        );
+        $id = (string) ($this->createWithSecret($client, $scopeId, $receiverUrl, $eventFilter, $secretPath, $secret)['id'] ?? '?');
+
+        return $secret === null
+            ? ProvisionResult::created($id)
+            : ProvisionResult::createdWithExistingSecret($id, PastedSecretShape::displayPathSetting($secretPath));
     }
 
     /**

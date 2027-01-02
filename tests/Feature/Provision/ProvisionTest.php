@@ -658,6 +658,28 @@ class ProvisionTest extends TestCase
         $this->assertSame([$sent[0], $sent[0]], $sent);
     }
 
+    public function test_a_create_with_the_secret_already_here_says_so_and_names_the_file(): void
+    {
+        $this->putSecret('the-old-webhooks-secret');
+        Http::fake(fn (Request $r) => Http::response(['data' => $r->method() === 'GET' ? [] : ['id' => 7]]));
+
+        $this->assertSame(0, Artisan::call('bridge:provision'));
+
+        $this->assertStringContainsString('CREATED — webhook id=7', $out = Artisan::output());
+        $this->assertStringContainsString('the existing secret file '.SecretPath::for($this->dir, 'kanban', '5').' was used, so the secret is NOT new', $out);
+        $this->assertStringNotContainsString('the-old-webhooks-secret', $out);
+    }
+
+    public function test_a_create_with_a_new_secret_names_no_existing_file(): void
+    {
+        Http::fake(fn (Request $r) => Http::response(['data' => $r->method() === 'GET' ? [] : ['id' => 7]]));
+
+        $this->assertSame(0, Artisan::call('bridge:provision'));
+
+        $this->assertStringContainsString('CREATED — webhook id=7', $out = Artisan::output());
+        $this->assertStringNotContainsString('existing secret file', $out);
+    }
+
     public function test_a_create_that_kanban_refuses_leaves_a_secret_this_run_did_not_write(): void
     {
         $this->putSecret('the-old-webhooks-secret');
