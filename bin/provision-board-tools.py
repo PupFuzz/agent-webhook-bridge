@@ -1179,8 +1179,10 @@ def channel_token_note(env: dict):
     """
     if str(env.get("BRIDGE_CHANNEL_TRANSPORT", "")).lower() != "http" or env.get("BRIDGE_CHANNEL_TOKEN"):
         return None
-    return ("note: live events are off for this seat: its http channel needs BRIDGE_CHANNEL_TOKEN in "
-            "`.mcp.json` (docs/multi-host.md, step 1). The board tools work without it.")
+    return ("note: live events are off for this seat: its http channel needs a token, the same one on both "
+            "sides. First on the bridge: a 0600 file that channel.auth.token_path in this agent's YAML names. "
+            "Then here: BRIDGE_CHANNEL_TOKEN in `.mcp.json`, and restart the session (docs/multi-host.md, "
+            "step 1). The board tools work without it.")
 
 
 def read_recorded_ssh_transport(existing_text, channel_name: str) -> dict:

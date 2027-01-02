@@ -1107,7 +1107,8 @@ class RoleBHostBLeg(unittest.TestCase):
     def test_an_http_channel_without_a_token_is_named_as_not_working_yet(self):
         with mock.patch.object(pbt, "channel_transport_default", return_value="http"):
             _, fresh = self._run()
-        self.assertIn("note: live events are off for this seat: its http channel needs BRIDGE_CHANNEL_TOKEN", fresh)
+        self.assertIn("note: live events are off for this seat: its http channel needs a token", fresh)
+        self.assertLess(fresh.index("channel.auth.token_path"), fresh.index("BRIDGE_CHANNEL_TOKEN in `.mcp.json`"))
 
         with open(self.mcp_path, encoding="utf-8") as fh:
             doc = json.load(fh)
