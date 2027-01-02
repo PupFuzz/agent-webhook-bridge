@@ -445,6 +445,25 @@ class SecretScrubberTest extends TestCase
         );
     }
 
+    /** @return array<string, array{0: string}> */
+    public static function credentialsAfterAQuotedName(): array
+    {
+        return [
+            'bearer after a quoted bearer' => ['{"error":"expected \\"Bearer \\" prefix, got \\"Bearer CANARY1\\""}'],
+            'basic after a quoted bearer' => ['{"error":"header must start with \\"Bearer \\", got \\"Basic CANARY1\\""}'],
+            'bearer after a quoted key' => ['{"error":"use \\"token=\\" in the query, not \\"Bearer CANARY1\\""}'],
+            'github token scheme after a quoted bearer' => ['{"error":"not \\"Bearer \\" but \\"token CANARY0123456789\\""}'],
+            'a scheme split from its value by a newline' => ["use token=\" and Bearer\nCANARY1"],
+        ];
+    }
+
+    /** A quoted name opens no value, and must not hide the scheme word of the credential after it. */
+    #[DataProvider('credentialsAfterAQuotedName')]
+    public function test_text_redacts_a_credential_that_follows_a_quoted_name(string $text): void
+    {
+        $this->assertStringNotContainsString('CANARY', SecretScrubber::text($text));
+    }
+
     /** The quote after the key or scheme closes the JSON string here, so there is no value to redact. */
     public function test_a_quote_that_closes_a_json_string_is_not_taken_for_an_opening_one(): void
     {
