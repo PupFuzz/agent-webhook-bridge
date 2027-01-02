@@ -25,6 +25,15 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#16349** (#1300) — **Internal only: the tests of the check for secrets in documentation examples are repaired.** Some of them missed the fault they are for: for example, one compared an empty text with the sample taken from release v0.79.0, and one did not notice a wrong section name in the check's message. Repeated tests are now rows of one table. Only tests changed; the check finds and accepts the same as before, and there is nothing to do.
 - **card#16349** (#1302) — **Internal only: the tests of one repo's mapping in `writeback.json` now have their own file, `WritebackMappingParserTest`.** Each test of a refusal now names the message it expects, so a refusal for another reason no longer passes it. Only tests changed, so nothing changes for users.
 
+### Security
+
+- **card#16328 / DL-DLNUM** (#PRNUM) — **A pull request from a fork no longer changes anything on a board.** A fork is a copy of a repository under another account. On a public repository anyone could open a pull request from a fork, choose its branch name and title, and so move a card to review, mark a card as blocked, or create a card with a title of their choice. The bridge now ignores such a pull request while it is open, when it is closed, and also after a maintainer merges it. It is ignored too when the fork was deleted.
+  - Pull requests from a branch of the repository itself, Dependabot's included, work as before.
+  - **What you do by hand now:** move the card of an outside contribution yourself, also after the merge. Or push the contribution to a branch of the repository and open the pull request from there.
+  - **Where you see it:** in `bridge:inspect` the delivery is `dropped`, with the reason that the pull request does not come from this repository. `bridge:reconcile` prints the same reason for the card and skips it. When a release promotes cards, a card in Shipped whose pull request came from a fork stays there, with a warning and one alert, `promote_pr_from_fork`.
+  - The bridge no longer comments on a merged pull request from a fork to say that no card moved.
+  - There is no setting, no migration and nothing to do on an install. A custom classifier that moves cards must ask `PullRequestOrigin::isFork()` itself (`docs/customization.md`).
+
 ## [0.118.0] - 2027-01-01
 
 **Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:
