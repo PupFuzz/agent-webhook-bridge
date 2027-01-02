@@ -68,7 +68,7 @@ class WritebackSourceCoverageCheckTest extends TestCase
         $this->assertCount(1, $findings);
         $this->assertSame(Severity::Warn, $findings[0]['severity']);
         $this->assertStringContainsString('card 1 (DL 42) on SHARED board 8 has dl_number but source=null', $findings[0]['message']);
-        $this->assertStringContainsString('a pull request that names only its DL number will not move it', $findings[0]['summary']);
+        $this->assertStringContainsString('a merge titled `Closes DL-<n>` will not move it; one titled `closes card#<id>` can', $findings[0]['summary']);
         $this->assertStringContainsString('the repo-qualified by-ref lookup EXCLUDES a card', (string) $findings[0]['detail']);
         $this->assertStringNotContainsString('all have a mapped source', $this->joined($findings));
     }
@@ -383,24 +383,40 @@ class WritebackSourceCoverageCheckTest extends TestCase
         ];
     }
 
-    public function test_a_repo_that_declares_the_board_through_boards_is_a_mapped_source(): void
+    public function test_a_card_of_a_repo_that_names_the_board_only_in_boards_is_flagged_without_calling_the_repo_unmapped(): void
     {
         $this->fakeBoard(self::BOARD, [$this->dlCard(1, ['pr_url' => 'https://github.com/owner/hub/pull/7'])]);
 
         $findings = $this->findings($this->boardSharedThroughBoards());
 
-        $this->assertStringContainsString('dl_number cards on board 8 all have a mapped source', $findings[0]['message']);
+        $this->assertSame([Severity::Warn, Severity::Unvalidated], array_column($findings, 'severity'));
+        $this->assertStringContainsString('card 1 (DL 42) on board 8 has source=owner/hub, which names this board only in `boards`', $findings[0]['summary']);
+        $this->assertStringContainsString('looks a DL number up only on the `board_id`', (string) $findings[0]['detail']);
+        $this->assertNull($findings[0]['remedy']);
         $this->assertStringNotContainsString('matches no repo', $this->joined($findings));
+        $this->assertStringNotContainsString('self-move-eligible', $this->joined($findings));
     }
 
-    public function test_an_unmapped_source_on_a_shared_board_says_which_pull_request_still_moves_the_card(): void
+    /** A `pr_url` would not help here, so the card is not told to stamp one. */
+    public function test_a_source_less_card_on_a_board_no_repo_has_as_its_board_id_is_flagged_without_the_stamp(): void
+    {
+        $this->fakeBoard(self::BOARD, [$this->dlCard(1, [])]);
+
+        $findings = $this->findings(['owner/hub' => $this->boardSharedThroughBoards()['owner/hub']]);
+
+        $this->assertSame(Severity::Warn, $findings[1]['severity']);
+        $this->assertStringContainsString('card 1 (DL 42) on board 8 has dl_number, but the repos mapped to this board (owner/hub) name it only in `boards`', $findings[1]['summary']);
+        $this->assertNull($findings[1]['remedy']);
+    }
+
+    public function test_an_unmapped_source_on_a_shared_board_says_which_merge_can_move_the_card(): void
     {
         $this->fakeBoard(self::BOARD, [$this->dlCard(1, ['pr_url' => 'https://github.com/someone/elsewhere/pull/7'])]);
 
         $message = $this->findings($this->boardSharedThroughBoards())[0]['message'];
 
         $this->assertStringContainsString('matches no repo mapped to that board (owner/repo, owner/hub)', $message);
-        $this->assertStringContainsString('names only its DL number will not move it; one that names the card itself (card#<id>) still does', $message);
+        $this->assertStringContainsString('a merge titled `Closes DL-<n>` will not move it; one titled `closes card#<id>` can', $message);
     }
 
     public function test_a_board_declared_only_through_boards_is_read_and_named_by_its_own_key(): void
