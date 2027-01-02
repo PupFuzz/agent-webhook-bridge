@@ -132,6 +132,8 @@ def launcher_shims(channel_name: str, root: str, os_name=os.name, extra_args: st
     missing = (f"{target} is missing: this seat's channel client is not installed, or predates the launcher it "
                f"ships. Run provision-board-tools.py --role b --bootstrap-client for channel {channel_name}.")
     if os_name == "nt":
+        # Quoted in the echo: cmd ends the block at the first unquoted `)`, and a user name can hold one.
+        bat_missing = missing.replace(target, f'"{target}"', 1)
         bat = (
             "@echo off\r\n"
             f"rem {LAUNCHER_SHIM_MARKER}\r\n"
@@ -139,7 +141,7 @@ def launcher_shims(channel_name: str, root: str, os_name=os.name, extra_args: st
             "setlocal\r\n"
             f'set "BRIDGE_CHANNEL_NAME={channel_name}"\r\n'
             + f'set "{EXTRA_ARGS_ENV}={extra_args}"\r\n'
-            + f'if not exist "{target}" (echo {missing} 1>&2 & exit /b 2)\r\n'
+            + f'if not exist "{target}" (echo {bat_missing} 1>&2 & exit /b 2)\r\n'
             f'call "{target}" %*\r\n'
             "exit /b %ERRORLEVEL%\r\n"
         )
@@ -394,9 +396,22 @@ def _generated_target(name: str, text: str):
     return m.group(1) if quote is None else m.group(1).replace(quote, "'")
 
 
+def _generated_forms(name: str, body: str, target) -> list:
+    """`body`, and the form releases up to 0.118.0 wrote of it: a `.bat` whose message does not quote its path."""
+    return [body, body.replace(f'(echo "{target}" is', f"(echo {target} is")] if name.lower().endswith(".bat") else [body]
+
+
+def _first_difference(have: list, want: list):
+    """The index of the first line in which the two differ, or None when they are the same."""
+    differs = next((i for i, (a, b) in enumerate(zip(have, want)) if a != b), None)
+    if differs is None and len(have) != len(want):
+        return min(len(have), len(want))
+    return differs
+
+
 def _read_own_shim(home: str, name: str, text: str, channel_name: str, root: str, os_name: str) -> str:
     """The extra `claude` arguments one of our shims was generated with. The read is closed: the file
-    must be EXACTLY what `launcher_shims` generates for this channel, the extra arguments its
+    must be EXACTLY what `launcher_shims` generates, or a release generated, for this channel, the extra arguments its
     BRIDGE_CLAUDE_EXTRA_ARGS line holds and the client root its launch line names — every line a
     template line or a setting line in the generated form, each once. Anything else is
     LauncherShimRefused('launcher_kept') naming the first line that differs, by number (a line can
@@ -413,13 +428,12 @@ def _read_own_shim(home: str, name: str, text: str, channel_name: str, root: str
 
         paths = ntpath if os_name == "nt" else posixpath
         root = paths.dirname(paths.dirname(target))
-    want = dict(launcher_shims(channel_name, root, os_name, extra))[name].splitlines(keepends=True)
+    body = dict(launcher_shims(channel_name, root, os_name, extra))[name]
     have = text.splitlines(keepends=True)
-    differs = next((i for i, (a, b) in enumerate(zip(have, want)) if a != b), None)
-    if differs is None and len(have) != len(want):
-        differs = min(len(have), len(want))
-    if differs is None:
+    found = [_first_difference(have, form.splitlines(keepends=True)) for form in _generated_forms(name, body, target)]
+    if None in found:
         return extra
+    differs = max(found)
     path = os.path.join(home, name)
     raise LauncherShimRefused(
         "launcher_kept",

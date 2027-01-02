@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -4617,7 +4618,7 @@ class LauncherShim(unittest.TestCase):
                 home = self._windows_home(files)
                 with mock.patch.dict(os.environ, {}, clear=True):
                     status, lines = pbt.install_launcher_shims("chan", root, home, os_name)
-                # Same root: the .sh and the .bat are current; the .ps1 gains its byte-order mark once.
+                # Same root: the .sh is current; the .bat gains the quotes around its path, the .ps1 its byte-order mark.
                 self.assertEqual(status, "written" if os_name == "nt" else "up_to_date", lines)
                 with mock.patch.dict(os.environ, {}, clear=True):
                     status, lines = pbt.install_launcher_shims("chan", root + "-moved", home, os_name)
@@ -4626,6 +4627,13 @@ class LauncherShim(unittest.TestCase):
                     with open(os.path.join(home, name), encoding="utf-8-sig", newline="") as fh:
                         self.assertEqual(fh.read(), body, name)
 
+    def test_the_bat_line_that_reports_a_missing_launcher_has_no_bracket_of_the_path_outside_quotes(self):
+        root = "C:\\Users\\Ann (work)\\AppData\\Local\\agent-webhook-bridge\\client\\chan"
+        bat = dict(pbt.launcher_shims("chan", root, "nt"))["start-claude.bat"]
+        line = next(ln for ln in bat.splitlines() if ln.startswith("if not exist"))
+        unquoted = re.sub(r'"[^"]*"', "", line)
+        self.assertEqual((1, 1), (unquoted.count("("), unquoted.count(")")), line)
+        self.assertTrue(unquoted.endswith("exit /b 2)"), line)
 
     def test_a_windows_pair_of_ours_that_disagrees_is_kept_unless_the_run_names_the_arguments(self):
         a = dict(pbt.launcher_shims("chan", "C:\\r", "nt", "--a"))
