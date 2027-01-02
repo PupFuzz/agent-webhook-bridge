@@ -241,7 +241,7 @@ def setUpModule():
     _REAL_RUNTIME_BEFORE = _runtime_state(_REAL_RUNTIME_DIR) if _REAL_RUNTIME_DIR else None
 
     _MODULE_TMP = tempfile.mkdtemp(prefix="channel-assert-suite-sandbox-")
-    # ALL FOUR channel-addressing inputs, matching build requirement (a)'s own wording —
+    # The channel-addressing inputs that reach a live endpoint, matching build requirement (a)'s own wording —
     # not the socket and the runtime dir alone. The first version neutralised two, and
     # under the DL-mandated port mutation the children then reached for
     # `127.0.0.1:8788`, which is live on a seat running the HTTP transport. Damage was
@@ -911,7 +911,7 @@ class ChildEnvironment(unittest.TestCase):
 
     def test_child_env_overrides_every_channel_addressing_input(self):
         # Assignments, never setdefault: the seat exports its REAL values, and each of
-        # the four is an input that steers the child at a live endpoint — the transport
+        # them is an input that steers the child at a live endpoint — the transport
         # that decides WHICH endpoint is used at all, the unix socket it binds and
         # unlinks, the loopback port it binds under `http`, and the directory a
         # `.FAILED` marker lands in. This dict assertion is the PRIMARY guard: each
@@ -921,6 +921,7 @@ class ChildEnvironment(unittest.TestCase):
             "BRIDGE_CHANNEL_TRANSPORT": "unix",
             "BRIDGE_CHANNEL_SOCKET": "/run/user/1000/live.sock",
             "BRIDGE_CHANNEL_PORT": "8788",
+            "BRIDGE_CHANNEL_TOKEN": "made-up-seat-token",
             "BRIDGE_CHANNEL_NAME": "seat-agent",
             "XDG_RUNTIME_DIR": "/run/user/1000",
             "PATH": "/usr/bin",
@@ -931,6 +932,8 @@ class ChildEnvironment(unittest.TestCase):
         self.assertEqual("http", env["BRIDGE_CHANNEL_TRANSPORT"])
         self.assertEqual("/tmp/throwaway/launch-assert.sock", env["BRIDGE_CHANNEL_SOCKET"])
         self.assertEqual("0", env["BRIDGE_CHANNEL_PORT"])
+        self.assertTrue(env["BRIDGE_CHANNEL_TOKEN"], "the entry opens no http listener without a token")
+        self.assertNotEqual("made-up-seat-token", env["BRIDGE_CHANNEL_TOKEN"])
         self.assertEqual("/tmp/throwaway", env["XDG_RUNTIME_DIR"])
         # Untouched: the rest of the seat's environment is what makes this a faithful
         # launch (its PATH, its node, its channel name).
