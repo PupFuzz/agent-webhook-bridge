@@ -4,6 +4,7 @@ namespace Tests\Feature\Support;
 
 use App\Bridge\Support\BridgePaths;
 use Illuminate\Support\Facades\File;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -39,7 +40,19 @@ class BridgePathsUnseenInboxLinesTest extends TestCase
     /** @param list<array<string, mixed>> $lines */
     private function writeShared(array $lines): void
     {
-        File::put($this->dir.'/state/inbox.jsonl', implode('', array_map(
+        $this->writeLines('inbox.jsonl', $lines);
+    }
+
+    /** @param list<array<string, mixed>> $lines */
+    private function writeAgentInbox(string $agent, array $lines): void
+    {
+        $this->writeLines("inbox-{$agent}.jsonl", $lines);
+    }
+
+    /** @param list<array<string, mixed>> $lines */
+    private function writeLines(string $file, array $lines): void
+    {
+        File::put($this->dir.'/state/'.$file, implode('', array_map(
             fn (array $l): string => json_encode($l)."\n",
             $lines,
         )));
@@ -116,5 +129,42 @@ class BridgePathsUnseenInboxLinesTest extends TestCase
         ]);
 
         $this->assertCount(2, BridgePaths::unseenInboxLines(null));
+    }
+
+    public function test_an_agent_inbox_left_over_from_another_layout_does_not_hide_the_shared_one(): void
+    {
+        $this->writeShared([['id' => 'new:pm:0', 'agent' => 'pm', 'kind' => 'new_card']]);
+        $this->writeAgentInbox('pm', [['id' => 'old:pm:0', 'agent' => 'pm', 'kind' => 'new_card']]);
+        config(['bridge.inbox_layout' => 'shared']);
+
+        $this->assertSame(['new:pm:0'], array_column(BridgePaths::unseenInboxLines('pm'), 'id'));
+    }
+
+    #[DataProvider('layoutsThatReadTheAgentInbox')]
+    public function test_the_agent_inbox_is_read_under_every_other_layout(string $layout): void
+    {
+        $this->writeShared([['id' => 'shared:pm:0', 'agent' => 'pm', 'kind' => 'new_card']]);
+        $this->writeAgentInbox('pm', [['id' => 'own:pm:0', 'agent' => 'pm', 'kind' => 'new_card']]);
+        config(['bridge.inbox_layout' => $layout]);
+
+        $this->assertSame(['own:pm:0'], array_column(BridgePaths::unseenInboxLines('pm'), 'id'));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function layoutsThatReadTheAgentInbox(): array
+    {
+        return [
+            'per-agent' => ['per-agent'],
+            'both' => ['both'],
+            'a value dispatch refuses' => ['bogus'],
+        ];
+    }
+
+    public function test_an_agent_without_its_own_inbox_yet_reads_the_shared_one(): void
+    {
+        $this->writeShared([['id' => 'shared:pm:0', 'agent' => 'pm', 'kind' => 'new_card']]);
+        config(['bridge.inbox_layout' => 'per-agent']);
+
+        $this->assertSame(['shared:pm:0'], array_column(BridgePaths::unseenInboxLines('pm'), 'id'));
     }
 }

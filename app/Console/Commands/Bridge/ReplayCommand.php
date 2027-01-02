@@ -5,6 +5,7 @@ namespace App\Console\Commands\Bridge;
 use App\Bridge\Adapters\EventDto;
 use App\Bridge\Dispatch\DispatchService;
 use App\Bridge\Exceptions\ConfigException;
+use App\Bridge\Support\UntrustedText;
 use App\Models\AgentDispatch;
 use App\Models\WebhookEvent;
 
@@ -16,7 +17,12 @@ use App\Models\WebhookEvent;
  * unconfirmed — at best accepted by its transport — which is why the skip is stated as
  * "already sent" rather than "already delivered". The skip itself is unchanged, and it
  * still keys on `outcome`/`processed_at` exactly as before. --agent scopes to one agent;
- * --force clears processed_at first so succeeded rows re-run too.
+ * --force clears processed_at first so succeeded rows re-run too. It clears the rows of every
+ * agent the run is for (subscribed, and named by --agent if given) before the first one runs,
+ * and no other row. When a durable handler throws, the run stops there: the agents after it
+ * keep an empty result, and a replay without --force runs them.
+ *
+ * Exits non-zero when no subscribed agent matches or an agent's classifier throws again.
  *
  * An event whose payload retention has NULLED is REFUSED, not replayed — see the
  * guard in handleGuarded(). That makes the `null_payloads_older_than` window the
@@ -87,11 +93,26 @@ class ReplayCommand extends BridgeCommand
 
         $onlyAgent = $this->strOption('agent');
 
+        // Resolve here (not at construction) so a malformed config surfaces as a
+        // clean message on THIS command only, never a boot-time crash of all — and
+        // BEFORE the --force reset, which must not erase a result no run will replace.
+        try {
+            $dispatcher = app(DispatchService::class);
+            $recipients = $dispatcher->recipients($event->provider, $event->scope_id, $onlyAgent);
+        } catch (ConfigException $e) {
+            $this->error('config error — run `php artisan bridge:check` to diagnose ('.$e->getMessage().')');
+
+            return self::FAILURE;
+        }
+        if ($recipients === []) {
+            $this->error("event {$event->id}: ".($onlyAgent !== null ? "no agent named '{$onlyAgent}' is" : 'no agent is')
+                ." subscribed to {$event->provider}:{$event->scope_id}, so nothing was replayed and no dispatch row was touched");
+
+            return self::FAILURE;
+        }
+
         if ($this->option('force')) {
-            $query = $event->dispatches();
-            if ($onlyAgent !== null) {
-                $query->where('agent_name', $onlyAgent);
-            }
+            $query = $event->dispatches()->whereIn('agent_name', $recipients);
             // Reset the WHOLE terminal tuple, not just processed_at: the re-run can
             // exit via a non-terminal path (durable-handler throw / config throw →
             // 5xx) that reaches no mark*() stamper, which would otherwise leave the
@@ -112,14 +133,14 @@ class ReplayCommand extends BridgeCommand
             $processed = AgentDispatch::query()
                 ->where('webhook_event_id', $event->id)
                 ->whereNotNull('processed_at')
-                ->when($onlyAgent !== null, fn ($q) => $q->where('agent_name', $onlyAgent))
+                ->whereIn('agent_name', $recipients)
                 ->count();
             if ($processed > 0) {
                 $dropped = AgentDispatch::query()
                     ->where('webhook_event_id', $event->id)
                     ->whereNotNull('processed_at')
                     ->where('outcome', AgentDispatch::OUTCOME_DROPPED)
-                    ->when($onlyAgent !== null, fn ($q) => $q->where('agent_name', $onlyAgent))
+                    ->whereIn('agent_name', $recipients)
                     ->count();
                 $this->warn("skipping {$processed} already-processed dispatch row(s)"
                     .($dropped > 0 ? " — {$dropped} were gate-DROPPED (recoverable after a gate fix)" : '')
@@ -133,20 +154,33 @@ class ReplayCommand extends BridgeCommand
             eventType: $event->event_type,
             actorId: $event->actor_id,
         );
-        // Resolve here (not at construction) so a malformed config surfaces as a
-        // clean message on THIS command only, never a boot-time crash of all.
-        try {
-            $dispatcher = app(DispatchService::class);
-        } catch (ConfigException $e) {
-            $this->error('config error — run `php artisan bridge:check` to diagnose ('.$e->getMessage().')');
+        $ran = $dispatcher->dispatch($event->provider, $event->scope_id, $dto, $payload, $onlyAgent);
 
-            return self::FAILURE;
+        return $this->report($event, $ran);
+    }
+
+    /** @param  list<AgentDispatch>  $ran */
+    private function report(WebhookEvent $event, array $ran): int
+    {
+        if ($ran === []) {
+            $this->info("event {$event->id}: nothing was replayed, every agent this run reaches has already processed it");
+
+            return self::SUCCESS;
         }
 
-        $dispatcher->dispatch($event->provider, $event->scope_id, $dto, $payload, $onlyAgent);
+        $rc = self::SUCCESS;
+        foreach ($ran as $dispatch) {
+            $notes = array_filter([$dispatch->reason, $dispatch->error_message], static fn (?string $n): bool => $n !== null);
+            $ended = "agent {$dispatch->agent_name}: {$dispatch->outcome}"
+                .($notes !== [] ? ' — '.UntrustedText::forOperator(implode('; ', $notes)) : '');
+            if ($dispatch->outcome === AgentDispatch::OUTCOME_ERRORED) {
+                $this->error("event {$event->id} FAILED for {$ended}");
+                $rc = self::FAILURE;
+            } else {
+                $this->info("replayed event {$event->id} for {$ended}");
+            }
+        }
 
-        $this->info("replayed event {$event->id}".($onlyAgent !== null ? " for agent {$onlyAgent}" : ''));
-
-        return self::SUCCESS;
+        return $rc;
     }
 }

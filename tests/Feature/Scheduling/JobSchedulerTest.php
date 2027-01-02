@@ -98,6 +98,23 @@ class JobSchedulerTest extends TestCase
         $this->assertSame(0, (int) $row->consecutive_failures);
     }
 
+    public function test_a_handler_is_given_the_time_of_the_run_before_this_one(): void
+    {
+        $this->insert('a');
+        $first = now()->startOfSecond();
+        $this->travelTo($first);
+        $this->scheduler()->pass(JobPassSource::Manual);
+
+        $second = $first->copy()->addHour();
+        $this->travelTo($second);
+        $this->scheduler()->pass(JobPassSource::Manual);
+
+        $this->assertCount(2, $this->handler->calls);
+        $this->assertNull($this->handler->calls[0]->lastRunAt);
+        $this->assertSame($first->timestamp, $this->handler->calls[1]->lastRunAt?->timestamp);
+        $this->assertSame($second->timestamp, ScheduledJob::query()->where('name', 'a')->firstOrFail()->last_run_at?->timestamp);
+    }
+
     public function test_a_job_that_is_not_due_is_left_alone(): void
     {
         $job = $this->insert('a');

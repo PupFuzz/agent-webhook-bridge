@@ -48,7 +48,7 @@ final class RecipientAddressing
      */
     public static function recipients(string $commentBody): ?array
     {
-        foreach (preg_split('/\R/', $commentBody) ?: [] as $line) {
+        foreach (self::lines($commentBody) as $line) {
             $trimmed = strtolower(trim($line));
             if (! str_starts_with($trimmed, 'to:')) {
                 continue;
@@ -80,7 +80,7 @@ final class RecipientAddressing
      */
     public static function author(string $commentBody): ?string
     {
-        foreach (preg_split('/\R/', $commentBody) ?: [] as $line) {
+        foreach (self::lines($commentBody) as $line) {
             $trimmed = strtolower(trim($line));
             if (! str_starts_with($trimmed, 'from:')) {
                 continue;
@@ -93,5 +93,16 @@ final class RecipientAddressing
         }
 
         return null;
+    }
+
+    /**
+     * Not `\R`: without the `u` flag it also splits at the single byte 0x85, which is a
+     * continuation byte of many UTF-8 characters.
+     *
+     * @return list<string>
+     */
+    private static function lines(string $commentBody): array
+    {
+        return preg_split('/\r\n|\r|\n/', $commentBody) ?: [];
     }
 }

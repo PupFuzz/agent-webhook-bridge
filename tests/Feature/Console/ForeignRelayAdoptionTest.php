@@ -210,8 +210,10 @@ class ForeignRelayAdoptionTest extends TestCase
                 .'8 rather than 6 because the rule escapes AT THE WRITE and `evidence` has two of them.',
         ],
         'Bridge/ReplayCommand.php' => [
-            'relays' => 1, 'escaped' => 0,
-            'ruling' => '✔ NOT FOREIGN ×1 — a config fault on this install\'s own files.',
+            'relays' => 1, 'escaped' => 1,
+            'ruling' => '✔ NOT FOREIGN ×1 — a config fault on this install\'s own files. '
+                .'⚑ THE ESCAPE IS NOT A RELAY: it covers the `reason` and `error_message` stored on the dispatch '
+                .'row, and the latter can hold a kanban response body, from a classifier or a handler that threw.',
         ],
         'Bridge/SignCommand.php' => [
             'relays' => 1, 'escaped' => 0,

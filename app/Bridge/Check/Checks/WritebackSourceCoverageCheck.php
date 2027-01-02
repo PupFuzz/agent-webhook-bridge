@@ -14,19 +14,19 @@ use App\Bridge\Writeback\WritebackConfig;
 use Throwable;
 
 /**
- * #3399: are this board's DL cards actually eligible to self-move? (DL-242 stage 3b)
+ * Does a merge titled `Closes DL-<n>` move this board's DL cards?
  *
- * On a ref-mode writeback the by-ref lookup on a SHARED board filters by the event's repo
+ * On a ref-mode writeback the classifier looks a DL number up only on the `board_id` of the
+ * merging repo, never on the boards in `boards`, and on a SHARED board it filters by that repo as
  * `source`, which the kanban derives from the card's payload and `external_link` by the
- * rule {@see ExternalReferenceNormalizer::sourceFor} mirrors (it owns the input order). There
- * a dl_number card that yields no source (source=null), or one whose derived owner/repo
- * matches no repo mapped to that board, is EXCLUDED by the lookup and silently never self-moves — indistinguishable from a
- * legitimate no-match in the dispatch ledger. That is the one writeback failure that stays
- * invisible even to an operator reading the ledger, which is why it is checked at config
- * time. Warn (never fail) so it is named + actionable (root cause closed by
- * `kbcard --pr-url` + the on-ramp docs). On a NON-shared board the qualifier is omitted
- * (DL-174) so source=null is fine and not warned; a derived source naming a repo NOT mapped
- * to the board still warns everywhere (operator error). Per board (deduped across mappings).
+ * rule {@see ExternalReferenceNormalizer::sourceFor} mirrors (it owns the input order). A card
+ * that this lookup does not return is not closed by `Closes DL-<n>`, even when the branch names
+ * the card; only `closes card#<id>` in the title closes it. The dispatch ledger shows an ordinary
+ * no-match, so the gap is named here, at config time. Warn, never fail. On a NON-shared board the
+ * filter is omitted (DL-174), so source=null is fine and not warned; a derived source naming a
+ * repo NOT mapped to the board still warns everywhere (operator error). Per board (deduped across
+ * mappings), and over every board a mapping declares, `boards` included:
+ * {@see WritebackConfig::boardIsShared} counts those too.
  * The three legs that DID NOT ANSWER report `unvalidated` instead, not `warn` (DL-251): a
  * board read that threw, a read that hit the page ceiling so the cards past it were never
  * examined, and a read that came back with NO CARDS AT ALL.
@@ -66,6 +66,8 @@ use Throwable;
  */
 final class WritebackSourceCoverageCheck implements Check
 {
+    private const ONLY_BY_CARD_ID = ', so a merge titled `Closes DL-<n>` will not move it; one titled `closes card#<id>` can';
+
     public function id(): string
     {
         return 'writeback.source_coverage';
@@ -95,8 +97,13 @@ final class WritebackSourceCoverageCheck implements Check
         // repos mapped to each board, canonicalized to match the kanban's derived source.
         $refs = new ExternalReferenceNormalizer;
         $reposByBoard = [];
+        $lookupReposByBoard = [];
         foreach ($writeback->mappings as $repo => $mapping) {
-            $reposByBoard[$mapping->boardId][] = $refs->canonicalizeSource((string) $repo);
+            $canonical = $refs->canonicalizeSource((string) $repo);
+            $lookupReposByBoard[$mapping->boardId][] = $canonical;
+            foreach ($mapping->declaredBoardIds() as $declaredId) {
+                $reposByBoard[$declaredId][] = $canonical;
+            }
         }
         foreach ($reposByBoard as $boardId => $repos) {
             try {
@@ -109,50 +116,84 @@ final class WritebackSourceCoverageCheck implements Check
                 continue;
             }
             $flagged = 0;
-            // ⛔ ESCAPED (card#9200, DL-366 Decision 12): `readBoardCards()` returns RAW API
-            // ROWS, so a card's `id`, its `payload.dl_number` and the `source` derived from
-            // its `payload.repo` are bytes a card's AUTHOR chose — on a mapped board that is
-            // anyone who can create a card. The `catch` above already rules this same
-            // response FOREIGN; its success path is the same principal.
-            //
-            // ⚠ `ExternalReferenceNormalizer::canonicalizeSource()` DOES NOT bring `$source`
-            // under Decision 7's "already reduced at ingest to a fixed shape" exemption, and
-            // the near-miss is why it is written down: it trims, lower-cases and cuts to 255
-            // characters, and reduces NO byte class — every codepoint the terminal escape
-            // exists to stop survives all three. `$boardId` and `$repos` are NOT escaped:
-            // both come from this install's own `writeback.json`.
+            $shared = $writeback->boardIsShared((int) $boardId);
+            $lookupRepos = $lookupReposByBoard[$boardId] ?? [];
             foreach ($read->cards as $card) {
-                $payload = is_array($card['payload'] ?? null) ? $card['payload'] : [];
-                $dl = $payload['dl_number'] ?? null;
-                if (! is_scalar($dl) || (string) $dl === '') {
-                    continue;   // not a DL card
-                }
-                $id = is_scalar($card['id'] ?? null) ? (string) $card['id'] : '?';
-                $externalLink = is_string($card['external_link'] ?? null) ? $card['external_link'] : null;
-                $source = $refs->sourceFor($payload, $externalLink);
-                if ($source === null) {
-                    if ($writeback->boardIsShared((int) $boardId)) {
-                        yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on SHARED board {$boardId} has dl_number but source=null, so it will NEVER self-move")
-                            ->withRemedy(self::remedy($id, $payload['pr_number'] ?? null, $refs))
-                            ->withDetail('the repo-qualified by-ref lookup EXCLUDES a card with no repo / pr_url / issue_url / html_url / external_link to derive a source from');
-                        $flagged++;
-                    }
-                    // non-shared board: the qualifier is omitted (DL-174) — null source correlates fine.
-                } elseif (! in_array($source, $repos, true)) {
-                    yield Finding::warn('writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).") on board {$boardId} has source=".UntrustedText::forOperator($source).', which matches no repo mapped to that board ('.implode(', ', $repos).') — no mapped event will move it.');
+                $uncovered = self::uncovered($card, (int) $boardId, $repos, $lookupRepos, $shared, $refs);
+                if ($uncovered !== null) {
                     $flagged++;
+                    yield $uncovered;
                 }
             }
             if ($read->truncated) {
                 yield Finding::unvalidated("writeback: dl source-coverage check on board {$boardId} is INCOMPLETE — the board read hit the page ceiling; cards beyond it were not checked.");
             } elseif ($read->cards === []) {
                 yield Finding::unvalidated("writeback: dl source-coverage on board {$boardId} is UNVERIFIED — the board read returned 0 cards, so no card was examined")
-                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::verifyBoardAccess())
+                    ->withRemedy('if you expect cards on that board, '.WritebackBoardStateCheck::verifyBoardAccess($lookupRepos !== [] ? null : "boards.{$boardId}"))
                     ->withDetail("kanban answers identically for an empty board and for one whose cards this token's user cannot see, so there is no all-clear to give");
             } elseif ($flagged === 0) {
                 yield Finding::ok("writeback: dl_number cards on board {$boardId} all have a mapped source (self-move-eligible)");
             }
         }
+    }
+
+    /**
+     * The warning for a DL card that `Closes DL-<n>` does not reach, or whose source names a repo
+     * not mapped to the board; null for every other card.
+     *
+     * ⛔ ESCAPED (DL-366 Decision 12): `readBoardCards()` returns RAW API ROWS, so a card's `id`,
+     * its `payload.dl_number` and the `source` derived from its `payload.repo` are bytes a card's
+     * AUTHOR chose — on a mapped board that is anyone who can create a card.
+     *
+     * ⚠ `ExternalReferenceNormalizer::canonicalizeSource()` DOES NOT bring `$source` under
+     * Decision 7's "already reduced at ingest to a fixed shape" exemption: it trims, lower-cases
+     * and cuts to 255 characters, and reduces NO byte class — every codepoint the terminal escape
+     * exists to stop survives all three. `$boardId` and `$repos` are NOT escaped: both come from
+     * this install's own `writeback.json`.
+     *
+     * @param  array<mixed>  $card
+     * @param  list<?string>  $repos  every repo that declares the board
+     * @param  list<?string>  $lookupRepos  those whose `board_id` it is, so whose DL numbers are looked up on it
+     */
+    private static function uncovered(array $card, int $boardId, array $repos, array $lookupRepos, bool $shared, ExternalReferenceNormalizer $refs): ?Finding
+    {
+        $payload = is_array($card['payload'] ?? null) ? $card['payload'] : [];
+        $dl = $payload['dl_number'] ?? null;
+        if (! is_scalar($dl) || (string) $dl === '') {
+            return null;   // not a DL card
+        }
+        $source = $refs->sourceFor($payload, is_string($card['external_link'] ?? null) ? $card['external_link'] : null);
+        if (self::isFoundByDlNumber($source, $lookupRepos, $shared)) {
+            return null;
+        }
+
+        $id = is_scalar($card['id'] ?? null) ? (string) $card['id'] : '?';
+        $subject = 'writeback: card '.UntrustedText::forOperator($id).' (DL '.UntrustedText::forOperator((string) $dl).') on ';
+        $mapped = implode(', ', $repos);
+
+        if ($source === null && $lookupRepos !== []) {
+            return Finding::warn($subject."SHARED board {$boardId} has dl_number but source=null".self::ONLY_BY_CARD_ID)
+                ->withRemedy(self::remedy($id, $payload['pr_number'] ?? null, $refs))
+                ->withDetail('the repo-qualified by-ref lookup EXCLUDES a card with no repo / pr_url / issue_url / html_url / external_link to derive a source from');
+        }
+        if ($source !== null && ! in_array($source, $repos, true)) {
+            return Finding::warn($subject."board {$boardId} has source=".UntrustedText::forOperator($source).", which matches no repo mapped to that board ({$mapped})".($shared || $lookupRepos === []
+                ? self::ONLY_BY_CARD_ID
+                : ' — check the repo its refs name, because a pull request of a mapped repo that names the same DL number can move this card'));
+        }
+
+        return Finding::warn($subject."board {$boardId} has ".($source === null
+            ? "dl_number, but the repos mapped to this board ({$mapped}) name it only in `boards`"
+            : 'source='.UntrustedText::forOperator($source).', which names this board only in `boards`').self::ONLY_BY_CARD_ID)
+            ->withDetail("the bridge looks a DL number up only on the `board_id` of a pull request's repo, never on its `boards`");
+    }
+
+    /** @param  list<?string>  $lookupRepos */
+    private static function isFoundByDlNumber(?string $source, array $lookupRepos, bool $shared): bool
+    {
+        return $source === null
+            ? $lookupRepos !== [] && ! $shared
+            : in_array($source, $lookupRepos, true);
     }
 
     /**

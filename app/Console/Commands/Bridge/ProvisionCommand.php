@@ -78,11 +78,10 @@ class ProvisionCommand extends BridgeCommand
             return self::FAILURE;
         }
 
-        $allAgents = (new SubscriptionRegistry($configDir))->agentConfigs();
-        $agents = $allAgents;
-        $only = $this->strOption('agent');
-        if ($only !== null) {
-            $agents = array_values(array_filter($agents, fn (AgentConfig $a) => $a->agentName === $only));
+        $registry = new SubscriptionRegistry($configDir);
+        $agents = $this->selectedAgents($registry);
+        if ($agents === null) {
+            return self::FAILURE;
         }
 
         $provisioner = new WebhookProvisioner($secretDir);
@@ -190,7 +189,7 @@ class ProvisionCommand extends BridgeCommand
             }
         }
 
-        $this->offerWritebackIdentity($configDir, $secretDir, $allAgents);
+        $this->offerWritebackIdentity($configDir, $secretDir, $registry->agentConfigs());
 
         return $rc;
     }

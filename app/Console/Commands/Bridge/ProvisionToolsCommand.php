@@ -63,15 +63,11 @@ class ProvisionToolsCommand extends BridgeCommand
             return self::FAILURE;
         }
 
-        $all = (new SubscriptionRegistry($configDir))->agentConfigs();
+        $registry = new SubscriptionRegistry($configDir);
+        $all = $registry->agentConfigs();
         $only = $this->strOption('agent');
-        $targets = $only !== null
-            ? array_values(array_filter($all, fn (AgentConfig $a) => $a->agentName === $only))
-            : $all;
-
-        if ($only !== null && $targets === []) {
-            $this->error("no agent config named '{$only}' in {$configDir}");
-
+        $targets = $this->selectedAgents($registry);
+        if ($targets === null) {
             return self::FAILURE;
         }
 

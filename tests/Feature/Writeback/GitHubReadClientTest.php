@@ -8,7 +8,9 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
+use UnexpectedValueException;
 
 /**
  * GitHubReadClient — the read-only GitHub PR-state client (bridge:reconcile).
@@ -251,23 +253,76 @@ class GitHubReadClientTest extends TestCase
             && $r->hasHeader('Authorization', 'Bearer ghp_x'));
     }
 
-    /**
-     * ⛔ AN UNREADABLE 200 IS NOT AN EMPTY REPO. A body that is not a list of pull requests
-     * yields no rows AND says so, because the consumer's whole question is "does this repo
-     * cite cards off its declared boards?" — and a silent empty there reads as "no, it does
-     * not", which is a clean bill issued over a read that failed.
-     */
-    public function test_an_unreadable_list_body_reports_rather_than_answering_an_empty_history(): void
+    #[DataProvider('readablePagesBeforeTheUnreadableOne')]
+    public function test_an_unreadable_page_of_the_pull_request_list_throws(int $readable): void
     {
-        Log::spy();
-        Http::fake(['https://api.github.com/*' => Http::response(['message' => 'something else entirely'])]);
+        $answers = Http::sequence();
+        for ($page = 0; $page < $readable; $page++) {
+            $answers->push(array_map(self::mergedPull(...), range($page * 100 + 1, $page * 100 + 100)));
+        }
+        Http::fake(['https://api.github.com/*' => $answers->push(['message' => 'something else entirely'])]);
 
-        $this->assertSame([], (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', 50));
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('page '.($readable + 1).' of the closed-pull-request list for o/r');
+        (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', 300);
+    }
 
-        Log::shouldHaveReceived('warning')->once()->withArgs(
-            fn (string $msg) => str_contains($msg, 'is not a list of pull requests')
-                && str_contains($msg, 'UNMEASURED, not empty'),
-        );
+    /** @return array<string, array{int}> */
+    public static function readablePagesBeforeTheUnreadableOne(): array
+    {
+        return ['first page' => [0], 'second page' => [1]];
+    }
+
+    /** Answers `/pulls` from `$total` merged pull requests numbered from 1, capping `per_page` at 100 as GitHub does. */
+    private static function fakePullHistory(int $total): void
+    {
+        Http::fake(function (Request $r) use ($total) {
+            parse_str((string) parse_url($r->url(), PHP_URL_QUERY), $query);
+            $size = min((int) $query['per_page'], 100);
+            $numbers = array_slice($total === 0 ? [] : range(1, $total), ((int) ($query['page'] ?? 1) - 1) * $size, $size);
+
+            return Http::response(array_map(self::mergedPull(...), $numbers));
+        });
+    }
+
+    /** @return array<string, mixed> */
+    private static function mergedPull(int $number): array
+    {
+        return ['number' => $number, 'merged_at' => '2026-09-03T00:00:00Z', 'title' => "pr {$number}", 'head' => ['ref' => "b-{$number}"]];
+    }
+
+    #[DataProvider('pullSamples')]
+    public function test_recently_merged_pull_requests_reads_as_many_as_asked_for(int $total, int $limit, int $expected, int $requests): void
+    {
+        self::fakePullHistory($total);
+
+        $pulls = (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', $limit);
+
+        $this->assertSame($expected === 0 ? [] : range(1, $expected), array_column($pulls, 'number'));
+        Http::assertSentCount($requests);
+    }
+
+    /** @return array<string, array{int, int, int, int}> total, limit, rows expected, requests expected */
+    public static function pullSamples(): array
+    {
+        return [
+            'three full pages' => [500, 300, 300, 3],
+            'a limit inside a page' => [500, 250, 250, 3],
+            'a history shorter than the limit' => [130, 300, 130, 2],
+            'one page' => [500, 50, 50, 1],
+            'no pull requests' => [0, 300, 0, 1],
+        ];
+    }
+
+    public function test_a_pull_request_that_moves_to_the_next_page_during_the_read_is_returned_once(): void
+    {
+        Http::fake(['https://api.github.com/*' => Http::sequence()
+            ->push(array_map(self::mergedPull(...), range(1, 100)))
+            ->push(array_map(self::mergedPull(...), range(100, 150)))]);
+
+        $pulls = (new GitHubReadClient('ghp_x'))->recentlyMergedPullRequests('o/r', 200);
+
+        $this->assertSame(range(1, 150), array_column($pulls, 'number'));
     }
 
     public function test_recently_merged_pull_requests_throws_on_404(): void
@@ -304,7 +359,7 @@ class GitHubReadClientTest extends TestCase
     {
         Http::fake(['https://api.github.com/*' => Http::response(['total_count' => 2, 'jobs' => self::jobs(1, 1)])]);
 
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('reported total_count 2 and its pages carried 1 distinct job(s)');
         (new GitHubReadClient('ghp_x'))->workflowJobsForRun('o/r', 5);
     }
@@ -315,7 +370,7 @@ class GitHubReadClientTest extends TestCase
             ->push(['total_count' => 101, 'jobs' => self::jobs(1, 100)])
             ->push(['total_count' => 102, 'jobs' => self::jobs(101, 2)])]);
 
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('changed while it was being read');
         (new GitHubReadClient('ghp_x'))->workflowJobsForRun('o/r', 5);
     }
@@ -334,7 +389,7 @@ class GitHubReadClientTest extends TestCase
             ->push(['total_count' => 150, 'jobs' => self::jobs(251, 50)])
             ->push(['total_count' => 150, 'jobs' => self::jobs(151, 100, 'in_progress')])]);
 
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         $this->expectExceptionMessage('page 1, read again after the last page, no longer lists the same jobs');
         (new GitHubReadClient('ghp_x'))->workflowJobsForRun('o/r', 5);
     }
@@ -343,7 +398,7 @@ class GitHubReadClientTest extends TestCase
     {
         Http::fake(['https://api.github.com/*' => Http::response(['total_count' => 1, 'jobs' => [['id' => 1, 'name' => 'x']]])]);
 
-        $this->expectException(\UnexpectedValueException::class);
+        $this->expectException(UnexpectedValueException::class);
         (new GitHubReadClient('ghp_x'))->workflowJobsForRun('o/r', 5);
     }
 }

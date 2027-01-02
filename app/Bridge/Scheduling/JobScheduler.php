@@ -252,6 +252,7 @@ final class JobScheduler
      */
     private function runOne(ScheduledJob $job, JobPassSource $source): string
     {
+        $previousRunAt = $job->last_run_at;
         $job->last_run_at = now();
         $job->next_due_at = now()->addSeconds((int) $job->interval_s);
 
@@ -281,7 +282,7 @@ final class JobScheduler
         $startedAt = hrtime(true);
 
         try {
-            $outcome = $runnable->run(JobContext::forJob($job, $source));
+            $outcome = $runnable->run(JobContext::forJob($job, $source, $previousRunAt));
             $summary = SecretScrubber::text($outcome->summary);
             $job->last_status = ScheduledJob::STATUS_OK;
             $job->last_summary = mb_substr($summary, 0, 255);

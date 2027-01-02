@@ -85,6 +85,9 @@ final class GitHubReadClient
     /** How many job pages {@see self::workflowJobsForRun} walks before it throws — a bound on a loop, as RUNS_PAGE_LIMIT. */
     private const JOBS_PAGE_LIMIT = 10;
 
+    /** GitHub's maximum page size for `GET /repos/{repo}/pulls`; it answers a larger one with this many. */
+    private const PULLS_PAGE_SIZE = 100;
+
     /**
      * @param  string  $token  an already-resolved GitHub read token (resolution is the caller's — GitHubTokenResolver)
      * @param  ?int  $timeoutSeconds  per-request timeout override — the SYNCHRONOUS promote-on-release
@@ -577,16 +580,15 @@ final class GitHubReadClient
      * repo's own merged work actually cite?
      *
      * ⚑ A SAMPLE, AND IT SAYS SO. GitHub has no "list merged" filter, so this asks for closed
-     * pull requests sorted by update time and keeps the ones carrying a `merged_at` — ONE
-     * page, $limit rows, never paginated. It is therefore a WINDOW on the repo's history and
+     * pull requests sorted by update time, reads the first $limit of them (page by page), and
+     * keeps the ones carrying a `merged_at`. It is therefore a WINDOW on the repo's history and
      * never its census: the caller must state the window, and MUST NOT read an empty result
      * as "this repo cites no cards". Sorted by `updated` rather than `created` because a
      * stale-but-recently-touched PR is more likely to reflect the citation grammar in force
      * today than an old one that has not moved.
      *
-     * ⛔ THE UNREADABLE-200 CASE IS NOT SILENTLY EMPTY. A body this projection cannot read is
-     * reported the way every other read here reports one and yields no rows — which is why
-     * the caller treats "no rows" as UNMEASURED rather than as a clean bill.
+     * ⛔ THE UNREADABLE-200 CASE IS NOT SILENTLY EMPTY. A page whose body is not a list throws
+     * UnexpectedValueException: fewer rows than asked for would read as "cites no other cards".
      *
      * Throws RequestException on any non-2xx; the caller decides whether that is a skip or a
      * failure, exactly as with {@see getPull}.
@@ -595,33 +597,37 @@ final class GitHubReadClient
      */
     public function recentlyMergedPullRequests(string $repo, int $limit): array
     {
-        $body = $this->http()->get(self::API_BASE."/repos/{$repo}/pulls", [
-            'state' => 'closed', 'sort' => 'updated', 'direction' => 'desc', 'per_page' => $limit,
-        ])->throw()->json();
-
-        if (! is_array($body) || ! array_is_list($body)) {
-            self::warnUnreadableBody(
-                "the closed-pull-request list for {$repo} returned a 200 whose body is not a list of pull requests, so this repo's merged history is UNMEASURED, not empty",
-                ['repo' => $repo, 'read' => 'list-pulls'],
-            );
-
-            return [];
-        }
-
+        $pageSize = min($limit, self::PULLS_PAGE_SIZE);
         $merged = [];
-        foreach ($body as $pr) {
-            if (! is_array($pr) || ! is_numeric($pr['number'] ?? null) || ($pr['merged_at'] ?? null) === null) {
-                continue;
+        for ($page = 1, $left = $limit; $left > 0; $page++, $left -= $pageSize) {
+            $body = $this->http()->get(self::API_BASE."/repos/{$repo}/pulls", [
+                'state' => 'closed', 'sort' => 'updated', 'direction' => 'desc', 'per_page' => $pageSize, 'page' => $page,
+            ])->throw()->json();
+
+            if (! is_array($body) || ! array_is_list($body)) {
+                throw new UnexpectedValueException("page {$page} of the closed-pull-request list for {$repo} returned a 200 whose body is not a list of pull requests; ".self::UNREADABLE_BODY_CAUSE);
             }
-            $head = is_array($pr['head'] ?? null) ? ($pr['head']['ref'] ?? '') : '';
-            $merged[] = [
-                'number' => (int) $pr['number'],
-                'title' => ForeignText::of(is_string($pr['title'] ?? null) ? $pr['title'] : ''),
-                'head_ref' => ForeignText::of(is_string($head) ? $head : ''),
-            ];
+
+            foreach (array_slice($body, 0, $left) as $pr) {
+                if (! is_array($pr) || ! is_numeric($pr['number'] ?? null) || ($pr['merged_at'] ?? null) === null) {
+                    continue;
+                }
+                $head = is_array($pr['head'] ?? null) ? ($pr['head']['ref'] ?? '') : '';
+                // Keyed by number: a pull request updated during the walk moves the others down,
+                // so the last row of one page can come again as the first row of the next.
+                $merged[(int) $pr['number']] = [
+                    'number' => (int) $pr['number'],
+                    'title' => ForeignText::of(is_string($pr['title'] ?? null) ? $pr['title'] : ''),
+                    'head_ref' => ForeignText::of(is_string($head) ? $head : ''),
+                ];
+            }
+
+            if (count($body) < $pageSize) {
+                break;
+            }
         }
 
-        return $merged;
+        return array_values($merged);
     }
 
     /**
