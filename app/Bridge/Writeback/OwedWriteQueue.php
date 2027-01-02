@@ -74,10 +74,11 @@ final class OwedWriteQueue
     public const BASE_BACKOFF_S = 60;
 
     /**
-     * The per-subject lock's TTL. It must outlive the slowest handle() — the promote scan, at
-     * its candidate cap, two GitHub reads, the longest chain of reverts and one kanban write per
-     * candidate at their own timeouts — or two drains could apply one subject at once. `OwedWriteQueueTest` holds it
-     * above that product, read off the handler's and the clients' own constants.
+     * The per-subject lock's TTL. It must outlive the slowest handle(), the promote scan, or two
+     * drains could apply one subject at once. `OwedWriteQueueTest` holds it above the scan's
+     * candidate loop at its cap: two GitHub reads, the longest chain of reverts and one kanban
+     * write per candidate, at their own timeouts. That product leaves out the release gate's
+     * reads and the paged board read.
      */
     public const LEASE_S = 3000;
 
