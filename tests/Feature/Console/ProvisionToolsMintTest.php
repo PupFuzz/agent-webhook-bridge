@@ -58,9 +58,9 @@ class ProvisionToolsMintTest extends TestCase
     public function test_root_is_refused_on_an_install_with_no_webhook_secret(): void
     {
         File::delete($this->webhookSecret);
-        $this->runAs(0, receiver: 33);
+        $this->app->instance(ProcessIdentity::class, new OwnedFilesProcessIdentity(0, [$this->dir => 33]));
 
-        $this->assertRefusedUntouched('run it as the user the receiver runs as');
+        $this->assertRefusedUntouched("{$this->dir} is owned by www-data: run it as www-data");
     }
 
     public function test_a_user_who_does_not_own_the_webhook_secrets_is_refused(): void
@@ -68,6 +68,28 @@ class ProvisionToolsMintTest extends TestCase
         $this->runAs(1000, receiver: 33);
 
         $this->assertRefusedUntouched("{$this->webhookSecret} is owned by www-data and this process runs as bridge");
+    }
+
+    public function test_a_user_who_cannot_list_the_receivers_secret_folders_is_refused(): void
+    {
+        $folder = dirname($this->webhookSecret);
+        $this->app->instance(ProcessIdentity::class, new OwnedFilesProcessIdentity(1000, [$folder => 33]));
+        chmod($folder, 0);
+        try {
+            if (@scandir($folder) !== false) {
+                $this->markTestSkipped('this user can list a folder of mode 000 (root)');
+            }
+            $this->assertRefusedUntouched("{$folder} is owned by www-data and this process runs as bridge");
+        } finally {
+            chmod($folder, 0o700);
+        }
+    }
+
+    public function test_a_user_who_does_not_own_the_secret_directory_is_refused(): void
+    {
+        $this->app->instance(ProcessIdentity::class, new OwnedFilesProcessIdentity(1000, [$this->dir => 33]));
+
+        $this->assertRefusedUntouched("{$this->dir} is owned by www-data and this process runs as bridge");
     }
 
     public function test_the_owner_of_the_webhook_secrets_mints_an_owner_only_bearer(): void

@@ -188,7 +188,7 @@ class ProvisionToolsCommand extends BridgeCommand
                 continue;
             }
 
-            $refusal = $this->mintRefusal($path);
+            $refusal = $this->mintRefusal();
             if ($refusal !== null) {
                 $this->error("{$label} FAIL — no bearer was minted: {$refusal}");
                 $rc = self::FAILURE;
@@ -308,16 +308,16 @@ class ProvisionToolsCommand extends BridgeCommand
     /**
      * Why this process must not create the bearer file, or null when it may. The receiver refuses a
      * webhook secret that anyone but its owner can read, so the owner of those files is the user it
-     * runs as. With none of them on disk, only root is known to be the wrong user.
+     * runs as. The folders are asked too: they are mode 700, so another user cannot list the files.
      */
-    private function mintRefusal(string $path): ?string
+    private function mintRefusal(): ?string
     {
         $secretDir = rtrim((string) config('bridge.secret_dir'), '/');
         $secrets = glob("{$secretDir}/*/webhook-secret-scope-*") ?: [];
 
         return StateWriterRefusal::check(
-            $secrets[0] ?? $path,
-            $secrets,
+            $secrets[0] ?? $secretDir,
+            [$secretDir, ...(glob("{$secretDir}/*", GLOB_ONLYDIR) ?: []), ...$secrets],
             'the receiver cannot read a bearer file that root creates',
             "`sudo chown -R <receiver user> {$secretDir}`, then run bridge:provision-tools as that user",
         );
