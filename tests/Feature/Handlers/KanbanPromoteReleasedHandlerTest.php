@@ -7,6 +7,7 @@ use App\Bridge\Exceptions\ConfigException;
 use App\Bridge\Handlers\KanbanPromoteReleasedHandler;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Writeback\KanbanClient;
+use App\Bridge\Writeback\PullRequestOrigin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
@@ -19,6 +20,7 @@ use Tests\Support\CoordCredentialStoreFixture;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\KanbanSearchSim;
 use Tests\Support\PastedTokenFixture;
+use Tests\Support\PullRequestRepos;
 use Tests\Support\ReleaseGateDeclarationStub;
 use Tests\TestCase;
 
@@ -130,9 +132,9 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
     {
         Http::fake($extra + [
             '*/tasks/search.json*' => Http::response(['data' => $cards, 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
-            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA6', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
-            'https://api.github.com/repos/owner/repo/pulls/102' => Http::response(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
+            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA6', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
+            'https://api.github.com/repos/owner/repo/pulls/102' => Http::response(PullRequestRepos::same(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
             'https://api.github.com/repos/owner/repo/compare/SHA6...main' => Http::response(['status' => 'diverged']),
         ] + (new KanbanCardStub(array_column(array_filter($cards, static fn (array $c): bool => is_int($c['id'] ?? null)), null, 'id')))->stub());   // the move + the owner-clear read (last: least specific)
@@ -235,7 +237,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
                 // not just the first — the compare only became visible once the pulls read
                 // was stubbed and the promote could get past it (card#7300, pass 2).
                 'https://api.github.com/repos/Owner/repo/pulls/100' => Http::response(
-                    ['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']],
+                    PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
                 ),
                 'https://api.github.com/repos/Owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
             ],
@@ -268,6 +270,54 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         $this->assertNotMoved(7);
         $this->assertNotMoved(8);
         $this->assertNotMoved(9);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function forkOrigins(): array
+    {
+        return ['a fork' => ['fork'], 'a deleted fork' => ['deletedFork']];
+    }
+
+    #[DataProvider('forkOrigins')]
+    public function test_a_shipped_card_that_tracks_a_merged_pull_request_from_a_fork_is_not_promoted(string $build): void
+    {
+        $this->promoteBesideAForkCandidate($build, 'ahead');
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($msg, $ctx = []) => ($ctx['catalog_id'] ?? null) === 'promote_released.pr_from_fork'
+            && ($ctx['card_id'] ?? null) === 5 && ($ctx['pr'] ?? null) === 103 && str_contains($msg, PullRequestOrigin::IGNORED))->once();
+        Http::assertSent(fn (Request $r) => $this->isAlertPush($r) && str_contains($r->body(), 'promote_pr_from_fork'));
+    }
+
+    /** The alert is sent once per repo and reason, so one sent too early would silence the one that is due. */
+    #[DataProvider('forkOrigins')]
+    public function test_a_fork_candidate_that_is_not_on_main_yet_is_skipped_without_a_warning(string $build): void
+    {
+        $this->promoteBesideAForkCandidate($build, 'diverged');
+
+        Log::shouldNotHaveReceived('warning');
+        Http::assertNotSent(fn (Request $r) => $this->isAlertPush($r));
+    }
+
+    /** Runs the scan over card 5, whose pull request came from a fork, and card 7, whose did not and is on main. */
+    private function promoteBesideAForkCandidate(string $build, string $compareStatus): void
+    {
+        $this->writeWritebackWithAlert(['promote_on_release' => true]);
+        $this->fakeBoard([
+            ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/103']],
+            ['id' => 7, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/100']],
+        ], [
+            self::ALERT_URL.'*' => Http::response('ok'),
+            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::$build(
+                ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']],
+            )),
+            'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => $compareStatus]),
+        ]);
+        Log::spy();
+
+        $this->handle();
+
+        $this->assertNotMoved(5);
+        $this->assertMoved(7, 53);   // control: a pull request from this repository still promotes
     }
 
     /**
@@ -386,7 +436,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         $board = (new KanbanSearchSim(range(1, KanbanClient::MAX_PAGES * KanbanClient::SEARCH_LIMIT + 1)))->put($row);
         Http::fake([
             '*/tasks/search.json*' => $board->responder(),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
         ] + (new KanbanCardStub([5 => $row]))->stub());
 
@@ -419,7 +469,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         Http::fake([
             '*/tasks/search.json*' => Http::response(['data' => array_values($rows), 'links' => ['next' => null]]),
             'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['message' => 'Not Found'], 404),
-            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA6', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA6', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA6...main' => Http::response(['status' => 'identical']),
         ] + (new KanbanCardStub($rows))->stub());
 
@@ -466,7 +516,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => [
                 ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_number' => 100, 'pr_url' => 'https://github.com/owner/repo/pull/100']],
             ], 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['message' => 'No common ancestor'], 404),
         ]);
         Log::spy();
@@ -491,7 +541,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => [
                 ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_number' => 100, 'pr_url' => 'https://github.com/owner/repo/pull/100']],
             ], 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
             '*/tasks/*.json' => Http::response(['message' => 'This endpoint does not use a resource wrapper'], 422),
         ]);
@@ -514,7 +564,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => [
                 ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_number' => 100, 'pr_url' => 'https://github.com/owner/repo/pull/100']],
             ], 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
             '*/tasks/*.json' => Http::response(['message' => 'forbidden'], 403),
         ]);
@@ -551,7 +601,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         Http::fake([
             self::ALERT_URL.'*' => Http::response(['ok' => true]),
             '*/tasks/search.json*' => (new KanbanSearchSim(range(1, KanbanClient::MAX_PAGES * KanbanClient::SEARCH_LIMIT + 1)))->put($row)->responder(),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
         ] + (new KanbanCardStub([5 => $row]))->stub());
 
@@ -630,7 +680,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => $this->shippedCards($over), 'links' => ['next' => null]]),
             // Unmerged ⇒ each candidate costs exactly one getPull and promotes nothing, so
             // the getPull count IS the number of candidates the cap let through.
-            'https://api.github.com/repos/owner/repo/pulls/*' => Http::response(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/*' => Http::response(PullRequestRepos::same(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']])),
         ]);
 
         $this->handle();
@@ -651,7 +701,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         Http::fake([
             self::ALERT_URL.'*' => Http::response(['ok' => true]),
             '*/tasks/search.json*' => Http::response(['data' => $this->shippedCards(self::cap()), 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/*' => Http::response(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/*' => Http::response(PullRequestRepos::same(['merged' => false, 'merge_commit_sha' => 'TESTMERGE', 'state' => 'open', 'base' => ['ref' => 'dev']])),
         ]);
 
         $this->handle();
@@ -691,7 +741,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             '*/tasks/search.json*' => Http::response(['data' => [
                 ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_number' => 100, 'pr_url' => 'https://github.com/owner/repo/pull/100']],
             ], 'links' => ['next' => null]]),
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA5', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA5...main' => Http::response(['status' => 'ahead']),
             '*/tasks/*.json' => Http::response('upstream error', 503),
         ]);
@@ -734,7 +784,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         $this->fakeBoard($this->twoPromotableCards(), [
             self::ALERT_URL.'*' => Http::response(['ok' => true]),
             'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['message' => 'API rate limit exceeded'], 429, ['Retry-After' => '60']),
-            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => 'ahead']),
         ]);
 
@@ -767,7 +817,7 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         Log::spy();
         $this->fakeBoard($this->twoPromotableCards(), [
             self::ALERT_URL.'*' => Http::response(['ok' => true]),
-            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::same(['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => 'ahead']),
             '*/tasks/*.json' => fn (Request $r) => $r->method() === 'PATCH'
                 ? Http::response(['message' => 'Too Many Attempts.'], 429, ['Retry-After' => '37'])
@@ -889,14 +939,14 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
             ], 'links' => ['next' => null]]),
             // A 200 whose body carries no `merged` at all — indistinguishable from `merged: false`
             // before this change, and it carries a sha so nothing else could have caught it.
-            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(['state' => 'closed', 'merge_commit_sha' => 'SHA100', 'base' => ['ref' => 'dev']]),
-            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(['merged' => false, 'state' => 'open', 'merge_commit_sha' => 'TESTMERGE', 'base' => ['ref' => 'dev']]),
-            'https://api.github.com/repos/owner/repo/pulls/102' => Http::response(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA102', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/100' => Http::response(PullRequestRepos::same(['state' => 'closed', 'merge_commit_sha' => 'SHA100', 'base' => ['ref' => 'dev']])),
+            'https://api.github.com/repos/owner/repo/pulls/101' => Http::response(PullRequestRepos::same(['merged' => false, 'state' => 'open', 'merge_commit_sha' => 'TESTMERGE', 'base' => ['ref' => 'dev']])),
+            'https://api.github.com/repos/owner/repo/pulls/102' => Http::response(PullRequestRepos::same(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA102', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA102...main' => Http::response(['ahead_by' => 0]),   // no `status`
-            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA103', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::same(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA103', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA103...main' => Http::response(['status' => 'diverged']),
-            'https://api.github.com/repos/owner/repo/pulls/104' => Http::response(['merged' => true, 'state' => 'closed', 'base' => ['ref' => 'dev']]),
-            'https://api.github.com/repos/owner/repo/pulls/105' => Http::response(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA105', 'base' => ['ref' => 'dev']]),
+            'https://api.github.com/repos/owner/repo/pulls/104' => Http::response(PullRequestRepos::same(['merged' => true, 'state' => 'closed', 'base' => ['ref' => 'dev']])),
+            'https://api.github.com/repos/owner/repo/pulls/105' => Http::response(PullRequestRepos::same(['merged' => true, 'state' => 'closed', 'merge_commit_sha' => 'SHA105', 'base' => ['ref' => 'dev']])),
             'https://api.github.com/repos/owner/repo/compare/SHA105...main' => Http::response(['status' => 'identical']),
         ] + (new KanbanCardStub([10 => $this->shippedRow(10, 105)]))->stub());
         Log::spy();

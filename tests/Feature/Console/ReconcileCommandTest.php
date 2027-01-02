@@ -4,6 +4,7 @@ namespace Tests\Feature\Console;
 
 use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\KanbanClient;
+use App\Bridge\Writeback\PullRequestOrigin;
 use App\Models\WritebackBoardDivergence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -16,6 +17,7 @@ use Tests\Support\AssertsNoLiveControlByte;
 use Tests\Support\CoordCredentialStoreFixture;
 use Tests\Support\KanbanCardStub;
 use Tests\Support\KanbanSearchSim;
+use Tests\Support\PullRequestRepos;
 use Tests\TestCase;
 
 /**
@@ -135,7 +137,7 @@ class ReconcileCommandTest extends TestCase
                         return Http::response(['message' => 'Not Found'], 404);
                     }
 
-                    return Http::response($pr);
+                    return Http::response(array_key_exists('repo', $pr['head'] ?? []) ? $pr : PullRequestRepos::same($pr));
                 }
 
                 // Startup repo auth/scope probe (GET /repos/{owner}/{repo}) → OK.
@@ -207,6 +209,47 @@ class ReconcileCommandTest extends TestCase
         Http::assertSent(fn (Request $r) => $r->method() === 'PATCH'
             && str_contains($r->url(), '/tasks/5.json')
             && $r->data() === ['workflow_stage_id' => 52]);
+    }
+
+    /** @return array<string, array{0: string, 1: array<string, mixed>}> */
+    public static function forkPullRequests(): array
+    {
+        $origins = ['a fork' => 'fork', 'a deleted fork' => 'deletedFork'];
+        $states = [
+            'open' => ['state' => 'open', 'merged' => false, 'base' => ['ref' => 'dev']],
+            'merged to dev' => ['state' => 'closed', 'merged' => true, 'base' => ['ref' => 'dev']],
+            'merged to main' => ['state' => 'closed', 'merged' => true, 'base' => ['ref' => 'main']],
+            'closed without merging' => ['state' => 'closed', 'merged' => false, 'base' => ['ref' => 'dev']],
+        ];
+        $rows = [];
+        foreach ($origins as $origin => $build) {
+            foreach ($states as $state => $pull) {
+                $rows["{$origin}, {$state}"] = [$build, $pull + ['html_url' => 'x', 'title' => 'work, Closes card#5', 'head' => ['ref' => 'card-5-work']]];
+            }
+        }
+
+        return $rows;
+    }
+
+    /** @param  array<string, mixed>  $pull */
+    #[DataProvider('forkPullRequests')]
+    public function test_a_pull_request_from_a_fork_moves_no_card_and_is_named_as_skipped(string $build, array $pull): void
+    {
+        $this->writeWriteback();
+        // Stage 46 is left of every mapped stage, so each move this pull request could cause is forward.
+        $this->fake([
+            $this->card(5, 46, ['pr_url' => $this->prUrl(5)]),
+            $this->card(6, 50, ['pr_url' => $this->prUrl(6)]),
+        ], [5 => PullRequestRepos::$build($pull), 6 => $this->mergedToDevPr(6)]);
+
+        $this->assertSame(0, Artisan::call('bridge:reconcile', ['--fix' => true]));
+        $output = Artisan::output();
+
+        Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET' && str_contains($r->url(), '/tasks/5'));
+        $this->assertStringContainsString('card 5 (owner/repo#5): '.PullRequestOrigin::IGNORED.' — skipped', $output);
+        $this->assertStringContainsString('1 skipped, 0 terminal.', $output);
+        // The same run still moves the card of a pull request from this repository.
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && str_contains($r->url(), '/tasks/6.json'));
     }
 
     public function test_backward_drift_is_reported_but_never_moved(): void

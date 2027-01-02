@@ -269,7 +269,7 @@ trait PrTitleLintSteps
     {
         $result = (new GitHubPrCardMoveClassifier)->classify(new ClassifyContext(
             'pull_request.opened',
-            ['pull_request' => ['number' => 1, 'title' => $title, 'head' => ['ref' => $head]],
+            ['pull_request' => PullRequestRepos::same(['number' => 1, 'title' => $title, 'head' => ['ref' => $head]]),
                 'repository' => ['full_name' => 'owner/repo']],
             new Actor('999'),
             'github',
