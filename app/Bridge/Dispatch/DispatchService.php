@@ -491,29 +491,29 @@ final class DispatchService
      *
      * ⛔ NO BRANCH ON "IS ANYTHING PENDING?" and none on arming: the insert is unconditional,
      * and the table's order is the whole ordering guarantee. A rate limit never escapes the
-     * drain. Any other failure does, and the FIRST one is thrown once every subject was drained.
+     * drain. Any other failure does, and the FIRST one is thrown once everything was drained.
      *
      * @param  list<ReactionTarget>  $targets
      * @return list<string> a note for the dispatch row per write this delivery did NOT apply
      */
     private function runDurable(array $targets, AgentConfig $agent, WebhookEvent $event, string $provider, string $scopeId): array
     {
-        $subjects = [];
+        $lanes = [];
         foreach ($targets as $target) {
             $subject = OwedWriteQueue::subjectKey($provider, $scopeId, $target->handler, $target->debounceKey);
             $this->owed->enqueue($subject, $target, $agent, $event);
-            $subjects[] = [$subject, $target];
+            $lanes[OwedWriteQueue::laneKey($provider, $scopeId, $target->handler, $target->debounceKey)][$subject] = $target;
         }
 
         $failure = null;
         $notes = [];
-        foreach ($subjects as [$subject, $target]) {
+        foreach ($lanes as $lane) {
             try {
-                $this->owed->drain($subject);
+                $this->owed->drain(array_key_first($lane));
             } catch (Throwable $e) {
                 if ($failure !== null) {
                     Log::warning('bridge dispatch: a further durable write of this event failed — the delivery reports only the first failure', [
-                        'agent' => $agent->agentName, 'event' => $event->id, 'handler' => $target->handler, 'target_id' => $target->targetId,
+                        'agent' => $agent->agentName, 'event' => $event->id, 'handler' => implode(', ', array_column($lane, 'handler')), 'target_id' => array_first($lane)->targetId,
                     ] + RedactedErrorText::logContext($e));
                 }
                 $failure ??= $e;
@@ -521,9 +521,11 @@ final class DispatchService
                 continue;
             }
 
-            $owed = $this->owed->find($subject, (int) $event->id);
-            if ($owed !== null) {
-                $notes[] = "owed write: {$target->handler} ({$target->debounceKey}) was not applied by this delivery — it is queued behind a rate-limited or in-progress write of the same subject or card, and the bridge retries it (attempts so far: {$owed->attempts}; card#10849)";
+            foreach ($lane as $subject => $target) {
+                $owed = $this->owed->find($subject, (int) $event->id);
+                if ($owed !== null) {
+                    $notes[] = "owed write: {$target->handler} ({$target->debounceKey}) was not applied by this delivery — it is queued behind a rate-limited or in-progress write of the same subject or card, and the bridge retries it (attempts so far: {$owed->attempts}; card#10849)";
+                }
             }
         }
         if ($failure !== null) {

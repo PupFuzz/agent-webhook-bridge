@@ -162,10 +162,47 @@ class SeveralWritesOfOneEventTest extends TestCase
 
         $this->travel(OwedWriteQueue::BASE_BACKOFF_S + 1)->seconds();
         $this->sweep();
-        $this->assertSame([self::MOVE], $this->cards->appliedPatchesTo(5));
-
-        $this->sweep();
         $this->assertSame([self::MOVE, self::BLOCK], $this->cards->appliedPatchesTo(5));
+        $this->assertSame([], $this->owed());
+    }
+
+    /** @return array<string, array{0: list<array{0: string, 1: int, 2: bool}>, 1: int}> */
+    public static function eventsBeforeTheMerge(): array
+    {
+        $rows = [];
+        foreach (['a server error' => 502, 'a rate limit' => 429] as $name => $failure) {
+            $rows["the draft is reopened, {$name}"] = [[['reopened', 14, true], ['ready_for_review', 14, false]], $failure];
+            $rows["a second pull request is opened, {$name}"] = [[['opened', 15, false], ['ready_for_review', 14, false]], $failure];
+            $rows["the draft is made ready, {$name}"] = [[['ready_for_review', 14, false]], $failure];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The block of the draft has to be gone before the move of the merge, or that move is refused.
+     *
+     * @param  list<array{0: string, 1: int, 2: bool}>  $events  action, pull request and draft state; the first one fails
+     */
+    #[DataProvider('eventsBeforeTheMerge')]
+    public function test_a_merge_ships_the_card_of_a_draft_whose_earlier_write_failed(array $events, int $failure): void
+    {
+        $pull = ['title' => 'work (closes card#5)', 'head' => ['ref' => 'card-5-x']];
+        $this->deliverPull('opened', $pull + ['draft' => true]);
+        $this->deliverPull('closed', $pull + ['draft' => true]);
+        $this->assertSame([self::MOVE, self::BLOCK], $this->cards->appliedPatchesTo(5));
+
+        $this->failures = ['GET /tasks/5.json' => $failure];
+        foreach ($events as [$action, $number, $draft]) {
+            $this->deliverPull($action, $pull + ['number' => $number, 'draft' => $draft]);
+        }
+        $this->assertSame([], $this->failures);
+        $this->deliverPull('closed', $pull + ['merged' => true]);
+
+        $this->travel(OwedWriteQueue::BASE_BACKOFF_S + 1)->seconds();
+        $this->sweep();
+
+        $this->assertSame(['workflow_stage_id' => self::SHIPPED], array_last($this->cards->appliedPatchesTo(5)));
         $this->assertSame([], $this->owed());
     }
 

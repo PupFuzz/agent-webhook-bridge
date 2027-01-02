@@ -31,10 +31,11 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 ### Fixed
 
 - **card#16416** (#PRNUM) — **One failed board change no longer drops the other changes of the same event.** One event from GitHub can ask for several changes: one decision that several cards carry, or a draft that moves its card and also marks it as blocked. When the first change failed because the board or GitHub gave no answer for a moment, only that one was tried again later. The others were lost. The bridge now records every change of the event before it makes the first one, and tries each of them.
-  - **A draft's block now waits for the move of its card.** A blocked card is not moved by the bridge, so a block that landed while the move still waited for its retry would have stopped the move for good. That already happened after a rate limit: the card stayed in its old column, marked as blocked.
+  - **The moves and the blocks of one card are now made in the order they were asked for, also after a failure.** The bridge does not move a blocked card. So a block that landed while the move still waited for its retry stopped that move for good; that already happened after a rate limit. And when the removal of a draft's block failed, the merge that followed did not move the card, which stayed in review.
+  - While the oldest of these changes of a card fails, the later ones of that card wait for it.
   - The answer to GitHub is the same as before: 5xx when a change failed, 200 after a rate limit. After a 5xx the agent still gets no push for the event until you replay it.
   - When several changes of one event fail, the log has a line for each.
-  - **Not covered:** when several agents listen to the same repository, a 5xx still ends the event for the agents that come after the one that failed. `bridge:replay` brings it to them.
+  - **Not covered:** when several agents listen to the same repository, a 5xx still ends the event for the agents that come after the one that failed. `bridge:replay` brings it to them (card#16419).
   - Nothing to set up, no migration. Changes that were lost before the upgrade do not come back; `bridge:reconcile` finds cards in the wrong column, but not a missing block.
 - **card#16332** (#1313) — **⚠ `bridge:provision` and `bridge:replay` now end with exit code 1 where they reported success although nothing was done. Six other places that hid a message or reported something untrue are repaired too.**
   - **⚠ `bridge:provision --agent=<name>` exits 1 and names the config directory when no agent has that name,** in every mode. It did nothing and exited 0. A script that passes a wrong name now sees the error.
