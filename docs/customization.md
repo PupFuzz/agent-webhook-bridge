@@ -525,7 +525,7 @@ The classifier emits `ReactionTarget::make(handler: 'my_handler', ...)` and the 
 
 - **`registry_append`** — appends the target to `<state_dir>/registry-<sanitized_target_id>.jsonl`. Use for per-resource activity ledgers.
 
-- **`spawn_detached`** — fires a detached child process for `payload['cmd']` (argv list). Use for slow external reactions that must not block the synchronous request. **Opt-in + allowlisted (DL-011):** it is the highest-blast-radius handler (RCE as the install user), so it is *not registered* unless `BRIDGE_SPAWN_ENABLED=true`, and the program (`cmd[0]`) must be one of `BRIDGE_SPAWN_ALLOWLIST` (absolute paths). Execution is **shell-free** — `proc_open` with the argv array execs the program directly (no `/bin/sh -c`, so no shell-metacharacter surface), and `setsid -f` detaches it. `cwd`/`env` are passed as `proc_open` parameters, not a shell prefix. A `spawn_detached` target on an install where it is disabled (or whose `cmd[0]` is not allowlisted) is a recorded best-effort note, not an execution.
+- **`spawn_detached`** — fires a detached child process for `payload['cmd']` (argv list). Use for slow external reactions that must not block the synchronous request. **Opt-in + allowlisted (DL-011):** it is the highest-blast-radius handler (RCE as the install user), so it is *not registered* unless `BRIDGE_SPAWN_ENABLED=true`, and the program (`cmd[0]`) must be one of `BRIDGE_SPAWN_ALLOWLIST` (absolute paths). Execution is **shell-free** — `proc_open` with the argv array execs the program directly (no `/bin/sh -c`, so no shell-metacharacter surface), and `setsid -f` detaches it. `cwd`/`env` are passed as `proc_open` parameters, not a shell prefix. Every `env` name must be in `BRIDGE_SPAWN_ENV_ALLOWLIST` (empty by default), because a name such as `BASH_ENV` or `LD_PRELOAD` makes an allowlisted program run other code. The log is always a file directly in `<state_dir>/spawn`. Anything else is refused, and nothing is started. A `spawn_detached` target on an install where it is disabled (or whose `cmd[0]` is not allowlisted) is a recorded best-effort note, not an execution.
 
   > ⚠ **Allowlist a fixed-purpose wrapper, never an interpreter or flag-flexible tool** (`php`, `bash`, `env`, `git`, `find`, `awk`, `ssh`, …). The allowlist only constrains `cmd[0]`; the classifier still supplies `cmd[1..]`, so a single allowlisted `/usr/bin/php` or `/usr/bin/git` lets attacker-influenced arguments run arbitrary code (`php -r …`, `git -c core.sshCommand=…`) — reopening the exact RCE this guards. Point the allowlist at a script that does one thing and takes no code-bearing arguments.
 
@@ -539,8 +539,8 @@ The classifier emits `ReactionTarget::make(handler: 'my_handler', ...)` and the 
       debounceSeconds: 30,
       payload: [
           'cmd' => ['/usr/local/bin/sync-board.sh', '5'],  // required: list<string>; cmd[0] must be an allowlisted ABSOLUTE path
-          'log_path' => '/var/log/agent/sync-board5.log',  // optional; defaults to <state_dir>/spawn-<sanitized-target>.log
-          'env' => ['KANBAN_BOARD_ID' => '5'],             // optional: merged over inherited env
+          'log_path' => \App\Bridge\Support\BridgePaths::stateDir().'/spawn/sync-board5.log',  // optional; a file directly in <state_dir>/spawn, else refused; defaults to <state_dir>/spawn/<sanitized-target>.log
+          'env' => ['KANBAN_BOARD_ID' => '5'],             // optional: merged over inherited env; each name must be in BRIDGE_SPAWN_ENV_ALLOWLIST
           'cwd' => '/home/agent/scripts',                  // optional
       ],
   );

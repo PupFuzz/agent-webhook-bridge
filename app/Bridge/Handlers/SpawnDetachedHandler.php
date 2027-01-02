@@ -21,7 +21,11 @@ use App\Bridge\Support\PathHelper;
  * one of config('bridge.spawn.allowlist') (absolute paths). "cmd is operator-
  * authored" is a convention, not an invariant: a passthrough custom classifier
  * could hand an attacker the argv, so which program runs is constrained to an
- * explicit list, not trusted by source.
+ * explicit list, not trusted by source. The same classifier fills `env` and
+ * `log_path`: a name like BASH_ENV or LD_PRELOAD makes an allowlisted program run
+ * other code, and a log is appended to any file the install user can write. So an
+ * env name must be one of config('bridge.spawn.env_allowlist'), and the log is
+ * always a file in {@see self::logDir()}.
  *
  * Execution is SHELL-FREE: proc_open with an argv array execs directly (no
  * `/bin/sh -c`, so no metacharacter surface at all — escapeshellarg only ever
@@ -31,8 +35,8 @@ use App\Bridge\Support\PathHelper;
  * proc_open parameters, not a `cd … && env …` shell prefix.
  *
  * Payload: cmd (required, list<string>; cmd[0] must be allowlisted), log_path
- * (optional), env (optional map<string,scalar> merged over the inherited env),
- * cwd (optional).
+ * (optional, a file directly in {@see self::logDir()}), env (optional
+ * map<string,scalar> of allowlisted names, merged over the inherited env), cwd (optional).
  */
 final class SpawnDetachedHandler implements Handler
 {
@@ -63,12 +67,7 @@ final class SpawnDetachedHandler implements Handler
             ));
         }
 
-        $logPathRaw = $payload['log_path'] ?? null;
-        $logPath = is_string($logPathRaw) && $logPathRaw !== ''
-            ? $logPathRaw
-            : BridgePaths::stateDir().'/spawn-'.PathHelper::sanitizeSegment($target->targetId).'.log';
-
-        BridgePaths::ensureDir(dirname($logPath));
+        $logPath = $this->logPath($payload['log_path'] ?? null, $target->targetId);
 
         $cwdRaw = $payload['cwd'] ?? null;
         $cwd = is_string($cwdRaw) && $cwdRaw !== '' ? $cwdRaw : null;
@@ -77,13 +76,22 @@ final class SpawnDetachedHandler implements Handler
         $env = $payload['env'] ?? null;
         if (is_array($env) && $env !== []) {
             $procEnv = $this->inheritedEnv();
+            $envAllowlist = config('bridge.spawn.env_allowlist');
+            $envAllowlist = is_array($envAllowlist) ? $envAllowlist : [];
             foreach ($env as $key => $value) {
                 if (is_string($key) && is_scalar($value)) {
+                    if (! in_array($key, $envAllowlist, true)) {
+                        throw new HandlerException(sprintf(
+                            'spawn_detached: env name "%s" is not in bridge.spawn.env_allowlist (add it to BRIDGE_SPAWN_ENV_ALLOWLIST)',
+                            $key,
+                        ));
+                    }
                     $procEnv[$key] = (string) $value;
                 }
             }
         }
 
+        BridgePaths::ensureDir(self::logDir());
         BridgePaths::writeFile(
             $logPath,
             "\n=== ".microtime(true).' spawn target_id='.$target->targetId." ===\n",
@@ -106,6 +114,28 @@ final class SpawnDetachedHandler implements Handler
             throw new HandlerException('spawn_detached: proc_open failed for '.$cmd[0]);
         }
         proc_close($proc);   // setsid -f has already forked + detached → returns at once
+    }
+
+    /**
+     * A directory of its own, because the state directory beside it holds the inbox and the
+     * seen-cursors, which a log line would corrupt.
+     */
+    private static function logDir(): string
+    {
+        return BridgePaths::stateDir().'/spawn';
+    }
+
+    private function logPath(mixed $declared, string $targetId): string
+    {
+        if (! is_string($declared) || $declared === '') {
+            return self::logDir().'/'.PathHelper::sanitizeSegment($targetId).'.log';
+        }
+        $name = basename($declared);
+        if ($declared !== self::logDir()."/{$name}" || in_array($name, ['', '.', '..'], true) || str_contains($name, "\0")) {
+            throw new HandlerException('spawn_detached: payload.log_path must name a file directly in '.self::logDir());
+        }
+
+        return $declared;
     }
 
     /**

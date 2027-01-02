@@ -633,6 +633,8 @@ return [
     'spawn' => [
         'enabled' => BoolEnv::get('BRIDGE_SPAWN_ENABLED', false),
         'allowlist' => CsvEnv::parse((string) env('BRIDGE_SPAWN_ALLOWLIST', '')),
+        // The environment variable names a payload may set. Empty ⇒ none.
+        'env_allowlist' => CsvEnv::parse((string) env('BRIDGE_SPAWN_ENV_ALLOWLIST', '')),
         // Absolute path to the `setsid` launcher. Null ⇒ auto-detect
         // (/usr/bin/setsid, /bin/setsid). Pinned absolute so a payload env PATH
         // can't redirect which setsid runs (allowlist bypass otherwise).

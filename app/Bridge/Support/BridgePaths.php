@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 /**
  * Resolves the per-install runtime-state directory. State files (inbox.jsonl,
  * inbox-<agent>.jsonl, seen cursors, handler-log.jsonl, registry-*.jsonl,
- * spawn-*.log) live under config('bridge.state_dir') — defaulting to
+ * spawn/*.log) live under config('bridge.state_dir') — defaulting to
  * config('bridge.config_dir')/state (the v0.11.x layout, so Claude Code hooks +
  * external grep tooling keep working). Point BRIDGE_STATE_DIR outside the
  * 0700 secret-holding config_dir when a co-located different-OS-user agent must
