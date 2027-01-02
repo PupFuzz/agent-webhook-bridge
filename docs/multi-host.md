@@ -72,11 +72,12 @@ export BRIDGE_CHANNEL_TOKEN="$(cat "$TOKEN_FILE")"
 > on one Windows machine) must give each seat a distinct `BRIDGE_CHANNEL_PORT` to run both.
 
 > **On Windows, with the bridge's launcher (`start-claude.ps1`).** The launcher opens the tunnel
-> itself, so skip step 3. It does not read `.mcp.json`. Give it the same port as step 2:
-> `setx BRIDGE_CHANNEL_PORT 8788` (or `.env` in `settings.local.json`; `LOCAL_PORT` wins over
-> both), and `setx REMOTE_PORT 8788` for the port in `channel.url` on host A. Without them it
-> uses `8790` on both sides and the session hears nothing. Needs channel client 0.9.100 or later;
-> an older one reads only `LOCAL_PORT`.
+> itself, so skip step 3. Give it the same port as step 2: `setx BRIDGE_CHANNEL_PORT 8788` (or
+> `.env` in `settings.local.json`), and `setx REMOTE_PORT 8788` for the port in `channel.url` on
+> host A. Each is `8790` when unset. The launcher refuses to start when `LOCAL_PORT`,
+> `BRIDGE_CHANNEL_PORT` and the port in `.mcp.json` do not agree; it cannot check `REMOTE_PORT`,
+> and with a wrong one the session hears nothing. Needs channel client 0.9.100 or later; an older
+> one reads only `LOCAL_PORT` and checks nothing.
 
 ### 2. On host B — configure Claude Code for HTTP transport
 
