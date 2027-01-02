@@ -11,6 +11,7 @@ use App\Bridge\Support\RefusalContext;
 use App\Bridge\Writeback\BoardMoverScope;
 use App\Bridge\Writeback\CardTokenCorroboration;
 use App\Bridge\Writeback\MappedBoardGuard;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\StoredPrRef;
 use App\Bridge\Writeback\WritebackAlertNotifier;
 use App\Bridge\Writeback\WritebackClientFactory;
@@ -69,9 +70,12 @@ final class KanbanBlockReasonHandler implements DeclaresWriteOp, DurableReaction
 
     private WritebackAlertNotifier $alerts;
 
+    private RevertSourceGuard $revertSource;
+
     public function __construct(?WritebackAlertNotifier $alerts = null)
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
+        $this->revertSource = new RevertSourceGuard($this->alerts);
     }
 
     public function writeOp(ReactionTarget $target): WriteOp
@@ -134,6 +138,10 @@ final class KanbanBlockReasonHandler implements DeclaresWriteOp, DurableReaction
             // Unmapped or opt-out: permanent refusal — log + no-op (never 5xx-retry a config gap).
             Log::info('kanban_block_reason: repo not mapped or draft_overlay off; ignoring', ['catalog_id' => 'block_reason.repo_not_mapped', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'write', 'card_id' => $cardId, 'repo' => $repo]);
 
+            return;
+        }
+
+        if ($this->revertSource->refuses($writeback, $payload, 'kanban_block_reason', $repo, self::ALERT_OUTCOME, $cardId)) {
             return;
         }
 

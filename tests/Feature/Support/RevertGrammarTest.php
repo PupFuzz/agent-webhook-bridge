@@ -70,6 +70,7 @@ class RevertGrammarTest extends TestCase
         $this->assertTrue(RevertGrammar::quotesRevertedTitle($nested));
         $this->assertFalse(ClosureGrammar::closesCard($nested, 8294));
         $this->assertTrue(RevertGrammar::isRevertRef('revert-612-revert-611-card-8294-slug'));
+        $this->assertSame(612, RevertGrammar::revertedPullNumber('revert-612-revert-611-card-8294-slug'));
     }
 
     public function test_an_unterminated_wrapper_still_subtracts(): void

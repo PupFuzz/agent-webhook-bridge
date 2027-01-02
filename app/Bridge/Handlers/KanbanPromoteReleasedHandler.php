@@ -8,7 +8,9 @@ use App\Bridge\Contracts\Handler;
 use App\Bridge\Dispatch\ReactionTarget;
 use App\Bridge\Support\AgentConfig;
 use App\Bridge\Support\ExternalReferenceNormalizer;
+use App\Bridge\Support\ForeignText;
 use App\Bridge\Support\RefusalContext;
+use App\Bridge\Support\RevertGrammar;
 use App\Bridge\Writeback\BoardMoverScope;
 use App\Bridge\Writeback\GitHubReadClient;
 use App\Bridge\Writeback\GitHubReadLeg;
@@ -21,6 +23,7 @@ use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\PullRequestOrigin;
 use App\Bridge\Writeback\ReleaseGateHold;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\TrackedRefKind;
 use App\Bridge\Writeback\WritebackAlertNotifier;
@@ -80,8 +83,8 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
     public const RUNTIME_GITHUB_TIMEOUT_SECONDS = 8;
 
     /**
-     * Max candidates scanned per event (each costs getPull + compareStatus). Steady-state N
-     * is tiny (a handful shipped between releases); the cap bounds a first-adoption backlog to
+     * Max candidates scanned per event (each costs getPull + compareStatus, and a revert the reads
+     * that find whose work it reverts). Steady-state N is tiny (a handful shipped between releases); the cap bounds a first-adoption backlog to
      * a safe synchronous cost. Overflow is not stranded: promoted cards leave the Shipped
      * filter, so successive release events drain a >cap backlog — the cap only defers, and
      * the overflow is alerted.
@@ -97,10 +100,13 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
 
     private ReleaseGateHold $releaseGate;
 
+    private RevertSourceGuard $revertSource;
+
     public function __construct(?WritebackAlertNotifier $alerts = null)
     {
         $this->alerts = $alerts ?? new WritebackAlertNotifier;
         $this->releaseGate = new ReleaseGateHold($this->alerts);
+        $this->revertSource = new RevertSourceGuard($this->alerts);
     }
 
     public static function fileTokenLeg(): string
@@ -464,15 +470,7 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
             return false;   // kanban already refused this run — no further call to it
         }
 
-        if ($pr['from_fork']) {
-            // Said, because no later release promotes this card either: a person has to move it.
-            $this->alerts->warnAndNotify(
-                'promote_released.pr_from_fork',
-                'kanban_promote_released: '.PullRequestOrigin::IGNORED.' — skipping card (move it to Released by hand)',
-                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber],
-                $repo, 'promote_on_release', $cardId, 'promote_pr_from_fork',
-            );
-
+        if ($this->refusesForeignWork($pr, $github, $tokenSource, $repo, $cardId, $prNumber, $rateLimited)) {
             return false;
         }
 
@@ -502,6 +500,43 @@ final class KanbanPromoteReleasedHandler implements DeclaresWriteOp, DurableReac
         Log::info('kanban_promote_released: promoted Shipped→Released', ['catalog_id' => 'promote_released.promoted', 'handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber, 'stage' => $released] + $boardContext);
 
         return true;
+    }
+
+    /**
+     * Whether the candidate's released pull request is a fork's, or a revert of one. Said, because no
+     * later release promotes the card either: a person has to move it.
+     *
+     * @param  array{from_fork: bool, head_ref: ForeignText, ...}  $pr
+     * @param  array<string, RequestException>  $rateLimited  as {@see promoteIfReleased()}
+     */
+    private function refusesForeignWork(array $pr, GitHubReadClient $github, string $tokenSource, string $repo, int $cardId, int $prNumber, array &$rateLimited): bool
+    {
+        if ($pr['from_fork']) {
+            $this->alerts->warnAndNotify(
+                'promote_released.pr_from_fork',
+                'kanban_promote_released: '.PullRequestOrigin::IGNORED.' — skipping card (move it to Released by hand)',
+                ['handler' => BoardMoverScope::handler(), 'webhook_event_id' => BoardMoverScope::webhookEventId(), 'op' => 'move', 'card_id' => $cardId, 'repo' => $repo, 'pr' => $prNumber],
+                $repo, 'promote_on_release', $cardId, 'promote_pr_from_fork',
+            );
+
+            return true;
+        }
+
+        try {
+            return $this->revertSource->refusesRevertOf(
+                RevertGrammar::revertedPullNumber($pr['head_ref']->rawForMatching()),
+                $github,
+                'kanban_promote_released',
+                ['card_id' => $cardId, 'repo' => $repo, 'outcome' => 'promote_on_release', 'token_source' => $tokenSource],
+            );
+        } catch (RequestException $e) {
+            if (! RefusalContext::isRateLimited($e)) {
+                throw $e;
+            }
+            $rateLimited[self::SOURCE_GITHUB] = $e;
+
+            return true;
+        }
     }
 
     /**

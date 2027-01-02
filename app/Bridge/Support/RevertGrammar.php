@@ -37,9 +37,10 @@ namespace App\Bridge\Support;
  * no longer a closure question; {@see self::isRevert()} still reads both surfaces so the
  * withheld-merge warning names a revert however GitHub or the author marked it.
  *
- * WHAT IS *NOT* REFUSED: CORRELATION. `revert-611-card-8294-slug` still NAMES card 8294
- * and must — the revert IS about that card, and the `opened` outcome, the PR-ref stamps
- * and the draft overlay all depend on it. Only the two predicates that AUTHORIZE a
+ * WHAT IS *NOT* REFUSED HERE: CORRELATION. `revert-611-card-8294-slug` still NAMES card 8294
+ * and must: the revert IS about that card, and the `opened` outcome, the PR-ref stamps and the
+ * draft overlay all depend on it. (Where the reverted pull request came from a fork, the handlers
+ * refuse the write: `App\Bridge\Writeback\RevertSourceGuard`.) Only the two predicates that AUTHORIZE a
  * completion claim consult this class. That split is the whole design: the revert is
  * correlated exactly as before and merely stops asserting that the work is done.
  *
@@ -116,7 +117,7 @@ final class RevertGrammar
      * type segment ends in a SLASH) and `revert-the-streaming-change` both fail this and
      * keep whatever closure they had. The trailing `(?:-|$)` stops `revert-1x` matching.
      */
-    private const REVERT_REF = '/^revert-\d+(?:-|$)/i';
+    private const REVERT_REF = '/^revert-(\d+)(?:-|$)/i';
 
     /**
      * The text with GitHub's quoted revert wrapper REMOVED — what
@@ -157,7 +158,17 @@ final class RevertGrammar
      */
     public static function isRevertRef(string $headRef): bool
     {
-        return preg_match(self::REVERT_REF, $headRef) === 1;
+        return self::revertedPullNumber($headRef) !== null;
+    }
+
+    /**
+     * The number of the pull request a `revert-<n>` head ref says it reverts; null on any other ref.
+     * A claim, since anyone who can push here can name a branch so: the pull request it names is the
+     * evidence.
+     */
+    public static function revertedPullNumber(string $headRef): ?int
+    {
+        return preg_match(self::REVERT_REF, $headRef, $match) === 1 ? (int) $match[1] : null;
     }
 
     /** Does this PR carry a revert marker on EITHER surface GitHub mints one on? */

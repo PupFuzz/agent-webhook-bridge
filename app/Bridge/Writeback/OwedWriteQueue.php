@@ -75,11 +75,11 @@ final class OwedWriteQueue
 
     /**
      * The per-subject lock's TTL. It must outlive the slowest handle() — the promote scan, at
-     * its candidate cap, two GitHub reads and one kanban write per candidate at their own
-     * timeouts — or two drains could apply one subject at once. `OwedWriteQueueTest` holds it
+     * its candidate cap, two GitHub reads, the longest chain of reverts and one kanban write per
+     * candidate at their own timeouts — or two drains could apply one subject at once. `OwedWriteQueueTest` holds it
      * above that product, read off the handler's and the clients' own constants.
      */
-    public const LEASE_S = 1800;
+    public const LEASE_S = 3000;
 
     /**
      * How long a row may sit owed before the watchdog gives it up (`reason: expired`). It is

@@ -121,17 +121,26 @@ class ForeignTextTest extends TestCase
      * @var array<string, array{uses: int, ruling: string}>
      */
     private const RAW_USES = [
+        'Bridge/Handlers/KanbanPromoteReleasedHandler.php' => [
+            'uses' => 1,
+            'ruling' => '✔ TO A MATCHER — `RevertGrammar::revertedPullNumber()` reads the head ref and answers an integer.',
+        ],
         'Bridge/Support/ForeignText.php' => [
             'uses' => 2,
             'ruling' => '✔ THE DECLARATION ITSELF ×2 — the method, and the docblock line naming it. Not call sites.',
         ],
+        'Bridge/Writeback/RevertSource.php' => [
+            'uses' => 1,
+            'ruling' => '✔ TO A MATCHER — `RevertGrammar::revertedPullNumber()`, as in the promote scan.',
+        ],
         'Console/Commands/Bridge/ReconcileCommand.php' => [
-            'uses' => 4,
-            'ruling' => '✔ TO A MATCHER ×4, never to a sink — the mention-vs-closure backstop (DL-305/DL-436), '
+            'uses' => 5,
+            'ruling' => '✔ TO A MATCHER ×5, never to a sink — the mention-vs-closure backstop (DL-305/DL-436), '
                 .'counted PER VALUE because that is what the derivation counts. `closes()` ×1 (the title, for a '
                 .'closing form — the head ref stopped being closure evidence at DL-436); `NoCloseGrammar::marks()` '
                 .'×1 (the title, for the `[no-close]` marker); `RevertGrammar::isRevert()` ×2 (both, for a '
-                .'revert). All three answer a boolean and print nothing. The same two values reach the '
+                .'revert); `RevertGrammar::revertedPullNumber()` ×1 (the head ref). They answer a boolean or an '
+                .'integer and print nothing. The same two values reach the '
                 .'operator-facing skip line through `forOperator()`, which is why this file needs BOTH exits. '
                 .'⚑ This entry read 3 on its first draft, from a `grep -c` that counts matching LINES while the '
                 .'derivation counts OCCURRENCES. The derivation is what corrected it, which is the argument for '

@@ -6,6 +6,7 @@ use App\Bridge\Check\CheckContext;
 use App\Bridge\Check\Checks\GitHubRepoAccessCheck;
 use App\Bridge\Support\Finding;
 use App\Bridge\Support\Severity;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
 use Illuminate\Http\Client\ConnectionException;
@@ -101,7 +102,7 @@ class GitHubRepoAccessCheckTest extends TestCase
         $finding = $this->onlyFinding();
 
         $this->assertSame(Severity::Ok, $finding->severity);
-        $this->assertStringContainsString('the token acme/widget resolves from store key readonly_key can read the repo (HTTP 200); read issue and pull-request comments (HTTP 200); create pull-request comments (HTTP 422', $finding->message);
+        $this->assertStringContainsString('the token acme/widget resolves from store key readonly_key can read the repo (HTTP 200); read issue and pull-request comments (HTTP 200); read pull requests (HTTP 200); create pull-request comments (HTTP 422', $finding->message);
         $this->assertNoSecret($finding);
     }
 
@@ -289,7 +290,7 @@ class GitHubRepoAccessCheckTest extends TestCase
 
     /**
      * The scope addition: a write token placed for a repo answers its READS too. A refused read names
-     * ONLY the legs that make it — here promote-on-release, not the correlation comment beside it.
+     * ONLY the legs that make it — here promote-on-release and the source check of a revert, not the correlation comment beside it.
      */
     public function test_a_refused_read_names_only_the_legs_that_make_it(): void
     {
@@ -303,7 +304,7 @@ class GitHubRepoAccessCheckTest extends TestCase
         $this->assertSame(Severity::Warn, $finding->severity);
         $this->assertStringContainsString("read pull requests (HTTP 403, GitHub's permission refusal)", $finding->message);
         $this->assertStringContainsString('Pull requests READ', $finding->message);
-        $this->assertStringContainsString('that need it — promote-on-release (DL-207) — are refused', $finding->message);
+        $this->assertStringContainsString('that need it — promote-on-release (DL-207), '.RevertSourceGuard::fileTokenLeg().' — are refused', $finding->message);
         Http::assertSent(fn (Request $r) => str_starts_with($r->url(), self::BASE.'/compare/main...main'));
     }
 
