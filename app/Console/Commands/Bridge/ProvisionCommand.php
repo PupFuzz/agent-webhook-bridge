@@ -172,7 +172,7 @@ class ProvisionCommand extends BridgeCommand
                         $sub->eventFilter ?: null, (bool) $this->option('dry-run'), (bool) $this->option('reconcile'),
                     );
                     $this->reportResult($label, $result, $shown);
-                    if (in_array($result->status, ['drift', 'secret_missing', 'secret_unusable'], true)) {
+                    if (in_array($result->status, ['drift', 'create_blocked', 'secret_missing', 'secret_unusable'], true)) {
                         $rc = self::FAILURE;   // operator must act (re-run with --reconcile, or fix the secret)
                     }
                 } catch (WebhookSecretRepairException $e) {
@@ -458,6 +458,7 @@ class ProvisionCommand extends BridgeCommand
             'exists' => $this->info("{$label} EXISTS — webhook id={$result->webhookId} → {$url}"),
             'created' => $this->info("{$label} CREATED — webhook id={$result->webhookId} → {$url}"),
             'would_create' => $this->line("{$label} DRY-RUN — would create → {$url}"),
+            'create_blocked' => $this->error(OutputFormatter::escape("{$label} NOT CREATED — {$result->detail}. Nothing was changed: the file may hold the secret of a working webhook")),
             'reconciled' => $this->info("{$label} RECONCILED ({$result->detail}) — webhook id={$result->webhookId} → {$url}"),
             'would_reconcile' => $this->line("{$label} DRY-RUN — would reconcile ({$result->detail}) → {$url}"),
             'secret_missing' => $this->error(OutputFormatter::escape(

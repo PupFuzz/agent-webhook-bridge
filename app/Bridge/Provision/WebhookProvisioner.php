@@ -11,6 +11,7 @@ use App\Bridge\Support\SecretFile;
 use App\Bridge\Support\SecretFileState;
 use App\Bridge\Support\SecretPath;
 use App\Bridge\Support\TokenFile;
+use Illuminate\Http\Client\RequestException;
 use Throwable;
 
 /**
@@ -22,8 +23,10 @@ use Throwable;
  * Secret ordering is load-bearing: the per-scope HMAC secret is written BEFORE
  * the subscription is created, so a create-succeeds-but-secret-write-fails
  * window can't leave the upstream delivering events the receiver can't verify.
- * If the create then fails, the orphaned secret is removed so a re-run starts
- * clean.
+ * A secret file that is already there is used, never replaced: a webhook registered
+ * under another receiver URL may still sign with it. A file this run wrote is removed
+ * only when the upstream refused the create. After any other failure the upstream may
+ * hold the webhook, and it never shows a secret again.
  */
 final class WebhookProvisioner
 {
@@ -72,12 +75,20 @@ final class WebhookProvisioner
         }
 
         // Missing → create-if-missing.
+        $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
+        $secret = $this->usableSecret($secretPath, '');
+        if ($secret instanceof ProvisionResult) {
+            if ($secret->status !== 'secret_missing') {
+                return ProvisionResult::createBlocked($secret->detail);
+            }
+            $secret = null;
+        }
         if ($dryRun) {
             return ProvisionResult::wouldCreate();
         }
 
         return ProvisionResult::created(
-            (string) ($this->createWithSecret($client, $provider, $scopeId, $receiverUrl, $eventFilter)['id'] ?? '?'),
+            (string) ($this->createWithSecret($client, $scopeId, $receiverUrl, $eventFilter, $secretPath, $secret)['id'] ?? '?'),
         );
     }
 
@@ -196,7 +207,7 @@ final class WebhookProvisioner
     }
 
     /**
-     * The secret the live webhook $webhookId is verified with, or the result that says why this
+     * The secret the live webhook $webhookId ('' when there is none yet) is verified with, or the result that says why this
      * run has none. `secret_missing` is given only when the file is known to be absent or blank;
      * a file that may hold a good secret this user cannot see or read is `secret_unusable`.
      */
@@ -224,27 +235,32 @@ final class WebhookProvisioner
     }
 
     /**
-     * Generate a secret, write it BEFORE creating the subscription, and clean
-     * it up if the create fails.
+     * Create the subscription with $secret, or with a new one written to $secretPath first.
      *
      * @param  ?list<string>  $eventFilter
+     * @param  ?string  $secret  the one already at $secretPath; null = there is none
      * @return array<string, mixed>
      */
     private function createWithSecret(
         KanbanProvisionClient $client,
-        string $provider,
         string $scopeId,
         string $receiverUrl,
         ?array $eventFilter,
+        string $secretPath,
+        #[\SensitiveParameter] ?string $secret,
     ): array {
-        $secretPath = SecretPath::for($this->secretDir, $provider, $scopeId);
-        $secret = self::newSecret();
-        $this->writeSecret($secretPath, $secret);
+        $wroteFile = $secret === null;
+        if ($wroteFile) {
+            $secret = self::newSecret();
+            $this->writeSecret($secretPath, $secret);
+        }
 
         try {
             return $client->createWebhook($scopeId, $receiverUrl, $secret, $eventFilter);
-        } catch (Throwable $e) {
-            @unlink($secretPath);   // create failed → don't leave a secret the upstream never saw
+        } catch (RequestException $e) {
+            if ($wroteFile && $e->response->clientError()) {
+                @unlink($secretPath);
+            }
             throw $e;
         }
     }
