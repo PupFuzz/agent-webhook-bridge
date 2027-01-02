@@ -100,9 +100,9 @@ final class ReleaseGateHold implements GitHubTokenFileConsumer
         try {
             $declared = $this->declares($github, $repo);
         } catch (RequestException $e) {
-            // A 403 rate limit reads as permanent to isPermanent(); held, the direct move would be
-            // lost, since GitHub never redelivers and reconcile never moves into Released.
-            if (GitHubApi::saysRateLimit($e->response) || ! RefusalContext::isPermanent($e)) {
+            // Held, the direct move would be lost: GitHub never redelivers, and reconcile never
+            // moves into Released.
+            if (GitHubApi::mayPassLater($e)) {
                 throw $e;
             }
             $this->reportUnmeasured($arm, $repo, $outcome, $cardId, 'release_gate_read_refused', ['token_source' => $tokenSource] + RefusalContext::from($e));

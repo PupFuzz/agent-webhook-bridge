@@ -73,7 +73,7 @@ final class RevertSourceGuard implements GitHubTokenFileConsumer
         try {
             $source = RevertSource::trace($github, $context['repo'], $reverted);
         } catch (RequestException $e) {
-            if (GitHubApi::saysRateLimit($e->response) || ! RefusalContext::isPermanent($e)) {
+            if (GitHubApi::mayPassLater($e)) {
                 throw $e;
             }
 

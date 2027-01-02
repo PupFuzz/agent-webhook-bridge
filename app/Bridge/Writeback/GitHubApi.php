@@ -3,7 +3,9 @@
 namespace App\Bridge\Writeback;
 
 use App\Bridge\Support\GitHubRequestLog;
+use App\Bridge\Support\RefusalContext;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 
@@ -28,6 +30,15 @@ final class GitHubApi
             ])
             ->timeout($timeoutSeconds)
             ->withMiddleware(GitHubRequestLog::middleware());
+    }
+
+    /**
+     * Whether the same request to GitHub can succeed later: after a 5xx, a 408 or a rate limit.
+     * {@see RefusalContext::isPermanent()} alone reads GitHub's 403 rate limit as permanent.
+     */
+    public static function mayPassLater(RequestException $e): bool
+    {
+        return self::saysRateLimit($e->response) || ! RefusalContext::isPermanent($e);
     }
 
     /** Whether GitHub's refusal says it is a rate limit, by its headers or its body. */
