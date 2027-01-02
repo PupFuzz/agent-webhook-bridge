@@ -98,11 +98,10 @@ final class KanbanIdentityResolver
             );
         }
 
-        // ⛔ AN UNRENDERABLE NAME IS REFUSED HERE. The console's own escape,
-        // `OutputFormatter::escape()`, escapes `<` and `>` and NOTHING ELSE. A name carrying a
-        // newline draws EXTRA OPERATOR-FACING LINES (measured: a forged success line,
-        // byte-identical in shape to the real one, above an "ignore the warning below"); a
-        // name carrying ESC rewrites the line already printed.
+        // ⛔ AN UNRENDERABLE NAME IS REFUSED HERE. The console keeps a newline, so a name
+        // carrying one draws EXTRA OPERATOR-FACING LINES (measured: a forged success line,
+        // byte-identical in shape to the real one, above an "ignore the warning below"). It
+        // strips every other control byte but a tab, so the name shown would not be the board's.
         // This is the one surface whose whole purpose is verbatim human recognition, and the
         // account it names is precisely the account the operator is being asked to distrust —
         // so a name that cannot be shown as itself resolves to NO OFFER, which this method
