@@ -21,6 +21,7 @@ use App\Bridge\Writeback\GitHubWriteDebt;
 use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProtocolInvalidLabeler;
 use App\Bridge\Writeback\ReleaseGateHold;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\TokenFileFault;
 use App\Bridge\Writeback\TokenResolution;
 use App\Bridge\Writeback\TokenSource;
@@ -110,6 +111,7 @@ final class GitHubTokenFileCheck implements Check
         ProtocolInvalidLabeler::class,
         KanbanPromoteReleasedHandler::class,
         ReleaseGateHold::class,
+        RevertSourceGuard::class,
     ];
 
     /** Per request. One request per run, so this bounds what the leg adds to `bridge:check`. */

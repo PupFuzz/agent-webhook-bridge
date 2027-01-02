@@ -21,6 +21,7 @@ use App\Bridge\Writeback\PinGuard;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\PullRequestOrigin;
+use App\Bridge\Writeback\RevertSource;
 use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\TrackedRefKind;
 use App\Bridge\Writeback\WritebackAlertNotifier;
@@ -28,6 +29,7 @@ use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
 use App\Bridge\Writeback\WriteOp;
+use Closure;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -369,29 +371,10 @@ class ReconcileCommand extends BridgeCommand
             return;
         }
 
-        try {
-            // repoUsable[$cardRepo] === true above guarantees a probed client here.
-            $pr = $this->clients[$cardRepo]->getPull($cardRepo, $prNumber);
-        } catch (RequestException $e) {
-            $status = $e->response->status();
-            // The startup probe already confirmed the token can read this repo, so a
-            // per-card 404 is a genuinely deleted PR (benign skip). A 401/403 here
-            // means the token was revoked / scope-narrowed mid-run — systemic, so the
-            // run must exit non-zero (never report a green reconcile over a dead token).
-            if ($status === 401 || $status === 403) {
-                $this->error("card {$cardId} ({$cardRepo}#{$prNumber}): GitHub {$status} — token revoked/insufficient mid-run; reconcile is degraded");
-                $this->hadError = true;
-            } else {
-                $this->warn("card {$cardId} ({$cardRepo}#{$prNumber}): GitHub {$status} — skipped");
-            }
-            $this->skipped++;
-
-            return;
-        } catch (Throwable $e) {   // timeout / connection
-            // The same rule, a different remote: this arm relays GITHUB's response body.
-            $this->warn("card {$cardId} ({$cardRepo}#{$prNumber}): GitHub read failed (".UntrustedText::forOperator(RedactedErrorText::of($e)).') — skipped');
-            $this->skipped++;
-
+        // repoUsable[$cardRepo] === true above guarantees a probed client here.
+        $github = $this->clients[$cardRepo];
+        $pr = $this->readGitHub("card {$cardId} ({$cardRepo}#{$prNumber})", fn (): array => $github->getPull($cardRepo, $prNumber));
+        if ($pr === null) {
             return;
         }
 
@@ -506,6 +489,19 @@ class ReconcileCommand extends BridgeCommand
             return;
         }
 
+        // Where the forward move is planned, so that only a revert that would move its card costs a read.
+        $reverted = RevertGrammar::revertedPullNumber($pr['head_ref']->rawForMatching());
+        $source = $this->readGitHub("card {$cardId} ({$cardRepo}#{$prNumber}), a revert of #{$reverted}", fn (): RevertSource => RevertSource::trace($github, $cardRepo, $reverted));
+        if ($source === null) {
+            return;
+        }
+        if ($source->refusal() !== null) {
+            $this->line("card {$cardId} ({$cardRepo}#{$prNumber}): {$source->refusal()} — skipped");
+            $this->skipped++;
+
+            return;
+        }
+
         // PARENT-CARD refusal (card#10068): the card carries the `program` tag, so it names
         // SEVERAL LEGS and no one pull request may speak for it. ⚠ THIS LEG IS THE DOCUMENTED
         // BYPASS — v0.88.0's changelog said in as many words that the reconcile "can still
@@ -530,6 +526,40 @@ class ReconcileCommand extends BridgeCommand
         // start column can be checked for a recorded owner (card#10869, ruling A).
         $this->planned[] = $this->driftRow($cardId, $mapping->boardId, $record, $current, $expected, $outcome, $evidence, 'forward')
             + ['repo' => (string) $repo, 'card' => $card, 'mapping' => $mapping];
+    }
+
+    /**
+     * What GitHub answered, or null once a failed read is reported and its card counted as skipped.
+     *
+     * @template T
+     *
+     * @param  string  $subject  names the card and what is read, for the report
+     * @param  Closure(): T  $read
+     * @return T|null
+     */
+    private function readGitHub(string $subject, Closure $read): mixed
+    {
+        try {
+            return $read();
+        } catch (RequestException $e) {
+            $status = $e->response->status();
+            // The startup probe already confirmed the token can read this repo, so a
+            // per-card 404 is a genuinely deleted PR (benign skip). A 401/403 here
+            // means the token was revoked / scope-narrowed mid-run — systemic, so the
+            // run must exit non-zero (never report a green reconcile over a dead token).
+            if ($status === 401 || $status === 403) {
+                $this->error("{$subject}: GitHub {$status} — token revoked/insufficient mid-run; reconcile is degraded");
+                $this->hadError = true;
+            } else {
+                $this->warn("{$subject}: GitHub {$status} — skipped");
+            }
+        } catch (Throwable $e) {   // timeout / connection
+            // The same rule, a different remote: this arm relays GITHUB's response body.
+            $this->warn("{$subject}: GitHub read failed (".UntrustedText::forOperator(RedactedErrorText::of($e)).') — skipped');
+        }
+        $this->skipped++;
+
+        return null;
     }
 
     /**

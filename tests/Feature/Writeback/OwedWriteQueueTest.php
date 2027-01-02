@@ -20,6 +20,7 @@ use App\Bridge\Support\HandlerRegistry;
 use App\Bridge\Support\KanbanHttpClient;
 use App\Bridge\Support\SubscriptionRegistry;
 use App\Bridge\Writeback\OwedWriteQueue;
+use App\Bridge\Writeback\RevertSource;
 use App\Models\ScheduledJob;
 use App\Models\WebhookEvent;
 use App\Models\WritebackOwedWrite;
@@ -569,7 +570,7 @@ class OwedWriteQueueTest extends TestCase
     public function test_the_lock_outlives_the_slowest_handler_and_the_age_bound_outlives_the_retry_schedule(): void
     {
         $promoteWorstCase = KanbanPromoteReleasedHandler::MAX_CANDIDATES
-            * (2 * KanbanPromoteReleasedHandler::RUNTIME_GITHUB_TIMEOUT_SECONDS + KanbanHttpClient::TIMEOUT_SECONDS);
+            * ((2 + RevertSource::MAX_READS) * KanbanPromoteReleasedHandler::RUNTIME_GITHUB_TIMEOUT_SECONDS + KanbanHttpClient::TIMEOUT_SECONDS);
         $this->assertGreaterThan($promoteWorstCase, OwedWriteQueue::LEASE_S);
 
         // sweep() reserves one slot for a failing head; at 1 that slot would be the only one.

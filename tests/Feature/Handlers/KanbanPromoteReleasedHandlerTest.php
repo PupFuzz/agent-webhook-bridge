@@ -298,25 +298,77 @@ class KanbanPromoteReleasedHandlerTest extends TestCase
         Http::assertNotSent(fn (Request $r) => $this->isAlertPush($r));
     }
 
-    /** Runs the scan over card 5, whose pull request came from a fork, and card 7, whose did not and is on main. */
     private function promoteBesideAForkCandidate(string $build, string $compareStatus): void
+    {
+        $this->promoteBeside(PullRequestRepos::$build(
+            ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']],
+        ), $compareStatus);
+
+        $this->assertNotMoved(5);
+    }
+
+    /** @return array<string, array{0: string, 1: int, 2: ?string}> */
+    public static function reverts(): array
+    {
+        return [
+            'of a fork' => ['fork', 200, 'revert_of_fork'],
+            'of a deleted fork' => ['deletedFork', 200, 'revert_of_fork'],
+            'of a pull request GitHub does not show' => ['same', 404, 'revert_source_read_refused'],
+            'of our own pull request' => ['same', 200, null],
+        ];
+    }
+
+    /** Card 5 tracks a merged and released revert of pull request 90. */
+    #[DataProvider('reverts')]
+    public function test_a_released_revert_promotes_its_card_only_when_it_reverts_our_own_work(string $origin, int $status, ?string $refusal): void
+    {
+        $this->promoteBeside(PullRequestRepos::same(
+            ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev'], 'head' => ['ref' => 'revert-90-card-5-x']],
+        ), 'ahead', ['https://api.github.com/repos/owner/repo/pulls/90' => Http::response(PullRequestRepos::$origin(['merged' => true, 'head' => ['ref' => 'card-5-x']]), $status)]);
+
+        if ($refusal === null) {
+            $this->assertMoved(5, 53);
+
+            return;
+        }
+        $this->assertNotMoved(5);
+        Http::assertSent(fn (Request $r) => $this->isAlertPush($r) && str_contains($r->body(), $refusal));
+    }
+
+    public function test_a_rate_limit_on_the_reverted_pull_request_keeps_the_scan_owed(): void
+    {
+        $this->expectException(RequestException::class);
+
+        try {
+            $this->promoteBeside(PullRequestRepos::same(
+                ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev'], 'head' => ['ref' => 'revert-90-card-5-x']],
+            ), 'ahead', ['https://api.github.com/repos/owner/repo/pulls/90' => Http::response([], 429)]);
+        } finally {
+            $this->assertNotMoved(5);
+        }
+    }
+
+    /**
+     * Runs the scan over card 5, whose pull request is `$pull`, and card 7, whose comes from this repository.
+     *
+     * @param  array<string, mixed>  $pull
+     * @param  array<string, mixed>  $github
+     */
+    private function promoteBeside(array $pull, string $compareStatus, array $github = []): void
     {
         $this->writeWritebackWithAlert(['promote_on_release' => true]);
         $this->fakeBoard([
             ['id' => 5, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/103']],
             ['id' => 7, 'board_id' => 8, 'workflow_stage_id' => 52, 'block_reason' => null, 'tags' => [], 'payload' => ['pr_url' => 'https://github.com/owner/repo/pull/100']],
-        ], [
+        ], $github + [
             self::ALERT_URL.'*' => Http::response('ok'),
-            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response(PullRequestRepos::$build(
-                ['merged' => true, 'merge_commit_sha' => 'SHA7', 'state' => 'closed', 'base' => ['ref' => 'dev']],
-            )),
+            'https://api.github.com/repos/owner/repo/pulls/103' => Http::response($pull),
             'https://api.github.com/repos/owner/repo/compare/SHA7...main' => Http::response(['status' => $compareStatus]),
         ]);
         Log::spy();
 
         $this->handle();
 
-        $this->assertNotMoved(5);
         $this->assertMoved(7, 53);   // control: a pull request from this repository still promotes
     }
 

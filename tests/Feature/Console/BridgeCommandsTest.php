@@ -154,13 +154,13 @@ class BridgeCommandsTest extends TestCase
 
     /**
      * The token-file leg's scope read, github.token_sources' `GET /user`, the reconcile probe of one mapped repo, or one of
-     * github.repo_access's probes of it (the dedupe read, the pull-request pick and the comment probe).
+     * github.repo_access's probes of it (the dedupe read, the pull-request read, the pull-request pick and the comment probe).
      */
     private static function isGithubTokenFileRead(string $url): bool
     {
         return $url === 'https://api.github.com/rate_limit'
             || $url === 'https://api.github.com/user'
-            || preg_match('#^https://api\.github\.com/repos/[^/]+/[^/]+(/issues/comments\?per_page=1|/pulls\?state=all&per_page=30|/issues/7/comments)?$#', $url) === 1;
+            || preg_match('#^https://api\.github\.com/repos/[^/]+/[^/]+(/issues/comments\?per_page=1|/pulls\?per_page=1&state=all|/pulls\?state=all&per_page=30|/issues/7/comments)?$#', $url) === 1;
     }
 
     /**
@@ -799,6 +799,7 @@ class BridgeCommandsTest extends TestCase
             'GET https://api.github.com/repos/owner/repo' => 1,
             'GET https://api.github.com/rate_limit' => 1,
             'GET https://api.github.com/repos/owner/repo/issues/comments?per_page=1' => 1,
+            'GET https://api.github.com/repos/owner/repo/pulls?per_page=1&state=all' => 1,
             'GET https://api.github.com/repos/owner/repo/pulls?state=all&per_page=30' => 1,
             'POST https://api.github.com/repos/owner/repo/issues/7/comments' => 1,
             'GET https://api.github.com/user' => 1,

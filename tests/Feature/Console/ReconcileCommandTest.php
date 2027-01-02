@@ -5,6 +5,7 @@ namespace Tests\Feature\Console;
 use App\Bridge\Writeback\GitHubTokenResolver;
 use App\Bridge\Writeback\KanbanClient;
 use App\Bridge\Writeback\PullRequestOrigin;
+use App\Bridge\Writeback\RevertSource;
 use App\Models\WritebackBoardDivergence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -250,6 +251,52 @@ class ReconcileCommandTest extends TestCase
         $this->assertStringContainsString('1 skipped, 0 terminal.', $output);
         // The same run still moves the card of a pull request from this repository.
         Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && str_contains($r->url(), '/tasks/6.json'));
+    }
+
+    /** @return array<string, array{0: array<int, array<string, mixed>>, 1: string}> */
+    public static function foreignReverts(): array
+    {
+        $ours = PullRequestRepos::same(['merged' => true, 'head' => ['ref' => 'revert-12-card-5-x']]);
+        $fork = PullRequestRepos::fork(['merged' => true, 'head' => ['ref' => 'card-5-x']]);
+        $refused = '(owner/repo#14): '.RevertSource::Fork->refusal().' — skipped';
+
+        return [
+            'a revert of a fork' => [[14 => self::revertOf(12), 12 => $fork], $refused],
+            'a revert of a revert of a fork' => [[14 => self::revertOf(13), 13 => $ours, 12 => $fork], $refused],
+            'a revert of a pull request that is not there' => [[14 => self::revertOf(12)], '(owner/repo#14), a revert of #12: GitHub 404 — skipped'],
+        ];
+    }
+
+    /** @param  array<int, array<string, mixed>>  $pulls */
+    #[DataProvider('foreignReverts')]
+    public function test_a_revert_of_a_fork_or_of_an_unread_pull_request_moves_no_card(array $pulls, string $line): void
+    {
+        $this->writeWriteback();
+        $this->fake([$this->card(5, 46, ['pr_url' => $this->prUrl(14)])], $pulls);
+
+        $this->assertSame(0, Artisan::call('bridge:reconcile', ['--fix' => true]));
+
+        $this->assertStringContainsString("card 5 {$line}", Artisan::output());
+        Http::assertNotSent(fn (Request $r) => $r->method() !== 'GET' && str_contains($r->url(), '/tasks/5'));
+    }
+
+    public function test_a_revert_of_our_own_pull_request_still_moves_its_card(): void
+    {
+        $this->writeWriteback();
+        $this->fake([$this->card(5, 46, ['pr_url' => $this->prUrl(14)])], [
+            14 => self::revertOf(12),
+            12 => ['merged' => true, 'head' => ['ref' => 'card-5-x']],
+        ]);
+
+        $this->artisan('bridge:reconcile', ['--fix' => true])->assertExitCode(0);
+
+        Http::assertSent(fn (Request $r) => $r->method() === 'PATCH' && str_contains($r->url(), '/tasks/5.json') && $r->data() === ['workflow_stage_id' => 50]);
+    }
+
+    /** @return array<string, mixed> An open revert made with GitHub's button. */
+    private static function revertOf(int $number): array
+    {
+        return ['state' => 'open', 'merged' => false, 'base' => ['ref' => 'dev'], 'html_url' => 'x', 'title' => 'Revert "work (card#5)"', 'head' => ['ref' => "revert-{$number}-card-5-x"]];
     }
 
     public function test_backward_drift_is_reported_but_never_moved(): void

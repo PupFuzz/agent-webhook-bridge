@@ -191,7 +191,7 @@
     {"id":"promote_released.getpull_4xx","kind":"upstream_refused","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::promoteIfReleased","since":"0.88.0"},
     {"id":"promote_released.move_4xx","kind":"upstream_refused","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::promoteIfReleased","since":"0.88.0"},
     {"id":"promote_released.no_github_token","kind":"not_mapped","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
-    {"id":"promote_released.pr_from_fork","kind":"declined","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::promoteIfReleased","since":"0.119.0"},
+    {"id":"promote_released.pr_from_fork","kind":"declined","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::refusesForeignWork","since":"0.119.0"},
     {"id":"promote_released.promoted","kind":"moved","surface":["log"],"site":"KanbanPromoteReleasedHandler::promoteIfReleased","since":"0.88.0"},
     {"id":"promote_released.release_state_unreadable","kind":"partial_read","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::skipUnverifiable","since":"0.88.0"},
     {"id":"promote_released.repo_invalid","kind":"not_mapped","surface":["log","alert_channel"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
@@ -201,6 +201,7 @@
     {"id":"promote_released.stages_missing","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
     {"id":"promote_released.writeback_not_configured","kind":"not_mapped","surface":["log"],"site":"KanbanPromoteReleasedHandler::handle","since":"0.88.0"},
     {"id":"release_gate_hold.declared","kind":"declined","surface":["log"],"site":"ReleaseGateHold::holdsWith","since":"0.111.0"},
-    {"id":"release_gate_hold.unmeasured","kind":"declined","surface":["log","alert_channel"],"site":"ReleaseGateHold::reportUnmeasured","since":"0.111.0"}
+    {"id":"release_gate_hold.unmeasured","kind":"declined","surface":["log","alert_channel"],"site":"ReleaseGateHold::reportUnmeasured","since":"0.111.0"},
+    {"id":"revert_source_guard.refused","kind":"refused","surface":["log","alert_channel"],"site":"RevertSourceGuard::refuse","since":"0.119.0"}
   ]
 }

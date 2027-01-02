@@ -21,6 +21,7 @@ use App\Bridge\Writeback\CardTokenVerdict;
 use App\Bridge\Writeback\PrCorrelationComment;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\PullRequestOrigin;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
@@ -127,8 +128,9 @@ use Illuminate\Support\Facades\Log;
  * A PULL REQUEST FROM A FORK DOES NOTHING HERE, whatever its state ({@see PullRequestOrigin}):
  * whoever opened it chose its branch name and title. So "the head branch is this install's own
  * artifact" holds for every pull request the rest of this class reads, except the REVERT of a merged
- * one from a fork: GitHub copies that fork's branch name into a branch of this repository, and
- * nothing in the event tells it from a revert of our own work, which does select its card.
+ * one from a fork: GitHub copies that fork's branch name into a branch of this repository. Nothing in
+ * the event tells it from a revert of our own work, so every target of a `revert-<n>` branch carries
+ * n ({@see withRevertedPull()}) and the handler that writes asks GitHub about pull request n first.
  *
  * Emits NO intents (the writeback is machine-only, "no agent in the loop"). A PR
  * with no parseable card reference, or a repo with no `writeback.json` mapping →
@@ -163,7 +165,7 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
         // threaded into each of those returns — a single choke point can't grow a
         // dropped-target sibling hole (canon #7), and the scan is independent of the
         // release PR's own card token anyway.
-        $result = $this->classifyInner($ctx);
+        $result = $this->withRevertedPull($ctx, $this->classifyInner($ctx));
 
         $promote = $this->promoteOnReleaseTargets($ctx);
         if ($promote === []) {
@@ -175,6 +177,30 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
             intents: $result->intents,
             reattributedActor: $result->reattributedActor,
         );
+    }
+
+    /**
+     * The result with the number of the reverted pull request on every target, when the event is about
+     * a `revert-<n>` branch. The promote scan is added after this: its cards come from the board, not
+     * from the names on this event.
+     */
+    private function withRevertedPull(ClassifyContext $ctx, ClassifyResult $result): ClassifyResult
+    {
+        $branch = $ctx->eventType === 'push'
+            ? preg_replace('#^refs/heads/#', '', is_string($ctx->payload['ref'] ?? null) ? $ctx->payload['ref'] : '')
+            : $this->prHead($ctx->payload);
+        $reverted = RevertGrammar::revertedPullNumber((string) $branch);
+        if ($reverted === null) {
+            return $result;
+        }
+
+        return new ClassifyResult(targets: array_map(
+            fn (ReactionTarget $target): ReactionTarget => ReactionTarget::make(
+                $target->handler, $target->targetId, $target->debounceKey, $target->debounceSeconds,
+                $target->payload + [RevertSourceGuard::PAYLOAD_KEY => $reverted],
+            ),
+            $result->targets,
+        ));
     }
 
     /**

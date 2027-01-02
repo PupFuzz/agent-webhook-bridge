@@ -23,6 +23,7 @@ use App\Bridge\Writeback\PrCorrelationCommenter;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
 use App\Bridge\Writeback\ReleaseGateHold;
+use App\Bridge\Writeback\RevertSourceGuard;
 use App\Bridge\Writeback\StageRegressionGuard;
 use App\Bridge\Writeback\WritebackAlertNotifier;
 use App\Bridge\Writeback\WritebackClientFactory;
@@ -64,6 +65,8 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
 
     private ReleaseGateHold $releaseGate;
 
+    private RevertSourceGuard $revertSource;
+
     private CardNoteRecorder $notes;
 
     private CorrelationRefStamper $stamper;
@@ -74,6 +77,7 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         $this->comments = $comments ?? new PrCorrelationCommenter;
         $this->stageRegression = new StageRegressionGuard;
         $this->releaseGate = new ReleaseGateHold($this->alerts);
+        $this->revertSource = new RevertSourceGuard($this->alerts);
         $this->notes = new CardNoteRecorder($this->alerts);
         $this->stamper = new CorrelationRefStamper($this->alerts, $this->comments, $this->notes);
     }
@@ -95,6 +99,10 @@ final class KanbanMoveCardHandler implements DeclaresWriteOp, DurableReaction, H
         }
         $repoMapping = $this->mappingFor($request, $writeback);
         if ($repoMapping === null || $this->refusesNearMissToken($request, $repoMapping)) {
+            return;
+        }
+        // Before kanban is asked anything: on a revert of a fork's pull request the card id is the fork's choice.
+        if ($this->revertSource->refuses($writeback, $request->payload, 'kanban_move_card', $request->repo, $request->outcome, $request->cardId)) {
             return;
         }
 
