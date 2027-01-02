@@ -604,14 +604,54 @@ class AgentConfigTest extends TestCase
         AgentConfig::fromArray('a', $this->raw(['channel' => 'notamap']));
     }
 
-    public function test_tolerant_section_coerces_non_mapping_to_empty_without_throwing(): void
+    /** @return array<string, array{array<string, mixed>, string}> */
+    public static function wronglyTypedLimitsAndKeys(): array
     {
-        // Guards the DELIBERATELY tolerant twin (AgentConfig::section): a scalar
-        // `api` block is coerced to [] silently — it must NOT be routed through the
-        // strict ConfigMapping::require (which would throw here).
-        $cfg = AgentConfig::fromArray('a', $this->raw(['api' => 'not-a-mapping']));
+        return [
+            'treat_as_signal: one name' => [['echo_suppression' => ['treat_as_signal' => 'peer']], 'echo_suppression.treat_as_signal must be a list'],
+            'treat_as_signal: a mapping' => [['echo_suppression' => ['treat_as_signal' => ['peer' => true]]], 'echo_suppression.treat_as_signal must be a list'],
+            'treat_as_signal: false' => [['echo_suppression' => ['treat_as_signal' => false]], 'echo_suppression.treat_as_signal must be a list'],
+            'treat_as_signal: a nested list' => [['echo_suppression' => ['treat_as_signal' => [['peer']]]], 'echo_suppression.treat_as_signal entries must be names or ids'],
+            'treat_as_echo: one name' => [['echo_suppression' => ['treat_as_echo' => 'peer']], 'echo_suppression.treat_as_echo must be a list'],
+            'treat_as_echo: an empty entry' => [['echo_suppression' => ['treat_as_echo' => [null]]], 'echo_suppression.treat_as_echo entries must be names or ids'],
+            'treat_as_echo_ids: one id' => [['echo_suppression' => ['treat_as_echo_ids' => 42]], 'echo_suppression.treat_as_echo_ids must be a list'],
+            'echo_suppression: a string' => [['echo_suppression' => 'peer'], 'echo_suppression must be a mapping'],
+            'echo_suppression: a list' => [['echo_suppression' => [['treat_as_signal' => ['peer']]]], 'echo_suppression must be a mapping, not a list'],
+            'identity: a string' => [['identity' => 'oops'], 'identity must be a mapping'],
+            'api: a string' => [['api' => '/srv/token'], 'api must be a mapping'],
+            'api.kanban: a path' => [['api' => ['kanban' => '/srv/token']], 'api.kanban must be a mapping'],
+            'api.kanban.token_path: a list' => [['api' => ['kanban' => ['token_path' => ['/srv/token']]]], 'api.kanban.token_path must be a path'],
+            'api.kanban.token_path: a number' => [['api' => ['kanban' => ['token_path' => 7]]], 'api.kanban.token_path must be a path'],
+        ];
+    }
 
+    /** @param  array<string, mixed>  $section */
+    #[DataProvider('wronglyTypedLimitsAndKeys')]
+    public function test_a_wrongly_typed_limit_or_key_is_refused_by_name(array $section, string $message): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage($message);
+        AgentConfig::fromArray('a', array_replace($this->raw(), $section));
+    }
+
+    public function test_a_limit_or_key_without_a_value_reads_as_absent(): void
+    {
+        $cfg = AgentConfig::fromArray('a', array_replace($this->raw(), [
+            'identity' => null,
+            'echo_suppression' => ['treat_as_signal' => null, 'treat_as_echo' => []],
+            'api' => ['kanban' => null, 'github' => ['token_path' => '']],
+        ]));
+
+        $this->assertNull($cfg->identity->githubUserId);
+        $this->assertSame([], $cfg->echoSuppression->treatAsSignal);
         $this->assertSame([], $cfg->tokenPathOverrides);
+    }
+
+    public function test_unquoted_numbers_in_an_echo_list_are_read_as_text(): void
+    {
+        $cfg = AgentConfig::fromArray('a', array_replace($this->raw(), ['echo_suppression' => ['treat_as_echo_ids' => [42, '43']]]));
+
+        $this->assertSame(['42', '43', '137'], $cfg->echoSuppression->treatAsEchoIds);
     }
 
     public function test_unknown_top_level_key_warns(): void
