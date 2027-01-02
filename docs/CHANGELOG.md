@@ -25,6 +25,14 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#16349** (#1300) — **Internal only: the tests of the check for secrets in documentation examples are repaired.** Some of them missed the fault they are for: for example, one compared an empty text with the sample taken from release v0.79.0, and one did not notice a wrong section name in the check's message. Repeated tests are now rows of one table. Only tests changed; the check finds and accepts the same as before, and there is nothing to do.
 - **card#16349** (#1302) — **Internal only: the tests of one repo's mapping in `writeback.json` now have their own file, `WritebackMappingParserTest`.** Each test of a refusal now names the message it expects, so a refusal for another reason no longer passes it. Only tests changed, so nothing changes for users.
 
+### Fixed
+
+- **card#16333** (#PRNUM) — **The Windows launcher now uses the documented port setting, `BRIDGE_CHANNEL_PORT`.** `start-claude.ps1` read only `LOCAL_PORT` and otherwise used 8790, so a seat set up with another port in `BRIDGE_CHANNEL_PORT` could hear nothing. It now reads `LOCAL_PORT`, then `BRIDGE_CHANNEL_PORT` from the environment, then from `settings.local.json`, then uses 8790. This needs the new channel client, 0.9.100: run `php artisan bridge:client-pack:install` after the upgrade.
+  - `REMOTE_PORT`, the port on the bridge host, does not follow it. Set it to the port in the agent's `channel.url` when that is not 8790.
+  - The launcher still does not read `.mcp.json`. A port written there must be the same as the launcher's.
+- **card#16333** (#PRNUM) — **Setting up board tools no longer damages a login key file that has no newline at its end.** `bin/provision-board-tools.py` added its line to the end of the last line of `authorized_keys` or `known_hosts`. The new key was then not read, and the last entry could be lost too. It now starts a new line first. A file damaged by an earlier run is not repaired: look for two entries on one line.
+- **card#16333** (#PRNUM) — **Two check tools no longer run forever when an option has no value.** `bin/card-text-parity.sh` and `bin/kb-owner-parity.sh` now print how to use them and exit 2 when `--corpus` or `--toolkit` is the last word of the command.
+
 ## [0.118.0] - 2027-01-01
 
 **Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:
