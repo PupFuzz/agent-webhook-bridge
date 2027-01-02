@@ -78,7 +78,7 @@ class InboxCommand extends BridgeCommand
         }
 
         $format = (string) $this->option('hook-format');
-        $this->output->writeln($this->buildOutput($unseen, $format, $hookEvent, $health));
+        $this->line($this->buildOutput($unseen, $format, $hookEvent, $health));
 
         // Only advance the seen cursor when the output can actually reach a
         // consumer. On a hook event WITHOUT additionalContext (Stop,
