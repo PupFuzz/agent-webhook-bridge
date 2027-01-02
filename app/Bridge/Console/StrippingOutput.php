@@ -18,8 +18,9 @@ use Symfony\Component\Console\Output\OutputInterface;
  * That is the operator decision on card#9251 (gate 1, option a), not a side effect: with
  * decoration on, a foreign `<options=conceal>`, an unclosed `<fg=black;bg=black>` or an
  * `<href=…>` would become a real escape sequence the install's own formatter emitted, which no
- * byte strip can tell from the install's own colour. Undecorated, the formatter swallows the
- * tag and the text survives.
+ * byte strip can tell from the install's own colour. Undecorated, the formatter swallows a
+ * tag it knows and the text survives. It still throws on an unknown colour and drops the backslash
+ * before an escaped bracket, so the `bridge:*` commands write through {@see WritesTextVerbatim}.
  *
  * ⚠ THE FORMATTING IS DONE HERE, NOT BY THE INNER OUTPUT, because the strip has to see the
  * string AFTER formatting and immediately before the stream, and the inner output's `doWrite()`

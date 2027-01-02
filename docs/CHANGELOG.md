@@ -25,6 +25,12 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#16349** (#1300) — **Internal only: the tests of the check for secrets in documentation examples are repaired.** Some of them missed the fault they are for: for example, one compared an empty text with the sample taken from release v0.79.0, and one did not notice a wrong section name in the check's message. Repeated tests are now rows of one table. Only tests changed; the check finds and accepts the same as before, and there is nothing to do.
 - **card#16349** (#1302) — **Internal only: the tests of one repo's mapping in `writeback.json` now have their own file, `WritebackMappingParserTest`.** Each test of a refusal now names the message it expects, so a refusal for another reason no longer passes it. Only tests changed, so nothing changes for users.
 
+### Fixed
+
+- **card#16326** (#PRNUM) — **Security: text on a card can no longer stop an agent from receiving its messages.** `bridge:inbox` read certain sequences of angle brackets in a card title or a comment as colour and style instructions. One kind made the command fail on every later run, so the agent got nothing more. Another kind broke the message for the hook, and the message was still marked as read. A third kind was removed from the text. Anyone who can title a card that an agent hears about, or comment on a card assigned to it, could cause this, also by accident. The text now arrives unchanged.
+  - The same fault is fixed in the text and JSON output of the other `bridge:*` commands. For example, one such error answer from kanban ended `bridge:provision` before it reached the remaining boards. Control characters are still removed.
+  - After the upgrade there is nothing to do. An inbox that was stuck delivers its waiting messages on the next run. A message that was lost stays marked as read, but its line is still in the agent's inbox file until `bridge:prune` removes it.
+
 ## [0.118.0] - 2027-01-01
 
 **Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:

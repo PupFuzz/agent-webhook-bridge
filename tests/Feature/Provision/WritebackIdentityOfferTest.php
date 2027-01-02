@@ -362,9 +362,8 @@ class WritebackIdentityOfferTest extends TestCase
     }
 
     /**
-     * ⛔ A NEWLINE IN THE NAME FORGES OPERATOR-FACING LINES. `OutputFormatter::escape()`
-     * escapes `<` and `>` and nothing else, so a name carrying `\n` renders as extra lines —
-     * measured producing a SUCCESS line byte-identical in shape to the real one, above a
+     * ⛔ A NEWLINE IN THE NAME FORGES OPERATOR-FACING LINES. The console keeps a newline,
+     * so a name carrying `\n` renders as extra lines — measured producing a SUCCESS line byte-identical in shape to the real one, above a
      * "ignore the warning below". The account whose name this is, is precisely the account
      * the operator is being asked to distrust, so the name is refused at the resolver and
      * the offer is never made.
