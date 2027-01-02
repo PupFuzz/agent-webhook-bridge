@@ -20,6 +20,7 @@ use App\Bridge\Writeback\BoardMoverScope;
 use App\Bridge\Writeback\CardTokenVerdict;
 use App\Bridge\Writeback\PrCorrelationComment;
 use App\Bridge\Writeback\PrOutcome;
+use App\Bridge\Writeback\PullRequestOrigin;
 use App\Bridge\Writeback\WritebackClientFactory;
 use App\Bridge\Writeback\WritebackConfig;
 use App\Bridge\Writeback\WritebackMapping;
@@ -123,6 +124,10 @@ use Illuminate\Support\Facades\Log;
  * to. Only the dependabot lifecycle still acts on it — it archives the card that PR created
  * (DL-161), a card that IS the pull request rather than a requirement it serves.
  *
+ * A PULL REQUEST FROM A FORK DOES NOTHING HERE, whatever its state ({@see PullRequestOrigin}):
+ * whoever opened it chose its branch name and title. So "the head branch is this install's own
+ * artifact" holds for every pull request the rest of this class reads.
+ *
  * Emits NO intents (the writeback is machine-only, "no agent in the loop"). A PR
  * with no parseable card reference, or a repo with no `writeback.json` mapping →
  * empty result (graceful no-op).
@@ -144,6 +149,13 @@ class GitHubPrCardMoveClassifier implements Classifier, DeclaresConsumedEvents, 
 
     public function classify(ClassifyContext $ctx): ClassifyResult
     {
+        // Before every arm, the release scan included. A `push` has no such case: GitHub delivers
+        // a push to a fork to the fork's own webhooks.
+        if ($ctx->provider === 'github' && str_starts_with($ctx->eventType, 'pull_request.')
+            && PullRequestOrigin::isFork($ctx->payload['pull_request'] ?? null)) {
+            return new ClassifyResult(dropReason: PullRequestOrigin::IGNORED);
+        }
+
         // The move/overlay/create classification (many early returns per action + token
         // path). The promote-on-release scan target is appended ONCE below rather than
         // threaded into each of those returns — a single choke point can't grow a

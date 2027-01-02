@@ -20,6 +20,7 @@ use App\Bridge\Writeback\OwnerlessStart;
 use App\Bridge\Writeback\PinGuard;
 use App\Bridge\Writeback\ProgramCardGuard;
 use App\Bridge\Writeback\PrOutcome;
+use App\Bridge\Writeback\PullRequestOrigin;
 use App\Bridge\Writeback\TrackedCardRef;
 use App\Bridge\Writeback\TrackedRefKind;
 use App\Bridge\Writeback\WritebackAlertNotifier;
@@ -57,6 +58,7 @@ use Throwable;
  *  - a truncated board read ABORTS that board (never reconciles a partial view);
  *  - --max-moves caps a run: MORE planned moves than the cap aborts before applying
  *    ANY (mass movement means a bug, not drift);
+ *  - never moves a card for a pull request from a fork ({@see PullRequestOrigin});
  *  - a per-card GitHub 4xx/5xx warns + skips that card, never aborts the run.
  *
  * Only cards carrying a resolvable (repo, PR) are reconciled: a `pr_url` naming a real
@@ -388,6 +390,13 @@ class ReconcileCommand extends BridgeCommand
         } catch (Throwable $e) {   // timeout / connection
             // The same rule, a different remote: this arm relays GITHUB's response body.
             $this->warn("card {$cardId} ({$cardRepo}#{$prNumber}): GitHub read failed (".UntrustedText::forOperator(RedactedErrorText::of($e)).') — skipped');
+            $this->skipped++;
+
+            return;
+        }
+
+        if ($pr['from_fork']) {
+            $this->line("card {$cardId} ({$cardRepo}#{$prNumber}): ".PullRequestOrigin::IGNORED.' — skipped');
             $this->skipped++;
 
             return;
