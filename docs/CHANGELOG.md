@@ -25,6 +25,10 @@ See [`../VERSIONING.md`](../VERSIONING.md) for the changelog policy — it owns 
 - **card#16349** (#1300) — **Internal only: the tests of the check for secrets in documentation examples are repaired.** Some of them missed the fault they are for: for example, one compared an empty text with the sample taken from release v0.79.0, and one did not notice a wrong section name in the check's message. Repeated tests are now rows of one table. Only tests changed; the check finds and accepts the same as before, and there is nothing to do.
 - **card#16349** (#1302) — **Internal only: the tests of one repo's mapping in `writeback.json` now have their own file, `WritebackMappingParserTest`.** Each test of a refusal now names the message it expects, so a refusal for another reason no longer passes it. Only tests changed, so nothing changes for users.
 
+### Fixed
+
+- **card#16331** (#PRNUM) — **Security: a secret written in double quotes is now hidden in logs and messages.** The bridge hides credentials in text it did not write itself, such as the answer of a board that refused a call. It missed a value that starts with a double quote: after `password=` and similar names, after a header name such as `X-Api-Key:`, and after `Bearer` or `Basic`. The value now goes up to its closing quote, spaces included, or to the end of the line when that quote is missing. No part of the bridge is known to write a secret in that form. The cost: in a sentence such as `must start with "Bearer " prefix`, the words after the quote are hidden too. Lines that are already stored do not change. There is nothing to do.
+
 ## [0.118.0] - 2027-01-01
 
 **Minor release: it adds `bridge:init`, and `bridge:check` findings now show their fix.** What to know before you upgrade:

@@ -185,6 +185,34 @@ final class SecretScrubber
     }
 
     /**
+     * A value in double quotes: up to its closing quote, or to the end of the line when it has
+     * none, because whoever composed the text may have cut it.
+     *
+     * A quote with only JSON punctuation between it and the next quote or the end of the text
+     * closes a JSON string (`{"error":"missing token:","card_id":5}`). It opens no value, and the
+     * rest of the body stays readable.
+     *
+     * Stated cost: a closing quote in prose (`must start with "Bearer " prefix`) does read as an
+     * opening one, and the text up to the next quote or the end of the line goes.
+     */
+    private static function quotedValue(): string
+    {
+        return '"(?![\s,:{}\[\]]*+(?:"|\z))'.self::valueRun('\r\n').'++"?';
+    }
+
+    /**
+     * A whole credential VALUE that may be quoted. Inside a JSON string its quotes are written `\"`,
+     * and there too the value runs to the closing one, whitespace included. Without quotes it is
+     * {@see self::valueRun()} repeated.
+     */
+    private static function optionallyQuotedValue(string $extraTerminators): string
+    {
+        $run = self::valueRun($extraTerminators);
+
+        return '(?:'.self::quotedValue().'|\\\\"(?:(?!\\\\")'.self::valueRun('\r\n').')*+(?:\\\\")?'.$run.'*+|'.$run.'+)';
+    }
+
+    /**
      * Redact credential-adjacent values that arbitrary text — an upstream error body, an
      * echoed request inside it, a third-party handler's exception message — could carry:
      * the credential-bearing components of any embedded URL, JSON values of a sensitive
@@ -258,7 +286,10 @@ final class SecretScrubber
         // Matching key-contains here would redact an operator's own configuration out of the
         // diagnostic that exists to show it to them.
         //
-        // ⚠ THE VALUE RUNS TO THE END OF THE LINE, stopping at a BARE `"`. It takes the whole
+        // A value in quotes, or a scheme followed by one (`Authorization: Bearer "<token>"`), ends
+        // at its closing quote: {@see self::quotedValue()}.
+        //
+        // ⚠ ANY OTHER VALUE RUNS TO THE END OF THE LINE, stopping at a BARE `"`. It takes the whole
         // line because a header value legitimately carries spaces (`Authorization: Bearer
         // <token>`) and ending at the first one would leave the credential itself standing; it
         // stops at a bare `"` so a JSON body keeps everything after the string this matched.
@@ -269,7 +300,7 @@ final class SecretScrubber
         // loses the rest of that line. It is the same prose cost the auth-scheme rules carry,
         // on the side this class declares it errs on.
         $text = (string) preg_replace(
-            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.'):[ \t]*)'.self::valueRun('\r\n').'+/i',
+            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.'):[ \t]*)(?:(?:[\w-]++[^\x21-\x7E\r\n]++)?'.self::quotedValue().'|'.self::valueRun('\r\n').'+)/i',
             '$1'.self::REDACTED,
             $text,
         );
@@ -278,18 +309,18 @@ final class SecretScrubber
         // The key is matched by CONTAINING a sensitive word, not by BEING one —
         // {@see self::KEY_CHARS} owns why.
         //
-        // ⚠ THE VALUE RUN ENDS AT WHITESPACE, AND THAT IS A BOUND RATHER THAN A CLEARANCE.
+        // ⚠ AN UNQUOTED VALUE ENDS AT WHITESPACE, AND THAT IS A BOUND RATHER THAN A CLEARANCE.
         // For genuine form-encoding a space IS the end of the value, but this class mostly
         // reads PROSE, where `password=a <secret>` leaves `password=[REDACTED] <secret>` —
         // the shape this card calls the dangerous one, because the output carries
         // `[REDACTED]`. It is not widened because crossing whitespace here would eat the
         // rest of every sentence that mentions a form field, and a value with a space in it
         // is not what an encoder emits; a credential that reaches this rule with a literal
-        // space in it is covered only as far as that space.
+        // space in it is covered only as far as that space, unless it is in quotes.
         // ⛔ AN ESCAPED `\"` IS PART OF THE VALUE AND DOES NOT END THE RUN, on the same
         // measurement and for the same reason as the header run above — {@see self::valueRun()}.
         $text = (string) preg_replace(
-            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.')'.self::KEY_CHARS.'=)'.self::valueRun('&\s').'+/i',
+            '/((?<![^&?=\s"])'.self::KEY_CHARS.'(?:'.self::SENSITIVE.')'.self::KEY_CHARS.'=)'.self::optionallyQuotedValue('&\s').'/i',
             '$1'.self::REDACTED,
             $text,
         );
@@ -301,7 +332,7 @@ final class SecretScrubber
         // {@see self::SCHEME_SEPARATOR} and the value {@see self::valueRun()}, and each owns
         // why enumerating its own characters was the defect.
         $text = (string) preg_replace(
-            '/\b(Bearer|Basic)'.self::SCHEME_SEPARATOR.self::valueRun('\s').'+/i',
+            '/\b(Bearer|Basic)'.self::SCHEME_SEPARATOR.self::optionallyQuotedValue('\s').'/i',
             '$1 '.self::REDACTED,
             $text,
         );
