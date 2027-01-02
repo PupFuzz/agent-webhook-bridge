@@ -2967,6 +2967,8 @@ agent session ──MCP tools/call──▶ channel server ──ssh stdin/stdou
   only bootstrapping the platform default on a fresh `.mcp.json`: **`unix` on POSIX,
   `http` on Windows** (Node on Win32 rejects filesystem socket paths, so `unix` is
   unusable on a fresh Windows seat — `http` is the only working channel transport there).
+  An `http` channel opens only with `BRIDGE_CHANNEL_TOKEN` set; the script prints a `note:` when
+  it is missing, and the board tools work without it.
   Its pubkey validator is
   a **full-line shape check** (rejects multi-line /
   CRLF pastes), superseding the prefix-only guard the old generated bash carried.

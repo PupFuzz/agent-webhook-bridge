@@ -1171,6 +1171,18 @@ def channel_transport_default(os_name=os.name):
     return "http" if os_name == "nt" else "unix"
 
 
+def channel_token_note(env: dict):
+    """What the seat still has to do before the channel opens, or None.
+
+    The channel server does not open an `http` channel without a token. This script cannot make
+    one: the bridge sends the same value, from a file on its own host.
+    """
+    if str(env.get("BRIDGE_CHANNEL_TRANSPORT", "")).lower() != "http" or env.get("BRIDGE_CHANNEL_TOKEN"):
+        return None
+    return ("note: live events are off for this seat: its http channel needs BRIDGE_CHANNEL_TOKEN in "
+            "`.mcp.json` (docs/multi-host.md, step 1). The board tools work without it.")
+
+
 def read_recorded_ssh_transport(existing_text, channel_name: str) -> dict:
     """The `BRIDGE_TOOLS_SSH_*` env this seat's `.mcp.json` already records.
 
@@ -1707,6 +1719,9 @@ def run_role_b(args) -> int:
     except ValueError as e:
         _fail(str(e))
     mcp_changed = _install_mcp_json(mcp_path, merged, existing_text)
+    token_note = channel_token_note(merged["mcpServers"][args.channel_name]["env"])
+    if token_note:
+        print(token_note)
 
     # Seed known_hosts BEFORE any --self-cert so --self-cert is a real host-key
     # exercise. The .mjs ssh spawn is BatchMode with no StrictHostKeyChecking, so an

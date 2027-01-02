@@ -1104,6 +1104,25 @@ class RoleBHostBLeg(unittest.TestCase):
     def test_an_unsafe_agent_name_is_refused(self):
         _assert_unsafe_agents_refused(self, self._run)
 
+    def test_an_http_channel_without_a_token_is_named_as_not_working_yet(self):
+        with mock.patch.object(pbt, "channel_transport_default", return_value="http"):
+            _, fresh = self._run()
+        self.assertIn("note: live events are off for this seat: its http channel needs BRIDGE_CHANNEL_TOKEN", fresh)
+
+        with open(self.mcp_path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        doc["mcpServers"]["kanbanboard-agent"]["env"]["BRIDGE_CHANNEL_TOKEN"] = "made-up-token"
+        with open(self.mcp_path, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+        _, with_token = self._run()
+        self.assertNotIn("live events are off", with_token)
+        self.assertNotIn("made-up-token", with_token)
+
+    def test_a_unix_channel_needs_no_token(self):
+        with mock.patch.object(pbt, "channel_transport_default", return_value="unix"):
+            _, out = self._run()
+        self.assertNotIn("live events are off", out)
+
     # --- 1. --ssh-key names the key that is actually used ------------------- #
 
     def test_ssh_key_pointing_at_a_missing_key_refuses_naming_both_paths(self):

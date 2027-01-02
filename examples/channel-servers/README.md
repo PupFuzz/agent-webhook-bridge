@@ -247,6 +247,8 @@ payload: [
 
 The SSH tunnel encrypts the wire; the bearer token defends against same-host compromise on the bridge side.
 
+The server also refuses a request that carries an `Origin` header (a web page; on both transports), one whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` (any port; `http` only) — both `403` — and a body over 8 MiB (`413`).
+
 See [`docs/multi-host.md`](../../docs/multi-host.md) for the full SSH-tunneled multi-host runbook (autossh setup, restricted authorized_keys, token-gating defense-in-depth, operator-by-failure-mode matrix).
 
 ---
@@ -259,7 +261,7 @@ See [`docs/multi-host.md`](../../docs/multi-host.md) for the full SSH-tunneled m
 | `BRIDGE_CHANNEL_SOCKET` | `$XDG_RUNTIME_DIR/agent-webhook-bridge-channel-${BRIDGE_CHANNEL_NAME}.sock` | UDS path; required if `XDG_RUNTIME_DIR` is unset (macOS / containers) |
 | `BRIDGE_CHANNEL_PORT` | `8788` | HTTP port (only when `TRANSPORT=http`) |
 | `BRIDGE_CHANNEL_NAME` | `agent-webhook-bridge` | MCP server name; the `source="..."` attribute on the `<channel>` tag |
-| `BRIDGE_CHANNEL_TOKEN` | unset | Optional bearer token; required for `TRANSPORT=http` on multi-user hosts. Also the **fallback tools bearer** (see `BRIDGE_TOOLS_TOKEN`). |
+| `BRIDGE_CHANNEL_TOKEN` | unset | The bearer token a push must carry. **Required for `TRANSPORT=http`**: without it the channel is not opened, the `.FAILED` marker and the session's instructions say so, and the tools keep working. Optional for `unix`. Also the **fallback tools bearer** (see `BRIDGE_TOOLS_TOKEN`). |
 | `BRIDGE_CHANNEL_BURST_WINDOW_SECONDS` | `15` | The per-thread burst window, from client 0.9.92 (DL-516; [§ Bursts on one thread](#bursts-on-one-thread-are-batched-client-0992-and-later)). A whole number of seconds up to `30`; `0` turns it off. An invalid value is said on stderr and the default is used. |
 | `BRIDGE_CHANNEL_TOOLS` | unset | Tri-state advertise of the two-way board tools (DL-217). `1` ⇒ force ON. `0` or `` (empty) ⇒ OFF. **Unset** ⇒ advertise **iff** `BRIDGE_TOOLS_ENDPOINT` is set AND a bearer resolves — so wiring the endpoint line turns the tools on for free, and a bare channel agent advertises nothing. |
 | `BRIDGE_TOOLS_ENDPOINT` | unset | The bridge's loopback URL for the tool-call ingress, e.g. `http://127.0.0.1:8787/agent-tools/call`. Required to advertise (force-on or default). |
